@@ -397,6 +397,12 @@ func TestIsolatedSwarmMergesAConflictAndAVerifierFailureAndAppliesTheResult(t *t
 	var sc *isoScript
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return sc.respond(c) })
 	o := isoOptions(t, repo, client, model, sid)
+	if err := os.MkdirAll(filepath.Join(o.Home, ".sleipnir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(o.Home, ".sleipnir", "config.json"), []byte(`{"swarm": {"push_progress": true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	trees := treesOf(o, sid)
 	sc = newIsoScript(t, repo, trees, 7)
 	sc.extraCalls = map[string][]mock.ToolCall{

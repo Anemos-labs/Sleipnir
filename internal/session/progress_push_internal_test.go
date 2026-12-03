@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/plugin"
 	"github.com/anemos-labs/sleipnir/internal/workspace"
 )
 
@@ -257,5 +259,15 @@ func TestProgressPushKeepsThePersonsOwnPrograms(t *testing.T) {
 	run("config", "remote.a=b.receivepack", "evil")
 	if _, err := personalPrograms(context.Background(), dir); err == nil {
 		t.Error("a remote named a=b was pushed with its own program")
+	}
+}
+
+// Nothing is pushed unless the settings ask for it.
+func TestProgressIsNotPushedByDefault(t *testing.T) {
+	set, _ := plugin.Resolve(plugin.Builtin(), plugin.Input{})
+	for _, s := range []*Session{{plugins: set}, {}, {cfg: &config.Config{}}} {
+		if s.progressPusher(context.Background(), nil, "main") != nil {
+			t.Errorf("a session without the setting pushes: %+v", s.cfg)
+		}
 	}
 }

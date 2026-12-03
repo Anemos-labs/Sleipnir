@@ -154,7 +154,7 @@
     },
     {
       "item": "swarm.push_progress",
-      "reason": "a safety net that is on by default: swarm.push_progress = false in a configuration file turns it off in both interfaces; the notice of the first push names the remote branch in both, and Configuration shows its value"
+      "reason": "off by default, because it publishes the work: swarm.push_progress = true in a configuration file turns it on in both interfaces; the notice of the first push names the remote branch in both, and Configuration shows its value"
     },
     {
       "item": "swarm.requests_per_minute",

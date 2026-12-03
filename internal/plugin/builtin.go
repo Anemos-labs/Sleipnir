@@ -97,7 +97,7 @@ func Builtin() []Manifest {
 			Requires: []string{Swarm, RolePrefix + "docs"}},
 		{ID: ManagerApproves, Title: "Manager approves", Description: "a worker's routine permission question goes to the manager before you", Category: CatTeam,
 			Requires: []string{Swarm}},
-		{ID: PushProgress, Title: "Push progress", Description: "with worktree isolation, push the integration branch after every merge", Category: CatTeam,
+		{ID: PushProgress, Title: "Push progress", Description: "with worktree isolation, push the integration branch to your remote after every merge; anyone who can read the remote then sees the work, task titles included", Category: CatTeam, Off: true,
 			Requires: []string{Swarm}},
 		{ID: Goal, Title: "Standing goals", Description: "/goal: work until a goal is met, judged on evidence", Category: CatTeam,
 			Contributes: []Contribution{{KindSlash, "goal"}, {KindEvent, "goal"}}},
