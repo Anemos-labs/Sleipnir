@@ -308,7 +308,7 @@ type Swarm struct {
 	// PushProgress pushes a worktree-isolated team's integration branch to the
 	// checkout's push remote after every merge (branch sleipnir/<session>/_integration),
 	// so verified work survives the loss of the machine before the run ends. Nil is
-	// true; it does nothing without a push remote. It only ever writes that branch of
+	// false: it publishes the work, task titles included. It does nothing without a push remote. It only ever writes that branch of
 	// the harness's own namespace, never one of the person's.
 	PushProgress *bool `json:"push_progress,omitempty"`
 	// BudgetUSD is the most a swarm run may spend, retired agents included; 0 is no

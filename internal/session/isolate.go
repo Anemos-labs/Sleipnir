@@ -516,7 +516,7 @@ func (s *Session) progressPusher(ctx context.Context, p *isoPlan, branch string)
 	if s.plugins != nil && !s.plugins.On(plugin.PushProgress) { // swarm.push_progress is a layer of the plugin's state
 		return nil
 	}
-	if s.plugins == nil && s.cfg != nil && s.cfg.Swarm.PushProgress != nil && !*s.cfg.Swarm.PushProgress {
+	if s.plugins == nil && (s.cfg == nil || s.cfg.Swarm.PushProgress == nil || !*s.cfg.Swarm.PushProgress) {
 		return nil
 	}
 	git := commandGit(p.repo.Root())

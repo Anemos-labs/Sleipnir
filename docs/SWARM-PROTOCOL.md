@@ -1248,7 +1248,7 @@ remains and closes the temporary integration tree. Worker trees and the original
 and integration references remain available for `--resume`. The CLI prints the report
 (`integration: ...`, and under `"integration"` in `--json`).
 
-**Pushing progress.** With `swarm.push_progress` (default true) every move of the integration branch is pushed, in the
+**Pushing progress.** With `swarm.push_progress` (default false: it publishes the work) every move of the integration branch is pushed, in the
 background, to the checkout's push remote (the branch's push remote, else `origin`) as the branch
 `sleipnir/<topic>-<session suffix>`, named at the first push after what the work is (a slug of the standing goal's
 objective, else of the first merged commit's subject; `sleipnir/<session>/_integration` when neither gives one) and

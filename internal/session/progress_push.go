@@ -14,12 +14,12 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/workspace"
 )
 
-// Progress pushing (swarm.push_progress, default on).
+// Progress pushing (swarm.push_progress, default off: it publishes the work).
 //
 // An isolated team's verified work lives on the local integration branch until the
 // run ends and the result is applied to the checkout. A long run can merge dozens of
 // tasks before that, and a machine that dies in the meantime takes all of it along: a
-// real run had 60 tasks done and nothing anywhere but one local disk. So after every
+// real run had 60 tasks done and nothing anywhere but one local disk. So with it on, after every
 // merge the session pushes the integration tip to the checkout's push remote, on a
 // branch of the harness's own namespace named after the work (progressBranch:
 // sleipnir/<what the goal or first task says>-<session suffix>, which people browsing

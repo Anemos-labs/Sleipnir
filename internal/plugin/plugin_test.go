@@ -52,7 +52,7 @@ func TestStandardProfileKeepsTodaysDefaults(t *testing.T) {
 	if s.Profile != DefaultProfile {
 		t.Errorf("profile = %q", s.Profile)
 	}
-	for _, id := range []string{FS, Shell, Web, MCP, Skills, BuiltinSkills, Swarm, AutoDocs, ManagerApproves, PushProgress, "view:cache", "core:kernel"} {
+	for _, id := range []string{FS, Shell, Web, MCP, Skills, BuiltinSkills, Swarm, AutoDocs, ManagerApproves, "view:cache", "core:kernel"} {
 		if !s.On(id) {
 			st, _ := s.Get(id)
 			t.Errorf("%s should be on: %+v", id, st)
@@ -60,6 +60,9 @@ func TestStandardProfileKeepsTodaysDefaults(t *testing.T) {
 	}
 	if s.On(Mailman) {
 		t.Error("mailman is off by default, as swarm.mailman was")
+	}
+	if s.On(PushProgress) {
+		t.Error("push-progress publishes the work, so it is off until someone turns it on")
 	}
 }
 
