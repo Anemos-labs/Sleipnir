@@ -3,11 +3,12 @@ name: pr
 # The pull request title becomes the squash commit's subject and a line of the release notes, and its type decides the
 # next version (scripts/release-plan.sh). This workflow checks the title and labels the pull request from it.
 #
-# It runs in the context of the base repository, with a token that can write to pull requests, so it never checks out
-# or runs anything from the pull request: the title is read from the event as data, compared with patterns, and never
-# reaches a shell. internal/repocheck fails if a workflow combines pull_request_target with a checkout.
-on: # zizmor: ignore[dangerous-triggers] no checkout and no code of the pull request runs; the only permission is pull-requests
-  pull_request_target:
+# It runs on pull_request, never pull_request_target: a pull request from a fork gets a read-only token and no secrets, so
+# it can neither label nor be labelled, and nothing it changes can reach the base repository. It checks nothing out and
+# runs nothing from the pull request: the title is read from the API as data, compared with patterns, and never reaches a
+# shell.
+on:
+  pull_request:
     types: [opened, edited, synchronize, reopened]
 
 permissions: {}

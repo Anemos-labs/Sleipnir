@@ -176,32 +176,33 @@ func blocks(text string) string {
 	return strings.Join(out, "\n")
 }
 
-// A pull_request_target workflow runs with the base repository's token on text an outsider wrote. The only one is pr.yml,
-// and it must not check anything out: nothing of the pull request may ever be run there.
-func TestPullRequestTargetHasNoCheckout(t *testing.T) {
+// A pull_request_target workflow runs with the base repository's token on text an outsider wrote, and GitHub refuses the
+// trigger on public repositories by default; none is used. pr.yml validates titles on pull_request, and must not check
+// anything out or write anything but pull requests.
+func TestNoPullRequestTarget(t *testing.T) {
 	write := regexp.MustCompile(`(?m)^\s+(contents|actions|id-token|packages|issues|security-events|statuses|checks|deployments|pages|attestations): *write`)
 	sawPR := false
 	for _, w := range workflows(t) {
 		body := active(w.Text)
-		if !strings.Contains(body, "pull_request_target") {
-			continue
+		if strings.Contains(body, "pull_request_target") {
+			t.Errorf(".github/workflows/%s uses pull_request_target: a pull request's text would run with the base repository's token; use pull_request", w.File)
 		}
 		if w.File != "pr.yml" {
-			t.Errorf(".github/workflows/%s uses pull_request_target: only pr.yml may (a pull request's text runs with the base repository's token there)", w.File)
+			continue
 		}
-		sawPR = sawPR || w.File == "pr.yml"
+		sawPR = strings.Contains(body, "pull_request:")
 		if strings.Contains(body, "actions/checkout") {
-			t.Errorf(".github/workflows/%s combines pull_request_target with actions/checkout: never check out code in a workflow that has the base repository's token", w.File)
+			t.Errorf(".github/workflows/%s checks out code: it only reads the title", w.File)
 		}
 		if m := write.FindString(body); m != "" {
-			t.Errorf(".github/workflows/%s has %q: a pull_request_target workflow may write pull requests and nothing else", w.File, strings.TrimSpace(m))
+			t.Errorf(".github/workflows/%s has %q: it may write pull requests and nothing else", w.File, strings.TrimSpace(m))
 		}
 		if strings.Contains(blocks(w.Text), "${{") {
 			t.Errorf(".github/workflows/%s interpolates ${{ }} into a shell script or a github-script: the title and the body of a pull request are data; read them from the event inside the script", w.File)
 		}
 	}
 	if !sawPR {
-		t.Error("pr.yml (pull_request_target) is missing: titles are not validated and pull requests are not labelled")
+		t.Error("pr.yml (on pull_request) is missing: titles are not validated and pull requests are not labelled")
 	}
 }
 
