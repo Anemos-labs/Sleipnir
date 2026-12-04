@@ -163,7 +163,8 @@ Settings that could send your API key to another host, run commands or widen wha
 A project file that replaces a section holding one of these keys with `null` or another value that is not an object
 (`"agents": null`, `"plugins": {"enabled": null}`) is ignored the same way: it would take your own setting with it.
 
-Everything else in a project file applies without trust: `models`, `cache`, `agents.max_depth`, `agents.max_children`
+Everything else in a project file applies without trust: `models` (which of the providers you have keys for, and which of
+their models, get the session's prompts and spend: never a provider the project defines), `cache`, `agents.max_depth`, `agents.max_children`
 and `agents.off` (they only narrow delegation), the tool limits, and `permissions.ask` and `permissions.deny` (a project can add to your lists, never remove from them). Providers are gated as a whole: an untrusted project contributes no provider entry at all, not even one without
 a URL.
 
