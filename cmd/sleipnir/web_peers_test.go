@@ -202,6 +202,12 @@ func TestASessionStartsAnother(t *testing.T) {
 	if _, err := (webHarnessHost{a}).PeerSpawn(session.PeerSpawn{Dir: t.TempDir(), Text: "x"}); err == nil || !strings.Contains(err.Error(), "New session dialog") {
 		t.Errorf("a folder outside the server's projects: %v", err)
 	}
+	// A link in the project to a folder outside it leads outside: it is refused as that folder would be.
+	if err := os.Symlink(t.TempDir(), filepath.Join(project, "elsewhere")); err == nil {
+		if _, err := (webHarnessHost{a}).PeerSpawn(session.PeerSpawn{Dir: "elsewhere", Text: "x"}); err == nil || !strings.Contains(err.Error(), "New session dialog") {
+			t.Errorf("a link to a folder outside the server's projects: %v", err)
+		}
+	}
 	if _, err := (webHarnessHost{a}).PeerSpawn(session.PeerSpawn{Dir: "missing", Text: "x"}); err == nil {
 		t.Error("a folder that does not exist")
 	}

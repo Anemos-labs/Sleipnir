@@ -639,8 +639,15 @@ func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 	return out + ". sessions op read id " + t.id + " shows what it says.", nil
 }
 
-// within reports whether dir is root or a folder in it.
+// within reports whether dir is root or a folder in it, where each leads once its symbolic links are followed: a link in the
+// project to a folder outside it is outside, and a root written through a link (/var on macOS) still holds its folders.
 func within(root, dir string) bool {
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		root = r
+	}
+	if d, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = d
+	}
 	rel, err := filepath.Rel(root, dir)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
