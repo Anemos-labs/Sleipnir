@@ -78,7 +78,7 @@ func (p putTool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 type blockTool struct{}
 
 var (
-	blockLinger time.Duration
+	blockLinger atomic.Int64 // nanoseconds
 	blockEnded  atomic.Int64
 )
 
@@ -88,7 +88,7 @@ func (blockTool) Spec() core.ToolSpec {
 
 func (blockTool) Run(ctx context.Context, _ *tools.Call) (*tools.Result, error) {
 	<-ctx.Done()
-	time.Sleep(blockLinger)
+	time.Sleep(time.Duration(blockLinger.Load()))
 	blockEnded.Add(1)
 	return &tools.Result{Text: "stopped", IsError: true}, nil
 }
@@ -1609,8 +1609,33 @@ func TestAChildCancelledWhileConnectingIsNotPrompted(t *testing.T) {
 // A session's files go once the tree is shut down: a Sleipnir child whose turn was cancelled has finished that turn by then, even when
 // its tool takes a moment to stop, rather than writing on after the caller's cancelled request returned.
 func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
-	blockLinger = 400 * time.Millisecond
-	t.Cleanup(func() { blockLinger = 0 })
+	r, _ := lingeringChild(t, 400*time.Millisecond)
+	r.tree.Shutdown(context.Background())
+	if n := blockEnded.Load(); n != 1 {
+		t.Fatalf("Shutdown returned while the child's turn was still running (%d tool calls ended)", n)
+	}
+}
+
+// The wait for a closing child's turn ends with the caller's context: a parent whose own turn ends is not held for the grace.
+func TestClosingAChildWaitsNoLongerThanTheCaller(t *testing.T) {
+	r, id := lingeringChild(t, 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_ = r.tree.Close(ctx, "main", id, true)
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("Close took %s with a caller that gave it 200ms", d)
+	}
+	for deadline := time.Now().Add(10 * time.Second); blockEnded.Load() == 0 && time.Now().Before(deadline); { // let the tool end before the test's files go
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// lingeringChild starts a child whose tool, once cancelled, takes linger to stop, and returns when the child is inside it.
+func lingeringChild(t *testing.T, linger time.Duration) (*rig, string) {
+	t.Helper()
+	blockLinger.Store(int64(linger))
+	t.Cleanup(func() { blockLinger.Store(0) })
 	blockEnded.Store(0)
 	r := newRig(t, Policy{MaxConcurrent: 2}, 0, nil)
 	slow, err := r.tree.Spawn("main", SpawnRequest{Name: "slow", Prompt: "TASK<slow>"})
@@ -1626,10 +1651,7 @@ func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	r.tree.Shutdown(context.Background())
-	if n := blockEnded.Load(); n != 1 {
-		t.Fatalf("Shutdown returned while the child's turn was still running (%d tool calls ended)", n)
-	}
+	return r, slow.ID
 }
 
 // A parent that answers a child's report at once (the report arrives as the turn ends) starts the child's next turn while the ending

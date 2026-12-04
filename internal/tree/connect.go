@@ -318,8 +318,8 @@ type nativeAgent struct {
 // NativeStopGrace bounds how long a disconnect waits for a cancelled Sleipnir child's turn to end.
 var NativeStopGrace = 30 * time.Second
 
-// stop cancels the running turn, refuses new ones and waits, up to grace, for the turn to end.
-func (a *nativeAgent) stop(grace time.Duration) {
+// stop cancels the running turn, refuses new ones and waits, up to grace or until ctx ends, for the turn to end.
+func (a *nativeAgent) stop(ctx context.Context, grace time.Duration) {
 	a.mu.Lock()
 	a.stopped = true
 	if a.cancel != nil {
@@ -333,6 +333,7 @@ func (a *nativeAgent) stop(grace time.Duration) {
 	select {
 	case <-done:
 	case <-t.C:
+	case <-ctx.Done():
 	}
 }
 

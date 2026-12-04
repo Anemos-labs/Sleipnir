@@ -1014,14 +1014,14 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 
 // release closes a node's connection and removes its tree.
 func (t *Tree) release(ctx context.Context, n *Node) {
-	t.disconnect(n)
+	t.disconnect(ctx, n)
 	if n.wt != nil {
 		_ = n.wt.Remove(context.WithoutCancel(ctx), true)
 	}
 }
 
 // disconnect closes a node's connection and ends its agent; its tree stays.
-func (t *Tree) disconnect(n *Node) {
+func (t *Tree) disconnect(ctx context.Context, n *Node) {
 	// A child that never started to connect (a restored one nobody sent work) has nothing to wait for; this also keeps it from
 	// connecting afterwards.
 	n.connOnce.Do(func() { close(n.ready) })
@@ -1034,7 +1034,7 @@ func (t *Tree) disconnect(n *Node) {
 	}
 	<-n.readyOrClosed()
 	if n.native != nil {
-		n.native.stop(NativeStopGrace) // its turn ends before its pipe and its agent are closed, and before the session's files go
+		n.native.stop(ctx, NativeStopGrace) // its turn ends before its pipe and its agent are closed, and before the session's files go
 	}
 	if n.closeIO != nil {
 		n.closeIO()
@@ -1271,7 +1271,7 @@ func (t *Tree) Shutdown(ctx context.Context) (kept []string) {
 		wg.Add(1)
 		go func(n *Node) {
 			defer wg.Done()
-			t.disconnect(n)
+			t.disconnect(ctx, n)
 		}(n)
 	}
 	wg.Wait()
