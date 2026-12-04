@@ -94,18 +94,23 @@ func TestStatsFromTheAgentsPageReturnsToChat(t *testing.T) {
 }
 
 func TestExitInterruptsAnActiveTurn(t *testing.T) {
-	r := startChat(t, rigOpts{})
-	started := make(chan struct{})
-	r.host.turn = func(ctx context.Context, _ string) TurnResult {
-		close(started)
-		<-ctx.Done()
-		return TurnResult{Err: ctx.Err()}
-	}
-	r.submit("work")
-	<-started
-	r.typeText("/exit")
-	r.send(input.SpecialKey(input.Enter, 0))
-	if e := r.wait(); e.end != ChatQuit || e.err != nil {
-		t.Fatalf("exit: %+v", e)
+	// /quit is the same command as /exit (the help, the host and the browser say so), and neither waits for the turn
+	for _, line := range []string{"/exit", "/quit", "/exit now"} {
+		t.Run(line, func(t *testing.T) {
+			r := startChat(t, rigOpts{})
+			started := make(chan struct{})
+			r.host.turn = func(ctx context.Context, _ string) TurnResult {
+				close(started)
+				<-ctx.Done()
+				return TurnResult{Err: ctx.Err()}
+			}
+			r.submit("work")
+			<-started
+			r.typeText(line)
+			r.send(input.SpecialKey(input.Enter, 0))
+			if e := r.wait(); e.end != ChatQuit || e.err != nil {
+				t.Fatalf("exit: %+v", e)
+			}
+		})
 	}
 }

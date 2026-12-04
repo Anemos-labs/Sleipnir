@@ -730,7 +730,7 @@ func (m *chatModel) submit(text string) {
 	if text == "" {
 		return
 	}
-	if text == "/exit" {
+	if f := strings.Fields(text); f[0] == "/exit" || f[0] == "/quit" { // the same command, as the help and the host have it
 		m.quit(ChatQuit)
 		return
 	}
