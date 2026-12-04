@@ -355,7 +355,9 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		if fi, err := os.Stat(j.Dir); err != nil || !fi.IsDir() {
 			return tools.Errorf("schedule add: %s is not a folder", j.Dir)
 		}
-		t.s.limitJob(&j)
+		if why := t.s.limitJob(&j); why != "" {
+			return tools.Errorf("schedule add: %s", why)
+		}
 		if r := ask(fmt.Sprintf("schedule %q at %q in %s (mode %s, %s, budget %s)", clipLine(j.Goal, 160), j.Cron, j.Dir, j.Mode, j.Limits(), budgetText(j.BudgetUSD))); r != nil {
 			return r
 		}
@@ -386,15 +388,39 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 	return tools.Errorf("schedule: op is list, add, remove, pause or resume")
 }
 
-// limitJob gives a job the session adds the session's git mode and sandbox: a run nobody watches publishes no more, and runs its
-// commands no less contained, than the session that scheduled it.
-func (s *Session) limitJob(j *sched.Job) {
+// limitJob gives a job the session adds the session's git mode, sandbox and budget, and says why it is refused when its mode is looser
+// than the session's: a run nobody watches publishes no more, runs its commands no less contained, may do no more and spends no more
+// on a run than the session that scheduled it.
+func (s *Session) limitJob(j *sched.Job) string {
 	if s.Perm != nil {
 		j.Git = s.Perm.GitMode()
+		// in plan mode the permission check refuses the change itself, and says so
+		if mine := string(s.Perm.Mode()); mine != "plan" && modeRank(j.Mode) > modeRank(mine) {
+			return fmt.Sprintf("mode %s allows more than this session's %s: a scheduled run may do no more than the session that adds it", j.Mode, firstNonEmpty(mine, "default"))
+		}
 	}
 	if sb := s.opts.Sandbox; sb.Enabled() {
 		j.Sandbox, j.SandboxNetwork = sb.String(), sb.Network
 	}
+	if b := s.Budget(); b > 0 && (j.BudgetUSD == 0 || j.BudgetUSD > b) {
+		j.BudgetUSD = b
+	}
+	return ""
+}
+
+// modeRank orders the permission modes by what they allow: plan, default, accept-edits, bypass, yolo.
+func modeRank(mode string) int {
+	switch mode {
+	case "plan":
+		return 0
+	case "", "default":
+		return 1
+	case "accept-edits":
+		return 2
+	case "bypass":
+		return 3
+	}
+	return 4
 }
 
 // budgetText is a run's budget as the person reads it.

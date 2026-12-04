@@ -300,3 +300,29 @@ func TestHarnessToolChecksAPluginFromGit(t *testing.T) {
 		t.Error("the refused plugin was installed")
 	}
 }
+
+// A job the session schedules may do and spend no more than the session: a mode looser than the session's is refused, and the
+// session's budget caps a run whose budget is larger or not set.
+func TestHarnessToolSchedulesNoLooserThanTheSession(t *testing.T) {
+	s, call := harnessSession(t)
+	s.Perm.SetMode(perm.ModeDefault)
+	if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "mode": "accept-edits"}); !res.IsError || !strings.Contains(res.Text, "allows more than this session's") {
+		t.Fatalf("a default session scheduled an accept-edits run: %+v", res)
+	}
+	s.Perm.SetMode(perm.ModeBypass)
+	s.SetBudget(2)
+	for _, budget := range []float64{0, 5} {
+		if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "budget_usd": budget}); res.IsError {
+			t.Fatalf("add with a budget of %v: %s", budget, res.Text)
+		}
+	}
+	jobs, err := sched.Store{Path: filepath.Join(s.Home(), ".sleipnir", "schedule.json")}.List()
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs %+v %v", jobs, err)
+	}
+	for _, j := range jobs {
+		if j.BudgetUSD != 2 {
+			t.Errorf("a session with a budget of $2 scheduled a run with %v", j.BudgetUSD)
+		}
+	}
+}
