@@ -183,25 +183,56 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 		req.BindingMode = "drop_block"
 	}
 	start := a.cfg.Now()
-	callCtx, cancelCall := context.WithCancelCause(ctx)
-	defer cancelCall(nil)
-	var stall *time.Timer
-	if promptImages(req.Prompt) > 0 {
-		// An endpoint that takes the images and never answers would hold the run for as long as its timeout: past ImageStall
-		// without a start, the request counts as a refusal of its images (request sends it again with them described).
-		stall = time.AfterFunc(ImageStall, func() { cancelCall(errImageStall) })
-		defer stall.Stop()
+	var (
+		resp    *provider.Response
+		err     error
+		reps    repeatWatch
+		callCtx context.Context
+	)
+	for attempt := 0; ; attempt++ {
+		var cancelCall context.CancelCauseFunc
+		callCtx, cancelCall = context.WithCancelCause(ctx)
+		var stall *time.Timer
+		if promptImages(req.Prompt) > 0 {
+			// An endpoint that takes the images and never answers would hold the run for as long as its timeout: past ImageStall
+			// without a start, the request counts as a refusal of its images (request sends it again with them described).
+			stall = time.AfterFunc(ImageStall, func() { cancelCall(errImageStall) })
+		}
+		// A model that reasons on and on without writing anything (a reasoning loop: 32,000 reasoning tokens over 25 minutes, then
+		// max_tokens) holds its agent and every agent waiting on it. Past ThinkingStall with nothing but reasoning, the call is
+		// given up and asked once more; a fresh sample rarely loops again.
+		think := time.AfterFunc(ThinkingStall, func() { cancelCall(errThinkingStall) })
+		reps = repeatWatch{}
+		resp, err = a.call(callCtx, req, a.cfg.Priority, func(e provider.Event) {
+			a.forward(e)
+			if stall != nil && e.Kind != provider.EvStart && e.Kind != provider.EvReset {
+				stall.Stop() // the model is answering: headers alone are not an answer (a stalled gateway sends them)
+			}
+			switch e.Kind {
+			case provider.EvText, provider.EvToolStart, provider.EvToolDelta:
+				think.Reset(ThinkingStall) // something the model wrote, not reasoning: the stretch of reasoning alone starts again
+			}
+			if reps.observe(e) {
+				cancelCall(nil)
+			}
+		})
+		think.Stop()
+		if stall != nil {
+			stall.Stop()
+		}
+		stalled := err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errThinkingStall)
+		cancelCall(nil)
+		if stalled && attempt == 0 {
+			a.forward(provider.Event{Kind: provider.EvReset}) // what it reasoned is not part of the answer that follows
+			a.emit(events.TypeModelError, map[string]any{"req": reqID, "kind": "thinking_stall", "error": thinkingStallError().Error()})
+			a.cfg.Sink.Notice(a.cfg.ID, "warn", thinkingStallError().Error()+"; asking again")
+			continue
+		}
+		if stalled {
+			err = thinkingStallError()
+		}
+		break
 	}
-	var reps repeatWatch
-	resp, err := a.call(callCtx, req, a.cfg.Priority, func(e provider.Event) {
-		a.forward(e)
-		if stall != nil && e.Kind != provider.EvStart && e.Kind != provider.EvReset {
-			stall.Stop() // the model is answering: headers alone are not an answer (a stalled gateway sends them)
-		}
-		if reps.observe(e) {
-			cancelCall(nil)
-		}
-	})
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errImageStall) {
 		err = stallError()
 	}

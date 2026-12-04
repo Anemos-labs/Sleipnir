@@ -264,3 +264,53 @@ func TestAnAnswerWithoutUsageIsCountedAtItsEstimatedSize(t *testing.T) {
 		t.Error("the response event does not say its usage is an estimate")
 	}
 }
+
+// thinkingLoop reasons without end on its first call (until the call is given up), and answers on the next.
+type thinkingLoop struct{ calls atomic.Int64 }
+
+func (p *thinkingLoop) Profile() provider.Profile {
+	return provider.Profile{Name: "loop", Dialect: "openai-chat", Cache: cost.OpenAICacheModel()}
+}
+
+func (p *thinkingLoop) Do(ctx context.Context, req *provider.Request, on func(provider.Event)) (*provider.Response, error) {
+	n := p.calls.Add(1)
+	on(provider.Event{Kind: provider.EvStart})
+	if n == 1 {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil, &provider.Error{Kind: provider.ErrNetwork, Message: "request cancelled", Err: ctx.Err()}
+			case <-time.After(5 * time.Millisecond):
+				on(provider.Event{Kind: provider.EvThinking, Text: "hmm "})
+			}
+		}
+	}
+	on(provider.Event{Kind: provider.EvText, Text: "done"})
+	return &provider.Response{ID: "r", Model: "arv-1", Turn: core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text("done")}}, Stop: core.StopEnd}, nil
+}
+
+// A model caught in a reasoning loop (reasoning without writing anything, call after call of the stream) does not hold its agent
+// until the token cap: past ThinkingStall the call is given up, said so, and asked once more.
+func TestAReasoningLoopIsGivenUpAndAskedAgain(t *testing.T) {
+	old := agent.ThinkingStall
+	agent.ThinkingStall = 100 * time.Millisecond
+	defer func() { agent.ThinkingStall = old }()
+	p := &thinkingLoop{}
+	a, log := newARV(t, p, arvRigOpts{})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := a.Run(ctx, "go")
+	if err != nil || res.Text != "done" {
+		t.Fatalf("run: %+v, %v", res, err)
+	}
+	if n := p.calls.Load(); n != 2 {
+		t.Errorf("%d calls, want the looping one and one more", n)
+	}
+	seen := false
+	for _, e := range log.OfType(events.TypeModelError) {
+		seen = seen || strings.Contains(string(e.Data), "thinking_stall")
+	}
+	if !seen {
+		t.Error("the given-up call is not in the log")
+	}
+}

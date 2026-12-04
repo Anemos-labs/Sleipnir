@@ -711,3 +711,16 @@ func stallError() *provider.Error {
 	return &provider.Error{Kind: provider.ErrServer, NoRetry: true,
 		Message: fmt.Sprintf("the endpoint did not start answering a request with images within %s", ImageStall)}
 }
+
+// ThinkingStall is how long one response may go on reasoning without writing anything (text or a tool call) before it is given up
+// and asked once more (request). A variable so that a test can shorten it.
+var ThinkingStall = 10 * time.Minute
+
+// errThinkingStall is the cause of a call cancelled because the model reasoned for ThinkingStall without writing anything.
+var errThinkingStall = errors.New("thinking stall")
+
+// thinkingStallError is the error of a request whose model reasoned without writing anything for ThinkingStall, twice.
+func thinkingStallError() *provider.Error {
+	return &provider.Error{Kind: provider.ErrTimeout, NoRetry: true,
+		Message: fmt.Sprintf("the model reasoned for %s without writing anything", ThinkingStall)}
+}

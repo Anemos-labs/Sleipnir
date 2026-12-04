@@ -606,6 +606,9 @@ Every dialect also takes the timeouts below. A silent server is cut off, so no r
 | `stream_timeout_sec` | number | `1800` | The whole of one streamed response. Raise it for a slow self-hosted model that writes very long answers |
 | `request_timeout_sec` | number | `600` | A call that is not streamed (at most a day) |
 
+Apart from these, a response that goes on reasoning for 10 minutes without writing any text or tool call (a reasoning loop that
+would run to its token cap) is given up and asked once more, with a notice; a second loop ends the request as failed.
+
 ### Options of `anthropic`
 
 | Option | Type | Default | Effect |
