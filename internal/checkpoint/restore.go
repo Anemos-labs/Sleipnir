@@ -448,6 +448,9 @@ func (s *Store) conflict(it *planned, cur state, action Action, opts RestoreOpts
 	if cur.Kind == kAbsent || cur.Kind == kDir || action == ActionRecreate || action == ActionChmod {
 		return ""
 	}
+	if it.between {
+		return "it was edited by someone else between two of the writes the checkpoints recorded, and rewinding it would undo that edit too"
+	}
 	if it.last.Post != nil {
 		if !sameState(cur, *it.last.Post) {
 			return "it changed after the last write the checkpoint recorded (edited by someone else)"

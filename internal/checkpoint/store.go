@@ -1121,6 +1121,9 @@ type planned struct {
 	agents  []string
 	last    fileRec
 	newDirs []string
+	// between is set when a later record of the path starts from another state than the one an earlier record left it in: someone
+	// else edited it between two of the recorded writes, and rewinding to the first would undo that edit too
+	between bool
 }
 
 // planLocked merges the records of checkpoints idx.. into one entry per path.
@@ -1141,6 +1144,9 @@ func (s *Store) planLocked(idx int) []*planned {
 				byKey[r.Path] = p
 				order = append(order, p)
 				seen[p] = &seenSets{agents: map[string]bool{}, dirs: map[string]bool{}}
+			}
+			if p.last.Post != nil && p.last.Path != "" && !sameState(r.Pre, *p.last.Post) {
+				p.between = true
 			}
 			ss := seen[p]
 			for _, a := range r.Agents {
