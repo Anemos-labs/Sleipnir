@@ -342,11 +342,7 @@ func (t *Tab) event(ev Event, main bool) {
 		if main && json.Unmarshal(ev.Params, &p) == nil && p.Frame.ParentID == "" {
 			t.mu.Lock()
 			t.url, t.loader = p.Frame.URL, p.Frame.LoaderID
-			t.commits++
-			if t.commitOf == nil || len(t.commitOf) > 64 {
-				t.commitOf = map[string]uint64{}
-			}
-			t.commitOf[p.Frame.LoaderID] = t.commits
+			t.noteCommitLocked(p.Frame.LoaderID)
 			restored := p.Type == "BackForwardCacheRestore"
 			if restored {
 				t.loaded = t.commits
@@ -600,7 +596,7 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 		// the load this navigation waits for is of its own document or one committed after it (a page that went on by script): a
 		// late load of a document committed before it (the page the tab held, an error page a refused open left) does not count
 		until := time.Now().Add(navTimeout)
-		var c uint64 // the commit number of the navigation's document, kept once seen (commitOf forgets old entries)
+		var c uint64 // the commit number of the navigation's document, kept once seen (commitOf forgets the oldest entries)
 		for seq := loadBefore; ; {
 			if !t.loads.wait(ctx, seq, time.Until(until)) {
 				loading = true
@@ -621,6 +617,27 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	p := t.describe(ctx)
 	p.Moved, p.Loading = true, loading
 	return p, nil
+}
+
+// commitsKept is how many of the latest main-frame commits commitOf remembers: far more than a navigation can see go by (its own
+// document and the pages a script moved on to) before it reads its own.
+const commitsKept = 64
+
+// noteCommitLocked numbers a main-frame commit and records its loader id. Entries older than the latest commitsKept are dropped, a few
+// at a time, so a recent navigation's own entry is never among them.
+func (t *Tab) noteCommitLocked(loader string) {
+	t.commits++
+	if t.commitOf == nil {
+		t.commitOf = map[string]uint64{}
+	}
+	if len(t.commitOf) >= 2*commitsKept {
+		for id, c := range t.commitOf {
+			if c+commitsKept <= t.commits {
+				delete(t.commitOf, id)
+			}
+		}
+	}
+	t.commitOf[loader] = t.commits
 }
 
 // navContext is ctx for a navigation: it ends once navTimeout has passed with no answer from the page since the last of the

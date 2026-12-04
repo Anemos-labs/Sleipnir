@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http/httptest"
@@ -124,5 +125,22 @@ func TestPointingNamesWhoDroveTheTab(t *testing.T) {
 	p.Agent = "main"
 	if msg := p.Message(""); !strings.Contains(msg, "last driven by main") {
 		t.Fatalf("a tab the main agent drove: %q", msg)
+	}
+}
+
+// A navigation reads its own document's commit number after the load it waits for, while more pages may commit meanwhile: however
+// many commits the tab has seen, the latest commitsKept loader ids keep their numbers, and the record stays bounded.
+func TestTheLatestCommitsKeepTheirNumbers(t *testing.T) {
+	tab := &Tab{}
+	for i := 1; i <= 1000; i++ {
+		tab.noteCommitLocked(fmt.Sprintf("loader-%d", i))
+		for j := max(1, i-commitsKept+1); j <= i; j++ {
+			if got := tab.commitOf[fmt.Sprintf("loader-%d", j)]; got != uint64(j) {
+				t.Fatalf("after %d commits, loader-%d has number %d", i, j, got)
+			}
+		}
+		if len(tab.commitOf) > 2*commitsKept {
+			t.Fatalf("after %d commits the record holds %d", i, len(tab.commitOf))
+		}
 	}
 }
