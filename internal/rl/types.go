@@ -251,7 +251,10 @@ type Step struct {
 	Inherited bool `json:"inherited,omitempty"`
 	// Reward is the step-level shaped reward when the reward config defines one;
 	// Advantage is filled by the adv package.
-	Reward    float64 `json:"reward,omitempty"`
+	Reward float64 `json:"reward,omitempty"`
+	// Scored marks a Reward that reward.Score gave this step on its own (a compactor call): with it, a Reward of 0 is the call's
+	// score, not a missing one that the agent's or the episode's reward stands in for.
+	Scored    bool    `json:"scored,omitempty"`
 	Advantage float64 `json:"advantage,omitempty"`
 }
 

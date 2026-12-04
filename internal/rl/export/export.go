@@ -716,10 +716,11 @@ func groupHasSignal(members []*workEpisode) bool {
 }
 
 // rewardOf is the reward a step trains against and the components it was built
-// from. The most specific value wins: a non-zero step-level reward, else the
-// agent's role reward when the reward package filled one, else the episode's.
+// from. The most specific value wins: a step-level reward (one the reward package
+// scored, 0 included, or any non-zero one), else the agent's role reward when the
+// reward package filled one, else the episode's.
 func rewardOf(ep *rl.Episode, ag *rl.Agent, st *rl.Step) (float64, map[string]float64) {
-	if st.Reward != 0 {
+	if st.Reward != 0 || st.Scored {
 		return st.Reward, nil
 	}
 	if ag != nil && (ag.Reward.Total != 0 || len(ag.Reward.Components) > 0) {

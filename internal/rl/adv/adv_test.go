@@ -917,3 +917,28 @@ func TestSpecStringsAreNormalised(t *testing.T) {
 		t.Errorf("spec strings should be case and space insensitive: %+v", rep)
 	}
 }
+
+// A compactor call that the reward package scored at exactly 0 keeps its 0: it is not read as "not scored" and given the agent's mean,
+// which would make a bad patch look as good as its siblings.
+func TestACompactorCallScoredZeroKeepsItsZero(t *testing.T) {
+	mk := func(id string, first, second float64) *rl.Episode {
+		steps := []rl.Step{
+			{ID: id + "-m1", Kind: rl.KindMain, Role: rl.RoleWorker, Trainable: true},
+			{ID: id + "-c1", Kind: rl.KindCompactor, Role: rl.RoleCompactor, Trainable: true, Reward: first, Scored: true},
+			{ID: id + "-c2", Kind: rl.KindCompactor, Role: rl.RoleCompactor, Trainable: true, Reward: second, Scored: true},
+		}
+		return &rl.Episode{ID: id, TaskID: "t", Group: "t@m", Policy: rl.PolicyRef{Model: "m"},
+			Agents: []rl.Agent{{ID: "main", Role: rl.RoleWorker, Steps: steps,
+				Reward: rl.Reward{Components: map[string]float64{"role/compactor": (first + second) / 2}}}}}
+	}
+	a, b := mk("t/0", 0, 0.8), mk("t/1", 0.4, 0.8)
+	if _, err := Apply([]*rl.Episode{a, b}, DefaultSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if adv := a.Agents[0].Steps[1].Advantage; adv >= 0 {
+		t.Errorf("the call scored 0 against a sibling's 0.4 has advantage %v, want negative", adv)
+	}
+	if adv := b.Agents[0].Steps[1].Advantage; adv <= 0 {
+		t.Errorf("the sibling's call has advantage %v, want positive", adv)
+	}
+}

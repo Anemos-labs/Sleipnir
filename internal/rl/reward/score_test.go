@@ -260,6 +260,7 @@ func TestScoreDoesNotMutateAnythingItDoesNotOwn(t *testing.T) {
 		after.Agents[i].Reward, before.Agents[i].Reward = rl.Reward{}, rl.Reward{}
 		for j := range after.Agents[i].Steps {
 			after.Agents[i].Steps[j].Reward, before.Agents[i].Steps[j].Reward = 0, 0
+			after.Agents[i].Steps[j].Scored, before.Agents[i].Steps[j].Scored = false, false
 		}
 	}
 	if !reflect.DeepEqual(before, after) {

@@ -24,14 +24,15 @@ const SigBudgetBreaches = "budget_breaches"
 //   - ep.Agents[i].Reward: that agent's role reward, with the components it was
 //     built from, so it can be re-weighted offline;
 //   - Step.Reward of compactor steps: the reward of that call under
-//     its own role (main steps inherit their agent's reward);
+//     its own role (main steps inherit their agent's reward), with Step.Scored
+//     set, so that a call scored at exactly 0 is not read as unscored;
 //   - ep.Cost.ITE and ep.Cost.Target: the counterfactual cost under cfg's target;
 //   - ep.Flags: hack:* flags for every detector that fired. Flags are only ever
 //     added, never removed, and any hack:* flag on the episode forces the outcome
 //     component to zero.
 //
 // Score is idempotent: it recomputes everything from the episode and replaces
-// Reward, Agent.Reward and compactor Step.Reward, so calling it again
+// Reward, Agent.Reward and compactor Step.Reward and Scored, so calling it again
 // with new weights re-scores a run. It never touches prompts, signals or other
 // recorded data, and on error the episode is left exactly as it was.
 //
@@ -199,9 +200,9 @@ func (s *scorer) run() error {
 		for si := range ep.Agents[ai].Steps {
 			st := &ep.Agents[ai].Steps[si]
 			if v, ok := stepRewards[[2]int{ai, si}]; ok {
-				st.Reward = v
+				st.Reward, st.Scored = v, true
 			} else if stepRole(&ep.Agents[ai], st) == rl.RoleCompactor {
-				st.Reward = 0
+				st.Reward, st.Scored = 0, false
 			}
 		}
 	}

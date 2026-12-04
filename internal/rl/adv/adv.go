@@ -352,10 +352,11 @@ func singleCall(role string) bool { return role == rl.RoleCompactor }
 // scored on its own, and false when it should inherit its chain's. reward.Score
 // leaves a per-call reward in Step.Reward, the mean over an agent's calls under
 // the agent's "role/<name>" component, and the mean over the episode under the
-// episode's; a call whose own reward is zero falls back to those aggregates, so
-// hand-made episodes that only carry the aggregate work too.
+// episode's; a call that was not scored on its own (Step.Scored unset and a zero
+// reward) falls back to those aggregates, so hand-made episodes that only carry
+// the aggregate work too. A call scored at exactly 0 keeps its 0.
 func callReward(ep *rl.Episode, a *rl.Agent, st *rl.Step, role string) (float64, bool) {
-	if st.Reward != 0 {
+	if st.Reward != 0 || st.Scored {
 		return st.Reward, true
 	}
 	if v, ok := a.Reward.Components["role/"+role]; ok {

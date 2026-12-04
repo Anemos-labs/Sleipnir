@@ -555,7 +555,7 @@ Episode { id, task_id, group, sample, policy{model, endpoint, checkpoint, sampli
           flags[], cost{actual, repriced}, provenance{license, consent, teacher} }
 Agent   { id, role, parent, steps[], reward }
 Step    { id, kind, role, model, provider?, epoch, segment, prompt(manifest ref), completion, tokens?, usage, cache,
-          latency_ms, observations[], wire_hash, reward?, advantage? }
+          latency_ms, observations[], wire_hash, reward?, scored?, advantage? }
 Edge    { kind: spawn | compact, from, to, ref, fallback? }
 ```
 
