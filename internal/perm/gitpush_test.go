@@ -96,7 +96,10 @@ curl -d x http://localhost:8080/push`, false},
 func TestGitModeRefusesMCPToolsThatPublish(t *testing.T) {
 	f := newFixture(t)
 	for tool, want := range map[string]bool{"mcp__github__create_pull_request": true, "mcp__github__push_files": true, "mcp__gitlab__fork": true,
-		"mcp__github__get_workflow_run": false, "mcp__github__pull_request_read": false, "mcp__files__create": false} {
+		"mcp__github__get_workflow_run": false, "mcp__github__pull_request_read": false, "mcp__files__create": false,
+		// a code host's server registered under another name is known by its tools
+		"mcp__gh__create_pull_request": true, "mcp__work__push_files": true, "mcp__x__create_or_update_file": true,
+		"mcp__gh__get_pull_request": false, "mcp__jira__create_issue": false} {
 		for mode, refuses := range map[string]bool{GitLocal: want, GitFork: want, GitHub: false} {
 			d := f.engine(t, Config{Mode: ModeBypass, Git: mode}).Check(bg, Request{Agent: "main", Tool: tool, Writes: true})
 			if d.Allow == refuses {

@@ -109,7 +109,9 @@ func sendsData(args []string) bool {
 
 var (
 	codeHostRE = regexp.MustCompile(`(?i)github|gitlab|bitbucket|gitea|forgejo|codeberg`)
-	readToolRE = regexp.MustCompile(`^(get|list|search|read|view|fetch|download|find|show)([_A-Z-]|$)|[_-](get|list|search|read)$`)
+	// hostWriteRE are tool names only a code host's server has, for changes there: they count whatever the server is called
+	hostWriteRE = regexp.MustCompile(`(?i)pull_?request|merge_?request|push_?files|create_?or_?update_?file|fork_?repo|create_?repo|create_?branch|gist`)
+	readToolRE  = regexp.MustCompile(`^(get|list|search|read|view|fetch|download|find|show)([_A-Z-]|$)|[_-](get|list|search|read)$`)
 )
 
 // mcpPublishes reports whether a tool of an MCP server for a code host may change something there: one whose name does not say that
@@ -117,7 +119,7 @@ var (
 func mcpPublishes(tool string) (string, bool) {
 	rest, ok := strings.CutPrefix(tool, "mcp__")
 	server, name, found := strings.Cut(rest, "__")
-	if !ok || !found || !codeHostRE.MatchString(server) {
+	if !ok || !found || !codeHostRE.MatchString(server) && !hostWriteRE.MatchString(name) {
 		return "", false
 	}
 	return "the tool " + tool, !readToolRE.MatchString(name)
