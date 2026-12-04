@@ -1230,7 +1230,7 @@ flags of add:
 Starts the scheduled goals that are due, one at a time, looking every half minute until it is stopped; `--once` starts what is due now, waits for it and exits, for
 cron or a systemd timer. Each run's output is in `~/.sleipnir/schedule-logs/<job>-<time>.log`: each tool call it made, its answer, and
 the closing line with its cost and the session `sleipnir chat --resume` continues. Its end (`ok`, an error, `timed out after 1h0m0s`) is shown by
-`sleipnir schedule`. A daemon that was down starts an overdue job once, not once per missed slot. A job is started as it is in the file at that moment (one paused or removed meanwhile is not started), and never while a run of it is still going, from the browser or another daemon; a start whose end was never recorded stops counting after the one-hour run limit. Its runs use the provider keys of the daemon's own environment or the ones stored by `sleipnir login`.
+`sleipnir schedule`. A daemon that was down starts an overdue job once, not once per missed slot. A job is started as it is in the file at that moment (one paused or removed meanwhile is not started), and never while a run of it is still going, from the browser or another daemon; a start whose end was never recorded stops counting after the one-hour run limit. Across a clock change a job at fixed times (neither its minute nor its hour field starts with `*`) runs as cron runs it: once on the night the clocks go back, and right after the change when they go forward over its time. Its runs use the provider keys of the daemon's own environment or the ones stored by `sleipnir login`.
 
 <!-- flags: daemon -->
 ```text
