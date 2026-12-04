@@ -71,8 +71,8 @@ they do not indicate whether a change has been released.
   exist. `memory.semantic` (`roles` by default, `provider`, `off`) chooses how memory searches rank; the embedder and reranker
   roles now serve the memory tool's search as well as the lessons. With `scope: "code"` the search finds the working tree's
   code by meaning (by keyword without an embedder), embedding lazily within a budget and keeping vectors under
-  `<state>/cache/codeindex/` (+106 bytes in the memory tool's spec). A trusted project's `.sleipnir/MEMORY.local.md` is moved
-  into the project's notes at the start, once, and marked; an untrusted one only with `/memory migrate`. `/memory` lists, adds,
+  `<state>/cache/codeindex/` (+106 bytes in the memory tool's spec). A project's `.sleipnir/MEMORY.local.md` moves into the
+  project's notes only with `/memory migrate`; until then a trusted project's is read from the repository. `/memory` lists, adds,
   removes and searches notes in the chat and the web composer.
 
 - The agent tool's schema gains `vision` (a spawn whose work needs images runs on a model not reported blind), and the

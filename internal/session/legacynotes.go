@@ -28,8 +28,9 @@ func (s *Session) legacyNotesPath() string {
 	return filepath.Join(s.opts.Root, filepath.FromSlash(memory.ProjectNotes))
 }
 
-// migrateLegacyAtStart deals with the old notes file at the start of a session with the memory tool: moved when the project is
-// trusted, pointed out otherwise.
+// migrateLegacyAtStart points out the old notes file at the start of a session with the memory tool. Nothing is moved without the
+// person's /memory migrate: moved notes are the person's own and stay whatever the project's trust is later, while notes in the
+// repository are the repository's, read like its other local files only while the project is trusted.
 func (s *Session) migrateLegacyAtStart() {
 	legacy := s.legacyNotesPath()
 	if legacy == "" || s.opts.NoMemory || !s.pluginOn(plugin.MemoryTool) {
@@ -43,12 +44,7 @@ func (s *Session) migrateLegacyAtStart() {
 		s.startNotice(fmt.Sprintf("%s holds %s an earlier version kept in the repository. The project is not trusted, so they are neither read nor moved: /memory migrate moves them into the project's notes under the data directory, /memory migrate skip leaves them out", memory.ProjectNotes, notesCount(len(notes))))
 		return
 	}
-	msg, err := s.MigrateLegacyNotes(false)
-	if err != nil {
-		s.startNotice("project notes: " + err.Error())
-		return
-	}
-	s.startNotice(msg)
+	s.startNotice(fmt.Sprintf("%s holds %s an earlier version kept in the repository: they are read from there while the project is trusted. /memory migrate moves them into the project's notes under the data directory, where they stay whatever the repository holds later; /memory migrate skip leaves them out", memory.ProjectNotes, notesCount(len(notes))))
 }
 
 // MigrateLegacyNotes moves the notes of the project's old notes file into the project's notes under the state directory, or with

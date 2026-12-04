@@ -11,8 +11,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 )
 
-// An untrusted project's old notes file is pointed out and left alone until the person moves it; a trusted project's is moved
-// at the start, once, the person is told, the old file stays marked, and the yes the ledger holds survives the marker.
+// An old notes file is pointed out and left alone until the person moves it: an untrusted project's is not read, a trusted one's is
+// read from the repository while the trust lasts. Only the person's /memory migrate makes the notes their own.
 func TestLegacyProjectNotesMigrate(t *testing.T) {
 	r := newTrustRig(t)
 	r.write(memory.ProjectNotes, "- the API lives in api/.\n- Run make gen after editing the schema.\n")
@@ -40,18 +40,21 @@ func TestLegacyProjectNotesMigrate(t *testing.T) {
 	r2 := newTrustRig(t)
 	r2.write(memory.ProjectNotes, "- the API lives in api/.\n")
 	st2 := r2.trustedStart()
-	if got := st2.sink.all(); !strings.Contains(got, "moved 1 project note ") {
-		t.Errorf("a trusted start does not say it moved the notes: %q", got)
+	if got := st2.sink.all(); !strings.Contains(got, "/memory migrate") || !strings.Contains(got, "while the project is trusted") {
+		t.Errorf("a trusted start does not point the old notes out: %q", got)
 	}
 	raw, _ := os.ReadFile(filepath.Join(r2.repo, filepath.FromSlash(memory.ProjectNotes)))
-	if memory.LegacyState(raw) != memory.LegacyMoved {
-		t.Errorf("the old file is not marked:\n%s", raw)
+	if memory.LegacyState(raw) != "" {
+		t.Errorf("a trusted start marked the old file:\n%s", raw)
 	}
-	if shared := st2.s.Shared.Text(); !strings.Contains(shared, memory.ProjectNotesLabel) || strings.Count(shared, "the API lives in api/.") != 1 {
-		t.Errorf("the moved note is not shown once, as the project's:\n%s", shared)
+	if notes, _ := memtool.ReadNotes(session.ProjectNotesPath(r2.home, r2.repo)); len(notes) != 0 {
+		t.Errorf("a trusted start moved the notes out of the repository: %v", notes)
+	}
+	if shared := st2.s.Shared.Text(); strings.Count(shared, "the API lives in api/.") != 1 {
+		t.Errorf("the repository's note is not read once while the project is trusted:\n%s", shared)
 	}
 	if !r2.trusted() {
-		t.Error("the marker voided the person's yes")
+		t.Error("the start voided the person's yes")
 	}
 	_ = legacy
 }
