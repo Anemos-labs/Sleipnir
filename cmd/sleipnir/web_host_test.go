@@ -1190,3 +1190,31 @@ func TestGoalSubmissionCarriesDeliveryAuthorization(t *testing.T) {
 	r.json("POST", path+"/goal", wire.GoalRequest{Action: "pause"}, 200, nil)
 	m.releaseAll()
 }
+
+// A question's directory can arrive with its symbolic links resolved while the session's home and root were written through one (macOS
+// keeps temporary folders under /var, a link to /private/var): it is still placed in the project or in a child's worktree.
+func TestRelWithinSeesThroughASymbolicLink(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	if err := os.MkdirAll(filepath.Join(real, "wt", "web-1", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		base, dir, want string
+		ok              bool
+	}{
+		{filepath.Join(link, "wt"), filepath.Join(real, "wt", "web-1", "src"), filepath.Join("web-1", "src"), true},
+		{filepath.Join(real, "wt"), filepath.Join(link, "wt", "web-1"), "web-1", true},
+		{link, real, ".", true},
+		{filepath.Join(link, "wt", "web-1"), filepath.Join(real, "wt"), "", false},
+		{filepath.Join(link, "wt"), filepath.Join(real, "elsewhere"), "", false},
+	} {
+		got, ok := relWithin(c.base, c.dir)
+		if got != c.want || ok != c.ok {
+			t.Errorf("relWithin(%s, %s) = %q, %v; want %q, %v", c.base, c.dir, got, ok, c.want, c.ok)
+		}
+	}
+}

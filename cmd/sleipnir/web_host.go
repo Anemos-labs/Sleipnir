@@ -522,21 +522,39 @@ func (h *webHostImpl) where(tab, dir string) string {
 	if s == nil {
 		return filepath.ToSlash(dir)
 	}
-	if rel, err := filepath.Rel(filepath.Join(session.WorktreesDir(s.Home()), s.ID), dir); err == nil && filepath.IsLocal(rel) {
+	if rel, ok := relWithin(filepath.Join(session.WorktreesDir(s.Home()), s.ID), dir); ok {
 		_, in, _ := strings.Cut(filepath.ToSlash(rel), "/") // <the child's tree>/<the path in it>
 		if in == "" {
 			return "."
 		}
 		return in + "/"
 	}
-	rel, err := filepath.Rel(s.Root(), dir)
+	rel, ok := relWithin(s.Root(), dir)
 	switch {
-	case err != nil || !filepath.IsLocal(rel) && rel != ".":
+	case !ok:
 		return filepath.ToSlash(dir)
 	case rel == ".":
 		return "."
 	}
 	return filepath.ToSlash(rel) + "/"
+}
+
+// relWithin reports dir relative to base when dir is base or below it, comparing the paths as written and, failing that, with their
+// symbolic links resolved: a worktree's path can arrive resolved (/private/var/... on macOS) while the base was written through a
+// link (/var/...).
+func relWithin(base, dir string) (string, bool) {
+	if rel, err := filepath.Rel(base, dir); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return rel, true
+	}
+	rb, err1 := filepath.EvalSymlinks(base)
+	rd, err2 := filepath.EvalSymlinks(dir)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	if rel, err := filepath.Rel(rb, rd); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return rel, true
+	}
+	return "", false
 }
 
 // refused reports, in the session's log (and so as a row of the tab), a request that was refused without being asked because its
