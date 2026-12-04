@@ -80,11 +80,20 @@ func TestCommandExitStatus(t *testing.T) {
 		{"-v", []string{"-v"}, 0, []string{"sleipnir dev (none)"}, nil},
 		{"run -h", []string{"run", "-h"}, 0, nil, []string{"usage: sleipnir run", "-budget-usd"}},
 		{"chat -h", []string{"chat", "-h"}, 0, nil, []string{"Usage of chat", "-resume"}},
+		{"logout -h", []string{"logout", "-h"}, 0, []string{"usage: sleipnir logout <provider>"}, nil},
 		{"an unknown flag of run", []string{"run", "--bogus", "x"}, 2, nil, []string{"flag provided but not defined: -bogus", "usage: sleipnir run"}},
 		{"an unknown flag of chat", []string{"chat", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus", "sleipnir chat -h lists the flags", "!Usage of chat"}},
 		{"an unknown flag of init", []string{"init", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		// a command whose flag set returns its error (rather than exiting) is a usage error all the same
+		{"an unknown flag of storage", []string{"storage", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of sessions prune", []string{"sessions", "prune", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of inspect", []string{"inspect", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of plugins", []string{"plugins", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
 		{"a malformed value of a flag", []string{"run", "--max-steps", "many", "x"}, 2, nil, []string{"invalid value", "max-steps"}},
 		{"run with no goal", []string{"run"}, 1, nil, []string{"sleipnir: run: a prompt is required"}},
+		{"daemon that would look again at once", []string{"daemon", "--every", "0s"}, 1, nil, []string{"--every 0s is too short"}},
+		{"sessions -n 0", []string{"sessions", "-n", "0"}, 1, nil, []string{"-n 0 lists nothing"}},
+		{"plugins with an unknown id among others", []string{"plugins", "disable", "scan", "no-such-plugin"}, 1, nil, []string{`no plugin "no-such-plugin"`, "!written to"}},
 		{"doctor of an endpoint without a model", []string{"doctor", "--base-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--model is required with --base-url"}},
 		{"doctor without an endpoint", []string{"doctor", "--model", "m", "--provider", "custom"}, 1, nil, []string{`provider "custom" needs --base-url`}},
 		{"init --local-url without --user", []string{"init", "--local-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--local-url goes with --user"}},
@@ -668,4 +677,15 @@ func TestDoctorProbesTheConfiguredModel(t *testing.T) {
 	defer ts.Close()
 	assertRun(t, newWorld(t, ts.URL+"/v1").run("", "doctor"), 0, []string{"Endpoint probe for mock-1"}, nil)
 	assertRun(t, newWorld(t, "").run("", "doctor"), 1, nil, []string{"no model configured", "sleipnir login"})
+}
+
+// `plugins disable A B` with B unknown changes nothing: A is not left disabled under an error that does not say so.
+func TestPluginsChangeNothingWhenAnIDIsUnknown(t *testing.T) {
+	w := newWorld(t, "")
+	path := filepath.Join(w.home, ".sleipnir", "config.json")
+	before, _ := os.ReadFile(path)
+	assertRun(t, w.run("", "plugins", "disable", "web", "no-such-plugin"), 1, nil, []string{`no plugin "no-such-plugin"`})
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the user's configuration changed:\n%s", after)
+	}
 }

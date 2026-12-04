@@ -312,6 +312,8 @@ func (p pluginCLI) toggle(verb string, ids []string) error {
 		return err
 	}
 	profile := plugin.ConfiguredProfile(p.cwd, p.root, p.home)
+	// every id is checked before any is written: a typo among them changes nothing, rather than leaving the ones before it changed
+	// under an error that does not say so
 	for _, id := range ids {
 		st, ok := set.Get(id)
 		if !ok {
@@ -320,6 +322,9 @@ func (p pluginCLI) toggle(verb string, ids []string) error {
 		if st.Core {
 			return fmt.Errorf("plugins: %s is core and always on: %s", id, st.CoreReason)
 		}
+	}
+	for _, id := range ids {
+		st, _ := set.Get(id)
 		var v bool
 		switch verb {
 		case "enable", "on":

@@ -236,7 +236,26 @@ func reportError(w io.Writer, err error) int {
 	if errors.As(err, &ee) && ee.code > 0 {
 		return ee.code
 	}
+	if isFlagError(err) {
+		return 2 // usage: an unknown or malformed flag, whichever command's flag set reported it
+	}
 	return 1
+}
+
+// flagErrorPrefixes begin the errors the flag package returns for a command line it cannot parse.
+var flagErrorPrefixes = []string{"flag provided but not defined: ", "flag needs an argument: ", "bad flag syntax: ", "invalid value ", "invalid boolean value ", "invalid boolean flag "}
+
+// isFlagError reports whether err is the flag package's error for an unknown or malformed flag: status 2 (docs/CLI.md, Exit codes)
+// for every command, whether its flag set exits by itself (ExitOnError) or returns the error (ContinueOnError).
+func isFlagError(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		for _, p := range flagErrorPrefixes {
+			if strings.HasPrefix(e.Error(), p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // providerHint says what to do about an error of the provider that a person can mend. A key it refused: enter it again (how names the way to,

@@ -221,6 +221,9 @@ func cmdSessions(_ context.Context, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if *n < 1 {
+		return usageError(fs, fmt.Sprintf("sessions: -n %d lists nothing; give 1 or more", *n))
+	}
 	return printSessions(os.Stdout, os.Stderr, *dir, *n)
 }
 

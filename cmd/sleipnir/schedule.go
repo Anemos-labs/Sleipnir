@@ -193,8 +193,8 @@ func listJobs(w io.Writer, st sched.Store, now time.Time) error {
 			last = j.LastRun.Format("01-02 15:04") + " " + oneLineSafe(j.LastExit)
 		}
 		goal := oneLineSafe(j.Goal)
-		if len(goal) > 60 {
-			goal = goal[:59] + "…"
+		if r := []rune(goal); len(r) > 60 { // cut between characters, not inside one
+			goal = string(r[:59]) + "…"
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", j.ID, j.Cron, next, last, cmp.Or(j.Mode, "default")+", "+j.Limits(), goal)
 	}
@@ -211,6 +211,10 @@ func cmdDaemon(ctx context.Context, args []string) error {
 	every := fs.Duration("every", 30*time.Second, "how often to look for due jobs")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *every < time.Second {
+		// 0 or less would look again at once, for ever: the whole of a processor spent re-reading the schedule
+		return usageError(fs, fmt.Sprintf("daemon: --every %s is too short; give a second or more", *every))
 	}
 	self, err := os.Executable()
 	if err != nil {

@@ -294,6 +294,11 @@ func removedNotice(provider, env string) string {
 
 // cmdLogout removes a stored key: sleipnir logout <provider>.
 func cmdLogout(ctx context.Context, args []string) error {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		// -h after any command prints its usage and is no failure (docs/CLI.md)
+		fmt.Fprintln(os.Stdout, "usage: sleipnir logout <provider>\n\nForgets the key stored for the provider (chatgpt: ends the ChatGPT sign-in and asks the issuer to revoke it).")
+		return nil
+	}
 	if len(args) != 1 {
 		return errors.New("usage: sleipnir logout <provider>")
 	}
