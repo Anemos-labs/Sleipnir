@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/anemos-labs/sleipnir/internal/config"
 )
 
 // Run is one research run as run.json holds it. Its slices keep the order things were added in, and ids are never reused, so
@@ -522,13 +524,36 @@ func List(root string) []*Run {
 	return out
 }
 
-// Update runs fn on the run under the store's lock and writes the run back when fn succeeds. slug "" means the active run.
+// Update runs fn on the run under the store's lock and writes the run back when fn succeeds. slug "" means the active run. A change
+// bumps the run's Version (what its built pages are checked against); fn that changes nothing writes nothing.
 func (s *Store) Update(slug string, fn func(r *Run) error) (*Run, error) {
+	return s.update(slug, fn, true)
+}
+
+// Log is Update for a change to what the run records about its work (a search's query) that no page is built from: it is written,
+// and the Version stays, so a run that was built and published stays so.
+func (s *Store) Log(slug string, fn func(r *Run) error) (*Run, error) {
+	return s.update(slug, fn, false)
+}
+
+// update is Update and Log; bump says whether a change raises the Version.
+func (s *Store) update(slug string, fn func(r *Run) error, bump bool) (*Run, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slug, err := s.slugLocked(slug)
 	if err != nil {
 		return nil, err
+	}
+	// Another process (a second session in the project, `sleipnir research --build`) may change the run too: the change is made
+	// under the run's lock to the run as it is in the file now, never to this store's older copy, which would put back what the
+	// other wrote over (a source id given twice, a finding lost).
+	if unlock, err := s.lockRun(slug); err != nil {
+		return nil, err
+	} else {
+		defer unlock()
+	}
+	if fresh, err := Load(s.root, slug); err == nil {
+		s.runs[slug] = fresh
 	}
 	r, err := s.loadLocked(slug)
 	if err != nil {
@@ -542,7 +567,12 @@ func (s *Store) Update(slug string, fn func(r *Run) error) (*Run, error) {
 		*r = back
 		return nil, err
 	}
-	r.Version++
+	if after, _ := json.Marshal(r); string(after) == string(before) {
+		return cloneRun(r), nil // nothing changed: nothing to write, and the built pages are as current as they were
+	}
+	if bump {
+		r.Version++
+	}
 	if err := s.saveLocked(r); err != nil {
 		// nothing was written: the cached run must not keep a change the caller was told failed
 		var back Run
@@ -634,6 +664,26 @@ const maxPageFile = 4 << 20
 // turn a page write or read into one of another file. Inside the root nothing resolves outside the pages directory.
 func openPages(root, slug string) (*os.Root, error) {
 	return openSteps(root, ".sleipnir", "research", slug, "pages")
+}
+
+// lockRun takes the cross-process lock of a run: a lock file in the run's directory, opened through it so that a link cannot put
+// it elsewhere. A run whose lock cannot be taken is not changed.
+func (s *Store) lockRun(slug string) (func(), error) {
+	rr, err := openRun(s.root, slug)
+	if err != nil {
+		return nil, err
+	}
+	defer rr.Close()
+	f, err := rr.OpenFile(".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("research run %s: its lock: %w", slug, err)
+	}
+	unlock, err := config.LockOpenFile(f, 10*time.Second)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("research run %s: %w", slug, err)
+	}
+	return func() { unlock(); f.Close() }, nil
 }
 
 // openRun opens a run's directory as openPages opens its pages directory.

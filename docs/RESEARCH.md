@@ -134,8 +134,10 @@ choice rests on it.
 | `.sleipnir/research/RUN/BRIEF.md` | the brief the goal names as its spec |
 | `.sleipnir/research/RUN/pages/*.md` | the pages' Markdown |
 | `.sleipnir/research/RUN/site/` | the built wiki |
+| `.sleipnir/research/RUN/.lock` | the ledger's lock: empty |
 
-The ledger is written only by the research tool, under a lock, so agents in separate worktrees share one run. An export
+The ledger is written only by the research tool, under a lock held across processes (each change is made to the ledger as it is
+in the file at that moment), so agents in separate worktrees and sessions share one run. An export
 directory carries a `.sleipnir-research` mark listing the files it wrote; an export refuses a non-empty directory without
 one, or one that holds a file the mark does not list.
 

@@ -106,3 +106,23 @@ func resolveExisting(path string) string {
 		dir = parent
 	}
 }
+
+// LockOpenFile takes the cross-process lock of f, an open file the caller made for it (one it opened safely itself, inside a
+// directory it does not let a link lead out of), waiting at most wait. unlock releases the lock and leaves f open for the caller
+// to close. An error means the lock was not had: another process held it for wait, or the system has no such lock for f.
+func LockOpenFile(f *os.File, wait time.Duration) (unlock func(), err error) {
+	deadline := time.Now().Add(wait)
+	for {
+		ok, err := tryLockFile(f)
+		if ok {
+			return func() { unlockFile(f) }, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("another process held the lock of %s for %v", filepath.Base(f.Name()), wait)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}

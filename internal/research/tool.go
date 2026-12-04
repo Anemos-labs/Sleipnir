@@ -485,7 +485,7 @@ func (t *Tool) search(ctx context.Context, env *tools.Env, in input) (string, er
 	if len(notes) == len(idx) {
 		return "", fmt.Errorf("no index answered, so the search was not recorded and can be made again:\n- %s", strings.Join(notes, "\n- "))
 	}
-	r, err := t.store.Update(in.Run, func(r *Run) error {
+	r, err := t.store.Log(in.Run, func(r *Run) error {
 		r.Queries = append(r.Queries, Query{Text: q, In: strings.Join(idx, ","), By: env.Agent, Count: len(hits)})
 		return nil
 	})
