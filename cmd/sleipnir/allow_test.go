@@ -33,8 +33,10 @@ EOF`, nil},
 		{`sudo make install`, nil},
 		{`pytest -x`, []string{"Bash(pytest:*)"}},
 		{`ls -la | grep foo`, nil},
-		{`./scripts/run.sh`, nil}, // a program that is not the one of that name is not one a rule can name
-		{`echo $(`, nil},          // unreadable
+		{`./scripts/run.sh`, nil},          // a program that is not the one of that name is not one a rule can name
+		{`echo $(`, nil},                   // unreadable
+		{`"x'; touch ~/pwn; '" a`, nil},    // a name that would end the quotes of the printed --allow and run a command of its own
+		{"\"x\x1b]52;c;aGk=\x07\" a", nil}, // a name holding a terminal escape
 	} {
 		if got := suggestAllow(c.command); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: got %q, want %q", c.command, got, c.want)
@@ -77,6 +79,20 @@ func TestPrintRefusalsSaysWhatWasRefusedAndHowToAllowIt(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the hint lacks %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// The refused commands are the model's: an escape in one is shown written out, never sent to the terminal, and no rule is suggested
+// for a program whose name a shell would read as more than a name.
+func TestPrintRefusalsSendsNoEscapeAndSuggestsNoShellCode(t *testing.T) {
+	var out bytes.Buffer
+	printRefusals(&out, []session.RefusedCommand{{Command: "make x\x1b]52;c;aGk=\x07 \x1b[2K", Times: 1}, {Command: `"x'; touch ~/pwn; '" a`, Times: 1},
+		{Path: "/w/a\x1b[2Kb.go", Times: 1}}, "/w")
+	if strings.ContainsRune(out.String(), 0x1b) || strings.Contains(out.String(), "\a") {
+		t.Errorf("an escape reached the terminal:\n%q", out.String())
+	}
+	if strings.Contains(out.String(), "touch ~/pwn; ':*)") {
+		t.Errorf("a suggested rule carries shell code:\n%s", out.String())
 	}
 }
 
