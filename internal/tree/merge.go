@@ -254,6 +254,9 @@ func (t *Trees) Rebase(ctx context.Context, child *workspace.Tree, oldBase, pare
 		return "", nil, err
 	}
 	repo := child.Repo()
+	// The child's own children merge into its tree under this lock: one that finished meanwhile must not have its merge taken by
+	// the snapshot's reset and clean below after it was recorded as merged.
+	defer lockTree(repo.Root())()
 	tree, err := repo.SnapshotTree(ctx)
 	if err != nil {
 		return "", nil, err

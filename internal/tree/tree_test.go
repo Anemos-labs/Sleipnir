@@ -1722,3 +1722,46 @@ func TestClosingAParentKeepsAGrandchildsUnmergedWork(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A rebase resets and cleans the child's tree: it waits for a merge into that tree (one of the child's own children finishing) to
+// end first, so that the merge is part of the snapshot it keeps and not wiped after it was recorded.
+func TestRebaseWaitsForAMergeIntoTheChildsTree(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	trees := r.tree.d.Trees
+	base, err := trees.Base(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, dir, err := trees.Create(ctx, "child-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child, err := repoFor(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := lockTree(child.Root()) // a grandchild's merge, under way
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := trees.Rebase(ctx, wt, base, r.dir)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		unlock()
+		t.Fatalf("the rebase ran while a merge into the child's tree held it (%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := os.WriteFile(filepath.Join(dir, "merged.txt"), []byte("from the grandchild"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "merged.txt")); err != nil || string(b) != "from the grandchild" {
+		t.Fatalf("the merge's file after the rebase: %q %v", b, err)
+	}
+}
