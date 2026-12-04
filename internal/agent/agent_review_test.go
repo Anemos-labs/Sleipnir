@@ -239,3 +239,28 @@ func TestConc_HungRequestIsBoundedByTheFirstByteDeadline(t *testing.T) {
 		t.Fatalf("a silent server held the request for %v (error: %v); StreamIdleTimeout=200ms never applied because it is armed after the headers; only the caller's deadline ended it", d.Round(time.Millisecond), err)
 	}
 }
+
+// An endpoint that reports no usage (one that never sends it, or a stream cut between its finish and its usage chunk) does not make
+// the run free: a budget would never stop it. The answer is counted at the estimated sizes and says so.
+func TestAnAnswerWithoutUsageIsCountedAtItsEstimatedSize(t *testing.T) {
+	p := &arvProvider{fn: func(context.Context, *provider.Request) (core.Turn, core.Usage) {
+		return arvText("done"), core.Usage{}
+	}}
+	a, log := newARV(t, p, arvRigOpts{})
+	if _, err := a.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	u, usd := a.Usage()
+	if u.InputTokens == 0 || u.OutputTokens == 0 || usd <= 0 {
+		t.Fatalf("an answer without usage was free: %+v $%v", u, usd)
+	}
+	seen := false
+	for _, e := range log.OfType(events.TypeModelResponse) {
+		if strings.Contains(string(e.Data), `"usage_estimated":true`) {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Error("the response event does not say its usage is an estimate")
+	}
+}

@@ -214,13 +214,19 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 
 	u := resp.Usage
+	estAll := kv.PromptTokens(r.Prompt, a.est)
+	// An answer that reports no usage at all (an endpoint that never sends it, a stream cut between its finish and its usage
+	// chunk) is not free: priced at nothing, a budget would never stop the run. It is counted at the estimated sizes instead.
+	guessed := u == (core.Usage{}) && resp.CostUSD == nil && estAll > 0
+	if guessed {
+		u = core.Usage{InputTokens: estAll, OutputTokens: kv.TurnTokens(resp.Turn, a.est)}
+	}
 	usd := a.cfg.Model.Price.USD(u)
 	if resp.CostUSD != nil {
 		usd = *resp.CostUSD
 	}
 	list := a.cfg.Model.ListUSD(u) // a plan's usage at the API list price: shown, never budgeted
 	totalIn := u.TotalInput()
-	estAll := kv.PromptTokens(r.Prompt, a.est)
 
 	// What should the provider have read? The exact prefix shared with the
 	// previous request, up to what its cache markers let it find, scaled by how far
@@ -247,7 +253,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	} else {
 		a.rollValid = false
 	}
-	if estAll > 0 && totalIn > 0 {
+	if estAll > 0 && totalIn > 0 && !guessed {
 		a.lastEstAll, a.lastTotalIn = estAll, totalIn
 	}
 	a.hotAge++
@@ -314,7 +320,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 	a.emit(events.TypeModelResponse, a.responsePayload(withList(map[string]any{
 		"req": reqID, "id": resp.ID, "model": resp.Model, "provider": resp.Provider,
-		"usage": u, "cost_usd": usd, "gateway_cost": resp.CostUSD != nil && !resp.CostEstimated,
+		"usage": u, "usage_estimated": guessed, "cost_usd": usd, "gateway_cost": resp.CostUSD != nil && !resp.CostEstimated,
 		"hit_ratio": u.HitRatio(), "expected_read": expected, "missed": missed, "anomaly": anomaly,
 		"expected_cold": expectedCold, "hot_mode": caps.HotMode.String(),
 		"stop": resp.Stop, "ttfb_ms": resp.TTFB.Milliseconds(), "total_ms": resp.Total.Milliseconds(),

@@ -344,7 +344,8 @@ Savings and the cost of cache misses of a plan's session are computed at the sam
 **Budgets count what is billed.** `--budget-usd`, `/budget`, a scheduled job's
 budget and the RL caps read `cost_usd` only. A plan's usage never fills them, whatever its list-price value. A budget gauge
 fills with what is billed: a session that is all on a plan says "plan" and stays empty, and one that mixes a plan with billed
-models fills with the billed part.
+models fills with the billed part. An answer whose endpoint reports no usage at all is counted at the estimated prompt and
+answer sizes, priced like any other, and its `model.response` says `"usage_estimated": true`.
 
 `sleipnir models --provider chatgpt` uses the saved ChatGPT sign-in. A plan's model is listed at the API list price of the
 same model with its output price tagged `plan` (`?` when the table does not know the model), and a note on stderr says what
