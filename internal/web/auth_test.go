@@ -332,6 +332,11 @@ func TestFailedTokensAreThrottled(t *testing.T) {
 	if get2(rg, CookieName+"=wrong") != 401 {
 		t.Error("a bad cookie is a plain 401")
 	}
+	// nor is the person who opens the printed link (or an old bookmark) while signed in: the token in the URL is not looked at,
+	// and the cookie gets the page
+	if rec := rg.do(req{target: "/?token=stale", header: map[string]string{"Cookie": cookie}}); rec.Code != 200 {
+		t.Errorf("a signed-in person opening a link with a token while throttled = %d %s", rec.Code, rec.Body.String())
+	}
 	rg.clock.Advance(defaultAuthWindow + time.Second)
 	if rec := rg.do(req{target: "/api/ping", header: map[string]string{"Authorization": "Bearer " + tok}}); rec.Code != 200 {
 		t.Errorf("after the window = %d", rec.Code)
