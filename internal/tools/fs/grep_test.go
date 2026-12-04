@@ -1004,3 +1004,15 @@ func TestRipgrepIsKeptOutOfCredentialDirectories(t *testing.T) {
 		t.Errorf("results:\n%s", got)
 	}
 }
+
+// read and edit hide a byte-order mark, so the model sees "package main" as the first line; a pattern anchored there finds it, and
+// the line shown has no mark either.
+func TestGrepLooksPastAByteOrderMark(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, g *Grep) {
+		env := testEnv(t)
+		tree(t, env.Cwd, map[string]string{"m.go": "\xEF\xBB\xBFpackage main\n\nfunc main() {}\n"})
+		if got, want := grep(t, g, env, map[string]any{"pattern": "^package"}), "m.go:1:package main"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}

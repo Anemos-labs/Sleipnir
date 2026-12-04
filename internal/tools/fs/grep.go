@@ -520,6 +520,8 @@ func searchFile(path string, o searchOpts) fileResult {
 	if err != nil || len(data) > maxGrepFileBytes || bytes.IndexByte(data, 0) >= 0 {
 		return res
 	}
+	// read and edit hide a byte-order mark, so the first line the model sees starts after it; a pattern anchored there matches
+	_, data = splitBOM(data)
 	if o.multiline && bytes.Contains(data, []byte("\r\n")) {
 		// Multiline patterns are written against LF; fold CRLF so they match.
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
