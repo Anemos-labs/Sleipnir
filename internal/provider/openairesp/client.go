@@ -257,7 +257,7 @@ func (c *Client) Do(ctx context.Context, req *provider.Request, on func(provider
 		}
 	}
 
-	acc.start(begin, on) // a reply with no frames at all still counts as started, for the warm gate
+	acc.start(begin, on) // a reply with no frames at all still counts as started
 	if acc.model == "" {
 		acc.model = idText(p.Model)
 	}

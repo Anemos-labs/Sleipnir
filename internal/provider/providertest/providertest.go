@@ -7,8 +7,8 @@
 // mid-escape, mid-UTF-8 sequence) can be put through the decoder on purpose. It
 // records what the caller can observe (the events and the outcome), and it states
 // the contract every adapter owes its caller whatever the endpoint sends: the
-// properties Check asserts are the ones the agent, a warm gate and the
-// event log rely on.
+// properties Check asserts are the ones the agent and the event log rely
+// on.
 package providertest
 
 import (
@@ -362,7 +362,7 @@ const maxMessage = provider.MaxErrorText + 256
 //   - a success has a response whose identifiers are inert and bounded, counters
 //     within their clamp, a cost that can be believed or none, a defined stop
 //     reason, and only valid JSON wherever the block is replayed verbatim;
-//   - on a success the caller saw exactly one EvStart (the warm gate waits for it)
+//   - on a success the caller saw exactly one EvStart (the reply's start)
 //     and exactly one EvUsage, last, carrying the response's usage (the cost
 //     accounting reads it);
 //   - on any outcome the events are well formed and EvStart comes at most once.

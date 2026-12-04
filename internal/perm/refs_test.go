@@ -8,8 +8,8 @@ import (
 )
 
 // A confined agent shares the repository's refs with the person's checkout, so moving a branch is not a file access its tree check
-// sees. The manager of a live run moved the checkout's branch to the integration tip with git update-ref, and the person's files
-// stayed behind: every merged change looked undone. Only the merge queue moves the checkout's branch and the run's branches.
+// sees. An agent that moved the checkout's branch with git update-ref would leave the person's files behind, every merged change
+// looking undone: only the harness moves the checkout's branch and the children's branches.
 func TestAConfinedAgentMovesOnlyItsOwnBranch(t *testing.T) {
 	f := newFixture(t)
 	trees := filepath.Join(f.base, "trees")

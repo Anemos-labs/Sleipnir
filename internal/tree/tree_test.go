@@ -1501,3 +1501,38 @@ func TestAMuteExternalAgentNeitherHangsTheTurnNorTheClose(t *testing.T) {
 		t.Errorf("closing waited %v for the handshake", d)
 	}
 }
+
+// A child closed while its turn runs stays closed: the turn's end neither turns it back into a cancelled child that counts against
+// the caps and takes work, nor merges what it wrote; its slot is freed for the next child.
+func TestAChildClosedWhileItWorksStaysClosed(t *testing.T) {
+	r := newRig(t, Policy{MaxConcurrent: 1}, 20*time.Millisecond, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	slow, err := r.tree.Spawn("main", SpawnRequest{Name: "slow", Work: "code", Prompt: "TASK<slow>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if st := r.tree.Status("main", []string{slow.ID}, false); strings.HasPrefix(st[0].Last, "block") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := r.tree.Close(ctx, "main", slow.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// the next child takes the slot the closed one's turn frees when it ends
+	next, err := r.tree.Spawn("main", SpawnRequest{Name: "next", Work: "code", Prompt: "TASK<write:n.txt:n>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{next.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.tree.Status("main", []string{slow.ID}, true); len(st) != 1 || st[0].State != StateClosed {
+		t.Fatalf("the closed child after its turn ended: %+v", st)
+	}
+	if _, err := r.tree.Send(ctx, "main", slow.ID, "TASK<write:x.txt:x>", false); err == nil {
+		t.Error("a closed child took more work")
+	}
+}

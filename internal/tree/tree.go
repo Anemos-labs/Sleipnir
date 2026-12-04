@@ -665,9 +665,10 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 			state, n.err = StateFailed, e
 		}
 	}
+	closed := n.state == StateClosed // its parent closed it while the turn ran: what it wrote is not merged
 	t.mu.Unlock()
 	// A turn the budget ended has no one left to send it back: what it wrote goes where one agent's own would already be.
-	if n.AutoMerge && n.wt != nil && !n.scratch() && (state == StateIdle || state == StateFailed && t.broke()) {
+	if !closed && n.AutoMerge && n.wt != nil && !n.scratch() && (state == StateIdle || state == StateFailed && t.broke()) {
 		_, _ = t.mergeNode(context.WithoutCancel(ctx), n)
 	}
 	if t.d.TurnEnded != nil {
@@ -675,6 +676,18 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 	}
 	t.mu.Lock()
 	t.running[n.Model]--
+	if n.state == StateClosed {
+		// Closed while the turn ran (Close said so and told whom it had to): the child stays closed, its slot is free, and whoever
+		// waited on the turn is let go; its end is neither a state of its own nor news for its parent.
+		waiters := n.waiters
+		n.waiters = nil
+		t.scheduleLocked()
+		t.mu.Unlock()
+		for _, w := range waiters {
+			close(w)
+		}
+		return
+	}
 	n.state = state
 	n.unread = true
 	n.finished = t.d.Now()
