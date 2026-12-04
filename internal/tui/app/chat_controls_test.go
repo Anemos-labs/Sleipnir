@@ -114,3 +114,31 @@ func TestExitInterruptsAnActiveTurn(t *testing.T) {
 		})
 	}
 }
+
+// A change of width while a code block streams goes on inside the code block: the code after it is still code, its closing fence ends
+// it, and the prose after that is prose (not drawn in a code box with its asterisks showing).
+func TestAResizeInsideACodeBlockKeepsItACodeBlock(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 80, rows: 30})
+	step1 := make(chan struct{})
+	gate := make(chan struct{})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		r.sink.Text("main", "Here:\n\n```go\nfunc a() {}\nfunc b() {}\n")
+		close(step1)
+		<-gate
+		r.sink.Text("main", "func c() {}\n```\n\nAfter **bold** text\n")
+		r.sink.Response("main", nil, 0)
+		return TurnResult{Steps: 1}
+	}
+	r.submit("go")
+	<-step1
+	r.shows("func b() {}")
+	r.resize(70, 30)
+	close(gate)
+	s := r.shows(turnRecord)
+	if strings.Contains(s, "**bold**") || strings.Contains(s, "```") || strings.Contains(s, "● func c") {
+		t.Errorf("after a resize inside a code block the rest of the message is drawn wrongly:\n%s", s)
+	}
+	if !strings.Contains(s, "func c() {}") || !strings.Contains(s, "After bold text") {
+		t.Errorf("the rest of the message is missing:\n%s", s)
+	}
+}

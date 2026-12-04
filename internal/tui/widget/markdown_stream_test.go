@@ -450,3 +450,21 @@ func TestMDStreamBigDocumentsStayLinearPerRender(t *testing.T) {
 		}
 	})
 }
+
+// OpenFence names the fence of a code block the text ends inside, and nothing once it is closed or when there is none.
+func TestMDStreamOpenFence(t *testing.T) {
+	for src, want := range map[string]string{
+		"":                               "",
+		"prose\n":                        "",
+		"Here:\n\n```go\nfunc a() {}\n":  "```go",
+		"~~~~\ncode\n":                   "~~~~",
+		"```go\nx\n```\n":                "",
+		"```go\nx\n```\n\nmore\n```sh\n": "```sh",
+	} {
+		var s MDStream
+		s.Append(src)
+		if got := s.OpenFence(); got != want {
+			t.Errorf("OpenFence(%q) = %q, want %q", src, got, want)
+		}
+	}
+}

@@ -1102,12 +1102,21 @@ func (m *chatModel) resize(cols, rows int) {
 	if cols == m.cols && rows == m.rows {
 		return
 	}
+	fence := ""
 	if cols != m.cols {
+		fence = m.stream.md.OpenFence()
 		m.endStream() // what is final was laid out for the old width: the message goes on in pieces, at the new one
 	}
 	m.scr.Resize(cols, rows)
 	m.cols, m.rows = m.scr.Size()
 	m.snapOK = false
+	if fence != "" {
+		// the piece at the new width starts inside the code block the old one ended in: without its fence the code would read as
+		// prose, and its closing fence would open a block of the prose after it. The fence's own label was printed already.
+		m.stream.md.Append(fence + "\n")
+		stable, _ := m.stream.md.Render(max(m.cols-2, 1), m.k.Theme)
+		m.stream.printed = max(len(stable), 1)
+	}
 }
 
 func (m *chatModel) tick(t time.Time) {
