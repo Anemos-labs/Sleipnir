@@ -201,8 +201,8 @@ What holds whatever the model is, bypass mode included:
   (`pip.conf`, `.cargo/config.toml`, `.m2/settings.xml`, `.yarnrc`, ...), the cron and at spools, and a `.pth` or `sitecustomize.py` in a
   `site-packages` outside the workspace; and the commands `crontab` (but `-l`), `at`, `systemctl enable|link|edit|...`, `systemd-run`,
   `launchctl load|bootstrap|submit|enable`, `loginctl enable-linger`, `schtasks /create`, Sleipnir's own `sleipnir schedule add|resume`
-  and `sleipnir daemon` (an agent schedules through the `sleipnir` tool, whose jobs keep the session's mode, git mode, sandbox and
-  budget), and `git config --global|--system|--file` of a
+  and `sleipnir daemon`, and the `sleipnir` tool's lasting changes (a plugin installed, enabled, disabled, set or removed, a job
+  added or resumed: writes to the state directory, whose jobs keep the session's mode, git mode, sandbox and budget), and `git config --global|--system|--file` of a
   key that runs a program or rewrites where git fetches (`core.hooksPath`, `core.sshCommand`, `core.fsmonitor`, `alias.*`,
   `credential.helper`, `url.*.insteadOf`, filters, ...). Reading those files is not affected. An Allow rule that names the file or the
   exact command lets it through, a workspace chosen inside one of those places (`~/.config/nvim` as the project) is the project, and

@@ -134,8 +134,15 @@ func (t harnessTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		return tools.Errorf("sleipnir: the input is not valid JSON: %v", err), nil
 	}
 	cwd := firstNonEmpty(env.Cwd, t.s.Cwd())
-	ask := func(summary string) *tools.Result {
-		d := env.Perm.Check(ctx, perm.Request{Agent: env.Agent, Role: env.Role, Tool: HarnessToolName, Input: c.Input, Summary: summary, Writes: true, Risk: perm.RiskMedium})
+	// askAt is ask for a change that outlives the session (a plugin, its settings, a scheduled job): it names the file of the
+	// state directory it writes, so the engine judges it as the write to that directory it is, asked in every mode and refused
+	// with nobody to ask or in bypass, as installing a cron job is. A change that only lasts the session names none.
+	askAt := func(summary, path string) *tools.Result {
+		req := perm.Request{Agent: env.Agent, Role: env.Role, Tool: HarnessToolName, Input: c.Input, Summary: summary, Writes: true, Risk: perm.RiskMedium}
+		if path != "" {
+			req.Paths = []string{path}
+		}
+		d := env.Perm.Check(ctx, req)
 		if d.Allow {
 			return nil
 		}
@@ -145,15 +152,17 @@ func (t harnessTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		}
 		return tools.Errorf("permission denied (%s): %s", summary, reason)
 	}
+	ask := func(summary string) *tools.Result { return askAt(summary, "") }
 	switch strings.ToLower(strings.TrimSpace(in.Action)) {
 	case "help", "":
 		return &tools.Result{Text: t.help()}, nil
 	case "run":
 		return t.run(ctx, in.Line, ask), nil
 	case "schedule":
-		return t.schedule(in, cwd, ask), nil
+		return t.schedule(in, cwd, ask, func(s string) *tools.Result { return askAt(s, t.s.scheduleStore().Path) }), nil
 	case "plugins":
-		return t.plugins(ctx, in, cwd, ask), nil
+		// a plugin's hooks and tool servers run in every later session, and its settings decide which of them do
+		return t.plugins(ctx, in, cwd, func(s string) *tools.Result { return askAt(s, filepath.Join(StateRoot(t.s.Home()), "plugins")) }), nil
 	case "reload":
 		return t.reload(in.Why, ask), nil
 	case "sessions":
@@ -293,7 +302,7 @@ func (s *Session) scheduleStore() sched.Store {
 }
 
 // schedule lists and changes the scheduled goals.
-func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *tools.Result) *tools.Result {
+func (t harnessTool) schedule(in harnessInput, cwd string, ask, askLasting func(string) *tools.Result) *tools.Result {
 	st := t.s.scheduleStore()
 	now := time.Now()
 	switch op := strings.ToLower(strings.TrimSpace(in.Op)); op {
@@ -358,7 +367,7 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		if why := t.s.limitJob(&j); why != "" {
 			return tools.Errorf("schedule add: %s", why)
 		}
-		if r := ask(fmt.Sprintf("schedule %q at %q in %s (mode %s, %s, budget %s)", clipLine(j.Goal, 160), j.Cron, j.Dir, j.Mode, j.Limits(), budgetText(j.BudgetUSD))); r != nil {
+		if r := askLasting(fmt.Sprintf("schedule %q at %q in %s (mode %s, %s, budget %s)", clipLine(j.Goal, 160), j.Cron, j.Dir, j.Mode, j.Limits(), budgetText(j.BudgetUSD))); r != nil {
 			return r
 		}
 		j, err := st.Add(j, now)
@@ -371,7 +380,11 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		if in.ID == "" {
 			return tools.Errorf("schedule %s: id names the job (schedule op list shows them)", op)
 		}
-		if r := ask("schedule " + op + " " + in.ID); r != nil {
+		lasting := ask // removing or pausing a job only takes something away
+		if op == "resume" {
+			lasting = askLasting
+		}
+		if r := lasting("schedule " + op + " " + in.ID); r != nil {
 			return r
 		}
 		var err error

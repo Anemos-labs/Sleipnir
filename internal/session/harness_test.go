@@ -50,14 +50,19 @@ func (h *fakeHost) Reload(why string) (string, error) {
 	return "reloading", nil
 }
 
-// harnessSession starts a single-agent session (bypass mode, as opts makes it) and returns it with a caller of its sleipnir tool
-// as the agent the person talks to.
+// approve is a person who says yes to every question.
+func approve(context.Context, perm.Request) perm.Decision { return perm.Decision{Allow: true} }
+
+// harnessSession starts a single-agent session in the default mode with a person who approves what they are asked (the tool's
+// lasting changes ask in every mode), and returns it with a caller of its sleipnir tool as the agent the person talks to.
 func harnessSession(t *testing.T) (*session.Session, func(args map[string]any) *tools.Result) {
 	t.Helper()
 	t.Setenv("SLEIPNIR_HOME", "")
 	repo := newRepo(t)
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
-	s, err := session.New(context.Background(), opts(t, repo, client, model))
+	o := opts(t, repo, client, model)
+	o.Mode, o.Prompter = perm.ModeDefault, approve
+	s, err := session.New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,6 +127,7 @@ func TestHarnessToolSchedulesWithTheSessionsLimits(t *testing.T) {
 	for _, git := range []string{perm.GitLocal, perm.GitFork} {
 		o := opts(t, repo, client, model)
 		o.Git = git
+		o.Mode, o.Prompter = perm.ModeDefault, approve
 		s, err := session.New(context.Background(), o)
 		if err != nil {
 			t.Fatal(err)
@@ -147,8 +153,17 @@ func TestHarnessToolSchedulesWithTheSessionsLimits(t *testing.T) {
 }
 
 func TestHarnessToolChangesAskUnderThePermissionMode(t *testing.T) {
-	s, call := harnessSession(t)
-	s.Perm.SetMode(perm.ModePlan)
+	t.Setenv("SLEIPNIR_HOME", "")
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	o := opts(t, repo, client, model)
+	o.Mode = perm.ModePlan // and nobody to ask
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	call := harnessCaller(t, s)
 	res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x"})
 	if !res.IsError || !strings.Contains(res.Text, "permission denied") {
 		t.Fatalf("plan mode changes nothing: %+v", res)
@@ -245,6 +260,7 @@ func TestHarnessToolInstallsAPluginOfItsOwn(t *testing.T) {
 	// The next start of the session (what reload does) has it.
 	o := s.Options()
 	o.Dir = t.TempDir()
+	o.Mode, o.Prompter = perm.ModeDefault, approve
 	s.Close()
 	s2, err := session.New(context.Background(), o)
 	if err != nil {
@@ -309,7 +325,7 @@ func TestHarnessToolSchedulesNoLooserThanTheSession(t *testing.T) {
 	if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "mode": "accept-edits"}); !res.IsError || !strings.Contains(res.Text, "allows more than this session's") {
 		t.Fatalf("a default session scheduled an accept-edits run: %+v", res)
 	}
-	s.Perm.SetMode(perm.ModeBypass)
+	s.Perm.SetMode(perm.ModeAcceptEdits)
 	s.SetBudget(2)
 	for _, budget := range []float64{0, 5} {
 		if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "budget_usd": budget}); res.IsError {
@@ -324,5 +340,21 @@ func TestHarnessToolSchedulesNoLooserThanTheSession(t *testing.T) {
 		if j.BudgetUSD != 2 {
 			t.Errorf("a session with a budget of $2 scheduled a run with %v", j.BudgetUSD)
 		}
+	}
+}
+
+// What the tool changes for later sessions (a plugin, whose hooks and tool servers run in every session; a scheduled job) is a write
+// to the state directory: bypass mode, which asks nothing, refuses it, as it refuses installing a cron job; a person does it.
+func TestHarnessToolsLastingChangesAreRefusedInBypass(t *testing.T) {
+	s, call := harnessSession(t)
+	s.Perm.SetMode(perm.ModeBypass)
+	if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x"}); !res.IsError || !strings.Contains(res.Text, "permission denied") {
+		t.Errorf("a bypass session scheduled a job: %+v", res)
+	}
+	if res := call(map[string]any{"action": "plugins", "op": "disable", "id": "hooks"}); !res.IsError || !strings.Contains(res.Text, "permission denied") {
+		t.Errorf("a bypass session switched the hooks plugin off: %+v", res)
+	}
+	if res := call(map[string]any{"action": "schedule"}); res.IsError {
+		t.Errorf("listing the schedule is refused: %s", res.Text)
 	}
 }

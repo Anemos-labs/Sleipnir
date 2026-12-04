@@ -227,7 +227,10 @@ The `sleipnir` tool (plugin `harness`, on by default) lets the agent the person 
 The built-in skill `sleipnir-plugin` gives the agent the loop: write the plugin in its own directory, check it, install it,
 reload, try it. On the web page and in the terminal chat the reload starts the session again and sends the agent on, naming any
 plugin that did not start. Every change is a change of state to the permission
-engine: it asks in the default mode, passes in bypass and yolo, and is refused in plan mode. The permission mode and rules,
+engine: it asks in the default mode and is refused in plan mode. A change that outlives the session (installing, enabling,
+disabling, setting or removing a plugin, adding or resuming a scheduled job) is a write to the state directory: it asks in
+every mode, and bypass, which asks nothing, refuses it, as it refuses installing a cron job; the person makes it with
+`/plugins`, `sleipnir plugins` or `sleipnir schedule`. The other changes pass in bypass and yolo. The permission mode and rules,
 models, the delegation policy, the budget, sign-in, project trust and starting the conversation over stay the person's. A
 scheduled job the tool adds runs in `default`, `accept-edits` or `plan` mode, never bypass or yolo. A headless run has no chat,
 so `run` and `reload` are refused there.
