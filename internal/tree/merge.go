@@ -244,28 +244,21 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		sort.Strings(res.Conflicts)
 		return res, nil
 	}
-	for _, w := range writes {
-		abs := filepath.Join(root, filepath.FromSlash(w.rel))
-		if !inside(root, abs) {
+	for _, w := range writes { // before anything is written
+		if !inside(root, filepath.Join(root, filepath.FromSlash(w.rel))) {
 			return nil, fmt.Errorf("merge: %s leaves the work tree", w.rel)
 		}
+	}
+	for _, w := range writes {
+		abs := filepath.Join(root, filepath.FromSlash(w.rel))
 		agents := by(w.rel)
 		if t.BeforeWrite != nil {
 			for _, a := range agents {
 				t.BeforeWrite(a, abs)
 			}
 		}
-		if !w.ok {
-			if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return res, err
-			}
-		} else {
-			if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
-				return res, err
-			}
-			if err := writeAtomic(abs, w.entry); err != nil {
-				return res, err
-			}
+		if err := place(abs, w.entry); err != nil {
+			return &MergeResult{Head: res.Head}, t.undo(root, writes, res.Applied, by, fmt.Errorf("merge: writing %s: %w", w.rel, err))
 		}
 		if t.AfterWrite != nil {
 			t.AfterWrite(agents[len(agents)-1], abs)
@@ -273,6 +266,52 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		res.Applied = append(res.Applied, w.rel)
 	}
 	return res, nil
+}
+
+// place makes the file at abs hold e, or removes it when e is not ok.
+func place(abs string, e entry) error {
+	if !e.ok {
+		if err := os.Remove(abs); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		return err
+	}
+	return writeAtomic(abs, e)
+}
+
+// undo puts back the files a merge had written before one of its writes failed, newest first, so that the merge is applied whole
+// or not at all; the checkpoint hooks are told of each, as of any write. It returns why the merge failed, and what could not be
+// put back.
+func (t *Trees) undo(root string, writes []write, applied []string, by func(string) []string, why error) error {
+	was := make(map[string]entry, len(writes))
+	for _, w := range writes {
+		was[w.rel] = w.was
+	}
+	var failed []string
+	for i := len(applied) - 1; i >= 0; i-- {
+		rel := applied[i]
+		abs := filepath.Join(root, filepath.FromSlash(rel))
+		agents := by(rel)
+		if t.BeforeWrite != nil {
+			for _, a := range agents {
+				t.BeforeWrite(a, abs)
+			}
+		}
+		if err := place(abs, was[rel]); err != nil {
+			failed = append(failed, rel+" ("+err.Error()+")")
+			continue
+		}
+		if t.AfterWrite != nil {
+			t.AfterWrite(agents[len(agents)-1], abs)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf("%w; these files keep the merge's version, as they could not be put back: %s", why, strings.Join(failed, ", "))
+	}
+	return fmt.Errorf("%w; the files it had written were put back, and nothing of it is applied", why)
 }
 
 // Rebase brings a child's tree up to its parent's current state, keeping the child's own changes: the child's work is

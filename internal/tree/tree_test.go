@@ -1892,3 +1892,45 @@ func TestAMergeInACRLFCheckout(t *testing.T) {
 		t.Fatalf("the parent's file after the merge: %q", b)
 	}
 }
+
+// A merge is applied whole or not at all: when one of its writes fails, the files it had written already are put back, and the
+// error says so.
+func TestAMergeWhoseWriteFailsLeavesNothingApplied(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs a directory the merge cannot write to")
+	}
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	sub := filepath.Join(r.dir, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sub, "b.txt"), []byte("b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trees := r.tree.d.Trees
+	base, err := trees.Base(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, dir, err := trees.Create(ctx, "child-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("ONE\ntwo\nthree\nfour\nfive\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "b.txt"), []byte("B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mergeRead = func() { _ = os.Chmod(sub, 0o555) }
+	t.Cleanup(func() { mergeRead = nil; _ = os.Chmod(sub, 0o755) })
+	res, err := trees.Merge(ctx, wt, base, r.dir, func(string) []string { return []string{"child-1"} })
+	if err == nil || !strings.Contains(err.Error(), "put back") || (res != nil && len(res.Applied) != 0) {
+		t.Fatalf("a merge whose write failed: %+v %v", res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "shared.txt")); string(b) != "one\ntwo\nthree\nfour\nfive\n" {
+		t.Fatalf("shared.txt after the failed merge: %q", b)
+	}
+}
