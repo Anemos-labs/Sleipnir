@@ -901,7 +901,9 @@ any role's steps (default 1: never); the statistics file is still written.
   printed (`cat .env`). They are written 0600 in 0700 directories and are never the shareable artefact: redaction
   happens at export, not at write time, because redacting a blob would change its content hash and break exact-prompt
   replay. Share exports, not run directories.
-* **Redaction** (deterministic, so identical text redacts identically and prefix sharing survives): secret patterns
+* **Redaction** (deterministic, so identical text redacts identically and prefix sharing survives; salted with
+  `--redact-salt`, by default a random salt made once and kept in `<state>/redact-salt`, so a token cannot be matched to a
+  guessed secret by hashing it, and tokens do not join across people's exports): secret patterns
   (cloud keys, tokens, private keys, JWTs, high-entropy strings near `key|token|secret|password`, also inside a JSON
   string whose quotes are escaped, in an environment list's `name`/`value` pair, and as `curl -u` or `mysql -p` passwords),
   emails, IPs, home-directory paths. Runs at export time over prompts, completions and observations.

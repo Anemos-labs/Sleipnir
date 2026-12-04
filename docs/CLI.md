@@ -2897,7 +2897,7 @@ flags:
   -reasoning string
         reasoning in completions: drop | field | keep (default "drop")
   -redact-salt string
-        salt of the redaction tokens; equal secrets get equal tokens per salt
+        salt of the redaction tokens; equal secrets get equal tokens per salt (default: a random salt made once and kept in <state>/redact-salt)
   -role-teacher value
         ROLE=MODEL[,MODEL...]: steps of that role, and the compactor calls of its agents, may only come from these models (globs), trainable or not; repeatable
   -roles string

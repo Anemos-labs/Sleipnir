@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -142,7 +144,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	pack := fs.Bool("pack", false, "tokens and sft: pack an agent's segment into one sequence when its token traces chain")
 	systemRole := fs.String("system-role", "", "wire role of the system prompt (default: system)")
 	noRedact := fs.Bool("no-redact", false, "do not redact secrets and personal data (only for data that never leaves your machine)")
-	salt := fs.String("redact-salt", "", "salt of the redaction tokens; equal secrets get equal tokens per salt")
+	salt := fs.String("redact-salt", "", "salt of the redaction tokens; equal secrets get equal tokens per salt (default: a random salt made once and kept in <state>/redact-salt)")
 	paths, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -226,6 +228,15 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 		o.Advantage = adv.GRPOFunc(spec)
 	}
 	if !*noRedact {
+		if *salt == "" {
+			// without a salt a token is the hash of the secret alone: whoever guesses an email confirms it by hashing it, and
+			// tokens join across everyone's exports. The person's own salt keeps their exports reproducible and others out.
+			s, err := defaultRedactSalt(stateDir(userHome()))
+			if err != nil {
+				return fmt.Errorf("rl export: the redaction salt: %w (give one with --redact-salt)", err)
+			}
+			*salt = s
+		}
 		rc := redact.Config{Salt: *salt}
 		if err := rc.Validate(); err != nil {
 			return fmt.Errorf("rl export: %w", err)
@@ -834,4 +845,43 @@ func (t termText) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// defaultRedactSalt is the person's redaction salt, kept in <state>/redact-salt: 32 random bytes as hex, made the first time and
+// read after (readable by the person only). Equal secrets get equal tokens in every export of theirs, and no one without the
+// file can tell which secret a token stands for by hashing guesses.
+func defaultRedactSalt(state string) (string, error) {
+	path := filepath.Join(state, "redact-salt")
+	if b, err := os.ReadFile(path); err == nil {
+		if s := strings.TrimSpace(string(b)); len(s) >= 32 {
+			return s, nil
+		}
+		return "", fmt.Errorf("%s is not a salt this program made", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return defaultRedactSalt(state) // another export made it a moment ago
+	}
+	if err != nil {
+		return "", err
+	}
+	s := hex.EncodeToString(buf)
+	_, werr := f.WriteString(s + "\n")
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(path)
+		return "", werr
+	}
+	return s, nil
 }
