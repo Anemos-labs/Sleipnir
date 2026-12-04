@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -242,6 +243,14 @@ func (t *Tree) externalUpdate(n *Node, u acp.SessionUpdate) {
 	}
 }
 
+// shellQuote quotes a word for a POSIX shell when it needs it.
+func shellQuote(s string) string {
+	if s != "" && !strings.ContainsAny(s, " \t\n'\"\\$`;&|<>()*?[]{}~#!") {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // toolName is the name an external tool call is shown under.
 func toolName(u acp.SessionUpdate) string {
 	if s, ok := u.Meta["sleipnir/tool"].(string); ok && s != "" {
@@ -282,23 +291,44 @@ func (t *Tree) externalPermission(ctx context.Context, n *Node, r acp.RequestPer
 		}
 		return ""
 	}
-	tool, input := "acp_"+r.ToolCall.Kind, map[string]any{"title": r.ToolCall.Title}
+	// As the nearest Sleipnir tool call, judged as that tool would be: what it writes is a write, its paths and directory are
+	// named. A call this cannot place (another kind, an edit without a path) is a write of nothing known: it asks wherever a
+	// write does, and only the modes that allow every write let it through.
+	path := str("path", "file_path", "abs_path")
+	if path != "" && !filepath.IsAbs(path) {
+		path = filepath.Join(n.Dir, path)
+	}
+	req := perm.Request{Agent: n.ID, Tool: "acp_" + r.ToolCall.Kind, Summary: r.ToolCall.Title, Cwd: n.Dir, Writes: true}
+	input := map[string]any{"title": r.ToolCall.Title}
 	switch r.ToolCall.Kind {
 	case "execute":
 		cmd := str("command", "cmd")
-		if cmd == "" {
-			cmd = r.ToolCall.Title
+		if argv, ok := in["command"].([]any); ok && cmd == "" { // an argv array: judged as the command line it is
+			var words []string
+			for _, a := range argv {
+				if s, ok := a.(string); ok {
+					words = append(words, shellQuote(s))
+				}
+			}
+			cmd = strings.Join(words, " ")
 		}
-		tool, input = "bash", map[string]any{"command": cmd}
+		if cmd != "" {
+			req.Tool, req.Command, input = "bash", cmd, map[string]any{"command": cmd}
+		}
 	case "edit", "delete", "move":
-		tool, input = "write", map[string]any{"path": str("path", "file_path", "abs_path")}
+		if path != "" {
+			req.Tool, req.Paths, input = "write", []string{path}, map[string]any{"path": path}
+		}
 	case "read", "search":
-		tool, input = "read", map[string]any{"path": str("path", "file_path", "abs_path")}
+		if path != "" {
+			req.Tool, req.Paths, req.Writes, input = "read", []string{path}, false, map[string]any{"path": path}
+		}
 	case "fetch":
-		tool, input = "web_fetch", map[string]any{"url": str("url")}
+		if u := str("url"); u != "" {
+			req.Tool, req.Writes, req.Network, input = "web_fetch", false, true, map[string]any{"url": u}
+		}
 	}
-	raw, _ := json.Marshal(input)
-	req := perm.Request{Agent: n.ID, Tool: tool, Input: raw}
+	req.Input, _ = json.Marshal(input)
 	if n.Isolation == IsoReadOnly {
 		req.Role = ReadOnlyRole
 	}

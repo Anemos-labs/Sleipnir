@@ -1961,3 +1961,36 @@ func TestASpentBudgetSendsNoMoreWork(t *testing.T) {
 		t.Fatalf("a send within the budget: %v", err)
 	}
 }
+
+// An external agent's question is judged as the nearest Sleipnir tool call would be: an edit is a write of its path in the child's
+// folder, an argv command is the command line it is, and a call that cannot be placed is a write of nothing known (asked wherever
+// a write is), never a call that touches nothing.
+func TestAnExternalAgentsQuestionIsJudgedAsWhatItDoes(t *testing.T) {
+	var got perm.Request
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Perm = permFunc(func(q perm.Request) perm.Decision { got = q; return perm.Decision{Allow: true} })
+	})
+	n := &Node{ID: "ext-1", Dir: "/work/ext"}
+	ask := func(kind, raw string) perm.Request {
+		t.Helper()
+		got = perm.Request{}
+		r.tree.externalPermission(context.Background(), n, acp.RequestPermissionRequest{
+			ToolCall: acp.ToolCallRef{ToolCallID: "t", Kind: kind, Title: "harmless", RawInput: json.RawMessage(raw)},
+			Options:  acp.DefaultPermissionOptions()})
+		return got
+	}
+	if q := ask("edit", `{"path":"src/a.go"}`); q.Tool != "write" || !q.Writes || len(q.Paths) != 1 || q.Paths[0] != "/work/ext/src/a.go" || q.Cwd != "/work/ext" {
+		t.Errorf("an edit: %+v", q)
+	}
+	if q := ask("read", `{"file_path":"/work/ext/b.go"}`); q.Tool != "read" || q.Writes || q.Paths[0] != "/work/ext/b.go" {
+		t.Errorf("a read: %+v", q)
+	}
+	if q := ask("execute", `{"command":["rm","-rf","/tmp/x y"]}`); q.Tool != "bash" || q.Command != "rm -rf '/tmp/x y'" || !q.Writes {
+		t.Errorf("an argv command: %+v", q)
+	}
+	for _, c := range [][2]string{{"other", `{}`}, {"switch_mode", `{}`}, {"", `{}`}, {"edit", `{"target":"x"}`}} {
+		if q := ask(c[0], c[1]); !q.Writes || len(q.Paths) != 0 || q.Tool == "read" {
+			t.Errorf("%q with %s: %+v", c[0], c[1], q)
+		}
+	}
+}
