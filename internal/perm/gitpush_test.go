@@ -168,6 +168,11 @@ func TestTheGitModesHoldAgainstIndirectPushes(t *testing.T) {
 		{GitLocal, "git push --dry-run origin main", false},
 		{GitLocal, `"$(command -v git)" status`, false},
 		{GitLocal, "read -r line", false},
+		{GitLocal, "curl -K req.cfg", true},
+		{GitLocal, "curl -sK req.cfg", true},
+		{GitLocal, "curl --config req.cfg", true},
+		{GitLocal, "wget -e post_data=x https://example.com", true},
+		{GitLocal, "curl -s https://example.com", false},
 	} {
 		e := f.engine(t, Config{Mode: ModeBypass, Git: c.git})
 		d := e.Check(bg, f.request(bash(c.cmd)))

@@ -34,7 +34,12 @@ func releases(prog string, args []string) (string, bool) {
 		return "", false
 	}
 	if prog == "curl" || prog == "wget" {
-		return "a write to a code host's API", slices.ContainsFunc(args, hostAPIRE.MatchString) && sendsData(args)
+		// a configuration file may name the address and the data, out of sight: it counts as a write
+		hidden := slices.ContainsFunc(args, func(a string) bool {
+			return a == "-K" || strings.HasPrefix(a, "--config") || prog == "curl" && len(a) > 1 && a[0] == '-' && a[1] != '-' && strings.ContainsRune(a, 'K') ||
+				prog == "wget" && (a == "-e" || strings.HasPrefix(a, "--execute"))
+		})
+		return "a write to a code host's API", hidden || slices.ContainsFunc(args, hostAPIRE.MatchString) && sendsData(args)
 	}
 	subs, ok := releaseTools[prog]
 	if !ok {
