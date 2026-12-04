@@ -113,7 +113,7 @@
     ['plugins.profile', 'Profile and filter', 'the profile, where a change is saved, and the filter of the list', 0, 0, 12, 3],
     ['plugins.tools', 'Tools', 'what the agents can call', 0, 3, 12, 8],
     ['plugins.extensions', 'Extensions', 'skills, commands, agents, hooks and instructions read from files', 0, 11, 12, 6],
-    ['plugins.team', 'Agents', 'how agents delegate work to child agents', 0, 17, 12, 6],
+    ['plugins.agents', 'Agents', 'child agents, goals and the work that runs around them', 0, 17, 12, 6],
     ['plugins.interface', 'Interface', 'the views of this page', 0, 23, 12, 6],
     ['plugins.external', 'External', 'plugins installed from outside Sleipnir', 0, 29, 12, 3],
     ['plugins.core', 'Core', 'always on: Sleipnir needs them to run', 0, 32, 12, 4],

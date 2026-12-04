@@ -23,7 +23,7 @@
   const CATS = [
     ['tools', 'Tools', 'what the agents can call'],
     ['extensions', 'Extensions', 'skills, commands, agents, hooks and instructions read from files'],
-    ['team', 'Agents', 'how agents delegate work to child agents'],
+    ['agents', 'Agents', 'child agents, goals and the work that runs around them'],
     ['interface', 'Interface', 'the views of this page'],
     ['external', 'External', 'installed from outside Sleipnir: off until you turn them on'],
     ['core', 'Core', 'always on: Sleipnir needs them to run'],
@@ -135,8 +135,9 @@
   SL.bus.on('plugins-changed', () => { const c = SL.views.current; if (c && !!c.off !== !P.viewOn(c.name)) SL.views.show(c.name, c.params); });
 
   /* ---------------------------------------------------------------- pure parts (also read by the tests) */
-  /** The category a plugin is listed under: core and external first, else its own. */
-  const catOf = p => (p.core ? 'core' : p.external ? 'external' : CATS.some(c => c[0] === p.category) ? p.category : 'external');
+  /** The category a plugin is listed under: core and external first, else its own ('agents' for the 'team' of an older server), and
+   *  External for a category the page does not know. */
+  const catOf = p => { const c = p.category === 'team' ? 'agents' : p.category; return p.core ? 'core' : p.external ? 'external' : CATS.some(x => x[0] === c) ? c : 'external'; };
   /** "adds: 2 tools fs_read, fs_write · view Files", from contributes ('' when it adds nothing). */
   function addsText(list) {
     const by = {}, order = [];

@@ -16,38 +16,32 @@
     row('recall', 'Recall', 'tools', 'Search what earlier sessions of this project said and did.', { contributes: [C('tool', 'recall')] }),
     row('skill', 'Skill loader', 'tools', 'Lets an agent load a skill when the task needs it.', { contributes: [C('tool', 'skill')], requires: ['skills'] }),
     row('memory', 'Memory', 'tools', 'Notes an agent keeps across compactions.', { contributes: [C('tool', 'memory')] }),
-    row('plan', 'Plan', 'tools', 'The shared plan: steps the manager writes and the team ticks off.', { contributes: [C('tool', 'plan'), C('web.card', 'plan')] }),
+    row('plan', 'Plan', 'tools', 'Keeps each agent\'s plan in front of it.', { contributes: [C('tool', 'plan'), C('web.card', 'plan')] }),
     row('mcp', 'MCP client', 'tools', 'Connect the tool servers listed in the configuration.', { contributes: [C('tool', 'mcp__*'), C('slash', 'mcp'), C('web.setting', 'MCP servers')] }),
     /* extensions */
     row('skills', 'Skills', 'extensions', 'Skills from ~/.sleipnir/skills and the project.', { contributes: [C('skill', '*'), C('slash', 'skills')] }),
     row('builtin-skills', 'Built-in skills', 'extensions', 'The skills that ship with Sleipnir (Blender, reverse engineering ...).', { contributes: [C('skill', 'blender'), C('skill', 'reverse-engineering')] }),
     row('commands', 'Custom commands', 'extensions', 'Your own slash commands from .sleipnir/commands.', { contributes: [C('slash', '*')] }),
-    row('agents', 'Agent definitions', 'extensions', 'Extra agent roles defined in .sleipnir/agents.', { contributes: [C('role', '*')] }),
     row('hooks', 'Hooks', 'extensions', 'Commands that run before and after tool calls.', { state: 'error', reason: 'hooks.json line 4: unknown event "PreTool" (did you mean "PreToolUse"?)', contributes: [C('hook', 'PreToolUse'), C('hook', 'PostToolUse')] }),
     row('instructions', 'Instruction files', 'extensions', 'AGENTS.md and CLAUDE.md read into the shared prompt.', { contributes: [C('prompt', 'AGENTS.md')] }),
-    /* team */
-    row('swarm', 'Team', 'team', 'A manager and workers of eight roles share one board.', { state: 'restart', reason: 'applies when the team starts again', layer: 'project', contributes: [C('role', 'manager'), C('slash', 'swarm'), C('web.view', 'Board')],
-      config_schema: { type: 'object', properties: { workers: { type: 'integer', title: 'Workers', description: '0 is a single agent; a team has at least 8', minimum: 0, default: 8 }, isolation: { type: 'string', title: 'Isolation', enum: ['none', 'worktree'], default: 'worktree' } } } }),
-    row('mailman', 'Mailman', 'team', 'Reads worker mail and routes it, so the manager reads less.', { state: 'pending', reason: 'needs swarm', requires: ['swarm'], contributes: [C('role', 'mailman'), C('event', 'mail')],
-      config_schema: { type: 'object', properties: { model: { type: 'string', title: 'Model', description: 'the model mailman runs on; empty uses the worker model' } } } }),
-    row('auto-docs', 'Auto docs', 'team', 'Keeps README and docs in step with the code after each merge.', { requires: ['swarm'], contributes: [C('role', 'docs')], config_schema: { type: 'object', properties: { paths: { type: 'string', title: 'Paths', default: 'README.md, docs/' } } } }),
-    row('manager-approves', 'Manager approves', 'team', 'The manager answers the routine questions of its workers.', { requires: ['swarm'], contributes: [C('hook', 'approval')] }),
-    row('push-progress', 'Push progress', 'team', 'Pushes the branch and comments on the pull request as tasks merge.', { experimental: true, default: false, enabled: false, state: 'off', contributes: [C('event', 'push')], config_schema: { type: 'object', properties: { every: { type: 'string', title: 'Push after', enum: ['task', 'hour'], default: 'task' }, draft: { type: 'boolean', title: 'Open as draft', default: true } } } }),
-    row('goal', 'Goal', 'team', 'A goal the team keeps working on until it is met.', { contributes: [C('slash', 'goal'), C('web.card', 'goal')], config_schema: { type: 'object', properties: { max_turns: { type: 'integer', title: 'Turns at most', minimum: 1, default: 40 } } }, config: { max_turns: 60 } }),
-    row('delivery', 'Delivery', 'team', 'Opens a pull request, fixes CI and review comments, and merges.', { default: false, enabled: false, state: 'off', contributes: [C('slash', 'delivery'), C('cli', 'pr')] }),
-    row('checkpoints', 'Checkpoints', 'team', 'A checkpoint after every change, to diff and restore.', { contributes: [C('slash', 'rewind'), C('web.view', 'Checkpoints')] }),
+    /* agents */
+    row('agents', 'Child agents', 'agents', 'Agents may start child agents for parts of a job.', { state: 'restart', reason: 'applies when the session starts again', layer: 'project', contributes: [C('tool', 'agent'), C('role', '*'), C('slash', 'agents')] }),
+    row('goal', 'Standing goals', 'agents', '/goal: work until a goal is met, judged on evidence.', { contributes: [C('slash', 'goal'), C('event', 'goal')], config_schema: { type: 'object', properties: { max_turns: { type: 'integer', title: 'Turns at most', minimum: 1, default: 40 } } }, config: { max_turns: 60 } }),
+    row('lessons', 'Lesson memory', 'agents', 'What earlier goals taught, recalled when a goal starts.', { requires: ['goal'], contributes: [C('prompt', 'lessons')] }),
+    row('research', 'Deep research', 'agents', 'The agents research a question on the web, every quote checked on its page, and publish a wiki.', { state: 'pending', reason: 'needs web', requires: ['web', 'goal'], contributes: [C('tool', 'research'), C('slash', 'research')],
+      config_schema: { type: 'object', properties: { model: { type: 'string', title: 'Model', description: 'the model the researchers run on; empty uses the session\'s' } } } }),
+    row('scan', 'Deep scan', 'agents', 'The agents map a repository at a pinned commit and report only the holes the sandbox reproduced.', { experimental: true, default: false, enabled: false, state: 'off', requires: ['goal'], contributes: [C('tool', 'scan'), C('slash', 'scan'), C('cli', 'scan')], config_schema: { type: 'object', properties: { depth: { type: 'string', title: 'Depth', enum: ['quick', 'deep'], default: 'quick' }, sandbox: { type: 'boolean', title: 'Reproduce in a sandbox', default: true } } } }),
+    row('delivery', 'GitHub delivery', 'agents', 'Auto-fix CI and reviews, and Auto-merge, for each objective.', { default: false, enabled: false, state: 'off', contributes: [C('slash', 'delivery')] }),
+    row('recon', 'Project survey', 'agents', 'A short survey of the project in the shared prompt.', { contributes: [C('prompt', 'recon'), C('slash', 'recon')] }),
     /* interface */
-    row('view:cockpit', 'Cockpit view', 'interface', 'The horse, the stalls, the gantt and the board on one page.', { contributes: [C('web.view', 'Cockpit'), C('web.nav', 'Cockpit')] }),
-    row('view:workspace', 'Workspace view', 'interface', 'Files, Changes, Checkpoints and Merge, with the diff.', { contributes: [C('web.view', 'Files'), C('web.view', 'Changes'), C('web.view', 'Checkpoints'), C('web.view', 'Merge')] }),
+    row('view:workspace', 'Workspace view', 'interface', 'Files, Changes and Checkpoints, with the diff.', { contributes: [C('web.view', 'Files'), C('web.view', 'Changes'), C('web.view', 'Checkpoints')] }),
     row('view:cache', 'Cache view', 'interface', 'The prompt by layer, requests and cache breaks.', { contributes: [C('web.view', 'Cache')] }),
-    row('view:mail', 'Mail view', 'interface', 'Every mail between agents, with its text.', { contributes: [C('web.view', 'Mail')] }),
-    row('view:board', 'Board view', 'interface', 'The task board with its dependencies.', { contributes: [C('web.view', 'Board')] }),
-    row('view:replay', 'Replay view', 'interface', 'The session as a recording: scrub and speed.', { enabled: false, state: 'off', layer: 'user', contributes: [C('web.view', 'Replay')] }),
-    row('view:sessions', 'Sessions view', 'interface', 'Live and recorded sessions, prune and delete.', { contributes: [C('web.view', 'Sessions')] }),
+    row('view:memory', 'Memory view', 'interface', 'The agents\' notes, the instruction files and the lessons.', { enabled: false, state: 'off', layer: 'user', contributes: [C('web.view', 'Memory')] }),
+    row('view:sessions', 'Sessions view', 'interface', 'Live and recorded sessions: resume, replay, prune.', { contributes: [C('web.view', 'Sessions')] }),
     row('view:tools', 'Tools view', 'interface', 'Every sleipnir command with a form, Doctor and Schedule.', { contributes: [C('web.view', 'Tools'), C('web.view', 'Doctor'), C('web.view', 'Schedule')] }),
     row('view:plugins', 'Plugins view', 'interface', 'This page: turn parts of Sleipnir on and off.', { contributes: [C('web.view', 'Plugins')] }),
     /* external */
-    row('acme-review', 'Acme review', 'external', 'Reviews each merged task against the Acme style guide.', { external: true, experimental: true, default: false, enabled: false, state: 'off', layer: 'default', contributes: [C('skill', 'acme-style'), C('slash', 'acme-review'), C('web.card', 'Acme review')], config_schema: { type: 'object', properties: { strict: { type: 'boolean', title: 'Strict', description: 'fail a task on any finding', default: false } } } }),
+    row('acme-review', 'Acme review', 'external', 'Reviews each change against the Acme style guide.', { external: true, experimental: true, default: false, enabled: false, state: 'off', layer: 'default', contributes: [C('skill', 'acme-style'), C('slash', 'acme-review'), C('web.card', 'Acme review')], config_schema: { type: 'object', properties: { strict: { type: 'boolean', title: 'Strict', description: 'fail a change on any finding', default: false } } } }),
     /* core */
     core('core:kernel', 'Kernel', 'The plugin registry and the event bus everything else plugs into.'),
     core('core:config', 'Configuration', 'Reads the layered configuration files.', [C('cli', 'config')]),
@@ -55,15 +49,15 @@
     core('core:agent-loop', 'Agent loop', 'Sends the prompt, runs the tools, appends the results.'),
     core('core:providers', 'Providers', 'Reaches the model endpoints and keeps their keys.', [C('cli', 'login'), C('provider', '*')]),
     core('core:web-shell', 'Web shell', 'This page\'s frame: the header, the rails and the chat.'),
+    core('checkpoints', 'Checkpoints', 'A snapshot of the files before each change, for /rewind.', [C('slash', 'rewind')]),
     core('view:settings', 'Settings view', 'Models, roles, budget, permissions and the rest.', [C('web.view', 'Settings')]),
   ];
   const catalogue = {
     profile: 'standard',
     profiles: [
-      { id: 'standard', title: 'Standard', description: 'Everything most projects need: the team, the tools and every view.' },
-      { id: 'minimal', title: 'Minimal', description: 'A single agent with files and the shell; no team, no extras.' },
-      { id: 'team', title: 'Team', description: 'Standard, with delivery and progress pushes for unattended teams.' },
-      { id: 'headless', title: 'Headless', description: 'For scheduled runs: no web views, nobody to answer.' },
+      { id: 'standard', title: 'Standard', description: 'Everything Sleipnir does by default.' },
+      { id: 'minimal', title: 'Minimal', description: 'One agent with the file and shell tools: nothing else in the prompt.' },
+      { id: 'headless', title: 'Headless', description: 'Standard without the web views, for scripts and CI.' },
     ],
     restart: true,
     plugins,
@@ -86,7 +80,7 @@
   const ok = data => Promise.resolve({ ok: true, status: 200, data: copy(data) });
   const none = () => Promise.resolve({ ok: false, status: 404, code: 'not_found', message: 'not served by the reference page' });
   const entry = id => db.plugins.find(p => p.id === id);
-  const decide = (p, on, layer) => { p.enabled = !!on; p.layer = layer; p.state = p.category === 'interface' ? (on ? 'on' : 'off') : 'restart'; p.reason = p.state === 'restart' ? 'applies when the team starts again' : ''; db.restart = db.plugins.some(x => x.state === 'restart'); };
+  const decide = (p, on, layer) => { p.enabled = !!on; p.layer = layer; p.state = p.category === 'interface' ? (on ? 'on' : 'off') : 'restart'; p.reason = p.state === 'restart' ? 'applies when the session starts again' : ''; db.restart = db.plugins.some(x => x.state === 'restart'); };
   SL.api = {
     tab: id => '/api/sessions/' + encodeURIComponent(String(id)), seg: s => encodeURIComponent(String(s == null ? '' : s)),
     get: () => none(), post: () => none(), del: () => none(),

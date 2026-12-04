@@ -42,26 +42,26 @@ test('the catalogue is fetched for the active session at boot, and a view of eve
   assert.ok(L.SL.plugins.cat, 'the catalogue arrived');
   await show(L, 'plugins');
   const groups = L.doc.querySelectorAll('.plg-grp').map(g => g.dataset.cat);
-  assert.deepEqual(groups, ['tools', 'extensions', 'team', 'interface', 'external', 'core']);
+  assert.deepEqual(groups, ['tools', 'extensions', 'agents', 'interface', 'external', 'core']);
   assert.deepEqual(L.doc.querySelectorAll('.plg-grp h2').map(h => h.textContent), ['Tools', 'Extensions', 'Agents', 'Interface', 'External', 'Core']);
   const all = catalogue().plugins.map(p => p.id).sort();
   assert.deepEqual(L.doc.querySelectorAll('.plg').map(r => r.dataset.plg).sort(), all, 'every plugin has a row');
-  const mm = L.$('[data-plg="mailman"]');
-  assert.match(mm.textContent, /pending: needs swarm/); assert.match(mm.textContent, /adds: role mailman · event mail/); assert.match(mm.textContent, /set by the profile \(Standard\)/);
+  const rs = L.$('[data-plg="research"]');
+  assert.match(rs.textContent, /pending: needs web/); assert.match(rs.textContent, /adds: tool research · command \/research/); assert.match(rs.textContent, /set by the profile \(Standard\)/);
   assert.match(L.$('[data-plg="hooks"]').textContent, /error/); assert.match(L.$('[data-plg="hooks"] .plg-why').textContent, /unknown event/);
-  assert.match(L.$('[data-plg="swarm"]').textContent, /applies on restart/);
+  assert.match(L.$('[data-plg="agents"]').textContent, /applies on restart/);
   assert.match(L.$('[data-plg="acme-review"]').textContent, /external/);
 });
 
 test('the filters and the search: on, off, experimental, external, and every word of the search', async () => {
   const L = await page(catalogue()), P = L.SL.plugins, cat = P.cat;
   const ids = st => P.groups(cat, Object.assign({ q: '', f: 'all' }, st)).flatMap(g => g.rows.map(p => p.id));
-  assert.deepEqual(plain(ids({ f: 'off' })).sort(), ['acme-review', 'delivery', 'push-progress', 'view:replay', 'web']);
-  assert.deepEqual(plain(ids({ f: 'experimental' })).sort(), ['acme-review', 'push-progress']);
+  assert.deepEqual(plain(ids({ f: 'off' })).sort(), ['acme-review', 'delivery', 'scan', 'view:memory', 'web']);
+  assert.deepEqual(plain(ids({ f: 'experimental' })).sort(), ['acme-review', 'scan']);
   assert.deepEqual(plain(ids({ f: 'external' })), ['acme-review']);
   assert.ok(ids({ f: 'on' }).includes('core:kernel') && !ids({ f: 'on' }).includes('web'), 'core plugins are on');
-  assert.deepEqual(plain(ids({ q: 'MAIL' })).sort(), ['mailman', 'view:mail']);
-  assert.deepEqual(plain(ids({ q: 'view replay' })), ['view:replay'], 'every word must appear');
+  assert.deepEqual(plain(ids({ q: 'LESSONS' })).sort(), ['lessons', 'view:memory']);
+  assert.deepEqual(plain(ids({ q: 'view memory' })), ['view:memory'], 'every word must appear');
   assert.deepEqual(plain(ids({ q: 'web_fetch' })), ['web'], 'what a plugin adds is searched');
   /* on the page: the chips and the box */
   await show(L, 'plugins');
@@ -77,9 +77,9 @@ test('the filters and the search: on, off, experimental, external, and every wor
 test('a switch sends POST /api/plugins/{id} with enabled and the scope, at once; a settings form sends its values; the profile is sent', async () => {
   const L = await page(catalogue());
   await show(L, 'plugins'); L.posts.length = 0;
-  const sw = L.$('[data-sw="mailman"]'); sw.checked = false; sw.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
-  assert.deepEqual(plain(L.posts.map(p => [p.method, p.path, p.body])), [['POST', '/api/plugins/mailman', { enabled: false, scope: 'user' }]]);
-  assert.equal(L.SL.plugins.find('mailman').enabled, false, 'the answer\'s entry replaces the old one');
+  const sw = L.$('[data-sw="research"]'); sw.checked = false; sw.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  assert.deepEqual(plain(L.posts.map(p => [p.method, p.path, p.body])), [['POST', '/api/plugins/research', { enabled: false, scope: 'user' }]]);
+  assert.equal(L.SL.plugins.find('research').enabled, false, 'the answer\'s entry replaces the old one');
   /* This project: the next change is saved for the project */
   L.$('[data-scope="project"]').click(); await L.settle(); L.posts.length = 0;
   const w = L.$('[data-sw="web"]'); w.checked = true; w.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
@@ -90,9 +90,9 @@ test('a switch sends POST /api/plugins/{id} with enabled and the scope, at once;
   f.value = '80'; L.$('[data-form="goal"]').dispatchEvent(new FakeEvent('submit', { bubbles: true, cancelable: true })); await L.settle();
   assert.deepEqual(plain(L.posts.map(p => [p.path, p.body])), [['/api/plugins/goal', { config: { max_turns: 80 }, scope: 'project' }]]);
   /* an enum field is a select, a boolean a switch */
-  L.$('[data-open="push-progress"]').click(); await L.settle();
-  assert.equal(L.$('[data-form="push-progress"] [data-fk="every"]').localName, 'select');
-  assert.equal(L.$('[data-form="push-progress"] [data-fk="draft"]').getAttribute('type'), 'checkbox');
+  L.$('[data-open="scan"]').click(); await L.settle();
+  assert.equal(L.$('[data-form="scan"] [data-fk="depth"]').localName, 'select');
+  assert.equal(L.$('[data-form="scan"] [data-fk="sandbox"]').getAttribute('type'), 'checkbox');
   /* the profile picker */
   L.posts.length = 0; const sel = L.$('#pprof'); sel.value = 'minimal'; sel.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
   assert.deepEqual(plain(L.posts.map(p => [p.path, p.body])), [['/api/plugins/profile', { profile: 'minimal', scope: 'project' }]]);
@@ -114,11 +114,11 @@ test('the Apply bar counts the changes that wait for the session and its button 
   const L = await page(catalogue());
   await show(L, 'plugins');
   const bar = L.$('.plg-apply .pendbar'); assert.ok(bar, 'the bar is shown while a change waits');
-  assert.match(bar.textContent, /1 plugin change waits for the session to start again: Team\. The conversation carries over\./);
+  assert.match(bar.textContent, /1 plugin change waits for the session to start again: Child agents\. The conversation carries over\./);
   L.$('[data-do="apply"]').click(); await L.settle(); L.posts.length = 0;
   L.$('#overlayHost [data-ok]').click(); await L.settle();
   assert.deepEqual(plain(L.posts.map(p => [p.path, p.body])), [['/api/sessions/a/restart', { kind: 'restart', fresh: false, flags: [] }]]);
-  const c2 = catalogue({ swarm: { state: 'on', layer: 'profile', reason: '' } }); c2.restart = false;
+  const c2 = catalogue({ agents: { state: 'on', layer: 'profile', reason: '' } }); c2.restart = false;
   const L2 = await page(c2); await show(L2, 'plugins');
   assert.ok(L2.$('.plg-apply .pendbar') === null, 'no bar when nothing waits');
 });
@@ -166,13 +166,13 @@ test('what a plugin adds, in words', async () => {
 
 test('text from the server is text: a hostile title, description, reason, contribution, setting and profile make no element', async () => {
   const EVIL = '<img src=x onerror="window.__pwn=1"><script>window.__pwn=2</script>"\'&';
-  const c = catalogue({ mailman: { title: EVIL, description: EVIL, reason: EVIL, contributes: [{ kind: 'role', name: EVIL }], config: { model: EVIL } }, hooks: { reason: EVIL }, 'view:cache': { enabled: false, state: 'off', title: EVIL } });
+  const c = catalogue({ research: { title: EVIL, description: EVIL, reason: EVIL, contributes: [{ kind: 'role', name: EVIL }], config: { model: EVIL } }, hooks: { reason: EVIL }, 'view:cache': { enabled: false, state: 'off', title: EVIL } });
   c.profiles[0].title = EVIL; c.profiles[0].description = EVIL;
   const L = await page(c);
-  await show(L, 'plugins'); L.$('[data-open="mailman"]').click(); await L.settle();
+  await show(L, 'plugins'); L.$('[data-open="research"]').click(); await L.settle();
   assert.equal(L.doc.querySelectorAll('.v-plugins img').length + L.doc.querySelectorAll('.v-plugins script').length, 0);
-  assert.ok(L.$('[data-plg="mailman"] .plg-h b').textContent === EVIL, 'the title shows as typed');
-  assert.ok(L.$('[data-form="mailman"] [data-fk="model"]').getAttribute('value') === EVIL, 'the setting shows as typed');
+  assert.ok(L.$('[data-plg="research"] .plg-h b').textContent === EVIL, 'the title shows as typed');
+  assert.ok(L.$('[data-form="research"] [data-fk="model"]').getAttribute('value') === EVIL, 'the setting shows as typed');
   await show(L, 'cache');
   assert.equal(L.doc.querySelectorAll('.v-cache img').length + L.doc.querySelectorAll('.v-cache script').length, 0);
   assert.ok(L.$('.v-cache h2').textContent === EVIL, 'the note names the plugin as typed');
@@ -182,13 +182,13 @@ test('the Plugins page is a page of sections: a heading that says what plugins a
   const c = catalogue(); c.plugins = c.plugins.filter(p => !p.external);
   const L = await page(c); await show(L, 'plugins');
   assert.equal(L.$('.v-plugins .pg-grid').dataset.page, 'plugins');
-  assert.deepEqual(L.doc.querySelectorAll('.v-plugins .pg-card').map(d => d.dataset.card), ['plugins.profile', 'plugins.tools', 'plugins.extensions', 'plugins.team', 'plugins.interface', 'plugins.external', 'plugins.core']);
+  assert.deepEqual(L.doc.querySelectorAll('.v-plugins .pg-card').map(d => d.dataset.card), ['plugins.profile', 'plugins.tools', 'plugins.extensions', 'plugins.agents', 'plugins.interface', 'plugins.external', 'plugins.core']);
   assert.match(L.$('.v-plugins .sethead p').textContent, /^Sleipnir is made of plugins/);
   assert.match(L.$('[data-card="plugins.profile"]').textContent, /A profile is a starting set of plugins/);
   assert.match(L.$('.plg-grp[data-cat="external"]').textContent, /Plugins installed from outside Sleipnir appear here, off until you turn them on: sleipnir plugins add DIR/);
   /* a Settings switch that is a plugin opens this page on its row */
-  L.SL.views.show('plugins', { focus: 'mailman' }); await L.settle(); await L.step(0.05);
-  assert.ok(L.$('[data-plg="mailman"]').classList.contains('plg-hl'), 'the row asked for is marked');
+  L.SL.views.show('plugins', { focus: 'research' }); await L.settle(); await L.step(0.05);
+  assert.ok(L.$('[data-plg="research"]').classList.contains('plg-hl'), 'the row asked for is marked');
   assert.deepEqual(L.errors, []);
 });
 
