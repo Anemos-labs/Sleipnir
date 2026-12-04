@@ -398,6 +398,9 @@ func mapInBandError(e *apiError) *provider.Error {
 	default:
 		pe.Kind = provider.ErrBadRequest
 	}
+	// the number alone is not the whole answer: a prompt over the window comes as a plain 400, and many endpoints send a string
+	// code ("context_length_exceeded") where a number was expected
+	pe.Kind = provider.RefineKind(pe.Kind, provider.ErrorCode(e.Code), e.Message)
 	return pe
 }
 

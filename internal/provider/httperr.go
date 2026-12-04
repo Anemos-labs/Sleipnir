@@ -21,7 +21,9 @@ func HTTPError(status int, h http.Header, body []byte) *Error {
 	e := &Error{Status: status, Raw: CapRaw(body)}
 	var env struct {
 		Error struct {
-			Message  string `json:"message"`
+			Message  string          `json:"message"`
+			Code     json.RawMessage `json:"code"`
+			Type     string          `json:"type"`
 			Metadata struct {
 				ProviderMessage string `json:"provider_message"`
 				ProviderName    string `json:"provider_name"`
@@ -55,7 +57,6 @@ func HTTPError(status int, h http.Header, body []byte) *Error {
 	if d, ok := ParseRetryAfter(h.Get("Retry-After"), time.Now(), 0); ok {
 		e.RetryAfter = d
 	}
-	lower := strings.ToLower(msg)
 	switch {
 	case status == 401 || status == 403:
 		e.Kind = ErrAuth
@@ -71,15 +72,52 @@ func HTTPError(status int, h http.Header, body []byte) *Error {
 		e.Kind = ErrServer
 	case status == 400 || status == 404 || status == 413 || status == 422:
 		e.Kind = ErrBadRequest
-		if strings.Contains(lower, "context length") || strings.Contains(lower, "context_length") ||
-			strings.Contains(lower, "maximum context") || strings.Contains(lower, "too many tokens") ||
-			strings.Contains(lower, "exceeds the context") || status == 413 {
+		if status == 413 {
 			e.Kind = ErrContextLength
 		}
 	default:
 		e.Kind = ErrUnknown
 	}
+	e.Kind = RefineKind(e.Kind, ErrorCode(env.Error.Code)+" "+env.Error.Type, msg)
 	return e
+}
+
+// ErrorCode is the code member of an error body as text: endpoints send a string ("context_length_exceeded") or a number (400);
+// anything else is "".
+func ErrorCode(raw json.RawMessage) string {
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var n json.Number
+	if json.Unmarshal(raw, &n) == nil {
+		return n.String()
+	}
+	return ""
+}
+
+// RefineKind corrects a kind decided from a status (or an in-band number) by what the error says it is. An exhausted quota is a
+// payment failure whatever status carries it (OpenAI answers one with 429, which would otherwise be retried as a rate limit), and a
+// prompt over the window is a context-length failure, which compaction cures, where the status only said "bad request". code is the
+// error's code and type, msg its message; a kind they say nothing about is returned as it is.
+func RefineKind(k ErrKind, code, msg string) ErrKind {
+	code, lower := strings.ToLower(code), strings.ToLower(msg)
+	switch {
+	case strings.Contains(code, "insufficient_quota") || strings.Contains(code, "billing_hard_limit") ||
+		strings.Contains(lower, "exceeded your current quota"):
+		return ErrPayment
+	case strings.Contains(code, "context_length") && (k == ErrBadRequest || k == ErrUnknown || k == ErrServer):
+		// an in-band error with a string code has no status to go by (ErrServer); the code is explicit
+		return ErrContextLength
+	case k != ErrBadRequest && k != ErrUnknown:
+		// a message is weaker evidence: a server error or a rate limit that mentions tokens is not a prompt over the window
+		return k
+	case strings.Contains(lower, "context length") || strings.Contains(lower, "context_length") ||
+		strings.Contains(lower, "maximum context") || strings.Contains(lower, "too many tokens") ||
+		strings.Contains(lower, "exceeds the context"):
+		return ErrContextLength
+	}
+	return k
 }
 
 // TransportError classifies a failure that happened below HTTP. parent is the caller's context: its cancellation is "cancelled" (which

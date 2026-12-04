@@ -88,3 +88,28 @@ type timeoutErr struct{}
 func (timeoutErr) Error() string   { return "i/o timeout" }
 func (timeoutErr) Timeout() bool   { return true }
 func (timeoutErr) Temporary() bool { return true }
+
+// An exhausted quota is a payment failure whatever status carries it: OpenAI answers one with 429, and a ChatGPT plan at its limit
+// comes as a 429 too. Neither is retried, and neither is waited out as an outage; a real rate limit still is.
+func TestAnExhaustedQuotaIsNotWaitedOutAsARateLimit(t *testing.T) {
+	quota := HTTPError(429, http.Header{}, []byte(`{"error":{"message":"You exceeded your current quota, please check your plan and billing details.","type":"insufficient_quota","code":"insufficient_quota"}}`))
+	if quota.Kind != ErrPayment || quota.Retryable() || quota.Outage() != NotOutage {
+		t.Errorf("out of credit: kind %v retryable %v outage %v", quota.Kind, quota.Retryable(), quota.Outage())
+	}
+	plan := &Error{Kind: ErrPayment, Status: 429, Message: "usage limit reached"}
+	if plan.Outage() != NotOutage {
+		t.Errorf("a plan at its limit is waited out as an outage")
+	}
+	limit := HTTPError(429, http.Header{}, []byte(`{"error":{"message":"Rate limit reached: too many tokens per minute","code":"rate_limit_exceeded"}}`))
+	if limit.Kind != ErrRateLimit || !limit.Retryable() || limit.Outage() != OutageAnswered {
+		t.Errorf("a rate limit: kind %v retryable %v outage %v", limit.Kind, limit.Retryable(), limit.Outage())
+	}
+	window := HTTPError(400, http.Header{}, []byte(`{"error":{"message":"prompt is too long","code":"context_length_exceeded"}}`))
+	if window.Kind != ErrContextLength {
+		t.Errorf("a context_length_exceeded code is %v", window.Kind)
+	}
+	busy := HTTPError(503, http.Header{}, []byte(`{"error":{"message":"too many tokens in flight, try again"}}`))
+	if busy.Kind != ErrServer {
+		t.Errorf("a server error that mentions tokens is %v", busy.Kind)
+	}
+}
