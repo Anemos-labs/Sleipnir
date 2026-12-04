@@ -37,6 +37,9 @@ type Trees struct {
 	AfterWrite func(agent, path string)
 }
 
+// mergeRead, set only by tests, runs between a merge's reading of the parent's files and its check that they are unchanged.
+var mergeRead func()
+
 // mergeLocks serializes merges into one work tree: two children that finish together must not both read a file as it was
 // and each write their own merge of it, losing the other's change.
 var mergeLocks sync.Map // work tree root -> *sync.Mutex
@@ -170,7 +173,7 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		if err != nil {
 			return nil, err
 		}
-		w := write{rel: rel, entry: theirs}
+		w := write{rel: rel, entry: theirs, was: ours}
 		w.perm = ours.perm
 		if theirs.exec == was.exec && ours.ok {
 			w.exec = ours.exec // the child did not change it
@@ -202,6 +205,22 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		default:
 			// Added on both sides with different content, deleted on one and changed on the other, a link, or binary.
 			res.Conflicts = append(res.Conflicts, rel)
+		}
+	}
+	// The parent's agent and the person edit its directory without this lock: a file changed since the merge read it is a conflict,
+	// not something to overwrite with a merge of its older copy.
+	if mergeRead != nil {
+		mergeRead()
+	}
+	if len(res.Conflicts) == 0 {
+		for _, w := range writes {
+			now, err := working(filepath.Join(root, filepath.FromSlash(w.rel)))
+			if err != nil {
+				return nil, err
+			}
+			if !now.same(w.was) || now.exec != w.was.exec {
+				res.Conflicts = append(res.Conflicts, w.rel)
+			}
 		}
 	}
 	if len(res.Conflicts) > 0 {
@@ -331,6 +350,7 @@ type entry struct {
 type write struct {
 	rel string
 	entry
+	was entry // the parent's file as the merge read it
 }
 
 // same reports whether two sides hold the same content.

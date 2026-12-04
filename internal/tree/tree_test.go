@@ -1765,3 +1765,42 @@ func TestRebaseWaitsForAMergeIntoTheChildsTree(t *testing.T) {
 		t.Fatalf("the merge's file after the rebase: %q %v", b, err)
 	}
 }
+
+// The parent's directory is edited without the merge lock (by its agent, by the person): a file changed after the merge read it is
+// reported as a conflict and left as it is, and nothing of the merge is written.
+func TestAMergeDoesNotOverwriteAnEditMadeWhileItRan(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	trees := r.tree.d.Trees
+	base, err := trees.Base(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, dir, err := trees.Create(ctx, "child-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "shared.txt"), []byte("ONE\ntwo\nthree\nfour\nfive\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new.txt"), []byte("the child's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	edit := "one\ntwo\nthree\nfour\nfive\nthe person's line\n"
+	mergeRead = func() { _ = os.WriteFile(filepath.Join(r.dir, "shared.txt"), []byte(edit), 0o644) }
+	t.Cleanup(func() { mergeRead = nil })
+	res, err := trees.Merge(ctx, wt, base, r.dir, func(string) []string { return []string{"child-1"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Conflicts) != 1 || res.Conflicts[0] != "shared.txt" || len(res.Applied) != 0 {
+		t.Fatalf("merge %+v", res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "shared.txt")); string(b) != edit {
+		t.Fatalf("the edit made during the merge is gone: %q", b)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "new.txt")); err == nil {
+		t.Fatal("a merge that found a conflict wrote some of its files")
+	}
+}
