@@ -270,9 +270,7 @@ func MCPServers(m Manifest, settings map[string]any) (map[string]json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		quoted, _ := json.Marshal(dir)
-		inner := string(quoted[1 : len(quoted)-1])
-		s := strings.NewReplacer("${CLAUDE_PLUGIN_ROOT}", inner, "${SLEIPNIR_PLUGIN_ROOT}", inner).Replace(string(b))
+		s := expand(string(b), dir, m.Config, settings)
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(s), &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
