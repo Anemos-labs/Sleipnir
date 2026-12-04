@@ -605,6 +605,9 @@ func (a *Agent) account(resp *provider.Response, label string, model cost.Model)
 	a.planUsed = a.planUsed || model.Plan
 	delete(a.pendingRequests, label)
 	a.mu.Unlock()
+	if sp, ok := a.cfg.Sink.(SpendSink); ok {
+		sp.Spent(a.cfg.ID)
+	}
 	a.emit(events.TypeModelResponse, a.responsePayload(withList(map[string]any{
 		"req": label, "id": resp.ID, "model": resp.Model, "usage": resp.Usage, "cost_usd": usd,
 		"hit_ratio": resp.Usage.HitRatio(), "side": true, "stop": resp.Stop,

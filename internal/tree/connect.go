@@ -513,6 +513,17 @@ func (s *nativeSink) Response(agentID string, r *provider.Response, hit float64)
 	}
 }
 
+// Spent implements agent.SpendSink: a side request (a compaction) cost the child something, which the session's budget sees at once.
+func (s *nativeSink) Spent(string) {
+	if s.n.ag == nil {
+		return
+	}
+	_, cost := s.n.ag.Usage()
+	s.t.mu.Lock()
+	s.n.cost = max(s.n.cost, cost)
+	s.t.mu.Unlock()
+}
+
 // Notice implements agent.Sink.
 func (s *nativeSink) Notice(agentID, level, msg string) {
 	if s.ui != nil {

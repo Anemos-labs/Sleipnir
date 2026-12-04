@@ -700,3 +700,28 @@ func TestTheFirstStepHasASnapshotBeforeItsRequest(t *testing.T) {
 	}
 	t.Fatal("no snapshot at all")
 }
+
+// spendSink counts the side requests it is told cost the agent something.
+type spendSink struct {
+	agent.NopSink
+	n *atomic.Int64
+}
+
+func (s spendSink) Spent(string) { s.n.Add(1) }
+
+// A compaction is paid for by the agent that compacts: a sink that watches a budget across agents is told at once, not at the end of
+// the agent's turn.
+func TestACompactionsCostIsReportedAtOnce(t *testing.T) {
+	var told atomic.Int64
+	pl := tokenPlanner()
+	pl.SoftThreadTokens = 6500
+	pl.MinThreadTokens = 2000
+	r := newRig(t, rigOpts{planner: pl, sink: spendSink{n: &told}, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}},
+		scriptedWork(22, func(c *mock.Call) string { return compactorPatch(3)(c) }))
+	if _, err := r.agent.Run(context.Background(), "please build the whole thing"); err != nil {
+		t.Fatal(err)
+	}
+	if told.Load() == 0 {
+		t.Fatal("no compaction's cost was reported")
+	}
+}

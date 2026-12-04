@@ -85,6 +85,12 @@ type Sink interface {
 	Notice(agent, level, msg string)
 }
 
+// SpendSink is a Sink that is told when a side request (a compaction) changed what the agent has spent, so that what watches a
+// budget across agents sees it before the agent's next request rather than at the end of its turn.
+type SpendSink interface {
+	Spent(agent string)
+}
+
 // A Resetter is a Sink that can take back what it showed of a response that is being retried. When a request fails part-way
 // through a stream and is sent again, the text of the failed attempt has already been given to the sink; a sink that can do
 // something about it (end the line, drop the partial text, mark the start of the new attempt) implements this, and is called
