@@ -1,7 +1,9 @@
 package lessons
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -105,7 +107,9 @@ func (ix *keywordIndex) relevance(i int, q map[string]bool) float64 {
 func (ix *keywordIndex) cover(doc, q map[string]bool) float64 {
 	var hit, all float64
 	n := 0
-	for t := range doc {
+	// summed in one order: a float sum taken in map order can differ in its last bits from run to run, and a lesson at the
+	// similarity bound would be listed in one run and not the next
+	for _, t := range slices.Sorted(maps.Keys(doc)) {
 		w := ix.idf[t]
 		all += w
 		if q[t] {
