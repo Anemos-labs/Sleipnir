@@ -19,7 +19,7 @@ func TestTheBashToolRunsWithTheGitHold(t *testing.T) {
 	client, model := startMock(t, func(c *mock.Call) mock.Reply {
 		if assistantTurns(c) == 0 {
 			return mock.Reply{Text: "looking", ToolCalls: []mock.ToolCall{call("c1", "bash", map[string]any{
-				"command": `echo "mode=$SLEIPNIR_GIT_MODE"; git config --get-regexp 'url\..*\.pushinsteadof|core\.hookspath' | wc -l`})}}
+				"command": `echo "mode=$SLEIPNIR_GIT_MODE"; git config --get-regexp 'url\..*\.pushinsteadof|core\.hookspath' | wc -l | tr -d ' '`})}}
 		}
 		for _, m := range c.Messages {
 			if m.Role == "tool" {
