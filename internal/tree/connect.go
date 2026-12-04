@@ -415,7 +415,9 @@ func (a *nativeAgent) Prompt(ctx context.Context, sid, text string, out *acp.Age
 	var res *agent.Result
 	var err error
 	if card != "" {
-		res, err = a.ag.RunTask(ctx, text, card)
+		// the card says who the child is, the parent's prompt what it is to do: both are its assignment, which a fold of its first
+		// turn keeps in its notes, so the task is not reduced to a summary line
+		res, err = a.ag.RunTask(ctx, "", card+"\n\nYour task:\n"+text)
 	} else {
 		res, err = a.ag.Run(ctx, text)
 	}

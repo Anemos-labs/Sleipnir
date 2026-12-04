@@ -2012,3 +2012,34 @@ func TestAChildsMessageIsBounded(t *testing.T) {
 		t.Fatalf("after a huge chunk: %d bytes, valid %v", n.text.Len(), utf8.ValidString(n.text.String()))
 	}
 }
+
+// A child's first turn carries what its parent asks it to do inside its assignment, with the card that says who it is: a fold of
+// that turn keeps the assignment in the child's notes, so the task survives compaction.
+func TestAChildsTaskIsPartOfItsAssignment(t *testing.T) {
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Assignment = func(spec ChildSpec) string { return "You are " + spec.ID + "." }
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := r.tree.Spawn("main", SpawnRequest{Name: "c", Work: "research", Prompt: "TASK<report> about the parser"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{c.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.log.OfType(events.TypeUserInput) {
+		if e.Agent != c.ID {
+			continue
+		}
+		var d struct {
+			Assignment string `json:"assignment"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		if !strings.Contains(d.Assignment, "You are "+c.ID) || !strings.Contains(d.Assignment, "TASK<report> about the parser") {
+			t.Fatalf("the child's first input: %s", e.Data)
+		}
+		return
+	}
+	t.Fatal("the child had no input")
+}
