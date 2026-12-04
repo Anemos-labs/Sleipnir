@@ -155,9 +155,13 @@ func (d *DirBlobs) put(data []byte, durable bool) (core.Hash, error) {
 
 // syncFile flushes a file's data to the disk.
 func syncFile(p string) error {
-	f, err := os.Open(p)
+	// Windows flushes only a file opened for writing (a read-only handle is "access is denied"); a file that may not be opened
+	// so elsewhere is synced through a read-only handle, which those systems allow
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
 	if err != nil {
-		return err
+		if f, err = os.Open(p); err != nil {
+			return err
+		}
 	}
 	defer f.Close()
 	return f.Sync()
