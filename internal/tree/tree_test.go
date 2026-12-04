@@ -1934,3 +1934,30 @@ func TestAMergeWhoseWriteFailsLeavesNothingApplied(t *testing.T) {
 		t.Fatalf("shared.txt after the failed merge: %q", b)
 	}
 }
+
+// A spent budget starts no new turn: a child already there is not sent more work, as no new child is started (an external agent
+// answers to no budget of its own).
+func TestASpentBudgetSendsNoMoreWork(t *testing.T) {
+	var spent atomic.Int64 // cents
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Budget = func() float64 { return 1 }
+		d.Spent = func() float64 { return float64(spent.Load()) / 100 }
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := r.tree.Spawn("main", SpawnRequest{Name: "c", Work: "research", Prompt: "TASK<report>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{c.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	spent.Store(100)
+	if _, err := r.tree.Send(ctx, "main", c.ID, "TASK<report> again", false); err == nil || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("a send past the budget: %v", err)
+	}
+	spent.Store(50)
+	if _, err := r.tree.Send(ctx, "main", c.ID, "TASK<report> again", false); err != nil {
+		t.Fatalf("a send within the budget: %v", err)
+	}
+}

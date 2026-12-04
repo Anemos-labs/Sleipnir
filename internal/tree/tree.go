@@ -181,6 +181,7 @@ type Node struct {
 	err            string
 	unread         bool
 	cost           float64
+	costBase       float64           // an external child's cost before its current connection, which reports its own from zero
 	text           strings.Builder   // the current message (since the last tool call)
 	last           string            // the last line of activity, for status
 	toolNames      map[string]string // an external agent's tool calls by id: the name each started under, for its end
@@ -490,6 +491,9 @@ func (t *Tree) newIDLocked(name, work string) string {
 func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (*Node, error) {
 	if strings.TrimSpace(prompt) == "" {
 		return nil, errors.New("send needs a prompt")
+	}
+	if t.broke() { // before the lock: the spend is read through the tree's own snapshot
+		return nil, fmt.Errorf("the session's budget of $%.2f is spent: no more turns; finish with what you have", t.d.Budget())
 	}
 	t.mu.Lock()
 	n, err := t.childLocked(caller, id)

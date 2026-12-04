@@ -147,6 +147,9 @@ func (t *Tree) connectNative(ctx context.Context, n *Node, brief string) error {
 
 // connectExternal starts an external ACP agent in the child's directory.
 func (t *Tree) connectExternal(ctx context.Context, n *Node) error {
+	t.mu.Lock()
+	n.costBase = n.cost // a new connection reports its cost from zero
+	t.mu.Unlock()
 	var env []string
 	if t.d.ExternalEnv != nil {
 		env = t.d.ExternalEnv()
@@ -227,8 +230,14 @@ func (t *Tree) externalUpdate(n *Node, u acp.SessionUpdate) {
 	case acp.UpdateUsage:
 		if u.Cost > 0 {
 			t.mu.Lock()
-			n.cost = u.Cost
+			n.cost = max(n.cost, n.costBase+u.Cost)
+			running, client, sid := n.state == StateRunning, n.client, n.session
 			t.mu.Unlock()
+			// an external agent answers to no budget of its own: past the session's, its turn is stopped (its work stays in its
+			// tree, kept or merged as any other's)
+			if running && client != nil && t.broke() {
+				go func() { _ = client.Cancel(sid) }()
+			}
 		}
 	}
 }
