@@ -54,6 +54,9 @@ type delta struct {
 }
 
 type reasoningItem struct {
+	// ID names the item where the model behind the endpoint pairs it (a Responses reasoning item, "rs_…"): replayed without it,
+	// the item cannot be matched and its reasoning is dropped or refused.
+	ID        *string `json:"id,omitempty"`
 	Type      string  `json:"type"`
 	Text      *string `json:"text,omitempty"`
 	Summary   *string `json:"summary,omitempty"`
@@ -445,6 +448,9 @@ func (a *accumulator) applyDelta(d *delta, on func(provider.Event)) error {
 		cur.add(it)
 		if it.Signature != nil {
 			cur.item.Signature = it.Signature
+		}
+		if it.ID != nil {
+			cur.item.ID = it.ID
 		}
 		if it.Format != nil {
 			cur.item.Format = it.Format

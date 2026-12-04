@@ -125,7 +125,7 @@ var streams = []recorded{
 		": OPENROUTER PROCESSING\n\n" +
 		data(`{"id":"r1","model":"vendor/thinker","provider":"Other","choices":[{"index":0,"delta":{"role":"assistant","reasoning":"Let me think about ü"}}]}`) +
 		data(`{"id":"r1","choices":[{"index":0,"delta":{"reasoning":" this.","reasoning_details":[{"type":"reasoning.text","text":"step ","index":0,"format":"unknown"}]}}]}`) +
-		data(`{"id":"r1","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":"one 🧠","signature":"sig-0","index":0},{"type":"reasoning.encrypted","data":"QUJD","index":1}]}}]}`) +
+		data(`{"id":"r1","choices":[{"index":0,"delta":{"reasoning_details":[{"type":"reasoning.text","text":"one 🧠","signature":"sig-0","index":0},{"type":"reasoning.encrypted","data":"QUJD","id":"rs_123","format":"openai-responses-v1","index":1}]}}]}`) +
 		data(`{"id":"r1","choices":[{"index":0,"delta":{"content":"The answer is 42"},"finish_reason":null}]}`) +
 		data(`{"id":"r1","choices":[{"index":0,"delta":{"content":"."},"finish_reason":"length"}]}`) +
 		data(`{"id":"r1","choices":[],"usage":{"prompt_tokens":50,"completion_tokens":40,"completion_tokens_details":{"reasoning_tokens":25},"cost":"0.0004"}}`) +
@@ -146,7 +146,7 @@ var streams = []recorded{
 			}
 			var items []map[string]any
 			if err := json.Unmarshal(think.Wire, &items); err != nil || len(items) != 2 ||
-				items[0]["text"] != "step one 🧠" || items[0]["signature"] != "sig-0" || items[1]["data"] != "QUJD" {
+				items[0]["text"] != "step one 🧠" || items[0]["signature"] != "sig-0" || items[1]["data"] != "QUJD" || items[1]["id"] != "rs_123" {
 				t.Errorf("reasoning_details = %s (%v)", think.Wire, err)
 			}
 			if r.Usage.ReasoningTokens != 25 || r.Usage.OutputTokens != 40 || r.CostUSD == nil || *r.CostUSD != 0.0004 {
