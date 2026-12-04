@@ -151,6 +151,17 @@ func persistRisk(name string, args []string) *riskInfo {
 		if sub == "enable-linger" {
 			return &riskInfo{why: "loginctl enable-linger keeps the user's services running after logout"}
 		}
+	case "sleipnir":
+		// a job of the harness's own scheduler runs later with no one to ask, in the mode and with the budget and the check
+		// command the command line names; the session's sleipnir tool schedules within the session's own bounds
+		switch {
+		case sub == "daemon":
+			return &riskInfo{why: "sleipnir daemon runs the scheduled jobs after this session"}
+		case sub == "schedule":
+			if s2, _ := firstOperand(rest); s2 == "add" || s2 == "resume" {
+				return &riskInfo{why: "sleipnir schedule " + s2 + " sets a job to run after this session; the sleipnir tool's schedule action keeps it within the session's mode"}
+			}
+		}
 	case "schtasks":
 		if hasLong(args, "/create", "/Create", "/CREATE") {
 			return &riskInfo{why: "schtasks /create schedules a task that runs after this session"}
