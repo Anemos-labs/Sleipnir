@@ -84,10 +84,11 @@ search (all must appear, any case). Favorites, marked *, come first.
 	fs.Float64Var(&f.MaxOut, "max-price", 0, "only models with an output price of at most this many dollars per million tokens (a ChatGPT plan's model: the API list price of the same model)")
 	minCtx := fs.String("min-context", "", "only models with at least this context window (128k, 1m)")
 	fs.BoolVar(&f.OnlyFavorite, "fav", false, "only favorites")
-	if err := fs.Parse(args); err != nil {
+	words, err := parseInterspersed(fs, args) // the usage puts the words first: `models qwen --tools` is not a search for "--tools"
+	if err != nil {
 		return err
 	}
-	f.Words = fs.Args()
+	f.Words = words
 	if *filter != "" {
 		f.Words = append(f.Words, *filter)
 	}

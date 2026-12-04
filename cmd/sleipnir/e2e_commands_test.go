@@ -537,6 +537,9 @@ func TestModels(t *testing.T) {
 	assertRun(t, w.run("", append(base, "--all")...), 0, []string{"vendor/chat-large", "vendor/chat-small", "vendor/embedder"}, nil)
 	r = w.run("", append(base, "--filter", "small")...)
 	assertRun(t, r, 0, []string{"vendor/chat-small", "!vendor/chat-large"}, nil)
+	// words first, then flags, as the usage line has them: the flags are flags, not words to search for
+	r = w.run("", "models", "small", "--provider", "custom", "--base-url", ts.URL+"/v1", "--reasoning")
+	assertRun(t, r, 0, []string{"vendor/chat-small", "!vendor/chat-large"}, nil)
 
 	// A catalogue that cannot be fetched is an error, on stderr, with status 1.
 	broken.Store(true)
