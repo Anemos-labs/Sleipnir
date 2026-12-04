@@ -858,6 +858,12 @@ func TestScaleOneHundredFiftyChildren(t *testing.T) {
 	}
 	for i := range 150 {
 		if b, err := os.ReadFile(filepath.Join(r.dir, fmt.Sprintf("f%d.txt", i))); err != nil || string(b) != fmt.Sprintf("hello %d", i) {
+			// what became of the child that wrote it says why: its state, error, report and merge
+			for _, s := range r.tree.Snapshot() {
+				if s.Name == fmt.Sprintf("w%d", i) {
+					t.Logf("its child: state %s, error %q, report %q, merge %+v", s.State, s.Error, s.Report, s.Merge)
+				}
+			}
 			t.Fatalf("f%d.txt = %q, %v", i, b, err)
 		}
 	}
