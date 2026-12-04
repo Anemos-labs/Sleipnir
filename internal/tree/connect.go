@@ -137,7 +137,7 @@ func (t *Tree) connectNative(ctx context.Context, n *Node, brief string) error {
 	sink.conn = conn
 	n.client = acp.NewClient(cr, cw, acp.ClientHooks{})
 	t.mu.Lock()
-	n.ag = ag
+	n.ag, n.native = ag, na
 	t.mu.Unlock()
 	n.closeIO = closeAll
 	go func() { _ = conn.Serve(t.ctx) }()
@@ -309,6 +309,31 @@ type nativeAgent struct {
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	// stopped refuses new turns once the child is being disconnected; runs counts the turns still running, which the tree waits for
+	// before it lets the session's files go (a cancelled caller's Prompt returns at once, while the agent may still be writing).
+	stopped bool
+	runs    sync.WaitGroup
+}
+
+// NativeStopGrace bounds how long a disconnect waits for a cancelled Sleipnir child's turn to end.
+var NativeStopGrace = 30 * time.Second
+
+// stop cancels the running turn, refuses new ones and waits, up to grace, for the turn to end.
+func (a *nativeAgent) stop(grace time.Duration) {
+	a.mu.Lock()
+	a.stopped = true
+	if a.cancel != nil {
+		a.cancel()
+	}
+	a.mu.Unlock()
+	done := make(chan struct{})
+	go func() { a.runs.Wait(); close(done) }()
+	t := time.NewTimer(grace)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+	}
 }
 
 // NewSession implements acp.AgentHandler: the agent has one session, named after it.
@@ -323,13 +348,20 @@ func (a *nativeAgent) Prompt(ctx context.Context, sid, text string, out *acp.Age
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	a.mu.Lock()
+	if a.stopped {
+		a.mu.Unlock()
+		cancel()
+		return acp.PromptResponse{StopReason: acp.StopCancelled}, nil
+	}
 	if a.cancel != nil {
 		a.mu.Unlock()
 		cancel()
 		return acp.PromptResponse{}, acp.Errorf(acp.CodeInvalidRequest, "a turn is running")
 	}
 	a.cancel = cancel
+	a.runs.Add(1)
 	a.mu.Unlock()
+	defer a.runs.Done()
 	defer func() {
 		a.mu.Lock()
 		a.cancel = nil

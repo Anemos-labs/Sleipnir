@@ -73,8 +73,14 @@ func (p putTool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	return &tools.Result{Text: "wrote " + a.Path}, nil
 }
 
-// blockTool blocks until its call is cancelled.
+// blockTool blocks until its call is cancelled, then holds on for blockLinger (a command finishing its cleanup) and counts its end in
+// blockEnded.
 type blockTool struct{}
+
+var (
+	blockLinger time.Duration
+	blockEnded  atomic.Int64
+)
 
 func (blockTool) Spec() core.ToolSpec {
 	return core.ToolSpec{Name: "block", Description: "wait", InputSchema: json.RawMessage(`{"type":"object"}`)}
@@ -82,6 +88,8 @@ func (blockTool) Spec() core.ToolSpec {
 
 func (blockTool) Run(ctx context.Context, _ *tools.Call) (*tools.Result, error) {
 	<-ctx.Done()
+	time.Sleep(blockLinger)
+	blockEnded.Add(1)
 	return &tools.Result{Text: "stopped", IsError: true}, nil
 }
 
@@ -1595,5 +1603,31 @@ func TestAChildCancelledWhileConnectingIsNotPrompted(t *testing.T) {
 	time.Sleep(1500 * time.Millisecond) // past the agent's start: a prompt sent at connect would have landed by now
 	if _, err := os.Stat(filepath.Join(st[0].Dir, ".prompted")); !os.IsNotExist(err) {
 		t.Errorf("the cancelled child's agent was sent its prompt (%v)", err)
+	}
+}
+
+// A session's files go once the tree is shut down: a Sleipnir child whose turn was cancelled has finished that turn by then, even when
+// its tool takes a moment to stop, rather than writing on after the caller's cancelled request returned.
+func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
+	blockLinger = 400 * time.Millisecond
+	t.Cleanup(func() { blockLinger = 0 })
+	blockEnded.Store(0)
+	r := newRig(t, Policy{MaxConcurrent: 2}, 0, nil)
+	slow, err := r.tree.Spawn("main", SpawnRequest{Name: "slow", Prompt: "TASK<slow>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if st := r.tree.Status("main", []string{slow.ID}, false); strings.HasPrefix(st[0].Last, "block") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the child never reached its tool")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.tree.Shutdown(context.Background())
+	if n := blockEnded.Load(); n != 1 {
+		t.Fatalf("Shutdown returned while the child's turn was still running (%d tool calls ended)", n)
 	}
 }

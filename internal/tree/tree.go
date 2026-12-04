@@ -156,6 +156,7 @@ type Node struct {
 	session  string
 	closeIO  func()
 	ag       *agent.Agent
+	native   *nativeAgent // a Sleipnir child's side of the connection: its running turn
 	proc     *acp.Process
 	connErr  error
 	ready    chan struct{}
@@ -1039,6 +1040,9 @@ func (t *Tree) disconnect(n *Node) {
 		stop() // a handshake still waiting for its answer
 	}
 	<-n.readyOrClosed()
+	if n.native != nil {
+		n.native.stop(NativeStopGrace) // its turn ends before its pipe and its agent are closed, and before the session's files go
+	}
 	if n.closeIO != nil {
 		n.closeIO()
 	}
