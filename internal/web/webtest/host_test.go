@@ -425,7 +425,7 @@ func TestRestartsStartAGenerationAndPublishIt(t *testing.T) {
 		t.Errorf("carried restart: seq %d gen %d", snap2.Seq, snap2.Gen)
 	}
 	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "swarm"}); code(err) != "bad_flags" {
-		t.Errorf("swarm without a count: %v", err)
+		t.Errorf("the removed team kind: %v", err)
 	}
 	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "explode"}); code(err) != "bad_flags" {
 		t.Errorf("unknown kind: %v", err)

@@ -1,66 +1,29 @@
 package webtest
 
 import (
-	_ "embed"
-	"encoding/json"
 	"strings"
 	"sync"
 
+	"github.com/anemos-labs/sleipnir/internal/web/clispec"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
-
-// specJSON is the fake server's CLI spec, a snapshot of the commands, flags and chat slash commands of docs/CLI.md; CLISpec adds the
-// mode of each command.
-//
-//go:embed testdata/cli-spec.json
-var specJSON []byte
 
 var (
 	specOnce sync.Once
 	spec     wire.CLISpec
 )
 
-// CLISpec returns the CLI spec with the run mode of every command (run, net, priv, server or tty_only). The value is shared: do not
-// modify it.
+// CLISpec returns the CLI spec the real server serves (package clispec, generated from docs/CLI.md), with the run mode of every
+// command (run, net, priv, server or tty_only) and, for a refusal, what to use instead. The value is shared: do not modify it.
 func CLISpec() wire.CLISpec {
 	specOnce.Do(func() {
-		if err := json.Unmarshal(specJSON, &spec); err != nil {
-			panic("webtest: testdata/cli-spec.json: " + err.Error())
+		s, err := clispec.Spec()
+		if err != nil {
+			panic("webtest: the generated CLI spec: " + err.Error())
 		}
-		for i := range spec.Commands {
-			c := &spec.Commands[i]
-			c.Mode, c.Why = modeOf(c.Path)
-		}
+		spec = *s
 	})
 	return spec
-}
-
-// modeOf is the run mode of a command (run, net, priv, server or tty_only) and, for the refusals, the sentence that names the web
-// equivalent.
-func modeOf(path []string) (mode, why string) {
-	p := strings.Join(path, " ")
-	switch p {
-	case "chat":
-		return "tty_only", "+ New session starts the same session here"
-	case "login":
-		return "tty_only", "Settings > Connections"
-	case "watch":
-		return "tty_only", "a session's page shows its agents live"
-	case "mock", "rl serve", "daemon":
-		return "server", ""
-	case "inspect":
-		return "run", "only with --json; use the Cache view here"
-	case "replay":
-		return "run", "only with --final or --record"
-	case "trust add", "trust forget", "mcp approve", "mcp revoke", "schedule add", "schedule rm", "models fav add", "models fav rm", "models default", "init", "logout":
-		return "priv", ""
-	case "models", "doctor", "update", "run", "swarm", "demo", "rl eval", "rl rollout", "rl reward", "rl export", "rl tasks check":
-		return "net", ""
-	}
-	if strings.HasPrefix(p, "rl taskgen ") && p != "rl taskgen" {
-		return "net", ""
-	}
-	return "run", ""
 }
 
 // Slash returns the slash commands of a tab: the built-ins of the CLI spec, then two custom commands.

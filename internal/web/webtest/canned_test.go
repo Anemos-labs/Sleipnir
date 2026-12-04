@@ -188,7 +188,7 @@ func TestEverySlashEntryAndTheSpecAreServedWithModes(t *testing.T) {
 	}
 	want := map[string]string{
 		"chat": "tty_only", "watch": "tty_only", "login": "tty_only", "config": "run", "sessions": "run", "doctor": "net", "models": "net", "run": "net",
-		"swarm": "net", "mock": "server", "daemon": "server", "rl serve": "server", "trust add": "priv", "schedule add": "priv", "init": "priv",
+		"mock": "server", "daemon": "server", "rl serve": "server", "trust add": "priv", "schedule add": "priv", "init": "priv",
 		"rl taskgen git": "net", "rl report": "run", "sessions prune": "run",
 	}
 	seen := map[string]string{}
