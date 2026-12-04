@@ -174,3 +174,32 @@ func TestPullFastForwardsFromTheUpstream(t *testing.T) {
 		t.Fatal("a refused pull changed the work tree")
 	}
 }
+
+// A scanned repository's .git/config is its own: a setting that makes git run a program during a pull (an ssh command, a smudge
+// filter, an include that may bring either) is refused before git starts, and nothing of it runs. Hooks, which the pull's own
+// settings turn off, do not count.
+func TestPullRefusesARepositorysOwnPrograms(t *testing.T) {
+	upstream, _ := gitRepo(t, map[string]string{"a.go": "package a\n"})
+	marker := filepath.Join(t.TempDir(), "ran")
+	for key, value := range map[string]string{"core.sshCommand": "touch " + marker + " #", "filter.x.smudge": "touch " + marker,
+		"include.path": "/tmp/elsewhere.cfg"} {
+		dir := filepath.Join(t.TempDir(), "clone")
+		if out, err := exec.Command("git", "clone", "-q", upstream, dir).CombinedOutput(); err != nil {
+			t.Fatalf("clone: %v %s", err, out)
+		}
+		for _, kv := range [][2]string{{key, value}, {"core.hooksPath", ".husky"}} {
+			cmd := exec.Command("git", "config", "--local", kv[0], kv[1])
+			cmd.Dir = dir
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("git config: %v %s", err, out)
+			}
+		}
+		_, err := Pull(context.Background(), dir)
+		if err == nil || !strings.Contains(err.Error(), strings.ToLower(key)) || strings.Contains(err.Error(), "hookspath") {
+			t.Errorf("%s in the repository's settings: %v", key, err)
+		}
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a program the repository named ran")
+	}
+}

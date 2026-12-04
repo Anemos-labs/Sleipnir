@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -188,6 +190,30 @@ func Rerun(ctx context.Context, st *Store, repo *gitx.Repo, prev *Run) (*Run, er
 	return start(ctx, st, repo, prev.Depth, prev.Focus, prev.Slug)
 }
 
+// programKeyRE are the settings of a repository's own configuration that make git run a program during a pull, or bring in a file
+// of settings that may: a scanned repository is not trusted, and its .git/config is its own. The person's global settings, and
+// those cloneConfig sets on the command line (hooks, fsmonitor), are not among them.
+var programKeyRE = regexp.MustCompile(`^(core\.(sshcommand|askpass|gitproxy|pager|editor|alternaterefscommand)|credential\..*|filter\..*|include\..*|includeif\..*|diff\..*\.(textconv|command)|merge\..*\.driver|remote\..*\.(uploadpack|receivepack|vcs)|uploadpack\..*|gpg\..*|ssh\.variant)$`)
+
+// programSettings lists the keys of the repository's own configuration (its .git/config, includes not followed) that programKeyRE
+// names. Reading the configuration runs nothing.
+func programSettings(ctx context.Context, dir string) ([]string, error) {
+	cmd := exec.CommandContext(ctx, "git", "config", "--local", "--name-only", "--list")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, k := range strings.Fields(strings.ToLower(string(out))) {
+		if programKeyRE.MatchString(k) && !slices.Contains(keys, k) {
+			keys = append(keys, k)
+		}
+	}
+	return keys, nil
+}
+
 // pullTimeout bounds Pull.
 const pullTimeout = 10 * time.Minute
 
@@ -197,6 +223,11 @@ const pullTimeout = 10 * time.Minute
 func Pull(ctx context.Context, dir string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, pullTimeout)
 	defer cancel()
+	if keys, err := programSettings(ctx, dir); err != nil {
+		return "", fmt.Errorf("the repository's git settings could not be read: %w", err)
+	} else if len(keys) > 0 {
+		return "", fmt.Errorf("the repository's own git settings name programs a pull would run (%s): pull it yourself, then rerun the scan", strings.Join(keys, ", "))
+	}
 	var args []string
 	for _, c := range cloneConfig {
 		args = append(args, "-c", c)
