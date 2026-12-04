@@ -106,7 +106,7 @@ func TestRepairSameObjectiveAndInspectBotSummaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(d.Prompt, "repair cache") || !strings.Contains(d.Prompt, "CodeRabbit") || !strings.Contains(d.Prompt, "existing affected tasks") {
+	if !strings.Contains(d.Prompt, "repair cache") || !strings.Contains(d.Prompt, "CodeRabbit") || !strings.Contains(d.Prompt, "child agents") {
 		t.Fatalf("missing repair context: %+v", d)
 	}
 	if strings.Contains(strings.Join(f.calls, "\n"), "pr merge") {
@@ -473,7 +473,7 @@ func TestReviewPaginationFailsClosed(t *testing.T) {
 func TestGeneratedStepCommandsRespectGuardedAsks(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	root := t.TempDir()
-	e, err := perm.NewEngine(perm.Config{Mode: perm.ModeBypass, Root: root, Home: t.TempDir(), Ask: []string{"Edit(./.sleipnir/**)", "Edit(./.claude/**)", "Edit(./.git/hooks/**)", "Edit(./.git/config)", "Edit(~/.sleipnir/**)", "Edit(~/.claude/**)"}})
+	e, err := perm.NewEngine(perm.Config{Mode: perm.ModeBypass, Git: perm.GitHub, Root: root, Home: t.TempDir(), Ask: []string{"Edit(./.sleipnir/**)", "Edit(./.claude/**)", "Edit(./.git/hooks/**)", "Edit(./.git/config)", "Edit(~/.sleipnir/**)", "Edit(~/.claude/**)"}})
 	if err != nil {
 		t.Fatal(err)
 	}

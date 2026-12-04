@@ -18,30 +18,22 @@ const (
 // prompt, not a separate model.
 const (
 	RoleWorker    = "worker"
-	RoleManager   = "manager"
 	RoleReviewer  = "reviewer"
 	RoleCompactor = "compactor"
-	RoleMailman   = "mailman"
 )
 
-// Step kinds: what a model call was for. A compactor or mailman call is a fork
-// of some agent's request, so it belongs to that agent but trains a different
-// role.
+// Step kinds: what a model call was for. A compactor call is a fork of some
+// agent's request, so it belongs to that agent but trains a different role.
 const (
 	KindMain      = "main"
 	KindCompactor = "compactor"
-	KindMailman   = "mailman"
 	KindRecon     = "recon"
 )
 
-// Edge kinds connect steps and agents into the swarm's causal DAG.
+// Edge kinds connect steps and agents into the episode's causal DAG.
 const (
-	EdgeSpawn   = "spawn"   // manager step -> worker agent
-	EdgeMail    = "mail"    // sender step -> recipient step that first saw it
+	EdgeSpawn   = "spawn"   // parent's step -> child agent
 	EdgeCompact = "compact" // compactor step -> first step of the new segment
-	EdgePromote = "promote" // note/promotion step -> shared-layer epoch
-	EdgeLease   = "lease"   // lease grant/steal between agents
-	EdgeBoard   = "board"   // board mutation -> step that acted on it
 )
 
 // Episode flags. Exporters drop episodes carrying a hard flag by default.
@@ -81,28 +73,19 @@ func HardFlag(f string) bool {
 const (
 	SigRequests         = "requests"            // model calls of any kind
 	SigSteps            = "steps"               // main-kind calls, all agents
-	SigCriticalPath     = "critical_path_steps" // longest chain of steps through the spawn/mail DAG
-	SigWorkerSteps      = "worker_steps"
-	SigInvalidToolCalls = "invalid_tool_calls" // malformed or unknown tool calls
+	SigCriticalPath     = "critical_path_steps" // longest chain of steps through the spawn DAG
+	SigInvalidToolCalls = "invalid_tool_calls"  // malformed or unknown tool calls
 	SigToolErrors       = "tool_errors"
 	SigCompactions      = "compactions"
 	SigCompactRejects   = "compact_rejects" // patches rejected or replaced by the mechanical fallback
-	SigLeaseConflicts   = "lease_conflicts"
-	SigScopeViolations  = "scope_violations"
-	SigStaleWrites      = "stale_writes" // edits rejected because the file changed since it was read
-	SigMailSent         = "mail_sent"
-	SigMailIgnored      = "mail_ignored" // delivered, never acted on before the recipient ended
-	SigMailDuplicate    = "mail_duplicate"
+	SigStaleWrites      = "stale_writes"    // edits rejected because the file changed since it was read
 	SigRecalls          = "recalls"
 	SigReReads          = "reads_after_compaction" // reads of a file/range recalled or read shortly before its compaction
 	SigCacheAnomalies   = "cache_anomalies"
 	SigSpawns           = "spawns"
-	SigSpawnNoResult    = "spawn_no_result" // workers whose work never reached the final tree
-	SigDuplicateWork    = "duplicate_work"  // overlapping edits or repeated identical tool calls across agents
-	SigIdleMs           = "idle_ms"         // worker time spent waiting with nothing assigned
-	SigVerifierRuns     = "verifier_runs"   // times an agent ran the task's checks itself
-	SigDoneClaims       = "done_claims"
-	SigDoneAccepted     = "done_accepted"
+	SigSpawnNoResult    = "spawn_no_result"    // child agents whose work never reached the final tree
+	SigDuplicateWork    = "duplicate_work"     // overlapping edits or repeated identical tool calls across agents
+	SigVerifierRuns     = "verifier_runs"      // times an agent ran the task's checks itself
 	SigToolCalls        = "tool_calls"         // tool calls of kept main steps, all agents
 	SigStuckWarnings    = "stuck_warnings"     // repetition-guard warnings (agent.stuck phase nudge, guard repeat)
 	SigStuckStops       = "stuck_stops"        // runs the repetition guard ended (agent.stuck phase stop)
@@ -110,7 +93,7 @@ const (
 	SigFinalAnswerChars = "final_answer_chars" // characters of the root agent's final answer; 0 when it gave none
 )
 
-// Episode is one complete run of a task by a team of one or more agents. It is
+// Episode is one complete run of a task by an agent and the child agents it started. It is
 // the unit rewards are computed on and the root of the canonical export.
 type Episode struct {
 	Schema string `json:"schema"`
@@ -168,8 +151,8 @@ type PolicyRef struct {
 	Endpoint   string          `json:"endpoint,omitempty"` // base URL host only; never credentials
 	Checkpoint string          `json:"checkpoint,omitempty"`
 	Sampling   json.RawMessage `json:"sampling,omitempty"` // temperature, top_p, max_tokens, ...
-	// RoleModels maps a role to the model that played it when it differs from Model
-	// (train the manager against a fixed worker model, for example).
+	// RoleModels maps a service role (compactor, judge, ...) to the model that played it
+	// when it differs from Model.
 	RoleModels map[string]string `json:"role_models,omitempty"`
 }
 
@@ -217,7 +200,7 @@ type Agent struct {
 	Steps    []Step    `json:"steps"`
 	Segments []Segment `json:"segments,omitempty"`
 	Reward   Reward    `json:"reward"`
-	// Status is how the agent ended: done | blocked | budget | error | killed.
+	// Status is how the agent ended: done | error | killed.
 	Status string `json:"status,omitempty"`
 }
 
@@ -314,12 +297,12 @@ type Observation struct {
 	Ms      int64           `json:"ms,omitempty"`
 }
 
-// Edge is one causal link in the swarm DAG.
+// Edge is one causal link in the episode's DAG.
 type Edge struct {
 	Kind string `json:"kind"`
 	From string `json:"from"` // step or agent id
 	To   string `json:"to"`
-	Ref  string `json:"ref,omitempty"` // task id, mail id, lease id, patch id
+	Ref  string `json:"ref,omitempty"` // spawn: the child's name; compact: "<agent>#<n>"
 	// Fallback is set on a compact edge whose commit applied a mechanical patch in place of the
 	// compactor call's: the call (From) was made, but its answer was unusable, so the segment that
 	// follows (To) is not its work.
@@ -374,7 +357,7 @@ type ProgressPoint struct {
 
 // Verdict is one verification result.
 type Verdict struct {
-	Kind    string    `json:"kind"` // verifier | review | human | protocol
+	Kind    string    `json:"kind"` // verifier | review | human
 	Pass    bool      `json:"pass"`
 	Score   float64   `json:"score"` // 0..1
 	Version string    `json:"version,omitempty"`
@@ -421,14 +404,9 @@ type GuardScore struct {
 type Outcome struct {
 	Verifier *Verdict  `json:"verifier,omitempty"`
 	Reviews  []Verdict `json:"reviews,omitempty"`
-	// Claimed is what the team said: "done" | "blocked" | "gave_up" | "budget" | "".
+	// Claimed is what the root agent said: "done" | "gave_up" | "budget" | "".
 	Claimed string   `json:"claimed,omitempty"`
 	Labels  []string `json:"labels,omitempty"`
-	// Closures counts the typed closure reasons the harness recorded on the board
-	// (swarm.Closure): each task's final closure as "status:kind" ("done:verified",
-	// "failed:superseded"), and each handed-over assignment as "handed_off". A task
-	// reopened later counts only by how it finally closed.
-	Closures map[string]int `json:"closures,omitempty"`
 	// Diff is the blob holding the final patch (minus protected paths).
 	Diff core.Hash `json:"diff,omitempty"`
 }

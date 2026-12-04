@@ -10,7 +10,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/goal"
 	"github.com/anemos-labs/sleipnir/internal/perm"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 func TestGoalEvidenceSurvivesNoiseAndKeepsObjectiveBoundaries(t *testing.T) {
@@ -138,42 +138,6 @@ func TestGoalRejectsMissingBoundaryAfterFailedSave(t *testing.T) {
 	}
 }
 
-func TestGoalTaskGateDistinguishesDispositionFromUnfinishedWork(t *testing.T) {
-	closeAs := func(kind swarm.ClosureKind, target string) swarm.Closure {
-		c, err := swarm.NewClosure(kind, target)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return c
-	}
-	for _, tc := range []struct {
-		name   string
-		task   swarm.Task
-		others []swarm.Task
-		open   bool
-	}{
-		{"done", swarm.Task{ID: "T1", Status: swarm.StatusDone}, nil, false},
-		{"working", swarm.Task{ID: "T1", Status: swarm.StatusDoing}, nil, true},
-		{"canceled", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseCanceled, "")}, nil, false},
-		{"denied", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseDenied, "")}, nil, false},
-		{"failed verification", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseVerifier, "")}, nil, true},
-		{"exhausted", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseExhausted, "")}, nil, true},
-		{"blocked", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseBlockedOn, "T2")}, []swarm.Task{{ID: "T2", Status: swarm.StatusDone}}, true},
-		{"replaced", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseSuperseded, "T2")}, []swarm.Task{{ID: "T2", Status: swarm.StatusDone}}, false},
-		{"replacement unfinished", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseSuperseded, "T2")}, []swarm.Task{{ID: "T2", Status: swarm.StatusDoing}}, true},
-		{"replacement canceled", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseSuperseded, "T2")}, []swarm.Task{{ID: "T2", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseCanceled, "")}}, true},
-		{"replacement absent", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseSuperseded, "T2")}, nil, true},
-		{"replacement cycle", swarm.Task{ID: "T1", Status: swarm.StatusFailed, Closure: closeAs(swarm.CloseSuperseded, "T1")}, nil, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			sn := &swarm.Snapshot{Tasks: append([]swarm.Task{tc.task}, tc.others...)}
-			if got := goalTaskUnfinished(tc.task, sn); got != tc.open {
-				t.Fatalf("unfinished=%v want %v", got, tc.open)
-			}
-		})
-	}
-}
-
 // The judge's search lists the newest matches first (tool output and coordination each), so the last run of a check is what it sees before the runs that came before
 // it; offsets count back from the newest, and the rosters of earlier judgments are not search results. In a team trial the judge's
 // searches surfaced the first test runs of a long session and it asked again and again for "the final test run", which existed.
@@ -218,25 +182,25 @@ func TestGoalEvidenceListsTheNewestFirst(t *testing.T) {
 // wrote; anything else is tool output.
 func TestCoordinationToolsAreKnownByTheDispatchedName(t *testing.T) {
 	for label, want := range map[string]bool{
-		"task get T7": true, "task.get T7": true, "functions.task.get T7": true, "tools.mail send": true, "task<|channel|>commentary": true, "'task' get T7": true, "`mail`": true,
-		"pool.agree": true, "bash go test ./...": false, "functions.bash ls": false, "read internal/cp/ws.go": false, "taskify": false, "": false,
+		"agent wait c1": true, "agent.wait c1": true, "functions.agent.wait c1": true, "tools.plan set": true, "agent<|channel|>commentary": true, "'agent' wait c1": true, "`memory`": true,
+		"note.add": true, "task get T7": false, "mail send": false, "bash go test ./...": false, "functions.bash ls": false, "read internal/cp/ws.go": false, "agentic": false, "": false,
 	} {
 		if got := coordinationTool(label); got != want {
 			t.Errorf("coordinationTool(%q) = %v, want %v", label, got, want)
 		}
 	}
-	for _, name := range []string{"functions.task.get", "'task'"} {
-		calls := map[string]string{"p1": name + " T7"}
-		result := events.Event{Type: events.TypeTurnAppend, Data: []byte(`{"role":"user","blocks":[{"kind":"tool_result","tool_id":"p1","content":[{"kind":"text","text":"T7 done"}]}]}`)}
+	for _, name := range []string{"functions.agent.wait", "'agent'"} {
+		calls := map[string]string{"p1": name + " c1"}
+		result := events.Event{Type: events.TypeTurnAppend, Data: []byte(`{"role":"user","blocks":[{"kind":"tool_result","tool_id":"p1","content":[{"kind":"text","text":"c1 done"}]}]}`)}
 		call := events.Event{Type: events.TypeToolCall, Data: fmt.Appendf(nil, `{"id":"p1","name":%q,"input":{}}`, name)}
 		if !relayed(result, calls) || !relayed(call, calls) {
-			t.Errorf("a task call written %s, or its result, was taken for tool output", name)
+			t.Errorf("an agent call written %s, or its result, was taken for tool output", name)
 		}
 	}
 }
 
-// A search lists tool output before the records of coordination tools, which restate what agents claimed: in a long team run
-// task and mail results filled the first page for nearly every query, and the command that proved the claim was pages down.
+// A search lists tool output before the records of coordination tools, which restate what agents claimed: children's reports would
+// otherwise fill the first page for nearly every query, and the command that proved the claim would be pages down.
 func TestGoalEvidenceListsToolOutputBeforeCoordination(t *testing.T) {
 	dir := t.TempDir()
 	log, err := events.Open(dir, "test")
@@ -255,16 +219,16 @@ func TestGoalEvidenceListsToolOutputBeforeCoordination(t *testing.T) {
 		seq, _ := log.Emit(agent, events.TypeTurnAppend, core.Turn{Role: core.RoleUser, Blocks: blocks})
 		return seq
 	}
-	ran := call("be-1", "c1", "bash", "go test -run TestWsLiveUpdate ./internal/cp")
-	proof := result("be-1", core.ToolResult("c1", false, core.Text("--- PASS: TestWsLiveUpdate (0.02s)")))
-	call("mgr", "m0", "task", "get T7")
-	call("be-2", "c2", "read", "internal/cp/ws_test.go")
-	mixed := result("be-2", core.ToolResult("m0", false, core.Text("T7: TestWsLiveUpdate PASS")), core.ToolResult("c2", false, core.Text("func TestWsLiveUpdate(t *testing.T) {")))
+	ran := call("c1-tests", "c1", "bash", "go test -run TestWsLiveUpdate ./internal/cp")
+	proof := result("c1-tests", core.ToolResult("c1", false, core.Text("--- PASS: TestWsLiveUpdate (0.02s)")))
+	call("main", "m0", "agent", "wait c1-tests")
+	call("c2-read", "c2", "read", "internal/cp/ws_test.go")
+	mixed := result("c2-read", core.ToolResult("m0", false, core.Text("c1-tests: TestWsLiveUpdate PASS")), core.ToolResult("c2", false, core.Text("func TestWsLiveUpdate(t *testing.T) {")))
 	var echoes []uint64
 	for i := range 25 {
 		id := fmt.Sprintf("t%d", i)
-		call("mgr", id, "task.get", "T7")
-		echoes = append(echoes, result("mgr", core.ToolResult(id, false, core.Text("T7 done: TestWsLiveUpdate PASS on :0"))))
+		call("main", id, "agent.wait", "c1-tests")
+		echoes = append(echoes, result("main", core.ToolResult(id, false, core.Text("c1-tests done: TestWsLiveUpdate PASS on :0"))))
 	}
 	cutoff, err := s.goalEvidenceCutoff()
 	if err != nil {
@@ -272,7 +236,7 @@ func TestGoalEvidenceListsToolOutputBeforeCoordination(t *testing.T) {
 	}
 	got, err := s.goalEvidence(context.Background(), g, cutoff, evidenceRequest{Query: "TestWsLiveUpdate"})
 	lines := strings.Split(got, "\n")
-	// The tool output, newest first: the read beside a task result, the test's output, the command that ran it.
+	// The tool output, newest first: the read beside a child's report, the test's output, the command that ran it.
 	if err != nil || len(lines) < 4 || !strings.HasPrefix(lines[0], fmt.Sprintf("record=%d ", mixed)) || !strings.HasPrefix(lines[1], fmt.Sprintf("record=%d ", proof)) ||
 		!strings.HasPrefix(lines[2], fmt.Sprintf("record=%d ", ran)) || !strings.HasPrefix(lines[3], fmt.Sprintf("record=%d ", echoes[24])) ||
 		!strings.Contains(got, "matching records=28 (3 tool output, then 25 of coordination tools") {
@@ -330,12 +294,64 @@ func TestDeliveryCommandsAreJudgedAsTheMainAgentsRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer log.Close()
-	eng, err := perm.NewEngine(perm.Config{Root: dir, Roles: map[string]perm.RoleProfile{soloRole().Name: {Deny: []string{"Bash(git --version)"}}}})
+	eng, err := perm.NewEngine(perm.Config{Root: dir, Roles: map[string]perm.RoleProfile{agentRole: {Deny: []string{"Bash(git --version)"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs(), Perm: eng}
 	if _, err := s.deliveryExec(dir)(context.Background(), "git", "--version"); err == nil || !strings.Contains(err.Error(), "denied") {
 		t.Fatalf("the worker's deny rule did not hold: %v", err)
+	}
+}
+
+// A child's merge into its parent's directory is evidence: a check a child ran in its own worktree before its merge did not run on
+// what the checkout holds after it, and a merge that conflicted brought nothing at all.
+func TestAChildsMergeIsGoalEvidence(t *testing.T) {
+	dir := t.TempDir()
+	log, err := events.Open(dir, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs()}
+	g := goal.New("ship")
+	s.SaveGoal(g)
+	merged, _ := log.Emit("c1-api", tree.EventMerge, map[string]any{"applied": []string{"api/server.go"}, "conflicts": []string{}, "into": RootAgent})
+	conflicted, _ := log.Emit("c2-ui", tree.EventMerge, map[string]any{"applied": []string{}, "conflicts": []string{"web/app.js"}, "into": RootAgent})
+	cutoff, err := s.goalEvidenceCutoff()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for seq, query := range map[uint64]string{merged: "api/server.go", conflicted: "web/app.js"} {
+		got, err := s.goalEvidence(context.Background(), g, cutoff, evidenceRequest{Query: query})
+		if err != nil || !strings.HasPrefix(got, fmt.Sprintf("record=%d agent=", seq)) || !strings.Contains(got, "type="+tree.EventMerge) {
+			t.Errorf("the merge is not in the evidence for %q:\n%s %v", query, got, err)
+		}
+	}
+}
+
+// /delivery fix, merge or both in a session without full GitHub access is refused with what would allow it, instead of being
+// confirmed and then dropped when the objective runs; with full access it is set.
+func TestDeliveryNeedsFullGitHubAccessWhenItIsAsked(t *testing.T) {
+	dir := t.TempDir()
+	for _, tc := range []struct{ git, line, want string }{
+		{perm.GitLocal, "fix", "auto-fix and auto-merge need full GitHub access; this session's is Off (--git local): /restart --git github allows them"},
+		{perm.GitFork, "both", "auto-fix and auto-merge need full GitHub access; this session's is Fork only (--git fork): /restart --git github allows them"},
+		{perm.GitHub, "merge", "GitHub automation set for the next objective: merge"},
+		{perm.GitLocal, "off", "GitHub automation set for the next objective: off"},
+	} {
+		eng, err := perm.NewEngine(perm.Config{Root: dir, Git: tc.git})
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := &Session{Dir: dir, Perm: eng}
+		if got := s.DeliveryCommand(tc.line); got != tc.want {
+			t.Errorf("%s with --git %s: %q, want %q", tc.line, tc.git, got, tc.want)
+		}
+		if s.deliveryOptions.AutoFix || s.deliveryOptions.AutoMerge {
+			if tc.git != perm.GitHub {
+				t.Errorf("%s with --git %s set %+v", tc.line, tc.git, s.deliveryOptions)
+			}
+		}
 	}
 }

@@ -6,18 +6,17 @@ tracks unfinished product work; implementation history belongs in Git.
 ## Reliability
 
 - Validate cache reuse on each supported provider dialect using actual API
-  payloads and reported usage. Cover tool loops, worker fan-out, cancellation,
+  payloads and reported usage. Cover tool loops, child-agent fan-out, cancellation,
   model changes, resume, and compaction.
-- Exercise persistent role pools against long endpoint runs, including repeated
-  verification failures, cooperative replanning, and process restart. Runtime
-  retries preserve task IDs and worker context; semantic plan quality requires
-  endpoint validation.
+- Exercise the agent tree against long endpoint runs: deep delegation, many
+  concurrent worktree children, merge conflicts resolved by the parent, external
+  ACP agents, and process restart. Delegation quality requires endpoint validation.
 - Strengthen Windows support for shell analysis, process cleanup, and terminal
   behavior. The Windows test exclusions identify remaining portability gaps.
 
 ## Interaction
 
-- Keep progress, approval ownership, and active worker counts accurate.
+- Keep progress, approval ownership, and working-agent counts accurate.
 - Make long command output, help, and approval details readable in narrow terminals.
 - Expose model reasoning settings only where the selected provider supports them.
 

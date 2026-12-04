@@ -55,6 +55,7 @@ test('the Goal sheet keeps the lines of a brief and shows its code spans as code
 // box counts the milestones met.
 test('the Goal sheet lists the milestones the judge rules on', async () => {
   const L = await boot();
+  await L.event('plan', { steps: ['build the API', 'put the site up'], st: ['done', 'pending'] });
   await L.event('goal', { s: 'active', objective: 'Ship it\nSpec: docs/SPEC.md', turns: 1, max: 20, spec: 'docs/SPEC.md',
     milestones: [{ id: 'M1', text: 'the API answers', met: true, evidence: 'record 4: curl returned 200' }, { id: 'M2', text: 'the <b>site</b> is up' }] });
   await L.step(5);

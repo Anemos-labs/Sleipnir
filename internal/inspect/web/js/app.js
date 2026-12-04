@@ -6,14 +6,14 @@ import { sparkline } from './charts.js';
 import * as timeline from './views/timeline.js';
 import * as layers from './views/layers.js';
 import * as compaction from './views/compaction.js';
-import * as swarm from './views/swarm.js';
+import * as agents from './views/agents.js';
 import * as cost from './views/cost.js';
 import * as anomalies from './views/anomalies.js';
 import * as events from './views/events.js';
 import * as sessions from './views/sessions.js';
 
-const VIEW_MODULES = { timeline, layers, compaction, swarm, cost, anomalies, events, sessions };
-const TAB_LABEL = { timeline: 'Timeline', layers: 'Layers', compaction: 'Compaction', swarm: 'Swarm', cost: 'Cost', anomalies: 'Anomalies', events: 'Events' };
+const VIEW_MODULES = { timeline, layers, compaction, agents, cost, anomalies, events, sessions };
+const TAB_LABEL = { timeline: 'Timeline', layers: 'Layers', compaction: 'Compaction', agents: 'Agents', cost: 'Cost', anomalies: 'Anomalies', events: 'Events' };
 
 const $ = id => document.getElementById(id);
 let cur = null, curName = '', busy = false, sessionsTimer = 0, lastPoll = 0;
@@ -86,9 +86,7 @@ function renderTop() {
     sum && S.view !== 'sessions' ? [
       sum.session.model ? h('span', { class: 'chip', title: (sum.session.models || []).join(', ') }, sum.session.model) : null,
       sum.session.provider ? h('span', { class: 'chip' }, sum.session.provider) : null,
-      sum.session.swarm ? h('span', { class: 'chip accent' }, 'swarm · ' + sum.totals.agents + ' agents') : null,
-      sum.session.isolation === 'worktree' ? h('span', { class: 'chip', title: 'every writer had a git worktree of its own; work was merged and verified through a queue' }, 'worktrees') : null,
-      sum.session.mailman ? h('span', { class: 'chip', title: 'worker mail was digested by a mailman agent' }, 'mailman') : null,
+      sum.session.children ? h('span', { class: 'chip accent', title: 'the main agent and the child agents started in this session' }, sum.totals.agents + ' agents') : null,
       sum.session.ended && sum.session.end_reason && sum.session.end_reason !== 'completed' ? h('span', { class: 'chip warn', title: 'why the session ended' }, sum.session.end_reason) : null,
       episodeChip(sum.rl),
     ] : null,
@@ -207,7 +205,7 @@ function showHelp() {
   mount(o, h('div', { class: 'panel', role: 'dialog', 'aria-label': 'Keyboard shortcuts' },
     h('h2', null, 'Keyboard'),
     h('div', { class: 'keys' },
-      ...key('1 … 7', 'Timeline, Layers, Compaction, Swarm, Cost, Anomalies, Events'),
+      ...key('1 … 7', 'Timeline, Layers, Compaction, Agents, Cost, Anomalies, Events'),
       ...key('j / →', 'next request'), ...key('k / ←', 'previous request'), ...key('Home / End', 'first / last request'),
       ...key('f', 'follow the newest request (live sessions)'), ...key('t', 'timeline: time or request number on the x axis'), ...key('c', 'timeline: color by cache class or by layer'),
       ...key('g s', 'session list (when browsing a directory)'), ...key('?', 'this help'), ...key('Esc', 'close')),

@@ -151,25 +151,17 @@ func TestHugeRepositoryTrees(t *testing.T) {
 		t.Fatalf("Dirty: %v %v", dirty, err)
 	}
 
-	// integrate the full tree and a sparse one; the integration tree holds everything
+	// commit the full tree and a sparse one
 	edit(t, sp, "pkg0003/file00.go", "package pkg0003\n\nconst V00 = -3\n")
-	q1 := mustQueue(t, m, QueueOptions{VerifyCmd: fmt.Sprintf("test -f pkg%04d/file%02d.go", dirs-1, perDir-1)})
 	start = time.Now()
-	r1 := mustSubmit(t, q1, Submission{Tree: full, Task: "full"})
-	r2 := mustSubmit(t, q1, Submission{Tree: sp, Task: "sparse"})
-	if !r1.Merged() || !r2.Merged() {
-		t.Fatalf("results: %+v / %+v", r1, r2)
+	for _, tr := range []*Tree{full, sp} {
+		if _, err := tr.Commit(tctx(t), tr.Agent); err != nil {
+			t.Fatalf("Commit %s: %v", tr.Agent, err)
+		}
 	}
-	t.Logf("two submissions (merge+verify+status) in a %d-file repository: %s", total, time.Since(start).Round(time.Millisecond))
-	if got := countFiles(t, q1.tree.Path); got != total {
-		t.Fatalf("integration tree has %d files, want %d (+1 -1 +1... = %d)", got, total, total)
-	}
-	st, _ := q1.tree.repo.Status(tctx(t))
-	if !st.Clean() {
-		t.Fatalf("integration tree dirty: %+v", st)
-	}
+	t.Logf("two commits in a %d-file repository: %s", total, time.Since(start).Round(time.Millisecond))
 	for _, tr := range trees {
-		if err := tr.Remove(tctx(t), false); err != nil {
+		if err := tr.Remove(tctx(t), true); err != nil {
 			t.Fatalf("Remove %s: %v", tr.Agent, err)
 		}
 	}

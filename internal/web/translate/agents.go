@@ -3,12 +3,10 @@ package translate
 import (
 	"bytes"
 	"encoding/json"
-	"slices"
-	"sort"
+	"reflect"
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
@@ -16,12 +14,12 @@ import (
 
 // agentOut is what was last sent about one agent, and a state event held back by the rate limit.
 type agentOut struct {
-	st      *StateX // the last state sent
-	lastT   float64
-	pend    *StateX
-	use     *UseX
-	layers  *[6]int
-	service bool
+	st     *StateX // the last state sent
+	lastT  float64
+	pend   *StateX
+	use    *UseX
+	layers *[6]int
+	tree   *wire.Agent // the last agent event sent (a child of the agent tree)
 }
 
 // holdInfo is a tool start seen through the sink and not yet in the log: until the log's tool.call of it is folded, the state the
@@ -46,7 +44,7 @@ const maxGone = 256
 // stateGap is the least time between two state events of an agent (at most 20 a second).
 const stateGap = 0.05
 
-// agentOutOf returns the record of an agent (UI id).
+// agentOutOf returns the record of an agent.
 func (t *Translator) agentOutOf(uid string) *agentOut {
 	a := t.d.ags[uid]
 	if a == nil {
@@ -56,24 +54,13 @@ func (t *Translator) agentOutOf(uid string) *agentOut {
 	return a
 }
 
-// harnessID is the id the State knows an agent (UI id) by.
-func (t *Translator) harnessID(uid string) string {
-	if h, ok := t.d.hid[uid]; ok {
-		return h
-	}
-	return uid
-}
-
-// seen records the harness id of an agent and makes sure the roster names it; it returns the UI id, and "" for an id that is nobody
-// of the vocabulary.
+// seen makes sure the roster names an agent of the log or the sink; it returns the agent's id in the vocabulary, and "" for an id
+// that is nobody of the vocabulary.
 func (t *Translator) seen(hid string) string {
 	if nonAgent(hid) {
 		return ""
 	}
 	uid := uiID(hid)
-	if uid != hid {
-		t.d.hid[uid] = hid
-	}
 	t.ensureRoster(uid)
 	return uid
 }
@@ -86,22 +73,16 @@ func sameState(a, b *StateX) bool {
 	if a.S != b.S || a.Doing != b.Doing {
 		return false
 	}
-	if (a.Task == nil) != (b.Task == nil) || (a.Task != nil && *a.Task != *b.Task) {
-		return false
-	}
 	if (a.ReqSince == nil) != (b.ReqSince == nil) || (a.ReqSince != nil && *a.ReqSince != *b.ReqSince) {
 		return false
 	}
-	return true
+	return (a.Down == nil) == (b.Down == nil) && (a.Down == nil || *a.Down == *b.Down)
 }
 
 // offerState sends a state event for an agent unless it says what the last one said; one that comes sooner than stateGap after the
 // last is held back (a later one replaces it) and sent by the clock. force sends it whatever it says.
 func (t *Translator) offerState(uid string, s *StateX, ts float64, force bool) {
 	a := t.agentOutOf(uid)
-	if a.service {
-		return
-	}
 	if !force && sameState(a.st, s) {
 		a.pend = nil
 		return
@@ -135,29 +116,63 @@ func (t *Translator) flushStates(ts float64) {
 	}
 }
 
-// refreshAgent derives an agent's state from the State and offers it, unless a sink tool start holds it.
+// refreshAgent derives an agent's state from the State and offers it, unless a sink tool start holds it; a child of the agent tree
+// also gets an agent event when its life in the tree changed.
 func (t *Translator) refreshAgent(hid string, ts float64, force bool) {
 	uid := uiID(hid)
-	if h, ok := t.d.hold[uid]; ok && !force {
+	a, ok := t.st.AgentLite(hid)
+	if !ok {
+		return
+	}
+	t.syncAgent(uid, a, ts, force)
+	if h, held := t.d.hold[uid]; held && !force {
 		if ts-h.since < 2 {
 			return
 		}
 		delete(t.d.hold, uid)
 	}
-	a, ok := t.st.AgentLite(hid)
-	if !ok {
-		return
-	}
-	if a.Service || a.Role == swarm.MailmanRoleName {
-		t.agentOutOf(uid).service = true
-		t.dropRoster(uid)
-		return
-	}
 	t.offerState(uid, t.stateOf(uid, a), ts, force)
 }
 
+// syncAgent sends the agent event of a child of the agent tree when what it says changed (or always, with force). The main agent, and
+// any agent the tree does not manage, has none.
+func (t *Translator) syncAgent(uid string, a state.Agent, ts float64, force bool) {
+	if a.State == "" || uid == mainID {
+		return // an older release's harness wrote agent.state for agents no tree managed, the main agent among them
+	}
+	ev := &wire.Agent{ID: uid, S: string(a.State), Turns: a.Turns, Stop: line(a.Stop, capID), Error: line(a.Error, capReason),
+		Report: line(a.Report, capReport), Brief: line(a.Brief, capReason), Prompt: line(a.Prompt, capPrompt),
+		Worktree: line(a.Worktree, capPath), Commit: line(a.Base, capID)}
+	if m := a.Merge; m != nil {
+		ev.Merge = &wire.AgentMerge{Into: uiID(line(m.Into, capID)), At: t.sessT(m.T), Applied: cleanLines(m.Applied, capPath),
+			Files: m.Files, Conflicts: cleanLines(m.Conflicts, capPath), Conflicted: m.Conflicted, Error: line(m.Error, capReason)}
+	}
+	o := t.agentOutOf(uid)
+	if !force && o.tree != nil && reflect.DeepEqual(o.tree, ev) {
+		return
+	}
+	c := *ev
+	o.tree = &c
+	if t.d.history {
+		return // sent once, at the history's end
+	}
+	t.put(ev, ts, 0, nil)
+}
+
+// cleanLines cleans a list of one-line texts.
+func cleanLines(in []string, max int) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, len(in))
+	for i, s := range in {
+		out[i] = line(s, max)
+	}
+	return out
+}
+
 // stateOf maps an agent of the State to its state event: its status becomes the page's state and the running tool or the wait its
-// doing line.
+// doing line. A child of the agent tree between turns says what its last turn came to.
 func (t *Translator) stateOf(uid string, a state.Agent) *StateX {
 	var s, doing string
 	switch a.Status {
@@ -173,46 +188,42 @@ func (t *Translator) stateOf(uid string, a state.Agent) *StateX {
 	case state.StatusWaiting:
 		s, doing = "wait", firstNonEmpty(a.Line, "waits")
 	case state.StatusAsking:
-		s, doing = "ask", "wants to run `"+t.askCmd(uid, a.ID)+"`"
+		s, doing = "ask", t.askLine(uid, a.ID)
 	case state.StatusIdle:
 		s, doing = "idle", "waits for work"
-		if uid == "mgr" {
+		if uid == mainID {
 			doing = "waits at the prompt"
+		} else if a.Line != "" {
+			doing = a.Line
 		}
 	case state.StatusStuck:
 		s, doing = "stuck", firstNonEmpty(a.Stuck.Note, "stuck")
 	case state.StatusDone:
-		s, doing = "done", firstNonEmpty(a.Evidence, "done")
+		s, doing = "done", firstNonEmpty(a.Line, "done")
 	case state.StatusError:
 		// The harness's line for the stop says why it stopped ("step limit reached", "stopped with an error: ..."); the last
 		// guard note is older than the stop and about something else, and a provider error may have been recovered from since.
-		s, doing = "stuck", "failed: "+firstNonEmpty(a.Line, t.d.lastErr[uid], a.Stuck.Note, a.EndState, "the run stopped")
+		s, doing = "stuck", "failed: "+firstNonEmpty(a.Error, a.Line, t.d.lastErr[uid], a.Stuck.Note, "the run stopped")
 	default:
 		s, doing = "idle", "waits for work"
 	}
+	switch a.State {
+	case state.TreeQueued:
+		if s == "idle" || s == "done" {
+			s, doing = "wait", "queued: waits for a free slot"
+		}
+	case state.TreeClosed:
+		s, doing = "done", "closed"
+	}
 	if q := t.openQuestionOf(uid); q != nil && s != "done" {
-		s, doing = "ask", "wants to run `"+q.Cmd+"`"
+		s, doing = "ask", wantsLine(q.Kind, q.Tool, firstNonEmpty(q.Path, q.Cmd))
 	}
-	if s == "idle" || s == "wait" {
-		if ts, ok := t.st.Task(a.Task); ok && a.Task != "" && ts.Status == "blocked" && ts.BlockedOn != "" {
-			s, doing = "wait", "blocked on "+ts.BlockedOn
-		}
-	}
-	if uid == "mgr" && (s == "idle" || s == "done") && t.team() {
-		if open, busy := t.openTasks(), t.workersBusy(); len(open) > 0 || busy {
-			s, doing = "wait", "waits for the team"
-			if len(open) > 0 {
-				if len(open) > 8 {
-					open = append(open[:8], "…")
-				}
-				doing += " (" + strings.Join(open, " ") + ")"
-			}
-		}
+	if o := a.Outage; o.Active() && s == "think" {
+		doing = "waits: the model's provider " + o.Reason()
 	}
 	out := &StateX{State: wire.State{ID: uid, S: s, Doing: line(doing, capDoing)}}
-	if a.Task != "" {
-		task := a.Task
-		out.Task = &task
+	if o := a.Outage; o.Active() && s != "done" && s != "idle" {
+		out.Down = &DownX{Why: o.Reason(), Since: t.sessT(o.Since), Next: t.sessT(o.Next), N: o.Attempts}
 	}
 	if !a.ReqSince.IsZero() && (s == "think" || s == "tool" || s == "edit") {
 		rs := t.sessT(a.ReqSince)
@@ -237,15 +248,62 @@ func (t *Translator) summaryLine(s string) string {
 	return s
 }
 
-// askCmd is the command of the agent's oldest open question: the bridge's, else the log's.
-func (t *Translator) askCmd(uid, hid string) string {
+// askLine is what the agent does while its oldest open question waits (wantsLine): the bridge's question, else the log's.
+func (t *Translator) askLine(uid, hid string) string {
 	if q := t.openQuestionOf(uid); q != nil {
-		return q.Cmd
+		return wantsLine(q.Kind, q.Tool, firstNonEmpty(q.Path, q.Cmd))
 	}
 	if q, ok := t.st.PendingAsk(hid); ok {
-		return firstNonEmpty(q.Command, strings.Join(q.Paths, ", "), q.Summary)
+		kind := "other"
+		switch strings.ToLower(q.Tool) {
+		case "bash":
+			kind = "command"
+		case "write", "edit", "apply_patch":
+			kind = "edit"
+		case "read", "glob", "grep", "ls":
+			kind = "read"
+		case "web_fetch", "web_search":
+			kind = "web"
+		}
+		return wantsLine(kind, q.Tool, firstNonEmpty(q.Command, strings.Join(q.Paths, ", "), q.Summary))
 	}
-	return "an action that needs approval"
+	return "asks before an action that needs approval"
+}
+
+// wantsLine is what an agent that waits for an answer is doing, worded for the kind of its question (wire.Question.Kind) as the
+// question's card words it: it runs a command, writes, edits or patches a file, reads, fetches a page or searches the web. what is
+// the command, the file or the address.
+func wantsLine(kind, tool, what string) string {
+	q := func(verb string) string {
+		if what == "" {
+			return verb
+		}
+		return verb + " `" + what + "`"
+	}
+	switch kind {
+	case "command":
+		return q("wants to run")
+	case "edit":
+		switch strings.ToLower(tool) {
+		case "write":
+			return q("wants to write")
+		case "apply_patch":
+			return q("wants to apply a patch to")
+		}
+		return q("wants to edit")
+	case "read":
+		return q("wants to read")
+	case "web":
+		if strings.EqualFold(tool, "web_search") {
+			return q("wants to search the web for")
+		}
+		return q("wants to fetch")
+	case "trust":
+		return "wants to use this project's files"
+	case "mcp":
+		return "wants to start a tool server"
+	}
+	return q("wants to use " + displayName(firstNonEmpty(tool, "a tool")) + ":")
 }
 
 // openQuestionOf is the agent's oldest open question from the bridge.
@@ -258,71 +316,10 @@ func (t *Translator) openQuestionOf(uid string) *wire.Question {
 	return nil
 }
 
-// team reports whether the session is a team (a manager and workers).
-func (t *Translator) team() bool { return t.st.Session().Swarm }
-
-// openTasks lists the tasks that are neither merged nor failed, by number.
-func (t *Translator) openTasks() []string {
-	var out []string
-	for id, o := range t.d.tasks {
-		if o.ev != nil && o.ev.S != "merged" && !o.ev.Failed {
-			out = append(out, id)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return taskLess(out[i], out[j]) })
-	return out
-}
-
-// workersBusy reports whether a worker is working: its newest state, the one held back by the rate limit when there is one, is
-// neither idle nor done.
-func (t *Translator) workersBusy() bool {
-	for uid, a := range t.d.ags {
-		cur := a.st
-		if a.pend != nil {
-			cur = a.pend
-		}
-		if uid == "mgr" || a.service || cur == nil {
-			continue
-		}
-		if cur.S != "idle" && cur.S != "done" {
-			return true
-		}
-	}
-	return false
-}
-
-// taskLess orders task ids by number (T2 before T10).
-func taskLess(a, b string) bool {
-	na, nb := taskNum(a), taskNum(b)
-	if na != nb {
-		return na < nb
-	}
-	return a < b
-}
-
-// taskNum is the number of a task id (T12 is 12), or a large number for an id that is not numbered.
-func taskNum(id string) int {
-	if len(id) < 2 || id[0] != 'T' {
-		return 1 << 30
-	}
-	n := 0
-	for i := 1; i < len(id); i++ {
-		c := id[i]
-		if c < '0' || c > '9' || n > 1<<20 {
-			return 1 << 30
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n
-}
-
 // sendUse sends an agent's token table when it changed (or always, with force).
 func (t *Translator) sendUse(hid string, ts float64, force bool) {
 	uid := uiID(hid)
 	o := t.agentOutOf(uid)
-	if o.service {
-		return
-	}
 	a, ok := t.st.AgentLite(hid)
 	if !ok {
 		return
@@ -338,52 +335,10 @@ func (t *Translator) sendUse(hid string, ts float64, force bool) {
 	t.put(u, ts, 0, nil)
 }
 
-// svcRow is what one service agent of the harness has used: its token table, cost and estimated saving.
-type svcRow struct {
-	rd, un, out, wr, unpriced int64
-	cost, saved, list         float64
-	plan                      bool
-}
-
-// noteSvc records what a service agent (the harness id of one the translator keeps out of the roster) has used so far, from the State.
-// The page has no row for it, but what it asks of the model is part of what the run used and cost. At most maxSvc agents are kept.
-func (t *Translator) noteSvc(hid string) {
-	a, ok := t.st.AgentLite(hid)
-	if !ok {
-		return
-	}
-	if _, known := t.d.svc[hid]; !known && len(t.d.svc) >= maxSvc {
-		return
-	}
-	t.d.svc[hid] = svcRow{rd: a.Tokens.CacheRead, un: a.Tokens.Input + a.Tokens.CacheWrite, out: a.Tokens.Output, wr: a.Tokens.CacheWrite,
-		unpriced: a.UnpricedReadTokens, cost: a.CostUSD, saved: a.SavedUSD, list: a.ListUSD, plan: a.Plan}
-}
-
-// sendSvc sends the total of what the service agents have used when it changed (or always, with force), as one svc event.
-func (t *Translator) sendSvc(ts float64, force bool) {
-	var u SvcUse
-	for _, hid := range sortedKeys(t.d.svc) {
-		r := t.d.svc[hid]
-		u.Rd, u.Un, u.Out, u.Wr, u.Unpriced = u.Rd+r.rd, u.Un+r.un, u.Out+r.out, u.Wr+r.wr, u.Unpriced+r.unpriced
-		u.Cost, u.Saved = u.Cost+r.cost, u.Saved+r.saved
-		u.List, u.Plan = u.List+r.list, u.Plan || r.plan
-	}
-	u.SavedPartial = u.Unpriced > 0
-	if !force && ((t.d.svcSent == nil && u == (SvcUse{})) || (t.d.svcSent != nil && *t.d.svcSent == u)) {
-		return
-	}
-	c := u
-	t.d.svcSent = &c
-	t.put(&u, ts, 0, nil)
-}
-
 // sendLayers sends an agent's latest prompt by layer when it changed (or always, with force).
 func (t *Translator) sendLayers(hid string, ts float64, force bool) {
 	uid := uiID(hid)
 	o := t.agentOutOf(uid)
-	if o.service {
-		return
-	}
 	a, ok := t.st.AgentLite(hid)
 	if !ok || (len(a.Stack.Sections) == 0 && a.Stack.Unsectioned == 0) {
 		return
@@ -399,20 +354,17 @@ func (t *Translator) sendLayers(hid string, ts float64, force bool) {
 	t.put(&wire.Layers{ID: uid, Toks: toks}, ts, 0, nil)
 }
 
-// fellBehind reports that sink calls were dropped, and sends every agent's state, token table and layers again.
+// fellBehind reports that sink calls were dropped, and sends every agent's state, tree life, token table and layers again.
 func (t *Translator) fellBehind(ts float64) {
 	t.put(&wire.Say{Who: "sys", Glyph: "⚠", Text: "the page fell behind: some activity rows were skipped"}, ts, 0, nil)
 	for _, hid := range t.st.AgentIDs() {
-		delete(t.d.hold, uiID(hid))
-		if t.agentOutOf(uiID(hid)).service {
-			t.noteSvc(hid)
+		if nonAgent(hid) {
+			continue
 		}
+		delete(t.d.hold, uiID(hid))
 		t.sendUse(hid, ts, true)
 		t.sendLayers(hid, ts, true)
 		t.refreshAgent(hid, ts, true)
-	}
-	if len(t.d.svc) > 0 {
-		t.sendSvc(ts, true)
 	}
 }
 
@@ -452,7 +404,7 @@ func (t *Translator) question(q wire.Question, now time.Time) {
 	t.ensureRoster(q.Agent)
 	t.publishRoster()
 	t.put(&wire.Ask{Q: q}, ts, 0, nil)
-	t.refreshAgent(t.harnessID(q.Agent), ts, false)
+	t.refreshAgent(q.Agent, ts, false)
 }
 
 // answered closes a question and sends its answer; the time it waited is not counted in its agent's running tool call.
@@ -482,157 +434,106 @@ func (t *Translator) answered(a wire.Answer, now time.Time) {
 	}
 	t.put(&a, ts, 0, nil)
 	if who != "" {
-		t.refreshAgent(t.harnessID(who), ts, false)
+		t.refreshAgent(who, ts, false)
 	}
 }
 
-// rosterOut is the roster as last published.
+// rosterOut is the roster as last published: the agents the State knows, in tree order, then the ones only the sink or the host has
+// named so far (their agent.spawn is not folded yet), in the order they were first seen.
 type rosterOut struct {
-	order []string
-	ents  map[string]*wire.RosterEntry
-	nextK int
-	extra []string // the roles beyond the built-in ones, in the order they were first seen (their legs follow the built-in ones)
+	list  []wire.RosterEntry
+	known map[string]bool // the ids in list
+	extra []string        // ids seen before the State knew them
 	last  []byte
-	dirty bool // an entry may have changed since the roster was last published
+	dirty bool // the roster may have changed since it was last published
 }
 
-// ensureRoster adds an agent (UI id) to the roster with what its id says, when it is not there.
+// maxExtra bounds the agents the roster names before the State knows them.
+const maxExtra = 256
+
+// ensureRoster makes sure the roster names an agent, adding it at the end until the State says where it belongs in the tree.
 func (t *Translator) ensureRoster(uid string) {
 	r := &t.d.ros
-	if uid == "" || r.ents[uid] != nil || t.agentOutOf(uid).service {
+	if uid == "" || r.known[uid] || hasString(r.extra, uid) || len(r.extra) >= maxExtra {
 		return
 	}
-	if code, _ := roleCode(uid); code == swarm.MailmanRole().Short {
-		t.agentOutOf(uid).service = true // the harness's mailman: a service, in no roster
-		return
-	}
-	code, nth := roleCode(uid)
-	e := &wire.RosterEntry{ID: uid, Code: code, Nth: nth, Leg: -1, Scope: "**"}
-	if uid == "mgr" {
-		e.Role = "manager"
-		r.order = append([]string{uid}, r.order...)
+	r.extra = append(r.extra, uid)
+	r.list = append(r.list, t.entryOf(uid, state.Agent{ID: uid}, false))
+	r.known[uid] = true
+	r.dirty = true
+}
+
+// entryOf is the roster entry of an agent of the State; known says the State has it.
+func (t *Translator) entryOf(uid string, a state.Agent, known bool) wire.RosterEntry {
+	e := wire.RosterEntry{ID: uid, Name: line(a.Name, capID), Work: line(a.Work, capID), Isolation: line(a.Isolation, capID),
+		External: a.External, Model: line(firstNonEmpty(a.Model, a.Stack.Model), capID)}
+	if uid != mainID {
+		e.Parent = uiID(firstNonEmpty(line(a.Parent, capID), mainID))
+		e.Depth = 1
+		if known && !a.Spawned.IsZero() {
+			e.Spawn = t.sessT(a.Spawned)
+		}
 	} else {
-		r.nextK++
-		e.K, e.Role = r.nextK, roleOfCode[code]
-		e.Leg = r.legOf(e.Role)
-		r.order = append(r.order, uid)
+		e.Model = firstNonEmpty(e.Model, line(t.st.Session().Model, capID))
 	}
-	r.ents[uid] = e
-	r.dirty = true
+	return e
 }
 
-// roleOfCode is the built-in worker role of each short code ("be" is backend).
-var roleOfCode = func() map[string]string {
-	m := map[string]string{}
-	for name, r := range swarm.BuiltinRoles() {
-		m[r.Short] = name
-	}
-	return m
-}()
-
-// legOf is the leg of the horse of a worker role: a leg is a role, the built-in roles in swarm.WorkerRoleOrder on legs 0 to 7 and
-// any other role after them in the order it was first seen, eight to a round, so a ninth role shares leg 0. An unknown role ("")
-// has leg -1 until its role is known.
-func (r *rosterOut) legOf(role string) int {
-	if role == "" {
-		return -1
-	}
-	if k := slices.Index(swarm.WorkerRoleOrder, role); k >= 0 {
-		return k % 8
-	}
-	k := slices.Index(r.extra, role)
-	if k < 0 {
-		r.extra = append(r.extra, role)
-		k = len(r.extra) - 1
-	}
-	return (len(swarm.WorkerRoleOrder) + k) % 8
-}
-
-// dropRoster removes an agent that turned out to be a service of the harness.
-func (t *Translator) dropRoster(uid string) {
-	r := &t.d.ros
-	if r.ents[uid] == nil || uid == "mgr" {
-		return
-	}
-	delete(r.ents, uid)
-	r.order = remove(r.order, uid)
-	r.dirty = true
-}
-
-// readOnlyRoles are the built-in roles that write no file.
-var readOnlyRoles = func() map[string]bool {
-	m := map[string]bool{}
-	for name, r := range swarm.BuiltinRoles() {
-		if r.ReadOnly {
-			m[name] = true
+// setDepths sets each entry's depth from its parent's, in a list in tree order (a parent before its children): the main agent is at
+// 0, an agent whose parent is not listed before it at 1.
+func setDepths(list []wire.RosterEntry) {
+	depth := make(map[string]int, len(list))
+	for i := range list {
+		e := &list[i]
+		switch d, ok := depth[e.Parent]; {
+		case e.ID == mainID:
+			e.Depth = 0
+		case ok:
+			e.Depth = d + 1
+		default:
+			e.Depth = 1
 		}
+		depth[e.ID] = e.Depth
 	}
-	m[swarm.MailmanRoleName] = true
-	return m
-}()
+}
 
-// syncRoster updates the roster from the State (roles, models, scopes, spawn times) and publishes it when it changed.
+// syncRoster rebuilds the roster from the State (the tree, the models, the start times) and publishes it when it changed.
 func (t *Translator) syncRoster() {
-	t.d.ros.dirty = true
-	sess := t.st.Session()
-	if m := t.d.ros.ents["mgr"]; m != nil {
-		m.Model = firstNonEmpty(m.Model, sess.Model)
-		m.Scope = "**"
-		if sess.Swarm {
-			m.Scope = "**"
-		}
-	}
+	r := &t.d.ros
+	list := []wire.RosterEntry{t.entryOf(mainID, state.Agent{ID: mainID}, false)}
+	known := map[string]bool{mainID: true}
 	for _, a := range t.st.Roster() {
 		if nonAgent(a.ID) {
 			continue
 		}
 		uid := uiID(a.ID)
-		if a.Service || a.Role == swarm.MailmanRoleName {
-			t.agentOutOf(uid).service = true
-			t.dropRoster(uid)
+		if uid == mainID {
+			list[0] = t.entryOf(uid, a, true)
 			continue
 		}
-		if uid != a.ID {
-			t.d.hid[uid] = a.ID
-		}
-		t.ensureRoster(uid)
-		e := t.d.ros.ents[uid]
-		e.Model = firstNonEmpty(a.Model, a.Stack.Model, e.Model)
-		if uid == "mgr" {
-			e.Model = firstNonEmpty(e.Model, sess.Model)
-			e.Scope = "**"
-			if sess.Swarm {
-				e.Scope = "**"
-			}
+		if known[uid] {
 			continue
 		}
-		e.Role = firstNonEmpty(a.Role, e.Role)
-		e.Leg = t.d.ros.legOf(e.Role)
-		e.RO = readOnlyRoles[e.Role]
-		switch {
-		case len(a.Scope) > 0:
-			e.Scope = line(strings.Join(a.Scope, ", "), capPath)
-		case e.RO:
-			e.Scope = "- (read-only)"
-		default:
-			e.Scope = "**"
-		}
-		if !a.Spawned.IsZero() {
-			e.Spawn = t.sessT(a.Spawned)
-		}
+		known[uid] = true
+		list = append(list, t.entryOf(uid, a, true))
 	}
+	extra := r.extra[:0]
+	for _, uid := range r.extra {
+		if known[uid] {
+			continue // the State knows it now: its place is in the tree
+		}
+		known[uid] = true
+		extra = append(extra, uid)
+		list = append(list, t.entryOf(uid, state.Agent{ID: uid}, false))
+	}
+	setDepths(list)
+	r.list, r.known, r.extra, r.dirty = list, known, extra, true
 	t.publishRoster()
 }
 
-// rosterList is the roster in order: the manager first, then the workers by start order.
+// rosterList is the roster in order: the main agent first, then the tree depth first.
 func (t *Translator) rosterList() []wire.RosterEntry {
-	out := make([]wire.RosterEntry, 0, len(t.d.ros.order))
-	for _, id := range t.d.ros.order {
-		if e := t.d.ros.ents[id]; e != nil {
-			out = append(out, *e)
-		}
-	}
-	return out
+	return append([]wire.RosterEntry(nil), t.d.ros.list...)
 }
 
 // publishRoster sends a roster frame when the roster differs from the one last sent. It is called before the events of an agent the
@@ -651,4 +552,14 @@ func (t *Translator) publishRoster() {
 	if t.cfg.Publish != nil {
 		t.cfg.Publish(wire.Frame{Type: "roster", Tab: t.cfg.Tab, Data: wire.RosterFrame{Tab: t.cfg.Tab, Roster: list}, Critical: true})
 	}
+}
+
+// hasString reports whether s holds x.
+func hasString(s []string, x string) bool {
+	for _, v := range s {
+		if v == x {
+			return true
+		}
+	}
+	return false
 }

@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/parity"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/web/clispec"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -317,19 +318,13 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 	}
 
 	// the arguments the host makes of a request that sets every field are the flags of the dialog's command line, less --resume (a
-	// field of its own in the request) and --mailman=false (the route adds it against a default of on)
-	// --team crew names a saved team of the person's: the flags parse when it exists
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("USERPROFILE", home)
-	writeTeam(t, filepath.Join(home, ".sleipnir", "teams"), "crew.json", `{"slots":["architect","scout","backend","frontend","devops","tester","docs","reviewer"]}`)
-	zero, usd, off, share := 8, 5.0, false, 40
-	args := argsFor(wire.NewSessionRequest{Cwd: "/p", Model: "a/m", Mode: "plan", Swarm: &zero, Isolation: "worktree", Verify: "go test {dirs}", Commit: true,
-		Mailman: true, AutoDocs: &off, ManagerApproves: &off, ManagerAnswersAfter: "10m", ManagerAnswersUpTo: "high", Budget: &usd, CompactAt: &share, Rules: []string{"tests"}, TrustProject: true, NoMcp: true, NoMemory: true, RoleModels: map[string]string{"backend": "a/w"}, Sandbox: "docker", SandboxNetwork: true})
-	// the same request with a team loaded from the saved teams, as it came: --team in place of the --role-model values
-	named := argsFor(wire.NewSessionRequest{Cwd: "/p", Model: "a/m", Swarm: &zero, Team: []wire.TeamSlot{{Role: "backend", Model: "a/w"}}, RoleModels: map[string]string{"judge": "a/j"}, TeamName: "crew"})
+	// field of its own in the request); the delegation policy is a field of its own too (wire.NewSessionRequest.Agents)
+	usd, share := 5.0, 40
+	args := argsFor(wire.NewSessionRequest{Cwd: "/p", Model: "a/m", Mode: "plan", Budget: &usd, CompactAt: &share, Rules: []string{"tests"}, TrustProject: true,
+		NoMcp: true, NoMemory: true, RoleModels: map[string]string{"judge": "a/j"}, Sandbox: "docker", SandboxNetwork: true, Git: "fork",
+		Agents: &wire.AgentPolicy{MaxConcurrent: 4, Models: []wire.AgentModel{{Model: "a/w", Work: []string{"code"}}}}})
 	var made []string
-	for _, a := range slices.Concat(args, named) {
+	for _, a := range args {
 		if strings.HasPrefix(a, "--") {
 			name, _, _ := strings.Cut(strings.TrimPrefix(a, "--"), "=")
 			if !slices.Contains(made, name) {
@@ -338,12 +333,9 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 		}
 	}
 	sort.Strings(made)
-	if slices.Contains(named, "--role-model") {
-		t.Errorf("a request with a saved team's name still names --role-model values, which the team brings: %v", named)
-	}
 	var page []string
 	for _, f := range ui.NewSession.Flags {
-		if f != "resume" {
+		if f != "resume" && !agentFlag(f) {
 			page = append(page, f)
 		}
 	}
@@ -354,15 +346,12 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 	if _, err := parseChatFlags(args); err != nil {
 		t.Errorf("`sleipnir chat` does not accept what the host makes of a New session request: %v", err)
 	}
-	if _, err := parseChatFlags(named); err != nil {
-		t.Errorf("`sleipnir chat` does not accept what the host makes of a New session request with a saved team: %v", err)
-	}
 
-	// Run settings: a control that sets a flag is a field the host stages for the next start (wire.LaunchPatch), or the team size and
-	// its slots (--swarm, --role-model per slot), which the restart of the model route applies at once
-	staged := map[string]bool{"isolation": true, "verify": true, "commit": true, "mailman": true, "auto-docs": true, "manager-approves": true, "no-mcp": true, "trust-project": true}
+	// Run settings: a control that sets a flag is a field the host stages for the next start (wire.LaunchPatch); the delegation
+	// flags are staged as the policy they make (LaunchPatch.Agents)
+	staged := map[string]bool{"no-mcp": true, "trust-project": true, "git": true}
 	var patch map[string]json.RawMessage
-	b, _ := json.Marshal(wire.LaunchPatch{Isolation: new(string), Verify: new(string), Commit: new(bool), Mailman: new(bool), AutoDocs: new(bool), ManagerApproves: new(bool), NoMcp: new(bool), TrustProject: new(bool)})
+	b, _ := json.Marshal(wire.LaunchPatch{NoMcp: new(bool), TrustProject: new(bool), Git: new(string)})
 	_ = json.Unmarshal(b, &patch)
 	camel := func(flag string) string {
 		parts := strings.Split(flag, "-")
@@ -373,7 +362,7 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 	}
 	for _, p := range ui.Settings {
 		for _, c := range p.Controls {
-			if c.Flag == "" || c.Flag == "swarm" || c.Flag == "role-model" {
+			if c.Flag == "" || c.Flag == "role-model" || agentFlag(c.Flag) {
 				continue
 			}
 			if _, ok := patch[camel(c.Flag)]; !ok || !staged[c.Flag] {
@@ -381,11 +370,27 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 			}
 		}
 	}
+	if got := treePolicyOf(wire.AgentPolicy{Review: "any", Models: []wire.AgentModel{{Model: "a/w", Family: "x"}}}); got.Review != "any" || got.Models[0].Family != "x" {
+		t.Errorf("the host drops the review mode or a model's family of a staged policy: %+v", got)
+	}
+	if got := wirePolicyOf(tree.Policy{Review: "off", Models: []tree.ModelRule{{Ref: "a/w", Family: "x"}}}); got.Review != "off" || got.Models[0].Family != "x" {
+		t.Errorf("the page is not shown the review mode or a model's family: %+v", got)
+	}
 	for _, f := range ui.RunLine.Flags {
 		if !slices.Contains(code, f) {
 			t.Errorf("the Run settings command line has --%s, which `sleipnir chat` does not register", f)
 		}
 	}
+}
+
+// agentFlag reports whether a flag is one of the delegation flags, which the page sends as a delegation policy (wire.AgentPolicy) and
+// not as words of a command line.
+func agentFlag(f string) bool {
+	switch f {
+	case "agents-max", "agents-depth", "agent-model", "no-agents", "review":
+		return true
+	}
+	return false
 }
 
 // ---- the slash commands ----------------------------------------------------------------------------------------------------

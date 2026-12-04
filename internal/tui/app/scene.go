@@ -13,18 +13,16 @@ import (
 // View is one of the screens of the watch and replay programs.
 type View uint8
 
-// The views. The cockpit is the swarm at a glance, the others are the same session looked at closer: the cache of one agent (the
-// prompt it sent, how much of it the provider had kept, what happened to the hit ratio, the compactions, the misses), the mail and
-// the task board with the merge queue.
+// The views. The agents view is the session's tree of agents at a glance (how each stands, what it does, what it cost, what came of
+// its merge); the cache view is one agent looked at closer: the prompt it sent, how much of it the provider had kept, what happened
+// to the hit ratio, the compactions, the misses.
 const (
-	ViewCockpit View = iota
+	ViewAgents View = iota
 	ViewCache
-	ViewMail
-	ViewBoard
 	numViews
 )
 
-var viewNames = [numViews]string{"cockpit", "cache", "mail", "board"}
+var viewNames = [numViews]string{"agents", "cache"}
 
 // String is the name of the view, as --view takes it.
 func (v View) String() string {
@@ -34,21 +32,17 @@ func (v View) String() string {
 	return "view" + fmt.Sprint(uint8(v))
 }
 
-// ParseView is the view a name stands for: its name, or the letter of the key that chooses it (o for the cockpit, which is also
-// called overview); the empty name is the cockpit.
+// ParseView is the view a name stands for: its name, or the letter of the key that chooses it (g for the agents view, as ctrl+g is
+// in the chat); the empty name is the agents view.
 func ParseView(s string) (View, error) {
 	s = strings.ToLower(strings.TrimSpace(s))
 	switch s {
-	case "", "o", "overview", "cockpit":
-		return ViewCockpit, nil
+	case "", "g", "agents":
+		return ViewAgents, nil
 	case "c", "cache":
 		return ViewCache, nil
-	case "m", "mail":
-		return ViewMail, nil
-	case "b", "board":
-		return ViewBoard, nil
 	}
-	return ViewCockpit, fmt.Errorf("unknown view %q (one of: %s)", s, strings.Join(viewNames[:], ", "))
+	return ViewAgents, fmt.Errorf("unknown view %q (one of: %s)", s, strings.Join(viewNames[:], ", "))
 }
 
 // Mode is how the screen stands to the session it shows.
@@ -112,9 +106,11 @@ type Scene struct {
 	// Cols and Rows are the size of the screen.
 	Cols, Rows int
 	Pal        widget.Palette
-	// Mem is what the program remembers between frames (when things arrived, G0); NoAnim turns the animations off.
+	// Mem is what the program remembers between frames (when things arrived, G0); NoAnim turns the animations off. ASCII draws
+	// the tree of the agents view with ASCII branches and marks, for a terminal that cannot be trusted with more.
 	Mem    *Memory
 	NoAnim bool
+	ASCII  bool
 	Mode   Mode
 }
 
@@ -143,17 +139,41 @@ func draw(s Scene) []cell.Line {
 	if sn == nil || sn.Stats.Events == 0 {
 		return waiting(s)
 	}
-	switch s.View {
-	case ViewCache:
+	if s.View == ViewCache {
 		return cacheView(s)
-	case ViewMail:
-		return mailView(s)
-	case ViewBoard:
-		return boardView(s)
 	}
-	return Cockpit(sn, s.Cols, s.Rows, s.Frame, s.Pal, CockpitOptions{
-		NoAnim: s.NoAnim, Born: s.Mem.born(), G0: s.Mem.g0est(), Hints: hintsFor(s), Status: s.Mode.label(sn.Session.Ended),
-	})
+	return agentsView(s)
+}
+
+// agentsView is the agents view: the tree of agents in the box of the views, the chosen agent (the one the cache view is about)
+// reversed and kept on the screen.
+func agentsView(s Scene) []cell.Line {
+	sn := s.Snap
+	sel := ""
+	if s.Agent != "" {
+		sel = sn.Resolve(s.Agent)
+	}
+	ascii := s.ASCII
+	head := func(w int) []cell.Line {
+		return []cell.Line{fitWith(cell.Styled(stylesOf(s.Pal).dim, agentsSummary(sn)), w, ascii)}
+	}
+	tree := func(w []int, rows int) [][]cell.Line {
+		lines, at := agentTree(sn, w[0], s.Pal, ascii, sel)
+		if rows > 0 && len(lines) > rows {
+			start := 0
+			if at >= 0 && at+2 > rows {
+				start = min(at+2-rows, len(lines)-rows)
+			}
+			lines = lines[start : start+rows]
+		}
+		return [][]cell.Line{lines}
+	}
+	bands := []widget.ViewBand{
+		{Draw: func(w []int) [][]cell.Line { return [][]cell.Line{head(w[0])} }},
+		{Titles: []string{"the tree of agents"}, MinRows: 2, Prio: 1,
+			Draw: func(w []int) [][]cell.Line { return tree(w, 0) }, Fit: tree},
+	}
+	return frame(s, "agents", bands)
 }
 
 // hintsFor are the keys of the screen: the ones the program has, in the order a person looks for them; when the width is short
@@ -172,21 +192,15 @@ func hintsFor(s Scene) []widget.Hint {
 		quit = s.Mode.QuitLive
 	}
 	h = append(h,
-		widget.Hint{Text: "o cockpit", Rank: 7}, widget.Hint{Text: "c cache", Rank: 8}, widget.Hint{Text: "m mail", Rank: 9},
-		widget.Hint{Text: "b board", Rank: 10}, widget.Hint{Text: "↑↓ agent", Rank: 4},
+		widget.Hint{Text: "g agents", Rank: 7}, widget.Hint{Text: "c cache", Rank: 8}, widget.Hint{Text: "↑↓ agent", Rank: 4},
 		widget.Hint{Text: "? help", Rank: 2}, widget.Hint{Text: "q " + quit, Rank: 1})
 	return h
 }
 
-// stats are the right-hand side of the title bar of the views other than the cockpit.
+// stats are the right-hand side of the title bar of the views.
 func stats(s Scene) []string {
 	sn := s.Snap
-	agents := 0
-	for _, a := range sn.Agents {
-		if !a.Service {
-			agents++
-		}
-	}
+	agents := len(sn.Agents)
 	noun := " agents"
 	if agents == 1 {
 		noun = " agent"
@@ -200,7 +214,7 @@ func stats(s Scene) []string {
 	}
 }
 
-// frame puts bands in the box of the cockpit, under the name of the view.
+// frame puts bands in the box of the views, under the name of the view.
 func frame(s Scene, title string, bands []widget.ViewBand) []cell.Line {
 	task := title
 	if g := clean(s.Snap.Session.Goal); g != "" {
@@ -226,4 +240,20 @@ func waiting(s Scene) []cell.Line {
 		out = append(out, nil)
 	}
 	return out[:s.Rows]
+}
+
+// elapsed is how long the session has been going at the snapshot's moment.
+func elapsed(sn *state.Snapshot) time.Duration {
+	start := sn.Session.Started
+	if start.IsZero() {
+		start = sn.First
+	}
+	if start.IsZero() {
+		return 0
+	}
+	end := sn.Now
+	if sn.Session.Ended && !sn.Session.EndedAt.IsZero() && sn.Session.EndedAt.Before(end) {
+		end = sn.Session.EndedAt
+	}
+	return max(0, end.Sub(start))
 }

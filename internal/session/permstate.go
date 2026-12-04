@@ -8,7 +8,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 )
 
-// keepPermissions writes the permission mode and the allow rules given so far into the log when a turn ends and they are not what was written
+// keepPermissions writes the permission mode, the git mode (which sessionGitMode reads back) and the allow rules given so far into the log when a turn ends and they are not what was written
 // last. A resumed session reads them back (restorePermissions): what a person said yes to once is not asked again after --continue.
 func (s *Session) keepPermissions() {
 	if s.Perm == nil || s.Log == nil || s.opts.Delegated {
@@ -18,7 +18,7 @@ func (s *Session) keepPermissions() {
 	// write their states in the order they were read, so the last one in the log is the state after both.
 	s.permMu.Lock()
 	defer s.permMu.Unlock()
-	st := map[string]any{"mode": string(s.Perm.Mode()), "allow": s.Perm.Granted()}
+	st := map[string]any{"mode": string(s.Perm.Mode()), "allow": s.Perm.Granted(), "git": s.Perm.GitMode()}
 	// The deny and ask rules added while the session ran come back with the grants: a resume must not lift a restriction.
 	if d := s.Perm.Added(perm.Deny); len(d) > 0 {
 		st["deny"] = d
@@ -85,6 +85,16 @@ func (s *Session) restorePermissions() {
 // SavePermissions writes the permission state into the log now, not at the end of the turn: a rule taken back must stay taken
 // back for a session resumed before the turn ends.
 func (s *Session) SavePermissions() { s.keepPermissions() }
+
+// SetMode changes the permission mode and records it in the log at once, so that a page or a terminal that follows the log shows the
+// mode in force from the moment it changed, not from the end of the next turn.
+func (s *Session) SetMode(m perm.Mode) {
+	s.Perm.SetMode(m)
+	s.keepPermissions()
+	if s.Log != nil {
+		_ = s.Log.Flush()
+	}
+}
 
 // RestoredPermissions says what a resumed session got back from its log: the mode (when it was not the default) and how many allow rules.
 func (s *Session) RestoredPermissions() (mode string, rules int) {

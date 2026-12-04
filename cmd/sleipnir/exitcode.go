@@ -2,8 +2,8 @@ package main
 
 // Exit statuses beyond 0 (success), 1 (an error) and 2 (usage). A script can tell them apart without parsing text.
 const (
-	// exitUnfinished: the work ended with tasks left undone (a swarm whose manager stopped with unfinished
-	// work). Whatever was done is in place; the run did not do what it was asked.
+	// exitUnfinished: the work ended with tasks left undone (a run whose turn ended with child agents still
+	// running or queued). Whatever was done is in place; the run did not do what it was asked.
 	exitUnfinished = 3
 	// exitTempFail: nothing could be done now, and trying again later may work (EX_TEMPFAIL): a run in which no
 	// rollout completed because the endpoint was down or the spend cap was reached. A script that resumes a run

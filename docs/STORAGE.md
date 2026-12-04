@@ -1,7 +1,7 @@
 # Storage
 
 Sleipnir keeps the state it writes for itself (sessions, their scratch directories, worktrees, RL work) in one data directory:
-`$SLEIPNIR_HOME` when it is set, else `~/.sleipnir` (`<state>` below). Your settings, credentials, notes, teams and plugins stay
+`$SLEIPNIR_HOME` when it is set, else `~/.sleipnir` (`<state>` below). Your settings, credentials, notes and plugins stay
 in `~/.sleipnir` either way (the last row of the table). A project's own `.sleipnir/` folder (its configuration, research runs, scans, council ledger) belongs to the
 project and is never touched by anything on this page.
 
@@ -11,17 +11,19 @@ project and is never touched by anything on this page.
 |---|---|---|
 | `<state>/sessions/<id>/` | a recorded session: `events.jsonl`, the `blobs/` it points at, `checkpoints/` | never by itself: only when you delete it |
 | `<state>/sessions/<id>/tmp/` | the session's scratch directory, the `$TMPDIR` of its commands (build caches, test output) | yes: emptied once the session is idle for a day |
-| `<state>/worktrees/<id>/<agent>` | the git worktrees of an isolated team (`swarm.isolation = "worktree"`) | yes: the empty ones once the session has been stopped a while, the rest with their session |
+| `<state>/worktrees/<id>/<agent>` | the git worktrees of child agents that write ([Agent tree](AGENT-TREE.md)) | yes: a child's when it is closed; the empty ones once the session has been stopped a while; the rest with their session |
 | `<state>/rl-work/` | RL episode workspaces (`sleipnir rl`) | no |
-| `<state>/lore/`, `lessons.json`, `pins.json`, `schedule.json`, `mcp-approvals.json`, `run/`, `bin/` | memories, pinned sessions, scheduled goals, approvals, machine slots, plugin launchers | no |
-| `~/.sleipnir/config.json`, `auth.json`, `chatgpt.json`, `MEMORY.md`, `teams/`, `plugins/`, `skills/` | your settings, credentials, notes and extensions | no |
+| `<state>/cache/codeindex/` | the vectors of the memory tool's code search, one file per project and embeddings model | no: a cache, safe to delete |
+| `<state>/locks/` | empty lock files that keep two processes (two terminal chats, a chat and `sleipnir web`) from changing one notes file at the same moment, one per notes file, the repository's included | no: safe to delete while no Sleipnir process runs |
+| `<state>/lore/`, `<state>/projects/` (each project's notes of the memory tool), `lessons.json`, `pins.json`, `schedule.json`, `mcp-approvals.json`, `run/`, `bin/` | memories, pinned sessions, scheduled goals, approvals, machine slots, plugin launchers | no |
+| `~/.sleipnir/config.json`, `auth.json`, `chatgpt.json`, `MEMORY.md`, `plugins/`, `skills/` | your settings, credentials, notes and extensions | no |
 
 The files of the last row are read from `~/.sleipnir` whatever `SLEIPNIR_HOME` says, so a scratch data directory (a test, a
 fixture) runs with your own settings. With `SLEIPNIR_HOME` unset, all of it is the one directory `~/.sleipnir`.
 
 Earlier versions kept the worktrees in the user's cache directory (`$XDG_CACHE_HOME/sleipnir/worktrees`, or
 `~/.cache/sleipnir/worktrees`, and the platform's cache directory elsewhere). They are not moved: a git worktree records its
-path in the repository, and a session resumes with its trees where they are. They drain as their sessions are deleted, and the
+path in the repository. They drain as their sessions are deleted, and the
 folder is removed once it is empty. Since that folder is shared by every data directory of the user, a folder of trees there
 whose session is gone is released only by the cleanup of the default data directory (`SLEIPNIR_HOME` unset). `sleipnir storage`
 lists them while any are left.
@@ -30,7 +32,7 @@ lists them while any are left.
 
 ```text
 data directory: /home/me/.sleipnir
-  * worktrees         14.2 GB  isolated teams' worktrees
+  * worktrees         14.2 GB  child agents' worktrees
     sessions           3.1 GB  recorded sessions: event logs, blobs, checkpoints
   * scratch            2.4 GB  the sessions' $TMPDIR
     other             41 MB   settings, credentials, memories, plugins and launchers
@@ -45,11 +47,9 @@ session or its history unless you ask (`storage clean --sessions`, `sessions pru
 a session can do without:
 
 - **The worktrees of stopped sessions.** When a session has been stopped for `--idle` (`storage.worktree_idle`, 3 days) and no
-  process holds it, each worktree of its team that holds nothing of its own is removed: a clean tree whose branch has no commit
+  process holds it, each worktree of its children that holds nothing of its own is removed: a clean tree whose branch has no commit
   that exists nowhere else (its work was merged, or it never had any). A tree with uncommitted changes, with commits on no branch,
-  or whose branch holds unmerged commits is kept, and so are the session's recovery references. The session can still be resumed:
-  its team makes the trees it needs again from the integration tip, and a worker whose tree went this way is recovered with a new
-  one, since there was nothing in it to lose.
+  or whose branch holds unmerged commits is kept. The session can still be resumed: a restored child whose worktree was removed gets a new one.
 - **Scratch directories.** The `tmp/` of a session that no process holds and that nothing has written to for a day is removed.
   It is the `$TMPDIR` of the session's commands, and nothing reads it once they are gone; a resumed session gets a new one.
 - **Worktrees of deleted sessions.** A folder of trees whose session is not recorded any more (deleted by hand, or recorded with

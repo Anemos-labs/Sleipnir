@@ -3,7 +3,6 @@ package session_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -95,17 +93,6 @@ func TestWorkspaceAccessOfASingleAgent(t *testing.T) {
 	}
 	if got := s.RuleOrigin("Bash(make lint)"); got != "--allow flag" {
 		t.Fatalf("RuleOrigin = %q", got)
-	}
-
-	// the isolated team's parts are not there
-	if s.MergeQueue() != nil || s.Worktrees() != nil {
-		t.Fatal("no merge queue or trees without isolation")
-	}
-	if _, _, err := s.AcceptVerified(context.Background(), "x"); !errors.Is(err, session.ErrNotIsolated) {
-		t.Fatalf("AcceptVerified: %v", err)
-	}
-	if _, err := s.ApplyVerified(context.Background(), swarm.AcceptOptions{DryRun: true}); !errors.Is(err, session.ErrNotIsolated) {
-		t.Fatalf("ApplyVerified: %v", err)
 	}
 }
 

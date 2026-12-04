@@ -57,7 +57,7 @@ try {
     const ok = await ev(`const r = await SL.act.openRecorded('${SHOW}').done; return !!(r && r.ok);`); must(ok, 'openRecorded failed');
     await waitFor(`SL.sessions.active && SL.sessions.active.id === 'rec-${SHOW}'`);
     const seen = {};
-    for (const v of ['replay', 'cockpit', 'mail', 'board', 'cache', 'sessions']) {
+    for (const v of ['chat', 'cache', 'sessions', 'tools', 'settings']) {
       await ev(`const S = SL.sessions.active; if (${JSON.stringify(v)} === 'replay') S.seek(S.wt, false); SL.views.show(${JSON.stringify(v)});`); await p.sleep(700);
       await p.shot(path.join(out, 'hostile-' + v + '.png')); const h = await harm(); seen[v] = h;
       must(h.pwn === null && h.imgs === base.imgs && h.covers === 0, v + ': ' + JSON.stringify(h));
@@ -71,7 +71,7 @@ try {
   const asking = await ev(`return SL.sessions.needs()[0].S.id;`), quiet = await ev(`return (SL.sessions.list.find(S => !S.recorded && S.id !== ${JSON.stringify(asking)} && !SL.calc.openQuestion(S.wm)) || {}).id;`);
 
   await step('a key pressed while the rail is folded opens it instead of answering; on screen and quiet, the key answers', async () => {
-    await ev(`SL.act.switchSession(${JSON.stringify(asking)}); SL.views.show('cockpit');`); await waitFor(`document.querySelector('#qSlot .qstrip')`);
+    await ev(`SL.act.switchSession(${JSON.stringify(asking)}); SL.views.show('chat');`); await waitFor(`document.querySelector('#qSlot .qstrip')`);
     const qid = await ev(`return SL.calc.openQuestion(SL.sessions.active.wm).id;`);
     await ev(`SL.ui.rail.collapse(); document.activeElement && document.activeElement.blur();`); await waitFor(`document.getElementById('app').dataset.rail === 'min'`);
     must(await ev(`return document.querySelector('#qSlot .qstrip').getClientRects().length === 0;`), 'the strip is still on screen');
@@ -163,7 +163,7 @@ try {
     await ev(`window.__errToasts = 0; new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => { if (n.classList && n.classList.contains('err')) window.__errToasts++; }))).observe(document.getElementById('toasts'), { childList: true });
       const S = SL.sessions.get(${JSON.stringify(S)}); SL.live.applyEv(S, { k: 'answer', t: S.wt, qid: 'q-nothing', choice: 3, by: 'canceled' });`);
     await waitFor(`document.querySelector('#qSlot .qdone')`); await p.sleep(300); await shotQ('canceled');
-    const done = await ev(`return { text: document.querySelector('#qSlot .qdone').textContent, errs: window.__errToasts, row: (SL.sessions.active.m.chan.mgr.slice(-1)[0] || {}).text };`);
+    const done = await ev(`return { text: document.querySelector('#qSlot .qdone').textContent, errs: window.__errToasts, row: (SL.sessions.active.m.chan.main.slice(-1)[0] || {}).text };`);
     must(/refused: canceled/.test(done.text) && done.errs === 0 && /refused without an answer \(canceled\)/.test(done.row), 'canceled: ' + JSON.stringify(done));
     /* the card of the answered question goes after 8 s, with nothing else happening that would draw the slot again */
     await p.sleep(8600);

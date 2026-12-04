@@ -1,5 +1,7 @@
 package plugin
 
+import "github.com/anemos-labs/sleipnir/internal/browser"
+
 // The needs of the built-in plugins (needs.go): what each program is, where
 // its installers usually put it, and the package-manager commands that install
 // it. Versions of tool servers are pinned, so a later session runs the same
@@ -8,6 +10,7 @@ package plugin
 const (
 	blenderMCPVersion = "mcp-for-blender@2.2.0"
 	reaVersion        = "rea-agents@6.7.0"
+	playwrightVersion = "playwright@1.65.1"
 )
 
 var (
@@ -79,6 +82,14 @@ var (
 		Install: []InstallMethod{
 			{ID: "connect", Title: "Connect", Connect: true},
 		}}
+	needChrome = Need{ID: "chrome", Title: "Chrome or Chromium", Homepage: "https://www.chromium.org",
+		Description: "the browser the browser tool runs headless, with a profile of its own (tools.browser_path names one installed elsewhere)",
+		Commands:    browser.CommandNames, Paths: browser.InstallPaths,
+		Install: []InstallMethod{
+			{ID: "brew", Title: "Homebrew", OS: []string{"darwin"}, Run: []string{"brew", "install", "--cask", "google-chrome"}},
+			{ID: "winget", Title: "winget", OS: []string{"windows"}, Run: []string{"winget", "install", "--id", "Google.Chrome", "-e"}},
+			{ID: "playwright", Title: "Playwright's Chromium (no administrator rights)", Run: []string{"npx", "-y", playwrightVersion, "install", "chromium"}},
+		}}
 	needGH = Need{ID: "gh", Title: "GitHub CLI", Homepage: "https://cli.github.com", Required: true,
 		Description: "opens pull requests, watches CI and merges for GitHub delivery; sign in with gh auth login",
 		Commands:    []string{"gh"}, VersionArgs: []string{"--version"},
@@ -96,4 +107,5 @@ var (
 var builtinNeeds = map[string][]Need{
 	BuiltinSkills: {needBlender, needUV, needBlenderMCP, needNode, needREA, needREAMCP},
 	Delivery:      {needGH},
+	Browser:       {needChrome},
 }

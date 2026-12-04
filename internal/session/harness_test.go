@@ -15,6 +15,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/plugin"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
+	"github.com/anemos-labs/sleipnir/internal/sched"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
@@ -111,6 +113,39 @@ func TestHarnessToolSchedulesGoals(t *testing.T) {
 	}
 }
 
+// A job the session schedules runs no looser than the session: with its git mode and in its sandbox, whatever the configuration
+// says when the job runs.
+func TestHarnessToolSchedulesWithTheSessionsLimits(t *testing.T) {
+	t.Setenv("SLEIPNIR_HOME", "")
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	for _, git := range []string{perm.GitLocal, perm.GitFork} {
+		o := opts(t, repo, client, model)
+		o.Git = git
+		s, err := session.New(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetSandboxSpec(sandbox.Spec{Engine: "docker", Image: "golang:1.26", Network: true})
+		res := harnessCaller(t, s)(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "tidy " + git})
+		s.Close()
+		if res.IsError {
+			t.Fatalf("add: %s", res.Text)
+		}
+		jobs, err := sched.Store{Path: filepath.Join(s.Home(), ".sleipnir", "schedule.json")}.List()
+		if err != nil || len(jobs) == 0 {
+			t.Fatalf("jobs %v %v", jobs, err)
+		}
+		args := sched.Args(jobs[len(jobs)-1])
+		if i := slices.Index(args, "--git"); i < 0 || args[i+1] != git {
+			t.Errorf("a %s session scheduled %q", git, args)
+		}
+		if i := slices.Index(args, "--sandbox"); i < 0 || args[i+1] != "docker=golang:1.26" || !slices.Contains(args, "--sandbox-network") {
+			t.Errorf("a sandboxed session scheduled %q", args)
+		}
+	}
+}
+
 func TestHarnessToolChangesAskUnderThePermissionMode(t *testing.T) {
 	s, call := harnessSession(t)
 	s.Perm.SetMode(perm.ModePlan)
@@ -123,12 +158,12 @@ func TestHarnessToolChangesAskUnderThePermissionMode(t *testing.T) {
 	}
 }
 
-func TestHarnessToolIsTheManagersOnly(t *testing.T) {
+func TestHarnessToolIsTheMainAgentsOnly(t *testing.T) {
 	s, _ := harnessSession(t)
 	tool, _ := s.Registry.Get(session.HarnessToolName)
-	res, _ := tool.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"help"}`), Env: &tools.Env{Agent: "w3", Role: "backend", Perm: perm.AllowAll{}}})
-	if !res.IsError || !strings.Contains(res.Text, "manager") {
-		t.Errorf("a worker = %+v", res)
+	res, _ := tool.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"help"}`), Env: &tools.Env{Agent: "c3-docs", Role: "worker", Perm: perm.AllowAll{}}})
+	if !res.IsError || !strings.Contains(res.Text, "only the agent the person talks to") {
+		t.Errorf("a child agent = %+v", res)
 	}
 }
 

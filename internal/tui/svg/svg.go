@@ -6,7 +6,7 @@
 // Text is laid out on the cell grid: every word and every symbol is placed at its column and pinned to its width
 // (textLength), so the picture does not depend on the font the viewer has. Block elements, shades, box-drawing characters,
 // braille dots and the parallelograms of the progress bars are drawn as geometry instead of glyphs, because fonts leave
-// hairline gaps between rows of blocks and draw the others at widths of their own; that is what keeps the horse and the
+// hairline gaps between rows of blocks and draw the others at widths of their own; that is what keeps the
 // stack bars solid and the spinners round.
 //
 // An animation is one SVG: each row appears in as many versions as it had different contents, and a CSS animation shows one

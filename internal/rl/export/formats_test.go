@@ -173,8 +173,8 @@ func TestGroupsRecords(t *testing.T) {
 	}
 }
 
-func TestGroupsSwarmTrajectories(t *testing.T) {
-	src := swarmSource(t, true)
+func TestGroupsTreeTrajectories(t *testing.T) {
+	src := treeSource(t, true)
 	out, st := run(t, []export.Source{src}, export.Options{Format: export.FormatGroups, KeepFlat: true, DropFlagged: true})
 	g := decode(t, out)[0]
 	trajs := g["trajectories"].([]any)
@@ -188,7 +188,7 @@ func TestGroupsSwarmTrajectories(t *testing.T) {
 		m := asMap(x)
 		got = append(got, key{m["agent"].(string), int(m["segment"].(float64)), len(m["steps"].([]any))})
 	}
-	want := []key{{"mgr", 0, 2}, {"mgr", 1, 2}, {"be-1", 0, 3}, {"be-1", 0, 1}, {"be-1", 1, 5}}
+	want := []key{{"main", 0, 2}, {"main", 1, 2}, {"be-1", 0, 3}, {"be-1", 0, 1}, {"be-1", 1, 5}}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("trajectories %v want %v (the reviewer runs on a teacher and has none; the fork is its own trajectory)", got, want)
 	}
@@ -333,14 +333,14 @@ func TestKTOLabels(t *testing.T) {
 }
 
 func TestATIFStructure(t *testing.T) {
-	src := swarmSource(t, true)
+	src := treeSource(t, true)
 	out, st := run(t, []export.Source{src}, export.Options{Format: export.FormatATIF, DropFlagged: true})
 	recs := decode(t, out)
 	if len(recs) != 1 || st.ByUnit["episode"] != 1 {
 		t.Fatalf("one trajectory per episode: %d", len(recs))
 	}
 	tr := recs[0]
-	if tr["schema_version"] != export.ATIFVersion || tr["session_id"] != "swarm-1/0" || asMap(tr["agent"])["name"] != "sleipnir" || asMap(tr["agent"])["model_name"] != "policy-1" {
+	if tr["schema_version"] != export.ATIFVersion || tr["session_id"] != "tree-1/0" || asMap(tr["agent"])["name"] != "sleipnir" || asMap(tr["agent"])["model_name"] != "policy-1" {
 		t.Fatalf("header: %v", tr)
 	}
 	steps := tr["steps"].([]any)
@@ -363,7 +363,7 @@ func TestATIFStructure(t *testing.T) {
 			if _, isObj := c["arguments"].(map[string]any); !isObj {
 				t.Fatalf("arguments are JSON objects: %v", c)
 			}
-			if c["function_name"] == "spawn" {
+			if c["function_name"] == "agent" && spawn == nil {
 				spawn = m
 			}
 		}
@@ -374,11 +374,11 @@ func TestATIFStructure(t *testing.T) {
 	// The observation of the spawning call points at the children.
 	res := asSlice(asMap(spawn["observation"])["results"])
 	refs := asSlice(asMap(res[0])["subagent_trajectory_ref"])
-	if fmt.Sprint(refs) != "[swarm-1/0/be-1 swarm-1/0/rv-1]" || asMap(res[0])["content"] != "started be-1" {
+	if fmt.Sprint(refs) != "[tree-1/0/be-1 tree-1/0/rv-1]" || asMap(res[0])["content"] != "Started be-1" {
 		t.Fatalf("spawn observation: %v", res)
 	}
 	subs := tr["subagent_trajectories"].([]any)
-	if len(subs) != 2 || asMap(subs[0])["session_id"] != "swarm-1/0/be-1" || asMap(asMap(subs[0])["extra"])["parent"] != "mgr" {
+	if len(subs) != 2 || asMap(subs[0])["session_id"] != "tree-1/0/be-1" || asMap(asMap(subs[0])["extra"])["parent"] != "main" {
 		t.Fatalf("subagents: %v", subs)
 	}
 	// Segment boundaries are marked.
@@ -407,7 +407,7 @@ func TestATIFStructure(t *testing.T) {
 		t.Fatalf("final metrics: %v", fm)
 	}
 	ex := asMap(asMap(tr["extra"])["sleipnir"])
-	if ex["episode"] != "swarm-1/0" || ex["reward"].(float64) != 0.9 {
+	if ex["episode"] != "tree-1/0" || ex["reward"].(float64) != 0.9 {
 		t.Fatalf("extra: %v", ex)
 	}
 	// Marshals back through encoding/json without loss of structure.
@@ -418,7 +418,7 @@ func TestATIFStructure(t *testing.T) {
 }
 
 func TestSchemasAndStatsShape(t *testing.T) {
-	src := swarmSource(t, true)
+	src := treeSource(t, true)
 	for f, schema := range map[export.Format]string{
 		export.FormatSteps: rl.SchemaStep, export.FormatKTO: export.SchemaKTO, export.FormatSFT: export.SchemaSFT,
 		export.FormatTokens: export.SchemaTokens, export.FormatGroups: export.SchemaGroup,
@@ -434,7 +434,7 @@ func TestSchemasAndStatsShape(t *testing.T) {
 
 // TestSFTPackedLocatesTurnsThatCarriedReasoning packs a chain whose every turn
 // came with reasoning that the thread replays without it (a provider with no
-// replay binding, as a recorded swarm session had). A completion is rendered
+// replay binding, as a recorded session had). A completion is rendered
 // with its reasoning, the replayed turn has none, and the packer must still see
 // them as the same turn: every assistant turn is a target and nothing is
 // misaligned.

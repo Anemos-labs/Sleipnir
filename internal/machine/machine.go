@@ -1,6 +1,6 @@
 // Package machine shares the computer the harness runs on between its agents and the person using it.
 //
-// A team of agents runs many commands at once, and the build and test tools they call size themselves for a machine of their
+// A tree of agents runs many commands at once, and the build and test tools they call size themselves for a machine of their
 // own: each compiler, test runner or bundler starts one worker per core and takes the memory it finds. Eight agents building at
 // once on one machine then ask for eight times its cores and more memory than it has, and the machine stops answering. A Budget
 // keeps the commands of every agent, of every Sleipnir process of the same user, inside one share of the machine:

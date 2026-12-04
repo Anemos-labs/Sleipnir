@@ -10,7 +10,7 @@ the suite under `BENCH_HOME` (default `~/.sleipnir-bench`).
 `bench/build.sh --check` checks reproducibility with the same toolchain.
 
 Tasks include standard-library mutations, repository-derived fixes, small
-language fixtures, multi-part team tasks, and memory/recall tasks.
+language fixtures, multi-part tasks (tagged `swarm`), and memory/recall tasks.
 Code-task admission requires the verifier to fail on the starting tree and pass
 on the reference solution. Composite tasks apply all recorded component patches
 before checking the solution. Inspect `admit.json`: tasks without reference
@@ -142,4 +142,4 @@ separate the three agents there.
 - aider first sent non-streaming requests, which the test machine's egress proxy cut after 300 silent seconds.
   opencode's request timeout caps a whole request rather than a silence. Both were corrected, and every result of the
   affected harness was re-run.
-- Team (swarm) mode was not measured.
+- Delegation to child agents was not measured.

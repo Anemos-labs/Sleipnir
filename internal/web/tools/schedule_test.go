@@ -112,6 +112,47 @@ func TestScheduleAddEditPauseRemove(t *testing.T) {
 	}
 }
 
+// The person chooses a job's git mode and sandbox on the page; an edit that leaves them out keeps the job's own (a job a session
+// added keeps the session's limits), and a job written before jobs kept them shows none.
+func TestScheduleKeepsTheGitModeAndTheSandbox(t *testing.T) {
+	rg := newRig(t, nil)
+	local, box, on := "local", "docker=node:22", true
+	good := wire.JobRequest{Cron: "@daily", Goal: "tidy", Dir: rg.project, Model: "openai/gpt-x", BudgetUSD: 1, Git: &local, Sandbox: &box, SandboxNetwork: &on}
+	for code, mut := range map[string]func(*wire.JobRequest){
+		"bad_git":      func(j *wire.JobRequest) { s := "everything"; j.Git = &s },
+		"bad_sandbox":  func(j *wire.JobRequest) { s := "podman"; j.Sandbox = &s },
+		"bad_sandbox ": func(j *wire.JobRequest) { s := ""; j.Sandbox = &s }, // the network with no sandbox
+	} {
+		body := good
+		mut(&body)
+		w := rg.do(req{method: "POST", path: "/api/schedule/jobs", body: body, header: map[string]string{"X-Confirm": rg.confirm("job.add")}})
+		if w.Code != 400 || errCode(w) != strings.TrimSpace(code) {
+			t.Errorf("%s: %d %s", code, w.Code, w.Body.String())
+		}
+	}
+	j := rg.addJob(good)
+	if j.Git != "local" || j.Sandbox != box || !j.SandboxNetwork {
+		t.Fatalf("added %+v", j)
+	}
+	edit := good
+	edit.Goal, edit.Git, edit.Sandbox, edit.SandboxNetwork = "tidy more", nil, nil, nil
+	w := rg.do(req{method: "PUT", path: "/api/schedule/jobs/" + j.ID, body: edit, header: map[string]string{"X-Confirm": rg.confirm("job.edit:" + j.ID)}})
+	if e := decode[wire.ScheduleJob](t, w); w.Code != 200 || e.Git != "local" || e.Sandbox != box || !e.SandboxNetwork {
+		t.Errorf("an edit that left them out: %d %s", w.Code, w.Body.String())
+	}
+	github, none := "github", ""
+	edit.Git, edit.Sandbox = &github, &none
+	edit.SandboxNetwork = new(bool)
+	w = rg.do(req{method: "PUT", path: "/api/schedule/jobs/" + j.ID, body: edit, header: map[string]string{"X-Confirm": rg.confirm("job.edit:" + j.ID)}})
+	if e := decode[wire.ScheduleJob](t, w); w.Code != 200 || e.Git != "github" || e.Sandbox != "" {
+		t.Errorf("the person's choice: %d %s", w.Code, w.Body.String())
+	}
+	jobs, _ := sched.Store{Path: filepath.Join(rg.state, "schedule.json")}.List()
+	if len(jobs) != 1 || jobs[0].Git != "github" || jobs[0].Sandbox != "" {
+		t.Errorf("the file: %+v", jobs)
+	}
+}
+
 func TestCronCheck(t *testing.T) {
 	rg := newRig(t, nil)
 	if c := decode[wire.CronCheck](t, rg.do(req{method: "GET", path: "/api/schedule/next?cron=0+9+*+*+1-5"})); !c.OK || len(c.Next) != len("2006-01-02T15:04:05") {
@@ -136,7 +177,7 @@ func TestRunNowStreamsAndRecords(t *testing.T) {
 	rg.addJob(wire.JobRequest{Cron: "@daily", Goal: "check CI", Dir: rg.project, BudgetUSD: 2})
 	w := rg.do(req{method: "POST", path: "/api/schedule/jobs/j1/run"})
 	started := decode[wire.RunStarted](t, w)
-	if w.Code != http.StatusAccepted || !strings.Contains(started.Cmdline, "run --quiet --cwd") {
+	if w.Code != http.StatusAccepted || !strings.Contains(started.Cmdline, "run --cwd") {
 		t.Fatalf("run now: %d %s", w.Code, w.Body.String())
 	}
 	if w := rg.do(req{method: "POST", path: "/api/schedule/jobs/j1/run"}); w.Code != http.StatusConflict || errCode(w) != "running" {
@@ -156,7 +197,7 @@ func TestRunNowStreamsAndRecords(t *testing.T) {
 			end = f.Result
 		}
 	}
-	if end == nil || end.Exit != 0 || !strings.Contains(text.String(), "argv: run|--quiet|--cwd|"+rg.project+"|--mode|default|--budget-usd|2|--|check CI") {
+	if end == nil || end.Exit != 0 || !strings.Contains(text.String(), "argv: run|--cwd|"+rg.project+"|--mode|default|--budget-usd|2|--|check CI") {
 		t.Fatalf("output %q end %+v", text.String(), end)
 	}
 	if !strings.Contains(text.String(), "key seen: [redacted]") || strings.Contains(text.String(), key) {
@@ -167,7 +208,7 @@ func TestRunNowStreamsAndRecords(t *testing.T) {
 		t.Errorf("recorded %+v", jobs[0])
 	}
 	b, err := os.ReadFile(jobs[0].Log)
-	if err != nil || !strings.Contains(string(b), "argv: run|--quiet") {
+	if err != nil || !strings.Contains(string(b), "argv: run|--cwd") {
 		t.Errorf("the log %q %v", b, err)
 	}
 	if !strings.Contains(string(b), key) {
@@ -206,7 +247,7 @@ func TestDaemonStartStopAndTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := decode[wire.ScheduleView](t, rg.do(req{method: "GET", path: "/api/schedule"})); v.Daemon.Owner != "external" || v.Daemon.PID != os.Getpid() {
+	if v := decode[wire.ScheduleView](t, rg.do(req{method: "GET", path: "/api/schedule"})); v.Daemon.Owner != "external" || v.Daemon.PID != os.Getpid() || v.Daemon.Every != "" {
 		t.Errorf("external: %+v", v.Daemon)
 	}
 	for _, action := range []string{"start", "stop", "once"} {

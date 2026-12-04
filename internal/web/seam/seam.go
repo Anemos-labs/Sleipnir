@@ -42,27 +42,27 @@ type Tab interface {
 	Send(ctx context.Context, req wire.MessageRequest) (wire.SendResult, error)
 	// Command runs a slash line the page has no handler for.
 	Command(ctx context.Context, req wire.CommandRequest) (wire.CommandResult, error)
-	// Steer tells the running turn of the manager something without stopping it.
+	// Steer tells the running turn of the main agent something without stopping it.
 	Steer(ctx context.Context, text string) error
 	// Interrupt cancels the running turn (target "turn"); the goal pauses.
 	Interrupt(ctx context.Context, target string) error
 	// Rename changes the tab's name (kept in the session's sidecar).
 	Rename(ctx context.Context, name string) error
-	// Restart is the restart family (/new, /clear, /swarm, /restart, a team's model or role change).
+	// Restart is the restart family (/new, /clear, /restart, a change of model).
 	Restart(ctx context.Context, req wire.RestartRequest) error
 	// Goal sets, pauses, resumes or clears the standing goal.
 	Goal(ctx context.Context, req wire.GoalRequest) error
 	// SetMode changes the permission mode (the route checked the confirmation for bypass and yolo).
 	SetMode(ctx context.Context, req wire.ModeRequest) error
-	// SetModel changes the manager's model or a role's.
+	// SetModel changes the main agent's model or a service role's.
 	SetModel(ctx context.Context, req wire.ModelRequest) error
 	// SetEffort changes the reasoning effort.
 	SetEffort(ctx context.Context, req wire.EffortRequest) (wire.EffortResult, error)
 	// SetBudget changes the budget.
 	SetBudget(ctx context.Context, req wire.BudgetRequest) error
-	// Compact folds the manager's thread now.
+	// Compact folds the main agent's thread now.
 	Compact(ctx context.Context, req wire.CompactRequest) error
-	// StageLaunch stages flags for the next start of the team.
+	// StageLaunch stages flags (and a delegation policy) for the next start of the session.
 	StageLaunch(ctx context.Context, p wire.LaunchPatch) error
 	// AddRule adds a session rule (allow, deny, ask; "tests" expands).
 	AddRule(ctx context.Context, req wire.RuleRequest) (wire.RuleResult, error)
@@ -83,7 +83,7 @@ type SessionAccess interface {
 	TabID() string
 	// Session returns the current harness session (nil while the tab restarts).
 	Session() *session.Session
-	// Busy says whether a turn runs or any agent of the team is working.
+	// Busy says whether a turn runs or any child agent is working.
 	Busy() bool
 	// Exclusive runs fn while no turn starts and no command of the tab runs; it fails with busy when a turn is running.
 	Exclusive(ctx context.Context, fn func(s *session.Session) error) error

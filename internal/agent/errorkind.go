@@ -13,7 +13,7 @@ const (
 	ErrKindUnknownTool  = "unknown_tool"
 	ErrKindInvalidInput = "invalid_input"
 	ErrKindStale        = "stale"
-	ErrKindLease        = "lease"
+	ErrKindLease        = "lease" // a file lease of an older release's team, read from its logs
 	ErrKindScope        = "scope"
 	ErrKindPermission   = "permission"
 	ErrKindHook         = "hook"
@@ -46,7 +46,7 @@ func classifyToolError(text string) string {
 		return ErrKindStale
 	case strings.Contains(text, "is outside the scope of your task"),
 		strings.Contains(text, " belongs to the ") && strings.Contains(text, " may change it"):
-		// The second is a write to a path another role owns (swarm.Deps.Owners): outside the writer's role's scope.
+		// The second is an older release's team: a write to a path another role owned, outside the writer's role's scope.
 		return ErrKindScope
 	case strings.Contains(text, "is being edited by"):
 		return ErrKindLease

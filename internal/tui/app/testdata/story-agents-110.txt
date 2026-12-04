@@ -1,0 +1,44 @@
+╭ SLEIPNIR ▸ agents · Build the shop: a catalogue, a cart …  ■ stopped · ◷ 1m10s · 3 agents · $0.06 · ⛁ 67% ─╮
+│ 2 child agents · 1 working · 1 idle                                                                        │
+├─ the tree of agents ───────────────────────────────────────────────────────────────────────────────────────┤
+│ ● mgr  m                                                   thinking  $0.04 · $0.06 with children           │
+│ ├─ ✓ w1  code m                                                                      idle  $0.01           │
+│ │    merged 2 files  The catalogue api: GET /items returns {items, next}.                                  │
+│ └─ ● w2  test m                                                              running bash  $0.01           │
+│      bash go test ./shop/...                                                                               │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│ space pause · g agents · c cache · ↑↓ agent · ? help · q quit                                              │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

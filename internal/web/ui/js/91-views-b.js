@@ -7,7 +7,7 @@
   'use strict';
   const U = SL.u, { $, $$, esc, fmtUsd, hitCls, agCol } = U, D = SL.D, calc = SL.calc, ui = SL.ui = SL.ui || {}, G = SL.G;
   const reg = SL.views.register, GL = { run: '●', ask: '?', idle: '◌', done: '✓', paused: '⏸' }, WORD = { run: 'running', ask: 'needs you', idle: 'at the prompt', done: 'done', paused: 'paused' };
-  const age = s => s < 86400 ? Math.max(1, Math.round(s / 3600)) + 'h' : Math.round(s / 86400) + 'd';
+  const age = U.fmtAge;
   const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
   const mb1 = n => (Number(n) || 0).toFixed(1);
 
@@ -92,7 +92,8 @@
   /** The recorded table; o = {sel: Set of ids, hosted: Set of sids, now}. */
   function recHtml(list, o) {
     const sel = o.sel, can = list.filter(r => !whyNotDeletable(r, o.hosted)), all = can.length > 0 && can.every(r => sel.has(r.id));
-    if (!list.length) return '<p class="stubnote" style="padding:10px 12px;margin:0">No recorded sessions yet. Every session is recorded as it runs; once one has, it is listed here to resume, replay or delete.</p>';
+    if (!list.length) { const open = SL.sessions ? SL.sessions.list.filter(S => !S.recorded && !S.placeholder).length : 0;
+      return '<p class="stubnote" style="padding:10px 12px;margin:0">' + (open ? 'Nothing else is recorded yet. The ' + (open === 1 ? 'session' : open + ' sessions') + ' open in the sidebar ' + (open === 1 ? 'is' : 'are') + ' recorded as ' + (open === 1 ? 'it runs' : 'they run') + '; a session that is closed, or that another process runs, is listed here to resume, replay or delete.' : 'No recorded sessions yet. Every session is recorded as it runs; once one has, it is listed here to resume, replay or delete.') + '</p>'; }
     return '<table class="tbl"><thead><tr><th><label class="chk" style="margin:0" title="select every session that can be deleted"><input type="checkbox" data-pickall' + (all ? ' checked' : '') + (can.length ? '' : ' disabled') + '><span class="sr">select every session that can be deleted</span></label></th><th></th><th>session</th><th>first prompt</th><th class="r">agents</th><th class="r">cost</th><th class="r">MB</th><th>age</th><th></th></tr></thead><tbody>' + list.map(r => recRow(r, o)).join('') + '</tbody></table>';
   }
   /** The text of the prune preview (the CLI's dry run); plan = {list, mb} or {error}. */
@@ -100,7 +101,7 @@
     if (plan.error) return plan.error;
     return 'would delete ' + plural(plan.list.length, 'session') + ' (' + mb1(plan.mb) + ' MB):\n' + (plan.list.map(s => '  ' + s.id + '  ' + age(Number(s.ageS) || 0) + '  ' + mb1(s.mb) + ' MB').join('\n') || '  none') + '\n\nnothing is deleted without --yes';
   }
-  /** The lines under the prune panel after a prune or a delete: what went, how much space came back, what could not be deleted, and the Git branches kept for the edits in worker trees (the server words them: "kept Git branch X: reason"). */
+  /** The lines under the prune panel after a prune or a delete: what went, how much space came back, what could not be deleted, and the Git branches kept for the edits in child agents' worktrees (the server words them: "kept Git branch X: reason"). */
   function doneNote(verb, plan) {
     const kept = (plan.branchesKept || plan.kept || []).map(x => String(x)).map(k => /^kept Git branch/.test(k) ? k : 'kept Git branch ' + k);
     return { head: verb + ' ' + plural(plan.list.length, 'session') + ', freed ' + mb1(plan.mb) + ' MB', kept: kept.concat(plan.error ? [String(plan.error)] : []), error: plan.error ? String(plan.error) : '' };
@@ -111,7 +112,7 @@
   function deleteSpec(list, kind) {
     const mb = list.reduce((s, r) => s + (Number(r.mb) || 0), 0);
     return kind === 'delete'
-      ? { title: 'Delete ' + plural(list.length, 'recorded session'), text: 'The event log, its blobs and its checkpoints of each. Edits left in worker trees are kept as Git branches.', detail: '<span class="mono">' + esc(list.map(s => s.id + '  ' + mb1(s.mb) + ' MB').join('\n')) + '</span>', ok: 'Delete them' }
+      ? { title: 'Delete ' + plural(list.length, 'recorded session'), text: 'The event log, its blobs and its checkpoints of each. Edits left in child agents\u2019 worktrees are kept as Git branches.', detail: '<span class="mono">' + esc(list.map(s => s.id + '  ' + mb1(s.mb) + ' MB').join('\n')) + '</span>', ok: 'Delete them' }
       : { title: 'Prune with --yes', text: 'Delete <b>' + list.length + '</b> recorded session' + (list.length === 1 ? '' : 's') + ' (' + mb1(mb) + ' MB): the event log, its blobs and its checkpoints?', detail: '<span class="mono">' + esc(list.map(s => s.id).join('\n')) + '</span>', ok: 'Delete them' };
   }
   /** Delete recorded sessions through the server; resolves the PrunePlan or the failure. */
@@ -125,11 +126,11 @@
     return net.post('/api/recorded/prune', { olderThan: older, keep, apply: true }, { confirm: 'prune:' + await net.d16(sorted) });
   }
   /** The card of one live (or read-only) session. */
-  function cardHtml(S) { const w = S.wm, c = calc.totals(w), st = S.state(), cur = S === SL.sessions.active, q = calc.openQuestion(w), nW = S.roster.length - 1, merged = w.merged.length, tot = w.torder.length;
-        return '<article class="scard' + (cur ? ' cur' : '') + '" data-sid="' + esc(S.id) + '" data-state="' + st + '"><div class="sc-h"><span class="sg">' + GL[st] + '</span><b class="sn">' + esc(S.name) + '</b>' + (cur ? '<span class="tag ok">active</span>' : '') + (S.recorded ? '<span class="tag" title="a recorded session opened read-only: nothing here changes it">' + (S.follow ? 'watching' : 'replay') + '</span>' : '') + (S.meta.headless ? '<span class="tag warm" title="nobody can answer: an action that needs approval is refused (--ask-timeout ' + esc(S.meta.askTimeout || '10m') + ')">headless</span>' : '') + (q ? '<span class="tag warm">? needs you</span>' : '') + '<span class="sp"></span><span class="dim">' + WORD[st] + '</span></div><div class="sc-m"><span class="mono">' + esc(S.meta.cwd) + '</span><span>' + esc(S.meta.model.split('/')[1] || S.meta.model) + '</span><span>' + esc(S.meta.mode) + '</span><span>' + (nW ? 'manager + ' + (nW < (S.meta.swarm || 0) ? nW + ' of ' + S.meta.swarm : nW) + ' workers' : 'single agent') + '</span><span>started ' + esc(S.meta.started || '') + '</span></div><div class="sc-n"><span class="num" data-c="cost"' + (c.plan ? ' title="' + U.PLAN_HELP + '"' : '') + '>' + U.fmtSpend(c, 3) + '</span><span class="dim">' + (c.plan ? 'plan · ' : '') + 'of ' + (S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'no budget') + '</span><span class="' + hitCls(c.pct) + ' num qfull" data-c="hit">' + c.pct + '% hit</span>' + (tot ? '<span class="num">' + merged + '/' + tot + ' merged</span>' : '') + '</div><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i style="width:' + U.budgetPct(c, S.meta.budget) + '%"></i></div><pre class="launch mono">' + esc(S.meta.launch || 'sleipnir chat') + '</pre><div class="sc-a"><button class="btn sm pri" type="button" data-open>Open</button><button class="btn sm" type="button" data-ren>Rename</button>' + (S.recorded ? '' : '<button class="btn sm" type="button" data-stop>Stop run</button>') + '<button class="btn sm danger" type="button" data-close>Close</button></div></article>'; }
+  function cardHtml(S) { const w = S.wm, c = calc.totals(w), st = S.state(), cur = S === SL.sessions.active, q = calc.openQuestion(w), nW = S.roster.length - 1, act = calc.active(w);
+        return '<article class="scard' + (cur ? ' cur' : '') + '" data-sid="' + esc(S.id) + '" data-state="' + st + '"><div class="sc-h"><span class="sg">' + GL[st] + '</span><b class="sn">' + esc(S.name) + '</b>' + (cur ? '<span class="tag ok">active</span>' : '') + (S.recorded ? '<span class="tag" title="a recorded session opened read-only: nothing here changes it">' + (S.follow ? 'watching' : 'replay') + '</span>' : '') + (S.meta.headless && !S.recorded ? '<span class="tag warm" title="nobody can answer: an action that needs approval is refused (--ask-timeout ' + esc(S.meta.askTimeout || '10m') + ')">headless</span>' : '') + (q ? '<span class="tag warm">? needs you</span>' : '') + '<span class="sp"></span><span class="dim">' + WORD[st] + '</span></div><div class="sc-m"><span class="mono">' + esc(S.meta.cwd) + '</span><span>' + esc(S.meta.model.split('/')[1] || S.meta.model) + '</span><span>' + esc(S.meta.mode) + '</span><span>' + (nW ? nW + ' child agent' + (nW === 1 ? '' : 's') + (calc.active(w) ? ', ' + calc.active(w) + ' at work' : '') : 'the main agent alone') + '</span><span>started ' + esc(S.meta.started || '') + '</span></div><div class="sc-n"><span class="num" data-c="cost"' + (c.plan ? ' title="' + U.PLAN_HELP + '"' : '') + '>' + U.fmtSpend(c, 3) + '</span><span class="dim">' + (c.plan ? 'plan · ' : '') + (S.meta.budget ? 'of ' + fmtUsd(S.meta.budget, 2) : 'no budget') + '</span><span class="' + hitCls(c.pct) + ' num qfull" data-c="hit">' + c.pct + '% hit</span>' + '</div><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i style="width:' + U.budgetPct(c, S.meta.budget) + '%"></i></div><pre class="launch mono">' + esc(S.meta.launch || 'sleipnir chat') + '</pre><div class="sc-a"><button class="btn sm pri" type="button" data-open>Open</button><button class="btn sm" type="button" data-ren>Rename</button>' + (S.recorded ? '' : '<button class="btn sm" type="button" data-stop>Stop run</button>') + '<button class="btn sm danger" type="button" data-close>Close</button></div></article>'; }
   /** What the live cards are made of: a card is drawn again when this changes. A session's first usage on a plan changes it, since the
    *  card's plan label, its tooltip and its gauge are drawn with the card (the periodic refresh writes the figures only). */
-  const liveSig = (shown, recordedList, needs, now) => shown.map(S => S.id + S.name + S.state() + S.meta.mode + S.meta.model + S.meta.swarm + (S === SL.sessions.active) + (S.sid || '') + (calc.totals(S.wm).plan ? 'P' : '')).join('|') + '#' + recordedList.length + '#' + recordedList.map(r => r.id + (r.locked ? 'L' : '') + (r.integration ? 'I' : '')).join(',') + '#' + recordedList.filter(r => isLive(r, now)).length + '#' + needs;
+  const liveSig = (shown, recordedList, needs, now) => shown.map(S => S.id + S.name + S.state() + S.meta.mode + S.meta.model + S.roster.length + (S === SL.sessions.active) + (S.sid || '') + (calc.totals(S.wm).plan ? 'P' : '')).join('|') + '#' + recordedList.length + '#' + recordedList.map(r => r.id + (r.locked ? 'L' : '') + (r.integration ? 'I' : '')).join(',') + '#' + recordedList.filter(r => isLive(r, now)).length + '#' + needs;
   TK.sessions = { cardHtml, liveSig, hostedSids, isLive, whyNotDeletable, recRow, recHtml, pruneText, doneNote, noteHtml, deleteSpec, deleteIds, pruneApply };
 
   /* ======================================================================== SESSIONS */
@@ -184,7 +185,7 @@
     }
     function closeAsk(S) {
       if (typeof ui.closeSessionAsk === 'function') return ui.closeSessionAsk(S);
-      ui.confirm({ title: 'Close the session', text: 'Close <b>' + esc(S.name) + '</b>? Its team stops and the tab goes away. The recorded log stays on disk and can be resumed with ↺.', ok: 'Close it', danger: true, run: () => { const r = SL.act.closeSession(S.id); if (r && r.ok === false) ui.toast(r.why || 'the last session cannot be closed: start another first', 'warm'); else ui.toast('closed ' + S.name); } });
+      ui.confirm({ title: 'Close the session', text: 'Close <b>' + esc(S.name) + '</b>? Its agents stop and it leaves the sidebar. The recorded log stays on disk and can be resumed.', ok: 'Close it', danger: true, run: () => { const r = SL.act.closeSession(S.id); if (r && r.ok === false) ui.toast(r.why || 'the last session cannot be closed: start another first', 'warm'); else ui.toast('closed ' + S.name); } });
     }
     /** Delete the selected sessions after one confirmation. */
     function deleteSelected() {

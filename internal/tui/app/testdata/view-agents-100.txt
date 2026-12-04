@@ -1,0 +1,36 @@
+╭ SLEIPNIR ▸ agents · The handbook has one document…  ■ ended · ◷ 1.0s · 8 agents · $0.20 · ⛁ 92% ─╮
+│ 8 child agents · 1 working · 7 idle                                                              │
+├─ the tree of agents ─────────────────────────────────────────────────────────────────────────────┤
+│ · mgr  manager demo-model                                      done  $0.05 · $0.20 with children │
+│   task accept                                                                                    │
+│ ├─ ✓ sc-1  scout demo-model                                                          idle  $0.02 │
+│ │    task done                                                                                   │
+│ ├─ ✓ sc-2  scout demo-model                                                          idle  $0.02 │
+│ │    task done                                                                                   │
+│ ├─ ✓ sc-3  scout demo-model                                                          idle  $0.02 │
+│ │    task done                                                                                   │
+│ ├─ ✓ sc-4  scout demo-model                                                          idle  $0.02 │
+│ │    task done                                                                                   │
+│ ├─ ✓ dc-1  docs demo-model                                                           idle  $0.03 │
+│ │    task done                                                                                   │
+│ ├─ ✓ dc-2  docs demo-model                                                           idle  $0.03 │
+│ │    task done                                                                                   │
+│ └─ ✓ rv-1  reviewer demo-model                                                       idle  $0.02 │
+│      task done                                                                                   │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│ space pause · g agents · c cache · ↑↓ agent · ? help · q quit                                    │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

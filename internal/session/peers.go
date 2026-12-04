@@ -33,11 +33,10 @@ type Peers interface {
 }
 
 // PeerInfo is one session as Peers lists it. State is starting, working (a turn runs), waiting (a question waits for the person),
-// idle or failed (it could not start). Workers is a team's worker slots (0: a single agent). Parent is the session that started it
+// idle or failed (it could not start). Parent is the session that started it
 // through PeerSpawn ("" when the person did). Last is the start of the newest thing its agent said.
 type PeerInfo struct {
 	ID, Name, Dir, Model, Mode, State string
-	Workers                           int
 	Self                              bool
 	Parent                            string
 	Queued                            int
@@ -46,11 +45,10 @@ type PeerInfo struct {
 }
 
 // PeerSpawn is a new session asked for through Peers: Dir is the folder it works in ("": the asking session's), Model its model
-// ("": the asking session's), Workers its team's worker slots (nil: as many as the asking session has, 0: a single agent), Goal a
+// ("": the asking session's), Goal a
 // standing goal it works on until a judge finds it met, and Text a first message.
 type PeerSpawn struct {
 	Name, Dir, Model, Goal, Text string
-	Workers                      *int
 }
 
 // peerMaxText bounds a message to another session, as a steer is bounded.
@@ -132,11 +130,8 @@ func (t harnessTool) sessions(ctx context.Context, in harnessInput, ask func(str
 		if text == "" && strings.TrimSpace(in.Goal) == "" {
 			return tools.Errorf("sessions spawn: give the new session something to do: text (a first message) or goal (a standing goal)")
 		}
-		if in.Workers != nil && (*in.Workers < 0 || *in.Workers > 64) {
-			return tools.Errorf("sessions spawn: workers is 0 (a single agent) to 64")
-		}
 		req := PeerSpawn{Name: strings.TrimSpace(in.Name), Dir: strings.TrimSpace(in.Dir), Model: strings.TrimSpace(in.Model),
-			Goal: strings.TrimSpace(in.Goal), Text: text, Workers: in.Workers}
+			Goal: strings.TrimSpace(in.Goal), Text: text}
 		where := firstNonEmpty(req.Dir, "this project")
 		if r := ask("start a new session in " + clipLine(where, 120) + ": " + clipLine(firstNonEmpty(req.Goal, text), 160)); r != nil {
 			return r
@@ -158,15 +153,11 @@ func formatPeers(list []PeerInfo) string {
 	}
 	var b strings.Builder
 	for _, p := range list {
-		kind := "single agent"
-		if p.Workers > 0 {
-			kind = fmt.Sprintf("team of %d workers (you write to its manager)", p.Workers)
-		}
 		self := ""
 		if p.Self {
 			self = " (this session: you)"
 		}
-		fmt.Fprintf(&b, "%s%s  %q  %s; %s; %s", p.ID, self, p.Name, p.State, kind, firstNonEmpty(p.Model, "model unknown"))
+		fmt.Fprintf(&b, "%s%s  %q  %s; %s", p.ID, self, p.Name, p.State, firstNonEmpty(p.Model, "model unknown"))
 		if p.Mode != "" {
 			b.WriteString("; mode " + p.Mode)
 		}

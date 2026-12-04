@@ -3,12 +3,11 @@
  * The catalogue comes from the server (GET /api/sessions/{id}/plugins for the active tab, else GET /api/plugins; docs/WEB-API.md). It is
  * loaded at boot, when the active tab changes and after every change made here. SL.plugins.on(id) is true while there is no catalogue,
  * so a server older than the plugin registry leaves every part of the page on. A view whose plugin is off (view:<name>; the Workspace's
- * four tabs are view:workspace; the runner, Doctor and Schedule are view:tools) leaves the rail, the palette, the `g` chords and the
- * Cockpit's card picker, and SL.views.show of it draws a short note with the way back (SL.plugins.placeholder).
+ * three tabs of the side panel are view:workspace; the runner, Doctor and Schedule are view:tools) leaves the Settings & tools menu and the palette, and SL.views.show of it draws a short note with the way back (SL.plugins.placeholder).
  *
- * The view is a page of cards (83b-ui-dash.js, page plugins): the profile and the filter, then one card for each category, each plugin a
+ * The view is a page of sections (83-ui-page.js, page plugins): the profile and the filter, then one section for each category, each plugin a
  * row with a switch, its state, one line of what it does, what it adds, which layer decided it and a settings form generated from its
- * config schema. A change is sent at once (POST /api/plugins/{id}); what waits for the team to start again is said by the Apply bar
+ * config schema. A change is sent at once (POST /api/plugins/{id}); what waits for the session to start again is said by the Apply bar
  * above the cards, whose button restarts the session once. SL.views.show('plugins', {focus: id}) brings a plugin's row into view (the
  * Settings switches that are plugins lead here). Under a plugin that is on, "Programs it uses" lists its needs (Blender, gh, a tool
  * server): each found one with where, each missing one with Locate (type the program's path; POST /api/needs/{id}/locate) and one
@@ -24,7 +23,7 @@
   const CATS = [
     ['tools', 'Tools', 'what the agents can call'],
     ['extensions', 'Extensions', 'skills, commands, agents, hooks and instructions read from files'],
-    ['team', 'Team', 'how a team of agents works together'],
+    ['team', 'Agents', 'how agents delegate work to child agents'],
     ['interface', 'Interface', 'the views of this page'],
     ['external', 'External', 'installed from outside Sleipnir: off until you turn them on'],
     ['core', 'Core', 'always on: Sleipnir needs them to run'],
@@ -33,7 +32,7 @@
   const CAT_EMPTY = {
     external: 'Plugins installed from outside Sleipnir appear here, off until you turn them on: <span class="mono">sleipnir plugins add DIR</span> installs one into ~/.sleipnir/plugins.',
   };
-  /** The card of each category (83b-ui-dash.js, page plugins). */
+  /** The section of each category (83-ui-page.js, page plugins). */
   const cardOf = cat => 'plugins.' + cat;
   /** The plugin of a view that is not view:<its name> ('' for one no plugin owns). */
   const VIEW_PLUGIN = { research: 'research', scan: '', workspace: 'view:workspace', runner: 'view:tools', doctor: 'view:tools', schedule: 'view:tools', kit: '' };
@@ -50,7 +49,7 @@
   const SCOPES = [['user', 'Just me'], ['project', 'This project']];
 
   /* ---------------------------------------------------------------- the catalogue */
-  const P = SL.plugins = { cat: null, ver: 0, absent: false, loaded: false };
+  const P = SL.plugins = { cat: null, ver: 0, absent: false, loaded: false, LAYER };
   let seq = 0;
   /** The plugin that owns a view ('' when none does). */
   P.viewPlugin = name => (VIEW_PLUGIN[name] != null ? VIEW_PLUGIN[name] : 'view:' + name);
@@ -60,7 +59,7 @@
   P.on = id => { const p = P.find(id); return !p || !!(p.core || p.enabled); };
   /** Whether a view is on (its plugin is). */
   P.viewOn = name => { const id = P.viewPlugin(name); return !id || P.on(id); };
-  /** The plugins whose change waits for the team to start again. */
+  /** The plugins whose change waits for the session to start again. */
   P.waiting = () => (P.cat ? arr(P.cat.plugins).filter(p => p && p.state === 'restart') : []);
   /** The session the catalogue is read for: the active tab when it hosts a live session, else none (the configuration's). */
   const liveTab = () => { const S = SL.sessions && SL.sessions.active; return S && !S.readOnly && S.id ? S : null; };
@@ -152,7 +151,7 @@
       case 'on': return ['on', 'ok', ''];
       case 'pending': return ['pending: ' + (p.reason || 'waits for another plugin'), 'warm', p.reason || ''];
       case 'error': return ['error', 'err', p.reason || 'it failed to load'];
-      case 'restart': return ['applies on restart', 'warm', p.reason || 'applies when the team starts again'];
+      case 'restart': return ['applies on restart', 'warm', p.reason || 'applies when the session starts again'];
       default: return [p.enabled ? 'on' : 'off', p.enabled ? 'ok' : '', ''];
     }
   }
@@ -253,12 +252,12 @@
     if (!gs.length) return '<p class="stubnote plg-none">No plugin matches' + (st.q ? ' “' + esc(st.q) + '”' : ' this filter') + '.</p>';
     return gs.map(g => groupHtml(g, st)).join('');
   }
-  /** The Apply bar: how many changes wait for the team to start again, and the button that starts it again ('' when none wait). */
+  /** The Apply bar: how many changes wait for the session to start again, and the button that starts it again ('' when none wait). */
   function applyHtml(cat, S) {
     const w = P.waiting(); if (!cat || (!cat.restart && !w.length)) return '';
     const n = Math.max(1, w.length), names = w.map(p => esc(p.title || p.id)).join(', ');
-    return '<div class="pendbar" role="status"><span class="pb-t"><b>' + n + ' plugin change' + (n === 1 ? '' : 's') + '</b> ' + (n === 1 ? 'waits' : 'wait') + ' for the team to start again' + (names ? ': ' + names : '') + '.' + (S ? ' The conversation carries over.' : '') + '</span>' +
-      '<span class="pb-a">' + (S ? '<button class="btn sm pri" type="button" data-do="apply">Apply: start the team again</button>' : '<span class="dim">the next session you start has them</span>') + '</span></div>';
+    return '<div class="pendbar" role="status"><span class="pb-t"><b>' + n + ' plugin change' + (n === 1 ? '' : 's') + '</b> ' + (n === 1 ? 'waits' : 'wait') + ' for the session to start again' + (names ? ': ' + names : '') + '.' + (S ? ' The conversation carries over.' : '') + '</span>' +
+      '<span class="pb-a">' + (S ? '<button class="btn sm pri" type="button" data-do="apply">Apply: start the session again</button>' : '<span class="dim">the next session you start has them</span>') + '</span></div>';
   }
   /** The view's state, kept while the page is open: search, filter chip, scope, open forms, values being typed, requests in flight. */
   const ST = { q: '', f: 'all', scope: 'user', open: {}, draft: {}, busy: {}, locate: {} };
@@ -269,13 +268,13 @@
   /** The profile-and-filter card: the profile (what it means in a line), where a change is saved, the search and the filter chips. */
   const toolsHtml = () => '<section class="panel plg-tools" aria-label="Profile and where changes are saved"><div class="ph"><h2>Profile and filter</h2></div>' +
     '<div class="plg-row"><label class="plg-ctl" for="pprof"><span class="lab">Profile</span><select id="pprof"></select></label><span class="plg-pd"></span></div>' +
-    '<p class="plg-help">A profile is a starting set of plugins (standard, minimal, team, headless); a switch below changes one plugin on top of it.</p>' +
+    '<p class="plg-help">A profile is a starting set of plugins (standard, minimal, headless); a switch below changes one plugin on top of it.</p>' +
     '<div class="plg-row"><span class="plg-ctl"><span class="lab" id="pscl">Save changes for</span><span class="seg" role="group" aria-labelledby="pscl">' + SCOPES.map(([v, t]) => '<button type="button" data-scope="' + v + '" aria-pressed="false">' + t + '</button>').join('') + '</span></span>' +
     '<input id="pq" type="search" placeholder="filter: a name or what it adds" aria-label="Filter plugins" autocomplete="off"><span class="seg" role="group" aria-label="Show">' + FILTERS.map(([v, t]) => '<button type="button" data-f="' + v + '" aria-pressed="false">' + t + '</button>').join('') + '</span></div></section>';
   function mount(sc, root, params, S0) {
     const st = ST;
     /* a page of cards: the heading and the Apply bar above them; drawn as one card of another page (params.__only), only that card */
-    const DP = ui.dash.withHead(sc, root, S0 || (SL.sessions && SL.sessions.active), 'plugins', params, '<div class="plghead"><header class="sethead"><h1>Plugins</h1><p>Sleipnir is made of plugins: its tools, the team’s helpers and the views of this page. Turn one on or off, or change its settings: a change is saved at once, and a running team takes it when it starts again. <span class="dim">In a terminal: <span class="mono">sleipnir plugins</span> or <span class="mono">/plugins</span>.</span></p></header><div class="plg-apply"></div></div>');
+    const DP = ui.pages.withHead(sc, root, S0 || (SL.sessions && SL.sessions.active), 'plugins', params, '<div class="plghead"><header class="sethead"><h1>Plugins</h1><p>Sleipnir is made of plugins: its tools, its helpers and the views of this page. Turn one on or off, or change its settings: a change is saved at once, and a running session takes it when it starts again. <span class="dim">In a terminal: <span class="mono">sleipnir plugins</span> or <span class="mono">/plugins</span>.</span></p></header><div class="plg-apply"></div></div>');
     DP.fill({ 'plugins.profile': toolsHtml() });
     const bar = $('.plg-apply', root), groupsEl = root, sel = $('#pprof', root), pd = $('.plg-pd', root), q = $('#pq', root);
     if (q) q.value = st.q;
@@ -329,7 +328,7 @@
         delete st.busy[id];
         if (!r.ok) { fail(r, (p.title || id) + ' was not changed'); const c = DP.slot(cardOf(catOf(p))); if (c) c._h = ''; paint(); return; }
         const now = (r.data && r.data.plugin) || {}, wait = now.state === 'restart' || (r.data && r.data.restart);
-        ui.toast((p.title || id) + ': ' + (on ? 'on' : 'off') + (st.scope === 'project' ? ' for this project' : ' for you') + (wait ? '. It applies when the team starts again' : ''), on ? 'ok' : 'warm');
+        ui.toast((p.title || id) + ': ' + (on ? 'on' : 'off') + (st.scope === 'project' ? ' for this project' : ' for you') + (wait ? '. It applies when the session starts again' : ''), on ? 'ok' : 'warm');
         paint();
       });
     }
@@ -356,14 +355,14 @@
       const p = P.find(id);
       P.reset(id, scope).then(r => { if (!r.ok) { fail(r, 'it was not reset'); return; } delete st.draft[id]; ui.toast((p ? p.title || id : id) + ': back to the profile\'s default', 'ok'); });
     }
-    /** Start the team again once, so that it runs with the plugins as they are now. */
+    /** Start the session again once, so that it runs with the plugins as they are now. */
     function apply() {
       const S = liveTab(); if (!S) return; const n = Math.max(1, P.waiting().length);
-      ui.confirm({ title: 'Start the team again', text: 'Restart <b>' + esc(S.name) + '</b> so that ' + (n === 1 ? 'the plugin change applies' : 'the ' + n + ' plugin changes apply') + '? The current run is closed (its checkpoints stay) and the conversation carries over.', ok: 'Restart', danger: true,
+      ui.confirm({ title: 'Start it again', text: 'Restart <b>' + esc(S.name) + '</b> so that ' + (n === 1 ? 'the plugin change applies' : 'the ' + n + ' plugin changes apply') + '? The current run is closed (its checkpoints stay) and the conversation carries over.', ok: 'Restart', danger: true,
         run: () => {
           const r = SL.act.restart ? SL.act.restart([]) : SL.act.restartTeam({ force: true });
           if (r && r.ok === false) { ui.toast(r.why || 'that cannot be done now', 'warm'); return; }
-          (r && r.done ? r.done : Promise.resolve({ ok: true })).then(x => { if (x && x.ok) { ui.toast('the team starts again with the plugins as they are now', 'ok'); P.load(); } });
+          (r && r.done ? r.done : Promise.resolve({ ok: true })).then(x => { if (x && x.ok) { ui.toast('the session starts again with the plugins as they are now', 'ok'); P.load(); } });
         } });
     }
     st.focus = (params && params.focus) || '';

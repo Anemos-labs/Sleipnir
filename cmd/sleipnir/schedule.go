@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -8,11 +9,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/sched"
 	"github.com/anemos-labs/sleipnir/internal/session"
 )
@@ -29,7 +32,7 @@ func scheduleStore() sched.Store {
 	return sched.Store{Path: filepath.Join(session.StateRoot(""), "schedule.json")}
 }
 
-// cmdSchedule adds, lists and removes scheduled goals.
+// cmdSchedule adds, lists, pauses, resumes and removes scheduled goals.
 func cmdSchedule(_ context.Context, args []string) error {
 	st := scheduleStore()
 	if len(args) == 0 || args[0] == "list" {
@@ -39,7 +42,7 @@ func cmdSchedule(_ context.Context, args []string) error {
 	case "-h", "--help", "help":
 		fs, _ := scheduleAddFlags()
 		fs.SetOutput(os.Stdout)
-		fmt.Println("usage: sleipnir schedule [list]\n       sleipnir schedule add --cron EXPR [flags] <goal>\n       sleipnir schedule rm <id>\n\nflags of add:")
+		fmt.Println("usage: sleipnir schedule [list]\n       sleipnir schedule add --cron EXPR [flags] <goal>\n       sleipnir schedule pause <id>\n       sleipnir schedule resume <id>\n       sleipnir schedule rm <id>\n\nflags of add:")
 		printFlags(fs)
 		return nil
 	case "add":
@@ -66,7 +69,16 @@ func cmdSchedule(_ context.Context, args []string) error {
 				return errors.New("schedule add: no model is configured, so every run would fail: pass --model provider/model, or set models.default (sleipnir init --user --model provider/model)")
 			}
 		}
-		j, err := st.Add(sched.Job{Cron: o.cron, Goal: goal, Model: o.model, Dir: o.dir, Mode: o.mode, BudgetUSD: o.budget, Check: strings.TrimSpace(o.check)}, time.Now())
+		git, err := jobGit(o.git, os.Getenv(session.GitModeVar))
+		if err != nil {
+			return fmt.Errorf("schedule add: %w", err)
+		}
+		box, err := sandboxSpec(o.sandbox, o.sandboxNet)
+		if err != nil {
+			return fmt.Errorf("schedule add: %w", err)
+		}
+		j, err := st.Add(sched.Job{Cron: o.cron, Goal: goal, Model: o.model, Dir: o.dir, Mode: o.mode, BudgetUSD: o.budget, Check: strings.TrimSpace(o.check),
+			Git: git, Sandbox: box.String(), SandboxNetwork: box.Network}, time.Now())
 		if err != nil {
 			return fmt.Errorf("schedule add: %w", err)
 		}
@@ -78,13 +90,65 @@ func cmdSchedule(_ context.Context, args []string) error {
 			return errors.New("schedule rm: want a job id (see `sleipnir schedule`)")
 		}
 		return st.Remove(args[1])
+	case "pause", "resume":
+		if len(args) != 2 {
+			return fmt.Errorf("schedule %s: want a job id (see `sleipnir schedule`)", args[0])
+		}
+		return pauseJob(os.Stdout, st, args[1], args[0] == "pause", time.Now())
 	}
-	return errors.New("usage: sleipnir schedule [list] | add --cron EXPR [--model M] [--cwd D] [--mode MODE] [--budget-usd N] [--check CMD] <goal> | rm <id>")
+	return errors.New("usage: sleipnir schedule [list] | add --cron EXPR [--model M] [--cwd D] [--mode MODE] [--git G] [--sandbox S] [--budget-usd N] [--check CMD] <goal> | pause <id> | resume <id> | rm <id>")
+}
+
+// pauseJob pauses a job (the daemon skips it; it stays listed) or resumes it, as the web page's Schedule does, and says what follows:
+// a resumed job that missed its times while paused runs once at the daemon's next look.
+func pauseJob(w io.Writer, st sched.Store, id string, paused bool, now time.Time) error {
+	verb := "resume"
+	if paused {
+		verb = "pause"
+	}
+	j, err := st.Update(id, func(j *sched.Job) { j.Paused = paused })
+	if err != nil {
+		return fmt.Errorf("schedule %s: %w", verb, err)
+	}
+	if paused {
+		fmt.Fprintf(w, "%s: paused; the daemon skips it until `sleipnir schedule resume %s`\n", j.ID, j.ID)
+		return nil
+	}
+	if next, ok := sched.Next(j, now); ok {
+		fmt.Fprintf(w, "%s: resumed; runs next at %s\n", j.ID, next.Format("2006-01-02 15:04"))
+		return nil
+	}
+	fmt.Fprintf(w, "%s: resumed\n", j.ID)
+	return nil
+}
+
+// jobGit is the git mode of a job `schedule add` writes: the one asked for, or none (the configuration's when it runs). A command of
+// a session (session, its git mode from session.GitModeVar) adds a job no looser than that session: the session's mode when it asks
+// for none, and a refusal when it asks for one that publishes more.
+func jobGit(asked, session string) (string, error) {
+	if asked != "" {
+		m, err := perm.NormalGitMode(asked)
+		if err != nil {
+			return "", fmt.Errorf("--git: %w", err)
+		}
+		asked = m
+	}
+	bound := slices.Index(perm.GitModes, session)
+	switch {
+	case bound < 0:
+		return asked, nil
+	case asked == "":
+		return session, nil
+	case slices.Index(perm.GitModes, asked) > bound:
+		return "", fmt.Errorf("--git %s publishes more than the session this command runs in (%s): a job it adds may be stricter, never looser", asked, session)
+	}
+	return asked, nil
 }
 
 type addOpts struct {
-	cron, model, dir, mode, check string
-	budget                        float64
+	cron, model, dir, mode, check, git, sandbox string
+	budget                                      float64
+	sandboxNet                                  bool
 }
 
 // scheduleAddFlags registers schedule creation options with unattended permission and one-dollar
@@ -96,12 +160,16 @@ func scheduleAddFlags() (*flag.FlagSet, *addOpts) {
 	fs.StringVar(&o.model, "model", "", "model for the run (default: your configured default)")
 	fs.StringVar(&o.dir, "cwd", "", "working directory of the run (default: the current directory)")
 	fs.StringVar(&o.mode, "mode", "", "permissions of the run: default | accept-edits | plan | bypass | yolo. The default refuses whatever needs a person to say yes, since nobody is there")
+	fs.StringVar(&o.git, "git", "", "what the runs may publish to a code host: local | fork | github (default: config permissions.git when a run starts; in a command of a session, that session's mode, and never a looser one)")
+	fs.StringVar(&o.sandbox, "sandbox", "", "run the commands of each run in a container: docker or docker=IMAGE, as sleipnir run --sandbox")
+	fs.BoolVar(&o.sandboxNet, "sandbox-network", false, sandboxNetworkHelp)
 	fs.Float64Var(&o.budget, "budget-usd", 1, "stop a run at this many dollars (0: no limit)")
 	fs.StringVar(&o.check, "check", "", `a shell command run in the folder before each due run, without a model; the run is skipped as "no change" while it prints what it printed before the last successful run (for example: git rev-parse origin/main)`)
 	return fs, &o
 }
 
-// listJobs prints the jobs as a table (id, cron, the next run, the last run and how it ended, the goal on one line), or how to add one.
+// listJobs prints the jobs as a table (id, cron, the next run, the last run and how it ended, the permission mode with the git mode
+// and the sandbox, the goal on one line), or how to add one.
 func listJobs(w io.Writer, st sched.Store, now time.Time) error {
 	jobs, err := st.List()
 	if err != nil {
@@ -112,7 +180,7 @@ func listJobs(w io.Writer, st sched.Store, now time.Time) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tCRON\tNEXT\tLAST\tGOAL")
+	fmt.Fprintln(tw, "ID\tCRON\tNEXT\tLAST\tRUNS WITH\tGOAL")
 	for _, j := range jobs {
 		next := "-"
 		if n, ok := sched.Next(j, now); ok {
@@ -128,7 +196,7 @@ func listJobs(w io.Writer, st sched.Store, now time.Time) error {
 		if len(goal) > 60 {
 			goal = goal[:59] + "…"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", j.ID, j.Cron, next, last, goal)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", j.ID, j.Cron, next, last, cmp.Or(j.Mode, "default")+", "+j.Limits(), goal)
 	}
 	return tw.Flush()
 }

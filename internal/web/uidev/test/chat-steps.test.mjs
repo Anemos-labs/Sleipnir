@@ -1,8 +1,8 @@
-// chat-steps.test.mjs: the conversation with the manager stays a conversation on the shipped page (84-ui-chat.js). The steps of the
-// work between two messages (the manager's tool calls, notes, the harness's lines about the work) are one collapsed line that says how
-// many there are and which tools ran, and opens on a click; a single step keeps its own row; /verbose opens every group. The chat is
-// also a card (Manager chat, 83b-ui-dash.js): while a page holds it, the rail's conversation and composer are drawn in the card and the
-// rail closes; taken off the page, they are back in the rail. The questions for you have a card of their own too (Questions for you).
+// chat-steps.test.mjs: the conversation with the main agent stays a conversation on the shipped page (84-ui-chat.js). The steps of the
+// work between two messages (the main agent's tool calls, the harness's lines about the work) are one collapsed line that says how many
+// there are and which tools ran, and opens on a click; a single step keeps its own row; /verbose opens every group. A page (Settings,
+// Tools...) covers the conversation without unmounting it, and the conversation comes back as it was. A burst of child agents' lines says
+// how many children it is about, and the row that counts the notices the rate limit held back opens to list them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './pagedom.mjs';
@@ -12,20 +12,20 @@ const txt = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
 test('the steps between two messages are one collapsed line that opens, and a single step keeps its own row', async () => {
   const L = await boot(), S = L.SL.sessions.active;
   await L.event('say', { who: 'you', text: 'add pagination' });
-  await L.event('say', { who: 'mgr', text: 'Looking at the handler first.', stream: false });
-  await L.event('tool', { id: 'mgr', name: 'Read', arg: 'api/catalog.go' });
-  await L.event('tool', { id: 'mgr', name: 'Read', arg: 'api/catalog_test.go' });
-  await L.event('tool', { id: 'mgr', name: 'Bash', arg: 'go test ./api/...' });
-  await L.event('say', { who: 'mgr', text: 'The handler pages now.', stream: false });
-  await L.event('tool', { id: 'mgr', name: 'Edit', arg: 'docs/api.md' });
-  await L.event('say', { who: 'mgr', text: 'Done.', stream: false });
+  await L.event('say', { who: 'main', text: 'Looking at the handler first.', stream: false });
+  await L.event('tool', { id: 'main', name: 'Read', arg: 'api/catalog.go' });
+  await L.event('tool', { id: 'main', name: 'Read', arg: 'api/catalog_test.go' });
+  await L.event('tool', { id: 'main', name: 'Bash', arg: 'go test ./api/...' });
+  await L.event('say', { who: 'main', text: 'The handler pages now.', stream: false });
+  await L.event('tool', { id: 'main', name: 'Edit', arg: 'docs/api.md' });
+  await L.event('say', { who: 'main', text: 'Done.', stream: false });
   await L.step(5);
   const groups = L.doc.querySelectorAll('#talk .agrp');
   assert.ok(groups.length >= 2, 'the steps are grouped');
   const many = groups.find(g => /Bash/.test(txt(g.querySelector('.agrp-h'))) && /Read/.test(txt(g.querySelector('.agrp-h'))));
   assert.ok(many, 'one group holds the three steps');
   assert.equal(many.classList.contains('one'), false);
-  assert.match(txt(many.querySelector('.agrp-h')), /^▸ ?3 steps ?Read 2 · Bash/, 'it says how many steps and which tools');
+  assert.match(txt(many.querySelector('.agrp-h')), /^› ?3 steps ?Read 2 · Bash/, 'it says how many steps and which tools');
   assert.equal(many.classList.contains('open'), false, 'closed');
   assert.equal(many.querySelectorAll('.agrp-b .msg.tool').length, 3, 'its rows are kept inside it');
   many.querySelector('.agrp-h').click(); await L.step(0.1);
@@ -33,41 +33,91 @@ test('the steps between two messages are one collapsed line that opens, and a si
   assert.equal(many.querySelector('.agrp-h').getAttribute('aria-expanded'), 'true');
   const one = groups.find(g => /docs\/api\.md/.test(txt(g)));
   assert.ok(one && one.classList.contains('one'), 'a single step is its own row');
-  /* the manager's messages are rows of the conversation, never inside a group */
-  for (const m of L.doc.querySelectorAll('#talk .msg.mgr')) assert.equal(m.closest('.agrp'), null);
-  /* /verbose opens every group */
+  const oh = one.querySelector('.agrp-h');
+  assert.match(oh.getAttribute('aria-label') + ' ' + oh.title, /^1 step of the work/, 'one step is one step, to a screen reader too');
+  assert.doesNotMatch(oh.getAttribute('aria-label') + ' ' + oh.title + ' ' + txt(oh), /\b1 steps\b/);
+  /* the agent's messages and the person's are rows of the conversation, never inside a group */
+  for (const m of L.doc.querySelectorAll('#talk .msg.say, #talk .msg.you')) assert.equal(m.closest('.agrp'), null);
+  assert.equal(L.doc.querySelectorAll('#talk .msg.say').length, 3);
+  /* /verbose opens every group, but one the person closed stays closed */
   many.querySelector('.agrp-h').click(); await L.step(0.1);
   S.ui.verbose = true; S.touch(); await L.step(0.1);
   for (const g of L.doc.querySelectorAll('#talk .agrp')) if (/Read/.test(txt(g.querySelector('.agrp-h')))) assert.equal(g.classList.contains('open'), false, 'a group the person closed stays closed');
   assert.deepEqual(L.errors, []);
 });
 
-test('the Manager chat card holds the conversation and the composer while a page shows it, and gives them back to the rail', async () => {
-  const L = await boot(), SL = L.SL, box = L.$('#chatBox');
-  assert.equal(box.parentNode, L.$('#rail'), 'the chat starts in the rail');
-  SL.ui.dash.add('chat'); await L.settle(); await L.step(0.1);
-  const card = L.$('#views .dcard[data-card="chat"]');
-  assert.ok(card, 'the card is on the page');
-  assert.ok(box.parentNode && box.parentNode.closest('.dcard') === card, 'the chat is in the card');
-  assert.ok(card.querySelector('#composer') && card.querySelector('#talk'), 'with its conversation and composer');
-  assert.equal(L.$('#app').dataset.chat, 'card', 'the rail closes');
-  assert.equal(SL.ui.chatDock.docked, true);
-  card.querySelector('.dc-rail').click(); await L.settle(); await L.step(0.1);
-  assert.equal(L.$('#views .dcard[data-card="chat"]'), null, 'the card left the page');
-  assert.equal(box.parentNode, L.$('#rail'), 'the chat is back in the rail');
-  assert.equal(L.$('#app').dataset.chat, undefined);
+test('a page covers the conversation and gives it back as it was: its rows, its draft and the side panel stay', async () => {
+  const L = await boot(), SL = L.SL, app = L.$('#app');
+  await L.event('say', { who: 'main', text: 'Hello there.', stream: false }); await L.step(2);
+  await L.type('half a thought');
+  assert.equal(app.dataset.pv, 'chat'); assert.equal(L.$('#topBack').hidden, true);
+  SL.views.show('settings'); await L.step(0.1);
+  assert.equal(app.dataset.pv, 'page', 'a page covers the conversation'); assert.equal(L.$('#topBack').hidden, false, 'with a way back');
+  assert.ok(L.$('#talk .msg.say'), 'the conversation is still mounted under it');
+  L.$('#topBack').click(); await L.step(0.1);
+  assert.equal(app.dataset.pv, 'chat'); assert.equal(L.$('#input').value, 'half a thought', 'the draft is where it was');
+  assert.match(txt(L.$('#talk')), /Hello there\./);
   assert.deepEqual(L.errors, []);
 });
 
-test('the Questions for you card holds the question box while a page shows it, and gives it back to the rail', async () => {
-  const L = await boot(), SL = L.SL, q = L.$('#qSlot');
-  SL.ui.dash.add('questions'); await L.settle(); await L.step(0.1);
-  const card = L.$('#views .dcard[data-card="questions"]');
-  assert.ok(card && q.parentNode.closest('.dcard') === card, 'the question box is in the card');
-  assert.equal(SL.ui.chatDock.questionsDocked, true);
-  assert.ok(L.$('#rail #talk'), 'the conversation stays in the rail');
-  card.querySelector('.dc-rail').click(); await L.settle(); await L.step(0.1);
-  assert.equal(q.parentNode, L.$('#chatBox'), 'back in the rail');
-  assert.equal(q.nextSibling, L.$('#planBox'), 'in its place, above the plan');
+test('the main agent\'s spawn row stands for the child\'s card; its send and wait rows stay steps', async () => {
+  const roster = [{ id: 'main', depth: 0, model: 'm' }, { id: 'cart', parent: 'main', depth: 1, name: 'cart', work: 'code', model: 'm' }];
+  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? { tab: { id: 'a', sid: 's-a', name: 'a', cwd: '/p/a', gen: 1, order: 0 }, gen: 1, seq: 3, now: 10, meta: { model: 'm', mode: 'default' }, roster, keyframe: [],
+    events: [{ seq: 1, t: 1, k: 'tool', id: 'main', name: 'Agent', arg: 'spawn cart (code)', out: 'started', ok: true }, { seq: 2, t: 1.1, k: 'sys', ch: 'main', glyph: '+', text: 'started cart (code, m)', ag: 'cart' }, { seq: 3, t: 2, k: 'tool', id: 'main', name: 'Agent', arg: 'wait cart', out: '', ok: true }], hist: [], questions: [] } : undefined });
+  await L.step(3);
+  assert.equal(L.doc.querySelectorAll('#talk .acard[data-agent="cart"]').length, 1, 'one card, though two rows stand for it');
+  assert.equal(L.doc.querySelectorAll('#talk .msg.tool').length, 1, 'the wait row is a step');
+  assert.match(txt(L.$('#talk .msg.tool')), /Agent ?wait cart/);
+  assert.deepEqual(L.errors, []);
+});
+
+test('the line a turn ends on says how long that turn ran and the tool calls of every agent, and keeps them when later turns end', async () => {
+  const L = await boot({ two: true });
+  let seq = 50; const at = (t, k, f) => L.frame('ev', { tab: 'a', ev: Object.assign({ seq: ++seq, t, k }, f) });
+  await at(20, 'turn', { s: 'start' }); await at(21, 'tool', { id: 'main', name: 'Read', arg: 'a.go' }); await at(22, 'tool', { id: 'main', name: 'Bash', arg: 'go test' });
+  await at(23, 'tool', { id: 'w1', name: 'Read', arg: 'c.go' });
+  await at(25, 'final', {}); await at(25, 'turn', { s: 'end' });
+  await at(100, 'turn', { s: 'start' }); await at(101, 'tool', { id: 'main', name: 'Read', arg: 'b.go' });
+  await at(190, 'final', {}); await at(190, 'turn', { s: 'end' });
+  await at(200, 'turn', { s: 'start' }); await at(203, 'final', {}); await at(203, 'turn', { s: 'end' });
+  await L.step(210); await L.settle();
+  const lines = () => Array.from(L.doc.querySelectorAll('#talk .msg.final')).map(txt);
+  const want = ['5s · 3 tool calls', '1m30s · 1 tool call', '3s'];   /* a child's call counts; a turn with none says nothing of tools */
+  assert.deepEqual(lines().map(x => x.replace(/ · \$.*$/, '')), want);
+  L.SL.act.switchSession('b'); await L.step(0.1); L.SL.act.switchSession('a'); await L.step(0.1); await L.settle();
+  assert.deepEqual(lines().map(x => x.replace(/ · \$.*$/, '')), want, 'drawn again, the lines say the same');
+});
+
+test('the row that counts the notices the rate limit held back opens to list each of them, as text', async () => {
+  const L = await boot();
+  await L.event('say', { who: 'you', text: 'go' });
+  await L.event('sys', { ch: 'main', glyph: '◇', text: '3 more notices', more: [
+    { glyph: '⚠', text: 'compaction rejected (stale) · the thread moved', ag: 'be-1' },
+    { glyph: '✓', text: 'background job j1 finished: make · 2 s', ag: 'fe-1' },
+    { glyph: '◇', text: '<img src=x onerror=alert(1)>' }] });
+  await L.step(1);
+  const row = L.doc.querySelector('#talk .msg.sys.smore');
+  assert.ok(row, 'the counting row is drawn');
+  const sum = row.querySelector('details summary');
+  assert.equal(txt(sum), '3 more notices');
+  const items = row.querySelectorAll('details li').map(li => [txt(li.querySelector('.sg')), txt(li.querySelectorAll('span')[1])]);
+  assert.deepEqual(items, [['⚠', 'be-1 compaction rejected (stale) · the thread moved'], ['✓', 'fe-1 background job j1 finished: make · 2 s'], ['◇', '<img src=x onerror=alert(1)>']], 'each held notice, with its agent, as text');
+  assert.equal(row.querySelector('img'), null);
+  assert.deepEqual(L.errors, []);
+});
+
+test('a burst of child agents\' ends and merges is one line that says how many children and names the first ones', async () => {
+  const L = await boot(), kids = ['c1', 'c2', 'c3', 'c4', 'c5'];
+  await L.frame('roster', { tab: 'a', v: 2, roster: [{ id: 'main', depth: 0, model: 'm', spawn: 0 }].concat(kids.map(id => ({ id, parent: 'main', depth: 1, name: id, work: 'code', model: 'm', spawn: 1 }))) });
+  await L.event('say', { who: 'you', text: 'fan out' });
+  for (const id of kids) {
+    await L.event('sys', { ch: 'main', glyph: '✓', text: id + ' finished · done', ag: id });
+    await L.event('sys', { ch: 'main', glyph: '▸', text: 'merged 1 file of ' + id + ' into main · ' + id + '.go', ag: id });
+  }
+  await L.step(1);
+  const g = L.doc.querySelectorAll('#talk .agrp').find(x => /updates/.test(txt(x.querySelector('.agrp-h'))));
+  assert.ok(g, 'the lines are one group');
+  assert.match(txt(g.querySelector('.agrp-h')), /10 updates of 5 child agents: c1, c2, c3 and 2 more/);
+  assert.equal(g.querySelectorAll('.agrp-b .msg.sys').length, 10, 'it opens to every line');
   assert.deepEqual(L.errors, []);
 });

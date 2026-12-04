@@ -33,8 +33,8 @@ func TestWebToolDetailGivesTheWholeCommandAndOutput(t *testing.T) {
 	r.waitEv(tab.ID, "final", nil)
 
 	var d1 wire.ToolDetail
-	r.json("GET", "/api/sessions/"+tab.ID+"/tools/mgr/b1", nil, 200, &d1)
-	if d1.Tool != "bash" || d1.Name != "Bash" || d1.Arg != long || d1.Agent != "mgr" || d1.TID != "b1" || d1.Running || d1.Error {
+	r.json("GET", "/api/sessions/"+tab.ID+"/tools/main/b1", nil, 200, &d1)
+	if d1.Tool != "bash" || d1.Name != "Bash" || d1.Arg != long || d1.Agent != "main" || d1.TID != "b1" || d1.Running || d1.Error {
 		t.Fatalf("detail %+v", d1)
 	}
 	if !d1.HasOutput || !strings.Contains(d1.Output, "line-1-") || !strings.Contains(d1.Output, "line-20-") || !strings.Contains(d1.Output, "THE-END") {
@@ -43,7 +43,7 @@ func TestWebToolDetailGivesTheWholeCommandAndOutput(t *testing.T) {
 	if !strings.Contains(d1.Input, `"command":`) {
 		t.Errorf("input %q", d1.Input)
 	}
-	if code, body := r.do("GET", "/api/sessions/"+tab.ID+"/tools/mgr/nope", nil); code != 404 || !strings.Contains(string(body), "no_call") {
+	if code, body := r.do("GET", "/api/sessions/"+tab.ID+"/tools/main/nope", nil); code != 404 || !strings.Contains(string(body), "no_call") {
 		t.Errorf("an unknown call = %d %s", code, body)
 	}
 	if code, _ := r.do("GET", "/api/sessions/"+tab.ID+"/tools/be-1/b1", nil); code != 404 {

@@ -305,6 +305,9 @@ func (s *Store) Create(question, depth, mode, project string) (*Run, error) {
 	if err := mkdirIn(s.root, filepath.Join(".sleipnir", "research", slug, "pages")); err != nil {
 		return nil, err
 	}
+	if err := ignoreResearch(s.root); err != nil {
+		return nil, err
+	}
 	if err := s.saveLocked(r); err != nil {
 		return nil, err
 	}
@@ -807,4 +810,14 @@ func addUnique(list []string, v string) []string {
 		}
 	}
 	return append(list, v)
+}
+
+// ignoreResearch writes the ignore file that keeps every research run (the question, the brief, the pages and the wiki) out of
+// the project's commits, when it is missing: what the person asked never reaches the repository by way of a commit.
+func ignoreResearch(root string) error {
+	rel := filepath.Join(".sleipnir", "research", ".gitignore")
+	if _, err := os.Stat(filepath.Join(root, rel)); err == nil {
+		return nil
+	}
+	return writeAtomic(root, rel, []byte("# research runs: the question, briefs, pages and wiki, never committed\n*\n"))
 }

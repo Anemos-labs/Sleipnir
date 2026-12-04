@@ -112,7 +112,7 @@ var toolClasses = map[string]toolClass{
 	"bash": classBash, "shell": classBash, "sh": classBash, "exec": classBash,
 	"run": classBash, "runcommand": classBash, "terminal": classBash, "cmd": classBash,
 	"webfetch": classWeb, "fetch": classWeb, "websearch": classWeb, "httpget": classWeb,
-	"http": classWeb, "urlfetch": classWeb,
+	"http": classWeb, "urlfetch": classWeb, "browser": classWeb,
 }
 
 // normTool lowercases a tool name and drops separators so that "web_fetch",
@@ -303,7 +303,8 @@ func (c *crule) nameMatches(tool string) bool {
 		return wildMatch(strings.ToLower(c.Tool), strings.ToLower(tool))
 	}
 	n := normTool(tool)
-	return wildMatch(c.name, n) || canonTool(c.name) == canonTool(n)
+	// A rule about fetching a URL covers the browser opening it: the browser is a way to fetch, not a way around a rule.
+	return wildMatch(c.name, n) || canonTool(c.name) == canonTool(n) || canonTool(c.name) == "webfetch" && n == "browser"
 }
 
 // isMCPName reports whether a tool name is an exposed MCP tool name.
@@ -436,7 +437,7 @@ func webTarget(r Request) (u *url.URL, raw string, takesURL bool) {
 		return s, err == nil
 	}
 	switch canonTool(normTool(r.Tool)) {
-	case "webfetch":
+	case "webfetch", "browser":
 		s, ok := str("url")
 		if !ok {
 			return nil, "", true

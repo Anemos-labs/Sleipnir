@@ -147,7 +147,7 @@ func TestTailFollowsARealWriter(t *testing.T) {
 			s.Requests(RequestQuery{Tail: true, Limit: 50})
 			s.Compactions()
 			s.Anomalies()
-			s.Swarm()
+			s.Tree()
 			_, _ = s.Events(EventQuery{Tail: true, Limit: 20})
 		}
 	}()
@@ -395,7 +395,7 @@ func TestHugeLogIsStreamedNotSlurped(t *testing.T) {
 }
 
 func TestLoadContextCancelsAndReportsProgress(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 3, Steps: 20})
+	dir, _ := synthDir(t, synthCfg{Children: 3, Steps: 20})
 	var last, total int64
 	s, err := LoadContext(t.Context(), dir, Options{}, func(read, tot int64) { last, total = read, tot })
 	if err != nil {

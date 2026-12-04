@@ -32,7 +32,7 @@ type Config struct {
 	Keys  <-chan input.Key
 	Sizes <-chan term.Size
 	Tick  <-chan time.Time
-	// Pal is the colours of the screen; NoAnim turns the animations off (the horse stands, nothing arrives).
+	// Pal is the colours of the screen; NoAnim turns the animations off (nothing arrives).
 	Pal    widget.Palette
 	NoAnim bool
 	// View and Agent are where the program starts.
@@ -47,7 +47,7 @@ type Config struct {
 // hour when it wakes.
 const maxStep = 250 * time.Millisecond
 
-// Run shows the session until the user quits (q, Esc on the cockpit, Ctrl-C), the keys end, or ctx is done. The screen is left
+// Run shows the session until the user quits (q, Ctrl-C), the keys end, or ctx is done. The screen is left
 // whatever way it ends. It returns nil when the user quit, ctx.Err() when ctx ended it and the error of the screen or the source
 // otherwise.
 func Run(ctx context.Context, c Config) (err error) {
@@ -172,17 +172,13 @@ func (m *model) key(k input.Key) (quit bool) {
 	}
 	switch {
 	case k.Is(input.Esc, 0):
-		m.view = ViewCockpit // the way back from the views; on the cockpit it does nothing, quitting is q
+		m.view = ViewAgents // the way back from the views; on the agents view it does nothing, quitting is q
 	case k.IsRune('?', 0) || k.IsRune('h', 0) || k.Is(input.F1, 0):
 		m.help = true
-	case k.IsRune('o', 0) || k.IsRune('1', 0):
-		m.view = ViewCockpit
+	case k.IsRune('g', 0) || k.IsRune('1', 0):
+		m.view = ViewAgents
 	case k.IsRune('c', 0) || k.IsRune('2', 0):
 		m.view = ViewCache
-	case k.IsRune('m', 0) || k.IsRune('3', 0):
-		m.view = ViewMail
-	case k.IsRune('b', 0) || k.IsRune('4', 0):
-		m.view = ViewBoard
 	case k.Is(input.Tab, 0):
 		m.view = (m.view + 1) % numViews
 	case k.Is(input.Tab, input.Shift):

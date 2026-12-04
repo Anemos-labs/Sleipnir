@@ -66,14 +66,20 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 		writeRubric(g, out)
 		return ""
 	case "clear":
+		if g == nil {
+			fmt.Fprintln(out, "no goal to clear")
+			return ""
+		}
 		*gp = nil
 		fmt.Fprintln(out, "goal cleared")
 		return ""
 	case "pause":
-		if g != nil {
-			g.Paused = "paused by you"
-			fmt.Fprintln(out, "goal paused; /goal resume goes on")
+		if g == nil {
+			fmt.Fprintln(out, "no goal to pause")
+			return ""
 		}
+		g.Paused = "paused by you"
+		fmt.Fprintln(out, "goal paused; /goal resume goes on")
 		return ""
 	case "resume":
 		if g == nil {
@@ -288,7 +294,7 @@ func (g *goalLoop) Turn(ctx context.Context, s *session.Session, prompt string, 
 			emit(goalEvent{Kind: "state", Goal: cloneGoal(cur)})
 			return err
 		}
-		if err == nil && cur.Paused == "" && (res == nil || res.Stopped == "") {
+		if err == nil && cur.Paused == "" {
 			emit(goalEvent{Kind: "judging"})
 		}
 		wasPaused, prev := cur.Paused != "", cur

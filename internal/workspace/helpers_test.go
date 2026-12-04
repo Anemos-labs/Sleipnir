@@ -222,24 +222,6 @@ func mustCreate(t testing.TB, m *Manager, agent string, opts ...CreateOptions) *
 	return tree
 }
 
-func mustQueue(t testing.TB, m *Manager, o QueueOptions) *Queue {
-	t.Helper()
-	q, err := NewQueue(tctx(t), m, o)
-	if err != nil {
-		t.Fatalf("NewQueue: %v", err)
-	}
-	return q
-}
-
-func mustSubmit(t testing.TB, q *Queue, s Submission) *Result {
-	t.Helper()
-	res, err := q.Submit(tctx(t), s)
-	if err != nil {
-		t.Fatalf("Submit(%s): %v", s.Agent, err)
-	}
-	return res
-}
-
 func osRename(from, to string) error { return os.Rename(from, to) }
 
 func keys(m map[string]string) []string {
@@ -252,3 +234,19 @@ func keys(m map[string]string) []string {
 }
 
 func runtimeGOOS() string { return runtime.GOOS }
+
+// skipWithoutUnix skips a test that needs a unix shell.
+func skipWithoutUnix(t testing.TB) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("needs a unix shell")
+	}
+}
+
+// must fails the test on err.
+func must(t testing.TB, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

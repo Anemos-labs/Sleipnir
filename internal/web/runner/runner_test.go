@@ -42,7 +42,7 @@ func TestRunnerModes(t *testing.T) {
 				t.Errorf("%v: %v, want 403 tty_only with a sentence", c.Path, err)
 			}
 		case "run", "net", "priv", "server":
-			if p := strings.Join(c.Path, " "); (p == "run" || p == "swarm") && plan != nil {
+			if p := strings.Join(c.Path, " "); p == "run" && plan != nil {
 				// With no mode, a run nobody can answer chooses bypass: it is confirmed like --mode bypass. The rest of the
 				// case is about what the command is otherwise.
 				if plan.Mode != "priv" {
@@ -113,7 +113,6 @@ func TestRunnerRefusesWhatTheCommandDoesNotTake(t *testing.T) {
 		"dash positional":    {map[string]any{"path": []string{"recon"}, "pos": map[string]string{"DIR": "--help"}}, "bad_flags", 400},
 		"unknown positional": {map[string]any{"path": []string{"recon"}, "pos": map[string]string{"X": "a"}}, "bad_flags", 400},
 		"missing required":   {map[string]any{"path": []string{"friction"}}, "bad_flags", 400},
-		"swarm needs N":      {map[string]any{"path": []string{"swarm"}, "pos": map[string]string{"N": "zero"}}, "bad_flags", 400},
 		"NUL":                {map[string]any{"path": []string{"recon"}, "pos": map[string]string{"DIR": "a\x00b"}}, "bad_flags", 400},
 		"unknown tab":        {map[string]any{"path": []string{"sim"}, "tab": "nope"}, "no_session", 404},
 		"unknown field":      {map[string]any{"path": []string{"sim"}, "shell": "rm -rf /"}, "bad_json", 400},
@@ -129,22 +128,22 @@ func TestRunnerRefusesWhatTheCommandDoesNotTake(t *testing.T) {
 	}
 }
 
-// The argument vector is built from the spec: path, flags in the spec's order as --name=value, then the positionals (swarm's N first).
+// The argument vector is built from the spec: path, flags in the spec's order as --name=value, then the positionals.
 func TestArgumentVector(t *testing.T) {
 	rg := newRig(t, Options{})
-	plan, err := rg.runs.Plan(t.Context(), []string{"swarm"}, map[string]string{"N": "3", "GOAL": "add a login page"},
-		map[string]any{"verify": "go test ./...", "budget-usd": 2.5, "allow": []any{"tests", "Bash(go vet:*)"}, "trust-project": true}, "shop")
+	plan, err := rg.runs.Plan(t.Context(), []string{"run"}, map[string]string{"PROMPT": "add a login page"},
+		map[string]any{"agents-max": "3", "budget-usd": 2.5, "allow": []any{"tests", "Bash(go vet:*)"}, "trust-project": true}, "shop")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"swarm", "3", "--allow=tests", "--allow=Bash(go vet:*)", "--budget-usd=2.5", "--trust-project", "--verify=go test ./...", "add a login page"}
+	want := []string{"run", "--agents-max=3", "--allow=tests", "--allow=Bash(go vet:*)", "--budget-usd=2.5", "--trust-project", "add a login page"}
 	if strings.Join(plan.Args, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("argv %q\nwant %q", plan.Args, want)
 	}
 	if plan.Dir != rg.host.tabs[0].Cwd {
 		t.Errorf("a run of a tab runs in its directory: %q", plan.Dir)
 	}
-	if plan.Cmdline != `sleipnir swarm 3 --allow=tests "--allow=Bash(go vet:*)" --budget-usd=2.5 --trust-project "--verify=go test ./..." "add a login page"` {
+	if plan.Cmdline != `sleipnir run --agents-max=3 --allow=tests "--allow=Bash(go vet:*)" --budget-usd=2.5 --trust-project "add a login page"` {
 		t.Errorf("cmdline %s", plan.Cmdline)
 	}
 	plan, _ = rg.runs.Plan(t.Context(), []string{"trust", "add"}, nil, nil, "")

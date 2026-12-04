@@ -95,9 +95,8 @@
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k) ? o[k] : undefined;
   /** The first line of s, at most n characters, with … when anything was left out: for a toast or a one-line summary. */
   const clip1 = (s, n) => { s = String(s == null ? '' : s); const nl = s.indexOf('\n'), one = nl >= 0 ? s.slice(0, nl) : s; return one.length > n ? one.slice(0, n) + '…' : one + (nl >= 0 ? ' …' : ''); };
-  /** Colour token of an agent: its own shade when the tokens define one (sc-1, be-2 ...), else its role colour. Only a plain id (letters,
-   *  digits, `_` and `-`) is spliced into a variable name; any other value is the dim colour. */
-  const agCol = id => id === 'you' ? 'var(--fg)' : id === 'mgr' ? 'var(--c-mgr)' : typeof id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(id) ? 'var(--a-' + id + ',var(--c-' + id.split('-')[0] + ',var(--dim)))' : 'var(--dim)';
+  /** The colour of an agent: the accent for the main agent, one of eight hues for a child (from its id, so it keeps it), the text colour for the person. */
+  const agCol = id => { if (id === 'you') return 'var(--fg)'; if (id === 'main' || id === 'mgr') return 'var(--accent)'; if (typeof id !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(id)) return 'var(--dim)'; let h = 0; for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0; return 'var(--h' + (h % 8) + ')'; };
   /** Is this key event part of an input method's composition (a CJK candidate being chosen)? Its Enter picks a candidate: it never
    *  sends, submits or runs a shortcut. */
   const composing = e => !!e && (e.isComposing === true || e.keyCode === 229);
@@ -132,6 +131,20 @@
     const t = document.createElement('template'); t.innerHTML = html;
     morphKids(el, t.content);
   }
-  SL.u = { morph, composing, agCol, okId, safeId, BAD_ID, own, clip1, NSV, $, $$, esc, fmtK, fmtN, fmtHours, fmtUsd, PLAN_HELP, spendOf, fmtSpend, planTag, planOnly, budgetPct, fmtMs, splitArgs, pct, clock, mmss, tod, dur, clamp, hitCls, mk, sv, frag, rng, hash, uid, deepCopy, upperBound, makeBus, copy, ucfirst };
+  /** GitHub access (--git, permissions.git: local, fork, github): what a session's agents may publish to a code host, named for a person. */
+  const GIT_MODES = [['local', 'Off'], ['fork', 'Fork only'], ['github', 'Full']];
+  /** What each level of GitHub access lets the agents do, in a line. */
+  const GIT_WORDS = {
+    local: 'nothing leaves this computer: the agents commit here, push nothing and open no pull request or issue',
+    fork: 'the agents may push branches to your own fork on GitHub, and open no pull request or issue',
+    github: 'the agents may push, open pull requests and issues, and comment, as the permission mode allows; Auto-fix CI and Auto-merge need it',
+  };
+  /** The level of GitHub access a mode gives, for a sentence ("Off"); a value it does not know is shown as it is. */
+  const gitName = mode => (GIT_MODES.find(([v]) => v === mode) || [mode, mode])[1];
+  /** An age in seconds as a list shows it, as the terminal's session lists do (sleipnir sessions prune): 5m, 30h, 12d, 4mo. */
+  const fmtAge = sec => { const s = Math.max(0, Number(sec) || 0); return s < 3600 ? Math.floor(s / 60) + 'm' : s < 172800 ? Math.floor(s / 3600) + 'h' : s < 7776000 ? Math.floor(s / 86400) + 'd' : Math.floor(s / 2592000) + 'mo'; };
+  /** How long a turn took, from whole seconds, as the terminal's chat says it under a turn (widget.Elapsed): "4s", "2m05s", "1h03m". */
+  const elapsed = s => { s = Math.max(0, Math.round(s)); if (s < 60) return s + 's'; if (s < 3600) return Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's'; const m = Math.round(s / 60); return Math.floor(m / 60) + 'h' + String(m % 60).padStart(2, '0') + 'm'; };
+  SL.u = { GIT_MODES, GIT_WORDS, gitName, elapsed, fmtAge, morph, composing, agCol, okId, safeId, BAD_ID, own, clip1, NSV, $, $$, esc, fmtK, fmtN, fmtHours, fmtUsd, PLAN_HELP, spendOf, fmtSpend, planTag, planOnly, budgetPct, fmtMs, splitArgs, pct, clock, mmss, tod, dur, clamp, hitCls, mk, sv, frag, rng, hash, uid, deepCopy, upperBound, makeBus, copy, ucfirst };
   SL.bus = makeBus();
 })(SL);

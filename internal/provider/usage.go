@@ -9,7 +9,7 @@ import (
 )
 
 // Usage and cost figures arrive from the endpoint, and the dollar budgets of an
-// agent and of a swarm are computed from them: "spend >= limit" is false for NaN,
+// agent and of a session are computed from them: "spend >= limit" is false for NaN,
 // and a negative token count or cost subtracts from the total. Adapters therefore
 // normalise what they read before anyone adds it up.
 

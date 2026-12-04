@@ -127,10 +127,6 @@ func TestLoadClaudeStyleDefinition(t *testing.T) {
 	if d.Scope != ScopeProject || d.Path != ".claude/agents/code-reviewer.md" {
 		t.Errorf("provenance: %s %s", d.Scope, d.Path)
 	}
-	r := d.ToRole()
-	if r.Name != d.Name || r.Short != d.Short || r.Pin != d.Pin || !r.ReadOnly || r.Priority != d.Priority || r.MaxSteps != d.MaxSteps {
-		t.Errorf("role: %+v", r)
-	}
 }
 
 func TestComputedReadOnly(t *testing.T) {
@@ -385,7 +381,7 @@ func TestStepsPriorityAndModel(t *testing.T) {
 		{"maxTurns: 99999", MaxStepsCap, 1, "", "above the cap"},
 		{"priority: 0", DefaultMaxSteps, 0, "", ""},
 		{"priority: 2", DefaultMaxSteps, 2, "", ""},
-		{"priority: 7", DefaultMaxSteps, 1, "", "worker priority"},
+		{"priority: 7", DefaultMaxSteps, 1, "", "default priority"},
 		{"model: inherit", DefaultMaxSteps, 1, "", ""},
 		{"model: openrouter/vendor/some-model", DefaultMaxSteps, 1, "openrouter/vendor/some-model", ""},
 		{"model: two words", DefaultMaxSteps, 1, "", "not a valid model"},

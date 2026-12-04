@@ -1,5 +1,5 @@
 ╭ SLEIPNIR ▸ cache · mgr · Build the shop: a catalogue, a …  ■ stopped · ◷ 1m10s · 3 agents · $0.06 · ⛁ 67% ─╮
-│ mgr manager · m · 9 requests · 64% of its prompt from the cache                                            │
+│ mgr main · m · 9 requests · 64% of its prompt from the cache                                               │
 │ latest answer: 9.6k prompt · 7.5k from the cache · 2.1k paid in full · saved $0.12                         │
 ├─ its latest prompt ────────────────────────────────────────────────────────────────────────────────────────┤
 │ █████████████████████████████████████████████████████████████████▏██▏█████████████▓░░░░░░░░░░░░░░░░░░░░░░░ │
@@ -30,15 +30,15 @@
 │ ◆ compacted 31.2k → 2.4k (-92%)                                │                                           │
 │ fork · the cache was cold, so the rewrite cost nothing extra   │                                           │
 ├─ every agent's cache ──────────────────────────────────────────┴───────────────────────────────────────────┤
-│   AGENT    ROLE       REQ   HIT  LAST    READ    PAID   WRITE    SAVED                                     │
-│ › mgr      manager      9   64%   78%   46.2k   25.8k       0    $0.12                                     │
-│   w1       backend      4   70%   91%   18.0k    7.6k       0    $0.05                                     │
-│   w2       frontend     4   70%   91%   18.0k    7.6k       0    $0.05                                     │
+│   AGENT    WORK       REQ   HIT  LAST    READ    PAID   WRITE    SAVED                                     │
+│ › mgr      main         9   64%   78%   46.2k   25.8k       0    $0.12                                     │
+│   w1       code         4   70%   91%   18.0k    7.6k       0    $0.05                                     │
+│   w2       test         4   70%   91%   18.0k    7.6k       0    $0.05                                     │
 ├─ the session ──────────────────────────────────────────────────────────────────────────────────────────────┤
 │ 67% of the session's prompt came from the cache · saved $0.22 (list price)                                 │
 │ 1 compaction · 1 anomaly                                                                                   │
 │                                                                                                            │
 │                                                                                                            │
 │                                                                                                            │
-│ space pause · o cockpit · c cache · m mail · b board · ↑↓ agent · ? help · q quit                          │
+│ space pause · g agents · c cache · ↑↓ agent · ? help · q quit                                              │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

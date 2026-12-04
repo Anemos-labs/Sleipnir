@@ -18,18 +18,10 @@ func checkBounds(t testing.TB, st *State) {
 		}
 	}
 	over("agents", len(st.agents), MaxAgents)
-	over("tasks", len(st.tasks), MaxTasks)
 	over("feed", st.feed.len(), FeedCap)
-	over("mail ring", st.mail.ring.len(), MailCap)
-	over("mail id index", len(st.mail.byID), MailCap)
-	over("merge recent", st.merge.recent.len(), MergeCap)
-	over("merge waiting", len(st.merge.waiting), MaxMergeWaiting)
-	over("leases", len(st.leases.held), MaxLeases)
 	over("prefixes", len(st.prefixes), MaxPrefixes)
 	over("shared layers", len(st.shared), MaxPrefixes)
 	over("models", len(st.models), MaxModels)
-	over("notes", len(st.board.notes), MaxNotes)
-	over("alerts", len(st.board.alerts), MaxAlerts)
 	over("pending permissions", len(st.perms.pending), MaxPending)
 	over("answered permissions", st.perms.recent.len(), PermLog)
 	over("anomaly log", st.anoms.len(), AnomalyLog)
@@ -59,7 +51,6 @@ func checkBounds(t testing.TB, st *State) {
 		over(id+" anomalies", a.anoms.len(), AnomalyCap)
 		over(id+" open tools", len(a.tools), MaxOpenTools)
 		over(id+" open requests", len(a.reqs), MaxOpenRequests)
-		over(id+" leases", len(a.leaseOrder), MaxLeasesPerAgent)
 		over(id+" sections", len(a.Stack.Sections), MaxSections)
 		over(id+" breakpoints", len(a.Stack.Breakpoints), MaxBreakpoints)
 	}
@@ -71,34 +62,13 @@ func checkBounds(t testing.TB, st *State) {
 			}
 		}
 	}
-	orphans := 0
-	for path, l := range st.leases.held {
-		if a := st.agents[l.Agent]; a == nil {
-			if orphans++; orphans <= 3 {
-				t.Errorf("lease %s is held by %s, who is not an agent", path, l.Agent)
-			}
-		}
-	}
-	unlisted := 0
 	for id, a := range st.agents {
-		for _, p := range a.leaseOrder {
-			if l, ok := st.leases.held[p]; !ok || l.Agent != id {
-				if unlisted++; unlisted <= 3 {
-					t.Errorf("%s lists a lease on %s that the table does not give it", id, p)
-				}
-			}
+		if a.Merge != nil {
+			over(id+" merged files", len(a.Merge.Applied), MaxFiles)
+			over(id+" conflicts", len(a.Merge.Conflicts), MaxFiles)
 		}
 	}
-	held := map[string]int{}
-	for _, l := range st.leases.held {
-		held[l.Agent]++
-	}
-	for id, n := range held {
-		if a := st.agents[id]; a != nil && n != len(a.leaseOrder) {
-			t.Errorf("%s holds %d leases in the table and lists %d", id, n, len(a.leaseOrder))
-			break
-		}
-	}
+	over("checkpoints", st.goals.ckpts.len(), CheckpointLog)
 }
 
 // The State stays inside its caps over a log of two hundred thousand events (sixty thousand under the race detector, which makes the
@@ -127,17 +97,23 @@ func TestStateStaysBoundedOverALongLog(t *testing.T) {
 	sn := st.Snapshot()
 	// The rings are full, which proves the log was long enough to fill them: the test is not vacuous. (The shorter log of -short
 	// fills the tables that fill fastest, and the ones that need the whole log are only required to be started.)
-	if len(sn.Agents) != MaxAgents || len(sn.Feed) != FeedCap || len(sn.Mail.Recent) != MailCap {
-		t.Errorf("agents %d feed %d mail %d", len(sn.Agents), len(sn.Feed), len(sn.Mail.Recent))
+	if len(sn.Agents) != MaxAgents || len(sn.Feed) != FeedCap {
+		t.Errorf("agents %d feed %d", len(sn.Agents), len(sn.Feed))
 	}
-	if n >= 60_000 && len(sn.Board.Tasks) != MaxTasks || len(sn.Board.Tasks) == 0 {
-		t.Errorf("tasks %d", len(sn.Board.Tasks))
+	if c := sn.Tree(); c.Total == 0 {
+		t.Errorf("tree %+v: children were started", c)
 	}
 	if len(sn.Anomalies) != AnomalyLog || len(sn.Models) == 0 || len(sn.Prefixes) == 0 || s.Dropped == 0 {
 		t.Errorf("anomalies %d models %d prefixes %d dropped %d", len(sn.Anomalies), len(sn.Models), len(sn.Prefixes), s.Dropped)
 	}
-	if len(sn.Merge.Recent) == 0 || len(sn.Leases.Held) == 0 || len(sn.TTL) == 0 {
-		t.Errorf("merge %d leases %d ttl %d", len(sn.Merge.Recent), len(sn.Leases.Held), len(sn.TTL))
+	merged := 0
+	for _, a := range sn.Agents {
+		if a.Merge != nil {
+			merged++
+		}
+	}
+	if merged == 0 || len(sn.TTL) == 0 {
+		t.Errorf("merged %d ttl %d", merged, len(sn.TTL))
 	}
 	full := 0
 	for _, a := range sn.Agents {

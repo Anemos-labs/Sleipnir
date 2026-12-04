@@ -9,14 +9,9 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/rl"
 )
 
-// root is the agent whose final word is the team's: the manager, or the first
-// agent that has no parent (the sole agent of a single-agent run).
+// root is the agent whose final word is the episode's: the first agent that has
+// no parent (the agent the task was given to; its children all have one).
 func (b *builder) root() *agentInfo {
-	for _, a := range b.order {
-		if a.role == rl.RoleManager {
-			return a
-		}
-	}
 	for _, a := range b.order {
 		if a.parent == "" {
 			return a
@@ -28,10 +23,10 @@ func (b *builder) root() *agentInfo {
 	return nil
 }
 
-// outcome gathers verdicts, what the team claimed and the human-facing labels.
+// outcome gathers verdicts, what the root agent claimed and the human-facing labels.
 //
 // Verdicts come from outcome events: the last verifier verdict is the result; all
-// review, human and protocol verdicts are kept in order. A verdict keeps the
+// review and human verdicts are kept in order. A verdict keeps the
 // breakdown of its score (units, guards) when its event carries one. An "infra" outcome is a
 // failure of the environment, not a verdict, and is reported through the
 // infra_error flag instead. A verdict without a score gets 1 when it passed and 0
@@ -65,48 +60,18 @@ func (b *builder) outcome() rl.Outcome {
 		out.Labels = append(out.Labels, fmt.Sprintf("user_steer:%d", b.v.steers))
 	}
 	sort.Strings(out.Labels)
-	for _, c := range b.v.closures {
-		if c != "" {
-			if out.Closures == nil {
-				out.Closures = map[string]int{}
-			}
-			out.Closures[c]++
-		}
-	}
-	if b.v.handoffs > 0 {
-		if out.Closures == nil {
-			out.Closures = map[string]int{}
-		}
-		out.Closures["handed_off"] += b.v.handoffs
-	}
 	return out
 }
 
-// claimed says what the team said at the end: "done" when the root agent ended
-// with a final answer (or its last done claim went through), "blocked" when the
-// last thing it did on the board was block a task, "gave_up" when its last call
-// was cut off (max_tokens, refusal), "budget" when a budget stopped it, and ""
-// when the log does not say.
+// claimed says what the root agent said at the end: "done" when it ended with a
+// final answer, "gave_up" when its last call was cut off (max_tokens, refusal),
+// and "" when the log does not say (the runner fills in a budget ending).
 func (b *builder) claimed() string {
 	root := b.root()
 	if root == nil {
 		return ""
 	}
-	if b.v.budgetHit || root.ended && root.state == "budget" {
-		return "budget"
-	}
-	var lastAction string
-	for _, t := range b.runs {
-		if t.agent == root && t.name == "task" && t.has && !t.isErr {
-			if act, _ := parseObject(t.input)["action"].(string); act == "done" || act == "block" || act == "resume" {
-				lastAction = act
-			}
-		}
-	}
-	switch {
-	case lastAction == "block":
-		return "blocked"
-	case cleanFinish(root), lastAction == "done":
+	if cleanFinish(root) {
 		return "done"
 	}
 	if n := len(root.main); n > 0 {
@@ -174,7 +139,8 @@ func (b *builder) provenance(ep *rl.Episode) {
 }
 
 // flags sets the episode flags: infra_error, truncated, replay_mismatch,
-// weak_label, token_mismatch, budget_exceeded and looped, sorted for stable output.
+// weak_label, token_mismatch and looped, sorted for stable output (the runner adds
+// budget_exceeded).
 func (b *builder) flags(ep *rl.Episode) {
 	for _, o := range b.v.outcomes {
 		if o.kind == "infra" && !o.pass {
@@ -192,9 +158,6 @@ func (b *builder) flags(ep *rl.Episode) {
 	}
 	if b.tokenMismatch {
 		ep.AddFlag(rl.FlagTokenMismatch)
-	}
-	if b.v.budgetHit {
-		ep.AddFlag(rl.FlagBudgetExceeded)
 	}
 	if b.v.stuckStops > 0 {
 		ep.AddFlag(rl.FlagLooped)

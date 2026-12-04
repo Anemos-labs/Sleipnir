@@ -126,6 +126,7 @@ func (m *Manager) recordCwd(env *tools.Env, base, start, cwdFile string) (dir, n
 		m.mu.Unlock()
 		return base, "[working directory reset to " + printable(base) + ": " + printable(final) + " is outside the project root]"
 	}
+	final = spelledAs(final, base)
 	m.mu.Lock()
 	if final == base {
 		delete(m.cwds, env.Agent)
@@ -134,6 +135,19 @@ func (m *Manager) recordCwd(env *tools.Env, base, start, cwdFile string) (dir, n
 	}
 	m.mu.Unlock()
 	return final, ""
+}
+
+// spelledAs is dir, which pwd -P wrote with every link resolved, spelled from base when it is base or below base's resolved form: a
+// project opened through a symlink keeps that spelling for the directories under it, as its questions, tool results and notes do.
+func spelledAs(dir, base string) string {
+	real := resolve(base)
+	if real == base {
+		return dir
+	}
+	if rel, err := filepath.Rel(real, dir); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return filepath.Join(base, rel)
+	}
+	return dir
 }
 
 // printable makes a path safe to embed in a one-line note: a directory name may

@@ -294,9 +294,9 @@ func TestSec_S08_ArchiveIndexIsCompactAndPutIsCheap(t *testing.T) {
 
 // S48: MechanicalPatch indexes units[0] without checking that the thread has any unit. It is the
 // "tier 0" emergency path (agent.emergencyCompact), reached from boundary() whenever the prompt is
-// over 85% of the model's window, including for a freshly mail-woken worker with an empty thread
+// over 85% of the model's window, including for a freshly woken agent with an empty thread
 // and an oversized pinned prefix (a large AGENTS.md plus a small-context model). The panic happens
-// on a swarm goroutine with no recover: it takes the whole process down.
+// on an agent goroutine with no recover: it takes the whole process down.
 func TestSec_S48_MechanicalPatchOnAnEmptyThreadDoesNotPanic(t *testing.T) {
 	defer func() {
 		if r := recover(); r != nil {

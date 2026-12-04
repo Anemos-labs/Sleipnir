@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/cost"
@@ -93,22 +94,33 @@ func TestSlashExpandsCustomCommandsAndUserSkills(t *testing.T) {
 }
 
 func TestSlashHelpListsCustomCommands(t *testing.T) {
-	s := chatSession(t, true, map[string]string{".sleipnir/commands/fix.md": "---\ndescription: fix an issue\n---\nx\n"})
+	s := chatSession(t, true, map[string]string{".sleipnir/commands/fix.md": "---\ndescription: fix an issue\n---\nx\n",
+		"~/.sleipnir/skills/deploy/SKILL.md": "---\nname: deploy\ndescription: deploy the service\n---\nx\n"})
 	var out strings.Builder
 	printCustom(s, &out)
-	if !strings.Contains(out.String(), "/fix") || !strings.Contains(out.String(), "fix an issue") {
-		t.Fatalf("help output:\n%s", out.String())
+	// the skills' heading was printed with nothing under it
+	for _, want := range []string{"/fix", "fix an issue", "skills (", "/deploy", "deploy the service"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("help output lacks %q:\n%s", want, out.String())
+		}
 	}
 }
 
-// chat is the interactive command: its swarm is not held to its board and finished
-// work wakes the manager (session.Options.Interactive). run and swarm are batch runs.
+// chat is the interactive command: a person is at the keyboard across turns (session.Options.Interactive). run is a batch run.
 func TestChatSessionsAreInteractive(t *testing.T) {
-	o := chatOptions(session.Options{Swarm: true, Workers: 5})
-	if !o.Interactive || !o.Swarm || o.Workers != 5 {
+	o := chatOptions(session.Options{BudgetUSD: 5})
+	if !o.Interactive || o.BudgetUSD != 5 {
 		t.Fatalf("chatOptions = %+v", o)
 	}
 	if (session.Options{}).Interactive {
 		t.Fatal("a session is a batch run unless its command says otherwise")
+	}
+}
+
+// A description cut for a line ends on a whole character: a cut inside one wrote invalid UTF-8 to the terminal.
+func TestFirstTextCutsOnACharacter(t *testing.T) {
+	got := firstText("déploie le service", 2)
+	if !utf8.ValidString(got) || got != "d…" {
+		t.Fatalf("firstText = %q", got)
 	}
 }

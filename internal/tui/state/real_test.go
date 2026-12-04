@@ -144,55 +144,9 @@ func checkAgainstOracle(t *testing.T, sn *Snapshot, o *oracle) {
 		}
 	}
 
-	// Mail.
-	if m := sn.Mail.Counts; m.Sent != o.sent || m.Delivered != o.delivered || m.Routed != o.count["mail.route"] || m.Digests != o.count["mail.digest"] ||
-		m.Batches != o.count["mail.batch"] || m.Direct != o.direct || m.Ignored != o.count["mail.drop"] || m.Acked != o.count["mail.ack"] {
-		bad("mail %+v; the log has %d sent, %d delivered, %d routed, %d digests, %d batches, %d direct", m, o.sent, o.delivered,
-			o.count["mail.route"], o.count["mail.digest"], o.count["mail.batch"], o.direct)
-	}
-
-	// The board: every task ended where the board's last word on it says.
-	if len(sn.Board.Tasks) != len(o.tasks) {
-		bad("the board has %d tasks, the log names %d", len(sn.Board.Tasks), len(o.tasks))
-	}
-	for _, tk := range sn.Board.Tasks {
-		if want, ok := o.tasks[tk.ID]; !ok || tk.Status != want {
-			bad("task %s is %q, the log's last word on it is %q", tk.ID, tk.Status, want)
-		}
-	}
-	c := sn.Board.Counts
-	if c.Todo+c.Running+c.Verifying+c.Merged+c.Failed != len(sn.Board.Tasks) {
-		bad("the columns %+v do not add up to the %d tasks", c, len(sn.Board.Tasks))
-	}
-
-	// The merge queue.
-	if m := sn.Merge.Counts; m.Queued != o.merge["merge.queued"] || m.Merged != o.merge["merge.merged"] || m.Conflicts != o.merge["merge.conflict"] ||
-		m.VerifyFail != o.merge["merge.verify_failed"] || m.RolledBack != o.merge["merge.rolled_back"] {
-		bad("merge counts %+v; the log has %v", m, o.merge)
-	}
-
-	// Supervision and the governor.
-	if s := sn.Supervision; s.Holds != o.count["swarm.hold"] || s.Unfinished != o.count["swarm.unfinished"] {
-		bad("supervision %+v; the log has %d holds and %d unfinished", s, o.count["swarm.hold"], o.count["swarm.unfinished"])
-	}
+	// The governor.
 	if sn.Governor.Episodes != o.count["governor"] {
 		bad("%d governor episodes, the log has %d governor events", sn.Governor.Episodes, o.count["governor"])
-	}
-
-	// Every agent has a lane of the gantt and every cell of it is a level the screen can draw.
-	if len(sn.Activity.Rows) != len(sn.Agents) {
-		bad("%d activity rows for %d agents", len(sn.Activity.Rows), len(sn.Agents))
-	}
-	for _, r := range sn.Activity.Rows {
-		if len(r.Levels) != ActivitySeconds || len(r.Marks) != ActivitySeconds {
-			bad("%s: a lane of %d levels and %d marks", r.Agent, len(r.Levels), len(r.Marks))
-		}
-		for _, v := range r.Levels {
-			if v > 8 {
-				bad("%s: level %d", r.Agent, v)
-				break
-			}
-		}
 	}
 
 	// Whatever was folded, the tables are inside their caps and everything in the snapshot is a number.

@@ -131,6 +131,6 @@ func cloneSegs(segs []string, more ...string) []string {
 }
 
 // Path formats field-path segments the way Report.Origins and issues name them:
-// "plugins.enabled.mailman", or `plugins.enabled["view:cache"]` for a segment
+// "plugins.enabled.web", or `plugins.enabled["view:cache"]` for a segment
 // that is not a plain name.
 func Path(segs ...string) string { return fmtPath(segs) }

@@ -26,15 +26,15 @@ func reduce(tb testing.TB, raws ...[]wire.Raw) *mirror {
 	return m
 }
 
-// view is what of a mirror a page shows outside the transcript, as comparable JSON: every agent's state, tokens, layers and ratio
-// series, the tasks and the order they merged in, the plan, the goal, the verdict, the checkpoints, the open questions, the mails,
-// anomalies and compactions with their times and how many there were in all, the warm clock, the governor, the queue, the alerts,
-// the stalls, the mail counts and what the service agents used.
+// view is what a mirror says, for comparing two reductions: per agent its state, its life in the agent tree, token table, layers and
+// ratio series, the plan, the goal, the verdict, the checkpoints, the open questions, the anomalies and compactions with their times
+// and how many there were in all, the warm clock and the governor.
 // The time of an agent's last request is left out: a keyframe gives the ratio series at its own t.
 func view(tb testing.TB, m *mirror) string {
 	tb.Helper()
 	type agent struct {
 		State  *StateX
+		Tree   *wire.Agent
 		Use    *UseX
 		Layers *wire.Layers
 		Ratios []float64
@@ -58,16 +58,12 @@ func view(tb testing.TB, m *mirror) string {
 			c.Base = wire.Base{}
 			ag.Layers = &c
 		}
-		agents[id] = ag
-	}
-	tasks := map[string]TaskX{}
-	for id, t := range m.tasks {
-		c := *t
-		c.Base = wire.Base{}
-		if len(c.Deps) == 0 {
-			c.Deps = nil
+		if a.tree != nil {
+			c := *a.tree
+			c.Base = wire.Base{}
+			ag.Tree = &c
 		}
-		tasks[id] = c
+		agents[id] = ag
 	}
 	strip := func(e wire.Event) any {
 		if e == nil || reflect.ValueOf(e).IsNil() {
@@ -87,10 +83,7 @@ func view(tb testing.TB, m *mirror) string {
 		}
 		return v
 	}
-	var mails, anoms, comps, opens, ckpts, alerts, stalls []any
-	for _, x := range lastN(m.mails, mirrorMails) {
-		mails = append(mails, strip(x))
-	}
+	var anoms, comps, opens, ckpts []any
 	for _, x := range lastN(m.anoms, mirrorAnoms) {
 		anoms = append(anoms, strip(x))
 	}
@@ -103,17 +96,9 @@ func view(tb testing.TB, m *mirror) string {
 	for _, id := range m.corder {
 		ckpts = append(ckpts, strip(m.ckpts[id]))
 	}
-	for _, k := range m.alorder {
-		alerts = append(alerts, stripT(m.alerts[k]))
-	}
-	for _, k := range m.sorder {
-		stalls = append(stalls, stripT(m.stalls[k]))
-	}
-	out := map[string]any{"agents": agents, "tasks": tasks, "torder": m.torder, "merged": m.merged, "plan": stripT(m.plan),
-		"goal": stripT(m.goal), "verdict": stripT(m.verdict), "ckpts": ckpts, "open": opens, "mails": mails, "anoms": anoms,
-		"comps": comps, "warm": stripT(m.warm), "gov": stripT(m.gov), "queue": stripT(m.queue), "alerts": alerts, "stalls": stalls,
-		"mailstat": stripT(m.mailstat), "svc": stripT(m.svc),
-		"count": map[string]int{"breaks": m.count.breaks, "loud": m.count.loud, "compacts": m.count.compacts, "mails": m.count.mails}}
+	out := map[string]any{"agents": agents, "plan": stripT(m.plan), "goal": stripT(m.goal), "verdict": stripT(m.verdict), "ckpts": ckpts,
+		"open": opens, "anoms": anoms, "comps": comps, "warm": stripT(m.warm), "gov": stripT(m.gov),
+		"count": map[string]int{"breaks": m.count.breaks, "loud": m.count.loud, "compacts": m.count.compacts}}
 	b, err := json.MarshalIndent(out, "", " ")
 	if err != nil {
 		tb.Fatal(err)
@@ -294,10 +279,10 @@ func TestJournalBoundsUnderAFlood(t *testing.T) {
 	}
 }
 
-// longJournal is a journal of a long run: more mails, cache breaks (most of them quiet, the loud ones early) and compactions than a
+// longJournal is a journal of a long run: more cache breaks (most of them quiet, the loud ones early) and compactions than a
 // keyframe carries, in a journal of 200 events. It returns every event it added and how many of each kind there were.
 func longJournal() (j *journal, all []wire.Raw, want counts) {
-	const breaks, compacts, mails = 3*mirrorAnoms + 7, 2*mirrorAnoms + 3, 3*mirrorMails + 11
+	const breaks, compacts = 3*mirrorAnoms + 7, 2*mirrorAnoms + 3
 	j = newJournal(200, 1<<20)
 	seq := uint64(0)
 	add := func(e wire.Event) {
@@ -308,8 +293,8 @@ func longJournal() (j *journal, all []wire.Raw, want counts) {
 		all = append(all, raw)
 		j.add(seq, h.T, h.K, raw, e)
 	}
-	want = counts{breaks: breaks, compacts: compacts, mails: mails}
-	for i := 0; i < max(breaks, compacts, mails); i++ {
+	want = counts{breaks: breaks, compacts: compacts}
+	for i := 0; i < max(breaks, compacts); i++ {
 		if i < breaks {
 			quiet := i%3 != 0 && i > 20 // the loud ones are early and rare: most of them leave the mirror's list
 			if !quiet {
@@ -320,14 +305,11 @@ func longJournal() (j *journal, all []wire.Raw, want counts) {
 		if i < compacts {
 			add(&CompactX{Compact: wire.Compact{ID: "fe-1", From: 1000 + i, To: 400, Pct: -60}})
 		}
-		if i < mails {
-			add(&MailX{Mail: wire.Mail{From: "be-1", To: "mgr", Text: "m"}})
-		}
 	}
 	return j, all, want
 }
 
-// A long run has more mails, cache breaks and compactions than a keyframe carries (the mirror's caps): the keyframe's tally says how
+// A long run has more cache breaks and compactions than a keyframe carries (the mirror's caps): the keyframe's tally says how
 // many came before the ones it carries, so a reduction of keyframe ⧺ retained events counts every one of them, the quiet breaks apart
 // from the others, at the front of the journal and at every periodic keyframe Seek answers with.
 func TestKeyframeTallyKeepsTheTotals(t *testing.T) {

@@ -348,7 +348,7 @@ func (k *call) commit(path, disp string, data []byte, existing iofs.FileInfo) *t
 	return nil
 }
 
-// beforeWrite is the veto half of a write: Guard first (a swarm lease should
+// beforeWrite is the veto half of a write: Guard first (a refusal should
 // stop the write before anything is recorded), then the checkpoint.
 func (k *call) beforeWrite(path, disp string) *tools.Result {
 	if err := k.env.Guard.BeforeWrite(k.env.Agent, path); err != nil {

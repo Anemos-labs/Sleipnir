@@ -13,13 +13,14 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/kv"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
+	browsertool "github.com/anemos-labs/sleipnir/internal/tools/browser"
 	"github.com/anemos-labs/sleipnir/internal/tools/fs"
 	"github.com/anemos-labs/sleipnir/internal/tools/recall"
 	"github.com/anemos-labs/sleipnir/internal/tools/shell"
 	"github.com/anemos-labs/sleipnir/internal/tools/skilltool"
 	"github.com/anemos-labs/sleipnir/internal/tools/web"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // searchStub stands in for a configured search backend (a key in the environment), which
@@ -29,10 +30,10 @@ type searchStub struct{}
 func (searchStub) Search(context.Context, string, int) ([]web.SearchResult, error) { return nil, nil }
 
 // sessionRegistry registers the tools of a session the way Session.build does
-// (internal/session/session.go): the file, shell and web tools, recall, skill, and, in a
-// swarm, the coordination tools. MCP servers, which a person configures, are not part
-// of it. The registry's Specs is the exact list every agent of the session sends.
-func sessionRegistry(t *testing.T, swarmTools, search bool) *tools.Registry {
+// (internal/session/session.go): the file, shell, web and browser tools, recall, skill, and the
+// delegation tool. MCP servers, which a person configures, are not part of it. The
+// registry's Specs is the exact list every agent of the session sends.
+func sessionRegistry(t *testing.T, search bool) *tools.Registry {
 	t.Helper()
 	reg := tools.NewRegistry()
 	fs.Register(reg)
@@ -44,21 +45,16 @@ func sessionRegistry(t *testing.T, swarmTools, search bool) *tools.Registry {
 		cfg.Backend = searchStub{}
 	}
 	web.Register(reg, cfg)
+	reg.Register(browsertool.New(nil))
 	reg.Register(recall.New(kv.NewArchive(nil)))
 	reg.Register(skilltool.New(nil))
-	if swarmTools {
-		sw := swarm.New(swarm.DefaultConfig(), swarm.Deps{}, nil)
-		t.Cleanup(sw.Shutdown)
-		for _, tl := range sw.Tools() {
-			reg.Register(tl)
-		}
-	}
+	reg.Register(&tree.Tool{})
 	return reg
 }
 
-func sessionSpecs(t *testing.T, swarmTools, search bool) []core.ToolSpec {
+func sessionSpecs(t *testing.T, search bool) []core.ToolSpec {
 	t.Helper()
-	specs, err := sessionRegistry(t, swarmTools, search).Specs()
+	specs, err := sessionRegistry(t, search).Specs()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,21 +72,19 @@ func names(specs []core.ToolSpec) []string {
 // TestGoldenToolSpecs pins the tool list every agent sends: each tool's name, description
 // and input schema, the order, and the hash of the serialised list (the tools hash a
 // request's manifest records). The list is the same for every agent and every role, so the
-// provider caches it once for the swarm; one changed byte in it is a new prefix for all of
-// them. The expected bytes are in testdata/golden/tools.
+// provider caches it once for every agent of a session; one changed byte in it is a new
+// prefix for all of them. The expected bytes are in testdata/golden/tools.
 func TestGoldenToolSpecs(t *testing.T) {
 	sessions := []struct {
-		name          string
-		swarm, search bool
+		name   string
+		search bool
 	}{
-		{"solo", false, false},
-		{"solo+web_search", false, true},
-		{"swarm", true, false},
-		{"swarm+web_search", true, true},
+		{"default", false},
+		{"web_search", true},
 	}
 
 	t.Run("list", func(t *testing.T) {
-		specs := sessionSpecs(t, true, true) // every tool the harness can offer
+		specs := sessionSpecs(t, true) // every tool the harness can offer
 		raw, err := core.MarshalStable(specs)
 		if err != nil {
 			t.Fatal(err)
@@ -109,7 +103,7 @@ func TestGoldenToolSpecs(t *testing.T) {
 		sb.WriteString("# (core.MarshalStable of the tools, what a request's manifest hashes as its tools blob). A session's list is the registry's Specs().\n")
 		sb.WriteString("# columns: what, byte count, sha256, then for a session the tools in order\n")
 		sb.WriteString("# regenerate: go test ./internal/kv -run TestGoldenToolSpecs -update   (read docs/BUILDING.md, \"Changing prompt bytes\", first)\n")
-		for _, s := range sessionSpecs(t, true, true) {
+		for _, s := range sessionSpecs(t, true) {
 			b, err := core.MarshalStable(s)
 			if err != nil {
 				t.Fatal(err)
@@ -117,7 +111,7 @@ func TestGoldenToolSpecs(t *testing.T) {
 			fmt.Fprintf(&sb, "tool %s\t%d\t%x\n", s.Name, len(b), sha256.Sum256(b))
 		}
 		for _, se := range sessions {
-			specs := sessionSpecs(t, se.swarm, se.search)
+			specs := sessionSpecs(t, se.search)
 			b, err := core.MarshalStable(specs)
 			if err != nil {
 				t.Fatal(err)
@@ -131,7 +125,7 @@ func TestGoldenToolSpecs(t *testing.T) {
 		// The list does not depend on when or in what order the tools were registered, nor on
 		// Go's map order (Registry keeps its tools in a map): register the same tools in many
 		// orders and ask again and again; every answer is the same bytes.
-		base := sessionRegistry(t, true, true)
+		base := sessionRegistry(t, true)
 		want, err := base.Specs()
 		if err != nil {
 			t.Fatal(err)
@@ -175,7 +169,7 @@ func TestGoldenToolSpecs(t *testing.T) {
 		// A schema that is not its own canonical form would be re-spelled by anything that
 		// canonicalises it, and two agents that did and did not would send different bytes.
 		seen := map[string]bool{}
-		for _, s := range sessionSpecs(t, true, true) {
+		for _, s := range sessionSpecs(t, true) {
 			if seen[s.Name] {
 				t.Errorf("tool %s is listed twice", s.Name)
 			}

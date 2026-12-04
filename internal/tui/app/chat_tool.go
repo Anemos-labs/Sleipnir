@@ -85,10 +85,8 @@ func toolSummary(name string, input json.RawMessage, cwd string) string {
 	switch name {
 	case "plan":
 		return planSummary(in)
-	case "spawn":
-		return spawnSummary(in)
-	case "task":
-		return taskSummary(in)
+	case "agent":
+		return agentToolSummary(in)
 	}
 	for _, k := range summaryKeys {
 		v, _ := in[k].(string)
@@ -117,31 +115,46 @@ func toolSummary(name string, input json.RawMessage, cwd string) string {
 	return ""
 }
 
-// taskSummary is the line of the board's task tool: the title of the task made or changed, or what was done to which task ("accept T1").
-func taskSummary(in map[string]any) string {
-	if title, _ := in["title"].(string); strings.TrimSpace(title) != "" {
-		return oneLineOf(title)
+// agentAction is the action of a call of the agent tool ("" when its input does not say).
+func agentAction(input json.RawMessage) string {
+	var in struct {
+		Action string `json:"action"`
 	}
-	action, _ := in["action"].(string)
-	id, _ := in["id"].(string)
-	return oneLineOf(strings.TrimSpace(action + " " + id))
+	_ = json.Unmarshal(input, &in) // a malformed input has no action
+	return in.Action
 }
 
-// spawnSummary is the line of the spawn tool: who is started (a role, or the worker named to take new work) and on what (a task, by its
-// id or the title of the one to create).
-func spawnSummary(in map[string]any) string {
-	who, _ := in["role"].(string)
-	if a, _ := in["agent"].(string); strings.TrimSpace(who) == "" {
-		who = a
+// agentToolSummary is the line of the agent tool: what it was asked to do, to which child, and the start of the prompt ("spawn code
+// auth-tests · write the tests", "wait auth-1, docs-2", "send auth-1 · also cover the errors").
+func agentToolSummary(in map[string]any) string {
+	str := func(k string) string { v, _ := in[k].(string); return strings.TrimSpace(v) }
+	parts := []string{str("action")}
+	switch str("action") {
+	case "spawn":
+		parts = append(parts, str("work"), str("name"))
+	case "wait", "status":
+		ids, _ := in["ids"].([]any)
+		var names []string
+		for _, x := range ids {
+			if id, ok := x.(string); ok && strings.TrimSpace(id) != "" {
+				names = append(names, strings.TrimSpace(id))
+			}
+		}
+		parts = append(parts, strings.Join(names, ", "))
+	default:
+		parts = append(parts, str("id"))
 	}
-	task, _ := in["task"].(string)
-	switch who, task = strings.TrimSpace(who), strings.TrimSpace(task); {
-	case who != "" && task != "":
-		return oneLineOf(who + " · " + task)
-	case task != "":
-		return oneLineOf(task)
+	var kept []string
+	for _, p := range parts {
+		if p != "" {
+			kept = append(kept, p)
+		}
 	}
-	return oneLineOf(who)
+	line := strings.Join(kept, " ")
+	if p := str("prompt"); p != "" {
+		line += " · " + p
+	}
+	return oneLineOf(line)
 }
 
 // planSummary is the line of the plan tool: how far along it is, and the step in hand.
@@ -198,6 +211,15 @@ func relPath(dir, path string) string {
 // duration is how long a call took, the way a status line says it.
 func duration(d time.Duration) string { return widget.Duration(d) }
 
+// wholeSeconds is duration for a clock that ticks on screen: no tenths, which would jump.
+func wholeSeconds(d time.Duration) string {
+	d = d.Round(time.Second)
+	if d < time.Minute {
+		return strconv.Itoa(int(d/time.Second)) + "s"
+	}
+	return duration(d)
+}
+
 var exitMark = regexp.MustCompile(`^\[exit code -?\d+\]$`)
 
 // resultLines are the lines of a result as they are shown: the tool's own trailing "[exit code N]" is left off (the call line says
@@ -240,8 +262,8 @@ type doneTool struct {
 	res   toolResult
 	took  time.Duration
 	cwd   string
-	// worker is true for an agent that is not the one whose words are the answer: its line says whose it is, and no output.
-	worker bool
+	// child is true for a child agent (not the one whose words are the answer): its line stands behind its id, without output.
+	child bool
 }
 
 // toolLines lays a finished call out for the scrollback at width cells. The second result is what ctrl+o expands, when the output
@@ -249,6 +271,9 @@ type doneTool struct {
 func (k *chatLook) toolLines(t doneTool, width int) (lines []cell.Line, exp *expandable) {
 	name := t.call.ToolName
 	kind := kindOf(name)
+	if name == "agent" && agentAction(t.call.Input) != "wait" {
+		kind = kindLook // starting, messaging or closing a child is one line; a wait's reports are collapsed under it
+	}
 	summary := toolSummary(name, t.call.Input, t.cwd)
 	failed := t.res.Failed
 	bulletSt, mark := k.st.good, k.g.ok
@@ -258,8 +283,8 @@ func (k *chatLook) toolLines(t doneTool, width int) (lines []cell.Line, exp *exp
 
 	// the call line: ● Name summary  ✓ 1.4s
 	var head row
-	if t.worker {
-		head.add(k.st.dim, "["+k.agentTag(t.agent)+"] ")
+	if t.child {
+		head.add(k.st.dim, k.childGutter(t.agent))
 	}
 	head.add(bulletSt, k.g.bullet+" ").add(k.st.info.With(cell.Bold), toolTitle(name))
 	status := mark + " " + duration(t.took)
@@ -280,8 +305,8 @@ func (k *chatLook) toolLines(t doneTool, width int) (lines []cell.Line, exp *exp
 		head.add(k.st.dim, "  "+extra)
 	}
 	lines = append(lines, k.fit(head.line(), width))
-	if t.worker {
-		return lines, nil // a worker's tool is one line: its output is its own business
+	if t.child {
+		return lines, nil // a child's tool is one line: its output is its own business
 	}
 
 	body, exp := k.toolBody(kind, t, width)

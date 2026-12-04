@@ -91,19 +91,18 @@ type toolAgg struct {
 
 // openCall is a tool.call waiting for its tool.result.
 type openCall struct {
-	name  string
-	t     time.Time
-	board *boardCall // parsed arguments of task/spawn calls, for the board reconstruction
+	name string
+	t    time.Time
+	wait bool // the agent tool's wait action: the agent waits for its children until the result
 }
 
 // agent is one participant, keyed by id.
 type agent struct {
-	id, role, model, parent, task string
-	spawned, last                 time.Time
-	hasSpawn                      bool
-	ended                         bool
-	endState                      string
-	evidence                      string
+	id, role, model, parent string
+	name, work              string // a child's name and kind of work (agent.spawn)
+	spawned, last           time.Time
+	ended                   bool
+	endState                string
 
 	reqs            []*req // retained window, in request order
 	nMain, nSide    int
@@ -156,22 +155,7 @@ type anomaly struct {
 	agent *agent
 }
 
-// minuteBucket counts coordination activity within one minute.
+// minuteBucket counts the agents' activity within one minute.
 type minuteBucket struct {
-	board, mailSent, mailDeliv, spawns, leases, requests int
-}
-
-// boardCall is what the board reconstruction needs from a task/spawn call.
-type boardCall struct {
-	name    string // task | spawn
-	action  string
-	id      string
-	title   string
-	desc    string
-	text    string
-	role    string
-	agent   string // spawn: reuse this idle worker
-	deps    []string
-	files   []string
-	created string // id of the task this call created, once a board.op create was seen
+	spawns, merges, requests int
 }

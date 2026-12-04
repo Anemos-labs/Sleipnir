@@ -9,7 +9,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// A message is an answer being streamed (say for the manager, stream for a worker) or a file's content shown as it is written (a
+// A message is an answer being streamed (say for the main agent, stream for a child agent) or a file's content shown as it is written (a
 // code stream). Its first event carries mid = "m" + its seq; the rest of its text follows as more events, at most one per message
 // per 100 ms, cut where a secret cannot be split; end closes it. A message is capped at 64 KiB: past it, end is sent and the rest is
 // dropped.
@@ -17,7 +17,7 @@ type message struct {
 	uid       string
 	mid       string
 	opened    bool
-	worker    bool
+	stream    bool // sent as stream events: a child agent's prose, or a code stream of any agent
 	code      bool
 	pending   strings.Builder
 	waitSince float64 // when the oldest pending text arrived
@@ -33,7 +33,7 @@ const moreGap = 0.1
 func (t *Translator) textDelta(uid, delta string, ts float64) {
 	m := t.d.msgs[uid]
 	if m == nil {
-		m = &message{uid: uid, worker: uid != "mgr", lastFlush: ts}
+		m = &message{uid: uid, stream: uid != mainID, lastFlush: ts}
 		t.d.msgs[uid] = m
 	}
 	if m.capped {
@@ -89,11 +89,11 @@ func (t *Translator) flushMsg(m *message, ts float64, force bool) {
 	}
 }
 
-// openMsg sends a message's first event: say for the manager, stream for a worker.
+// openMsg sends a message's first event: say for the main agent, stream for a child agent.
 func (t *Translator) openMsg(m *message, txt string, ts float64) {
 	m.opened = true
-	if !m.worker {
-		e := &wire.Say{Who: "mgr", Text: txt, Stream: true, Rate: 240}
+	if !m.stream {
+		e := &wire.Say{Who: mainID, Text: txt, Stream: true, Rate: 240}
 		t.put(e, ts, 0, func(seq uint64) {
 			m.mid = "m" + strconv.FormatUint(seq, 10)
 			e.Mid = m.mid
@@ -150,24 +150,33 @@ func (t *Translator) flushMessages(ts float64) {
 	}
 }
 
-// sayMessage sends a whole message at once (a history answer of the manager): say with the first 16 KiB, more events with the rest
-// up to 64 KiB, and end when there was more than one event.
-func (t *Translator) sayMessage(txt string, ts float64, at int64) {
+// wholeMessage sends a whole message of an agent at once (a history answer): for the main agent a say with the first 16 KiB, then
+// more events with the rest up to 64 KiB and end when there was more than one event; for a child a stream that names it and its
+// message, then more events with the rest and always an end.
+func (t *Translator) wholeMessage(uid, txt string, ts float64, at int64) {
 	txt = text(txt, capMessage)
 	if strings.TrimSpace(txt) == "" {
 		return
 	}
 	first := cutBytes(txt, capEvent)
 	rest := txt[len(first):]
-	say := &wire.Say{Who: "mgr", Text: first, Stream: false}
 	var mid string
-	t.put(say, ts, at, func(seq uint64) {
-		if rest != "" {
+	if uid == mainID {
+		say := &wire.Say{Who: mainID, Text: first, Stream: false}
+		t.put(say, ts, at, func(seq uint64) {
+			if rest != "" {
+				mid = "m" + strconv.FormatUint(seq, 10)
+				say.Mid = mid
+			}
+		})
+	} else {
+		st := &wire.Stream{ID: uid, Text: first}
+		t.put(st, ts, at, func(seq uint64) {
 			mid = "m" + strconv.FormatUint(seq, 10)
-			say.Mid = mid
-		}
-	})
-	if rest == "" {
+			st.Mid = mid
+		})
+	}
+	if rest == "" && uid == mainID {
 		return
 	}
 	// The seq of a history event is given when the history is journalled, so the continuation names the message through the same
@@ -194,14 +203,11 @@ func (t *Translator) applySink(it *sinkItem) {
 	ts := t.sessT(it.at)
 	uid := t.seen(it.agent)
 	if uid == "" {
-		uid = "mgr" // a notice of the session itself
+		uid = mainID // a notice of the session itself
 	}
 	t.publishRoster()
 	switch it.op {
 	case opText:
-		if t.agentOutOf(uid).service {
-			return
-		}
 		t.textDelta(uid, it.text, ts)
 	case opResponse:
 		t.endMsg(uid, ts, false)
@@ -229,9 +235,6 @@ func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
 		}
 		t.d.runs[callKey(uid, it.tid)] = &toolRun{agent: uid, start: it.at}
 	}
-	if t.agentOutOf(uid).service {
-		return
-	}
 	s := "tool"
 	switch state.ToolStatus(it.tool) {
 	case state.StatusEditing:
@@ -241,24 +244,20 @@ func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
 	}
 	doing := strings.TrimSpace(displayName(it.tool) + " " + t.summaryLine(it.summary))
 	if s == "wait" {
-		if a, ok := t.st.AgentLite(t.harnessID(uid)); ok && a.Line != "" {
+		if a, ok := t.st.AgentLite(uid); ok && a.Line != "" {
 			doing = a.Line
 		} else {
 			doing = "waits"
 		}
 	}
 	st := &StateX{State: wire.State{ID: uid, S: s, Doing: line(doing, capDoing)}}
-	if a, ok := t.st.AgentLite(t.harnessID(uid)); ok && a.Task != "" {
-		task := a.Task
-		st.Task = &task
-	}
 	if q := t.openQuestionOf(uid); q != nil {
-		st.S, st.Doing = "ask", line("wants to run `"+q.Cmd+"`", capDoing)
+		st.S, st.Doing = "ask", line(wantsLine(q.Kind, q.Tool, firstNonEmpty(q.Path, q.Cmd)), capDoing)
 	}
 	t.offerState(uid, st, ts, false)
 	t.d.hold[uid] = holdInfo{tid: it.tid, since: ts}
 	if it.tool == "write" && it.content != nil && it.file != "" {
-		m := &message{uid: uid, worker: true, code: true, lastFlush: ts}
+		m := &message{uid: uid, stream: true, code: true, lastFlush: ts}
 		content := text(*it.content, capCode)
 		e := &wire.Stream{ID: uid, Text: content, Rate: 400, Code: true, File: line(it.file, capPath)}
 		t.put(e, ts, 0, func(seq uint64) {
@@ -292,27 +291,23 @@ func (t *Translator) toolEnd(uid string, it *sinkItem, ts float64, at int64) {
 		delete(t.d.runs, key)
 		waited = r.waited.Milliseconds()
 	}
-	if it.took > 0 {
-		ms = max(it.took.Milliseconds()-waited, 0)
+	switch {
+	case it.took > 0 && it.own:
+		ms = it.took.Milliseconds()
+	case it.took > 0:
+		ms = max(it.took.Milliseconds()-waited, 0) // an older log: its time has the wait for the answer in it
 	}
 	if m := t.d.codes[key]; m != nil && it.tid != "" {
 		delete(t.d.codes, key)
 		t.closeMsg(m, ts, false)
 	}
-	if t.agentOutOf(uid).service {
-		return
-	}
 	name := displayName(it.tool)
 	arg := line(it.arg, capArg)
-	var task string
-	if a, ok := t.st.AgentLite(t.harnessID(uid)); ok {
-		task = a.Task
-	}
 	if it.nobody {
 		t.put(&wire.Refuse{ID: uid, Name: name, Arg: arg, Reason: line(it.reason, capReason)}, ts, at, nil)
 		return
 	}
-	row := &ToolX{Tool: wire.Tool{ID: uid, Name: name, Arg: arg, Out: line(it.out, capOut), OK: !it.isErr, Task: task, TID: line(it.tid, capID)},
+	row := &ToolX{Tool: wire.Tool{ID: uid, Name: name, Arg: arg, Out: line(it.out, capOut), OK: !it.isErr, TID: line(it.tid, capID)},
 		Ms: ms, Waited: waited}
 	if it.refused {
 		row.Refused, row.Reason, row.Out = true, line(it.reason, capReason), ""

@@ -57,6 +57,10 @@ type unit struct {
 	envAcc   []access // the files the values of its environment assignments name (read)
 	network  bool
 	venv     *venvUse // a command that creates or installs into a Python virtual environment (venv.go)
+	// dirs are the directories a git or gh command may run in (where the line's cd commands led); dirsUnknown is set when a cd
+	// could not be followed. The publish guard (publish.go) looks at the repository there.
+	dirs        []string
+	dirsUnknown bool
 
 	tool bool // a non-shell tool request
 	req  *Request
@@ -72,7 +76,6 @@ type evaluator struct {
 	rs         *resolver
 	r          Request
 	globBudget int
-	unroutine  bool // a part of the request is not routine (routine.go)
 	// vars are the shell variables an earlier statement of the same command line set to a known value (noteAssignments), and
 	// exported those of them an export (or declare -x) statement gave to the commands the line starts.
 	vars     map[string]string
@@ -88,8 +91,8 @@ type evaluator struct {
 	gitEnv bool
 	// riskCwd is the working-directory set of the unit highRisk is judging.
 	riskCwd *cwdSet
-	// index is set when a unit of the request installs packages into a virtual environment of the workspace (venv.go): the one
-	// routine question that reaches beyond this machine, to the package index.
+	// index is set when a unit of the request installs packages into a virtual environment of the workspace (venv.go): a question
+	// about it says that it reaches beyond this machine, to the package index.
 	index bool
 	// cleanEnv is set when a command of the line runs under env, which can start a new shell without the exported variables.
 	cleanEnv bool
@@ -106,7 +109,6 @@ func (e *Engine) evaluate(v *view, r Request) verdict {
 		}
 		return ask("the tool marked this action high risk", nil).protected(TierGuarded)
 	}
-	res.routine = res.kind == vAsk && !ev.unroutine && !res.askRule && res.tier == "" && r.Risk != RiskHigh
 	res.index = ev.index
 	return res
 }
@@ -350,9 +352,6 @@ func (ev *evaluator) bash(cmd string) verdict {
 	why := opaqueReason(cmd, an)
 	if why == "" && tooMany {
 		why = fmt.Sprintf("it has more than %d commands, too many to check", maxUnits)
-	}
-	if why != "" {
-		ev.unroutine = true
 	}
 	if why == "" || res.kind == vDeny {
 		return res
@@ -952,7 +951,7 @@ func opaqueReason(cmd string, an shellparse.Analysis) string {
 	switch {
 	case !an.Parsed:
 		return "the command could not be parsed reliably (" + an.Problem + "); split it into simpler commands"
-	case an.HasCommandSubstitution:
+	case an.HasCommandSubstitution && !onlySeqSubstitutions(cmd):
 		return "it contains a command substitution, whose output is only known when it runs; run the inner command on its own first"
 	case an.HasProcessSubstitution:
 		return "it contains a process substitution; write the data to a file first"
@@ -962,6 +961,20 @@ func opaqueReason(cmd string, an shellparse.Analysis) string {
 		return "quoted text that looks like a command substitution could be run by bash's own expression evaluation"
 	}
 	return ""
+}
+
+// seqSubstitution is a command substitution that runs seq on literal integers: $(seq 40), $(seq 1 40), $(seq 0 5 100).
+var seqSubstitution = regexp.MustCompile(`\$\([ \t]*seq([ \t]+-?[0-9]{1,9}){1,3}[ \t]*\)`)
+
+// onlySeqSubstitutions reports whether every command substitution of cmd is a seqSubstitution: its output is numbers, whatever the
+// files say, so it cannot name a file or a program the text does not show (a polling loop's `for i in $(seq 1 40)`). The seq it
+// runs is judged as every other command of the line is. A backquote anywhere keeps the line opaque.
+func onlySeqSubstitutions(cmd string) bool {
+	if strings.Contains(cmd, "`") || !seqSubstitution.MatchString(cmd) {
+		return false
+	}
+	an := shellparse.Parse(seqSubstitution.ReplaceAllString(cmd, "1"))
+	return an.Parsed && !an.HasCommandSubstitution && !an.HasProcessSubstitution
 }
 
 // evalBuiltins are bash builtins that evaluate some of their arguments as
@@ -1102,9 +1115,14 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 	// allowlist.
 	if u.dyn == "" && u.name != "" && !slices.Contains(s.Wrappers, "npx") {
 		sa := analyseSafe(u.name, s.Args)
-		if sa.ok && u.name == "git" {
+		if sa.ok && u.name == "git" && gitRunsHelpers(s.Args) {
 			if why := ev.gitHelpers(cw, sa.chdir); why != "" {
 				sa = safeAnalysis{why: "git runs a program the repository chose: " + why}
+			}
+		}
+		if sa.ok && shellparse.InterpreterName(u.name) == "python" && len(s.Args) >= 2 && s.Args[0] == "-m" {
+			if why := pythonModuleShadowed(cw, s.Args[1]); why != "" {
+				sa = safeAnalysis{why: why}
 			}
 		}
 		if sa.ok {
@@ -1198,6 +1216,9 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 			}
 		}
 		u.accesses = kept
+	}
+	if p := programBase(s.Program); p == "git" || p == "gh" {
+		u.dirs, u.dirsUnknown = slices.Clone(cw.dirs), cw.unknown
 	}
 	ev.riskCwd = cw
 	u.high = ev.highRisk(u)

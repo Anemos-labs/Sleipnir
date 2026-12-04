@@ -54,3 +54,12 @@ test('the permissions of a job say what an unattended run may do: default mode r
   assert.match(L.$('#sModeHint').textContent, /^edits inside the project, builds and tests/);
   assert.match(L.$('#sModeHint').textContent, /bypass and yolo cannot be scheduled from here$/);
 });
+
+test('a job is sent with the git mode and the sandbox the person chose, none by default', async () => {
+  const L = await open();
+  await add(L);
+  assert.equal(job(L).git, ''); assert.equal(job(L).sandbox, ''); assert.equal(job(L).sandboxNetwork, false);
+  const M = await open();
+  M.$('#sGit').value = 'local'; M.$('#sBox').value = 'docker=node:22'; M.$('#sBoxNet').checked = true; await add(M);
+  assert.equal(job(M).git, 'local'); assert.equal(job(M).sandbox, 'docker=node:22'); assert.equal(job(M).sandboxNetwork, true);
+});

@@ -1,6 +1,6 @@
 /* 98d-ui-research.js: the Research view. It lists the project's deep research runs (GET /api/sessions/ID/research) with where each
  * stands, opens a run's wiki in a new tab (/research/ID/SLUG/, rendered by the server from the run's ledger), exports it into the
- * project, and starts a run (POST .../research {action: start}): the run is a goal, set as /research sets it, so the team drives it
+ * project, and starts a run (POST .../research {action: start}): the run is a goal, set as /research sets it, so the agents drive it
  * and the judge rules on its milestones.
  *
  * A question, a slug and a server message are data: they go through esc() or textContent. */
@@ -42,16 +42,16 @@
   }
 
   SL.views.register({ name: 'research', title: 'Research', mount(sc, root, params, S0) {
-    const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'research', params, { title: 'Research', purpose: 'Deep research runs: a team plans the question from several points of view, researches it on the web in parallel, keeps only quotes it found on their pages, writes a wiki with every claim cited and, above quick depth, fact-checks each page before it is published.', action: { label: '+ New research', title: 'ask a question for the team to research' }, onAction: () => { const q = $('#rsQ', root); if (q) q.focus(); } });
+    const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'research', params, { ofSession: true, title: 'Research', purpose: 'Deep research runs: the agents plan the question from several points of view, research it on the web in parallel, keep only quotes found on their pages, write a wiki with every claim cited and, above quick depth, fact-check each page before it is published.', action: { label: '+ New research', title: 'ask a question for the agents to research' }, onAction: () => { const q = $('#rsQ', root); if (q) q.focus(); } });
     P.fill({ 'research.runs': '<section class="panel"><div class="ph"><h2>Runs</h2><div class="r"><span class="rs-count"></span></div></div><div class="rs-list"></div></section>',
-      'research.new': '<section class="panel"><div class="ph"><h2>New research</h2><div class="r"><span class="mono dim">/research DEPTH QUESTION</span></div></div><form class="rs-new" autocomplete="off"><label class="lab" for="rsQ">Question</label><textarea id="rsQ" rows="3" maxlength="2000" placeholder="How do mature sync engines resolve conflicts offline?"></textarea><div class="rs-depths" role="radiogroup" aria-label="depth"></div><div class="row2"><button class="btn pri" type="submit" id="rsGo">Start research</button></div><p class="stubnote">The run is a goal: the manager plans it and the team works it until every check passes. To research before building, pick <b>research first</b> beside the first goal of New session, or <b>Research first</b> in the Goal sheet, or type <span class="mono">/goal --research=standard GOAL</span>.</p></form></section>' });
+      'research.new': '<section class="panel"><div class="ph"><h2>New research</h2><div class="r"><span class="mono dim">/research DEPTH QUESTION</span></div></div><form class="rs-new" autocomplete="off"><label class="lab" for="rsQ">Question</label><textarea id="rsQ" rows="3" maxlength="2000" placeholder="How do mature sync engines resolve conflicts offline?"></textarea><div class="rs-depths" role="radiogroup" aria-label="depth"></div><div class="row2"><button class="btn pri" type="submit" id="rsGo">Start research</button></div><p class="stubnote">The run is a goal: the main agent plans it and its child agents work it until every check passes. To research before building, pick <b>research first</b> beside the first goal of New session, or <b>Research first</b> in the Goal sheet, or type <span class="mono">/goal --research=standard GOAL</span>.</p></form></section>' });
     const list = $('.rs-list', root), depths = $('.rs-depths', root), st = { runs: [], depths: [], on: true, depth: 'standard', out: {}, exp: {}, seq: 0, sig: '' };
     const S = () => SL.sessions.active;
     function paint() {
       const s = S(); if (!s) return;
       const sig = JSON.stringify([st.runs, st.on]); if (sig === st.sig) return; st.sig = sig;
       $('.rs-count', root).textContent = st.runs.length ? plural(st.runs.length, 'run') : '';
-      list.innerHTML = !st.on ? '<p class="stubnote" style="padding:10px 12px;margin:0">The research plugin is off for this session: turn on <b>Deep research</b> in Plugins, then start the team again.</p>'
+      list.innerHTML = !st.on ? '<p class="stubnote" style="padding:10px 12px;margin:0">The research plugin is off for this session: turn on <b>Deep research</b> in Plugins, then start the session again.</p>'
         : st.runs.length ? st.runs.map(r => runHtml(s, r)).join('') : '<p class="stubnote" style="padding:10px 12px;margin:0">No research yet. Ask a question on the right: a quick run takes a few researchers and a handful of pages; a deep one ten researchers, three rounds and a wiki of twenty pages or more.</p>';
       list.querySelectorAll('[data-slug]').forEach(el => { const k = el.dataset.slug, o = $('.rs-out', el); if (st.out[k] != null) { o.hidden = false; o.textContent = st.out[k]; } if (st.exp[k]) $('[data-rs-expf]', el).hidden = false; });
     }
@@ -89,7 +89,7 @@
       const b = $('#rsGo', root); b.disabled = true;
       const r = await net.post(net.tab(S(), '/research'), { action: 'start', question, depth: st.depth }); b.disabled = false; if (!sc.alive) return;
       if (!r.ok) { net.fail(r, 'the research did not start'); return; }
-      q.value = ''; ui.toast('research started: the team plans it now', 'ok'); load();
+      q.value = ''; ui.toast('research started: the agents plan it now', 'ok'); load();
     });
     sc.interval(load, 5000);
     sc.on('plugins-changed', load);

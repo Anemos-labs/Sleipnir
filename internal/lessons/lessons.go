@@ -123,6 +123,10 @@ func Clean(s string, maxRunes int) string {
 	return strings.TrimSpace(s)
 }
 
+// Normalize returns v scaled to unit length, or nil for an empty or zero vector or one with a non-finite component: the form
+// in which embeddings are compared and kept.
+func Normalize(v []float32) []float32 { return normalize(v) }
+
 // normalize returns v scaled to unit length, or nil for an empty or zero vector or one with a non-finite component.
 func normalize(v []float32) []float32 {
 	var sum float64

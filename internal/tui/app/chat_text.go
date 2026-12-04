@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/tools"
@@ -107,6 +108,57 @@ func asciiLine(l cell.Line) cell.Line {
 	return out
 }
 
-// agentTag is an agent's name as it stands in front of a line. The names of a swarm are short; one that is not is cut, so that it
+// agentTag is an agent's name as it stands in front of a line. The ids of child agents are short; one that is not is cut, so that it
 // cannot take the whole of a line.
 func (k *chatLook) agentTag(name string) string { return cutCells(clean(name), 16, k.g.ellipsis) }
+
+// childGutter is what stands in front of a line of a child agent in the scrollback: its id and a chevron, dim, so that the lines of
+// several children that work at once can be told apart and the main agent's own words stand out.
+func (k *chatLook) childGutter(agent string) string {
+	chevron := "›"
+	if !k.Unicode {
+		chevron = ">"
+	}
+	return k.agentTag(agent) + " " + chevron + " "
+}
+
+// childLines lays out a complete message of a child agent for the scrollback: at most maxChildRows lines of it, wrapped at width
+// under the gutter, the first one behind its id. When there is more, the last line says how much and the whole message is the
+// second result, for ctrl+o.
+func (k *chatLook) childLines(agent, text string, width int) (lines []cell.Line, exp *expandable) {
+	gutter := k.childGutter(agent)
+	gw := cell.StringWidth(gutter)
+	avail := max(width-gw, 1)
+	var rows []string
+	var whole []string
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(para) == "" {
+			continue
+		}
+		whole = append(whole, clean(para))
+		for _, l := range paragraph(cell.Style{}, para, avail) {
+			rows = append(rows, l.Plain())
+		}
+	}
+	shown := rows
+	if len(rows) > maxChildRows {
+		shown = rows[:maxChildRows]
+		exp = &expandable{title: agent + " said", lines: whole}
+		if len(exp.lines) > expandLimit {
+			exp.lines = exp.lines[:expandLimit]
+		}
+	}
+	pad := strings.Repeat(" ", gw)
+	for i, r := range shown {
+		lead := pad
+		if i == 0 {
+			lead = gutter
+		}
+		lines = append(lines, k.fit(cell.Join(cell.Styled(k.st.dim, lead), cell.Text(r)), width))
+	}
+	if exp != nil {
+		more := fmt.Sprintf("%s +%d lines (ctrl+o to expand)", k.g.ellipsis, len(rows)-maxChildRows)
+		lines = append(lines, k.fit(cell.Styled(k.st.dim, pad+more), width))
+	}
+	return lines, exp
+}

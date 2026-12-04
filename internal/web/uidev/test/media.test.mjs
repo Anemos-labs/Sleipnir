@@ -26,6 +26,12 @@ test('Markdown keeps no markup of its own and no address but http, https, mailto
   assert.doesNotMatch(h, /ws\/raw[^"]*etc/, 'a picture outside the project is not asked for');
 });
 
+test('underscores inside a word are the word: a tool name keeps its double underscores, as the terminal shows it', () => {
+  const h = md('Calling mcp__demo__add_note and snake_case_name; __bold__ and _it_ still work.');
+  assert.match(h, /Calling mcp__demo__add_note and snake_case_name;/);
+  assert.match(h, /<strong>bold<\/strong> and <em>it<\/em> still work/);
+});
+
 test('Markdown blocks: headings, lists, tasks, quotes, tables, code and mermaid', () => {
   const h = md('# T\n\npara **b** *i* `c<d>` ~~s~~\n\n- one\n- two\n  - nested\n- [x] done\n\n1. a\n2. b\n\n> q\n\n| a | b |\n|:-|-:|\n| 1 | 2 |\n\n```go\nfunc f() {}\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n---\n');
   assert.match(h, /<h1>T<\/h1>/);

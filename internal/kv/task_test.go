@@ -9,7 +9,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 )
 
-// A task the harness hands to an agent (a swarm's kickoff or a reused worker's next
+// A task the harness hands to an agent (a kickoff or a reused agent's next
 // assignment) is not the user's word. Folded away, it must never be pinned into the
 // instructions the agent obeys as a person's own; the assignment it carries replaces
 // the harness-owned assignment section instead.
@@ -104,7 +104,7 @@ func TestTask_TheNewestFoldedAssignmentWins(t *testing.T) {
 
 // Only a task that is folded takes over; one still in the retained tail is read by the
 // model as it stands, with the old assignment in the notes and the turn's own words on
-// which one wins (swarm/reassign.go).
+// which one wins.
 func TestTask_ARetainedTaskLeavesTheNotesAlone(t *testing.T) {
 	s, th := taskStack(taskTurn("Begin.", ""))
 	answered(th)

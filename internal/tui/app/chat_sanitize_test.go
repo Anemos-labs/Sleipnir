@@ -52,7 +52,7 @@ func blocksOf(k *chatLook, h string, w int) map[string][]cell.Line {
 		for _, failed := range []bool{false, true} {
 			for _, worker := range []bool{false, true} {
 				res := toolResult{Text: h + "\n" + h + "\n[exit code 1]", Failed: failed, IsError: failed, Outcome: h, Meta: map[string]any{"diff": h, "created": true, "lines": 3, "matches": 2, "added": 1, "removed": 2}}
-				lines, exp := k.toolLines(doneTool{agent: h, call: core.Block{ToolID: "c", ToolName: name, Input: in}, res: res, took: 1400 * time.Millisecond, cwd: h, worker: worker}, w)
+				lines, exp := k.toolLines(doneTool{agent: h, call: core.Block{ToolID: "c", ToolName: name, Input: in}, res: res, took: 1400 * time.Millisecond, cwd: h, child: worker}, w)
 				key := fmt.Sprintf("tool %q failed=%v worker=%v", name, failed, worker)
 				out[key] = lines
 				if exp != nil {
@@ -66,7 +66,7 @@ func blocksOf(k *chatLook, h string, w int) map[string][]cell.Line {
 	for _, tool := range []string{"bash", "edit", "write", "apply_patch", "web_fetch", "mcp-server", h} {
 		req := perm.Request{Agent: h, Tool: tool, Command: h, Summary: h + " [" + h + "]", Paths: []string{h}, Cwd: h}
 		call := &toolRun{name: tool, input: in}
-		title, body := k.requestBody(req, call, max(w-4, 1), h, "")
+		title, body := k.requestBody(req, call, max(w-4, 1), place{cwd: h, tree: h, agent: h}, "")
 		out["question/"+tool+" title"] = []cell.Line{cell.Text(title)}
 		out["question/"+tool] = body
 		opts, _ := dialogOptions(req)
@@ -78,7 +78,7 @@ func blocksOf(k *chatLook, h string, w int) map[string][]cell.Line {
 	ed.SetWidth(max(w-4, 1))
 	ed.Handle(input.PasteKey(h))
 	lv := liveView{cols: w, rows: 24, status: statusView{kind: statusTool, detail: h, elapsed: 3 * time.Second, tokIn: 1000, tokOut: 20, cost: 0.01},
-		tools: []toolView{{agent: h, title: h, summary: h, worker: true, elapsed: 2 * time.Second}, {title: h, summary: h, asking: true}},
+		tools: []toolView{{agent: h, title: h, summary: h, child: true, elapsed: 2 * time.Second}, {title: h, summary: h, asking: true}},
 		fold:  &foldView{who: h, before: 31000, after: 2000, progress: 0.4},
 		queue: []string{h, "(quit when this is done)"},
 		mode:  h, model: h, session: h, hint: h, editorOn: true,

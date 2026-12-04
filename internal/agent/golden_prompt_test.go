@@ -20,7 +20,7 @@ import (
 //	go test ./internal/agent -run TestGoldenConstitution -update
 //
 // The constitution is the deepest cached layer: its bytes are the first bytes of every
-// request of every agent, so a changed byte is a new prefix for the whole swarm. Read
+// request of every agent, so a changed byte is a new prefix for every agent. Read
 // docs/BUILDING.md ("Changing prompt bytes") before accepting a new one.
 var update = flag.Bool("update", false, "rewrite golden files under testdata/golden")
 
@@ -114,10 +114,9 @@ func around(s string, off int) string {
 }
 
 // TestGoldenConstitution pins the system prompt every agent of a session sends: the text
-// Constitution returns for a single agent and for a swarm, and its hashes, both as written
-// and as the const layer the session builds from it (which is what is rendered into the
-// system block). The text is in testdata/golden/constitution_solo.txt and
-// constitution_swarm.txt, the hashes in constitution_hashes.txt. The other tests of the
+// Constitution returns, and its hashes, both as written and as the const layer the session
+// builds from it (which is what is rendered into the system block). The text is in
+// testdata/golden/constitution_solo.txt, the hashes in constitution_hashes.txt. The other tests of the
 // constitution (what it must say, how long it may be) are about meaning; this one is about
 // bytes.
 func TestGoldenConstitution(t *testing.T) {
@@ -126,7 +125,6 @@ func TestGoldenConstitution(t *testing.T) {
 		opts agent.ConstitutionOpts
 	}{
 		{"solo", agent.ConstitutionOpts{}},
-		{"swarm", agent.ConstitutionOpts{Swarm: true}},
 	}
 	var hashes strings.Builder
 	hashes.WriteString("# The constitution, as written and as the const layer the session renders into the system block\n")

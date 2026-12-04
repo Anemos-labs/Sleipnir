@@ -242,3 +242,88 @@ func slicesHasID(ls []lessons.Lesson, id string) bool {
 	}
 	return false
 }
+
+// A reranker or an embeddings endpoint that cannot be asked does not cost a goal its lessons: they come in the order the first
+// stage (or the keywords) found them, and a notice says why.
+func TestAGoalKeepsItsLessonsWhenTheRerankerIsDown(t *testing.T) {
+	for _, role := range []string{session.RerankerRole, session.EmbedderRole} {
+		t.Run(role, func(t *testing.T) { goalKeepsLessons(t, role) })
+	}
+}
+
+// goalKeepsLessons is TestAGoalKeepsItsLessonsWhenTheRerankerIsDown with the model of role down.
+func goalKeepsLessons(t *testing.T, role string) {
+	repo := newRepo(t)
+	home := t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", "")
+	store := lessons.NewStore(filepath.Join(home, ".sleipnir", "lessons.json"))
+	if _, err := store.Save(context.Background(), nil, []lessons.Draft{
+		{Kind: lessons.Strategy, Text: "Run the project build before its tests so a broken build fails fast."},
+		{Kind: lessons.Pitfall, Text: "A broken project build hides behind cached test results; clear the cache first."},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusBadGateway) }))
+	t.Cleanup(rr.Close)
+	srv := mock.New(mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}, func(*mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	ts := srv.Start()
+	t.Cleanup(ts.Close)
+	cfg := config.Defaults()
+	cfg.Providers = map[string]config.Provider{"gw": {BaseURL: ts.URL}, "rr": {BaseURL: rr.URL}}
+	cfg.Models.Roles = map[string]string{role: "rr/acme/model"}
+	s, err := session.New(context.Background(), session.Options{
+		Cwd: repo, Root: repo, Home: home, Dir: t.TempDir(), Config: cfg, Offline: true,
+		Model: "gw/acme/main", Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	g := goal.New("make sure a broken project build fails fast and is not hidden by cached results")
+	first := s.GoalStart(context.Background(), g)
+	if !strings.Contains(first, "broken build fails fast") || !strings.Contains(first, "cached test results") || len(g.Lessons) != 2 {
+		t.Fatalf("the goal starts without its lesson: %q %v", first, g.Lessons)
+	}
+}
+
+// An embeddings endpoint that is down when a goal ends does not lose what the goal taught: the lesson is saved without a vector,
+// found by keyword until it is embedded.
+func TestALessonIsKeptWhenTheEmbedderIsDown(t *testing.T) {
+	repo := newRepo(t)
+	home := t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", "")
+	emb := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "down", http.StatusBadGateway) }))
+	t.Cleanup(emb.Close)
+	srv := mock.New(mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}, func(c *mock.Call) mock.Reply {
+		switch {
+		case strings.Contains(c.System, "You extract reusable lessons"):
+			return mock.Reply{Text: `{"lessons":[{"kind":"strategy","text":"Run the build before the tests to fail fast."}]}`}
+		case strings.Contains(c.System, "You judge whether a coding agent"):
+			return mock.Reply{Text: `{"verdict":"done","reason":"the build passed","left":[]}`}
+		}
+		return mock.Reply{Text: "it builds"}
+	})
+	ts := srv.Start()
+	t.Cleanup(ts.Close)
+	cfg := config.Defaults()
+	cfg.Providers = map[string]config.Provider{"gw": {BaseURL: ts.URL}, "vec": {BaseURL: emb.URL}}
+	cfg.Models.Roles = map[string]string{session.EmbedderRole: "vec/acme/embed"}
+	s, err := session.New(context.Background(), session.Options{
+		Cwd: repo, Root: repo, Home: home, Dir: t.TempDir(), Config: cfg, Offline: true,
+		Model: "gw/acme/main", Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	g := goal.New("make sure the project builds")
+	s.SaveGoal(g)
+	if _, err := s.Run(context.Background(), s.GoalStart(context.Background(), g)); err != nil {
+		t.Fatal(err)
+	}
+	s.GoalTurn(context.Background(), g, nil)
+	ls, err := lessons.NewStore(filepath.Join(home, ".sleipnir", "lessons.json")).Load()
+	if err != nil || len(ls) != 1 || !strings.Contains(ls[0].Text, "fail fast") {
+		t.Fatalf("the lesson was lost: %+v %v", ls, err)
+	}
+}

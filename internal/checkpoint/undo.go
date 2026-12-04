@@ -81,6 +81,8 @@ type undoDoc struct {
 	// they were before it; After is the fingerprint of what it left of them.
 	Before []cpDoc `json:"before,omitempty"`
 	After  string  `json:"after,omitempty"`
+
+	lost []string // files outside the project that another process captured
 }
 
 // UndoInfo describes one capture.
@@ -188,6 +190,8 @@ func (s *Store) sealUndo(id string, keep []string, mutate func(*undoDoc)) error 
 		for _, p := range keep {
 			if k, err := s.keyOf(p); err == nil {
 				want[k] = true
+			} else {
+				want[p] = true // outside the project: a report names it by its key
 			}
 		}
 	}
@@ -242,6 +246,20 @@ func (s *Store) Undos() []UndoInfo {
 	return out
 }
 
+// LatestRestore is the newest capture of a restore, which RestoreUndo takes back; cp is the checkpoint that was restored.
+func (s *Store) LatestRestore() (u UndoInfo, cp string, ok bool) {
+	all := s.Undos()
+	for i := len(all) - 1; i >= 0; i-- {
+		if cp, ok := strings.CutPrefix(all[i].Label, restoreLabel); ok && cpFileRE.MatchString(cp+".json") {
+			return all[i], cp, true
+		}
+	}
+	return UndoInfo{}, "", false
+}
+
+// restoreLabel starts the label of a restore's capture; the checkpoint's id follows.
+const restoreLabel = "restore "
+
 // RestoreUndo puts back the state an undo capture saved, with Restore's conflict rules:
 // a path that changed after the operation the capture was taken for is a conflict,
 // and then nothing is written (ErrUndoConflict, with the report saying which paths).
@@ -273,7 +291,7 @@ func (s *Store) RestoreUndo(id string) (RestoreReport, error) {
 	bad := false
 	for _, t := range tasks {
 		switch t.res.Outcome {
-		case OutcomeConflict, OutcomeUnrestorable:
+		case OutcomeConflict, OutcomeUnrestorable, OutcomeKept:
 			bad = true
 		}
 	}
@@ -323,13 +341,18 @@ func (s *Store) RestoreUndo(id string) (RestoreReport, error) {
 		}
 		s.mu.Unlock()
 	}
-	if rep.OK() {
-		s.undoMu.Lock()
-		_ = s.dropUndoLocked(id)
-		s.undoMu.Unlock()
-		return rep, nil
+	err = rep.Err()
+	for _, p := range doc.lost {
+		rep.Files = append(rep.Files, FileResult{Path: p, Action: ActionNone, Outcome: OutcomeKept,
+			Detail: "outside the project: only the process that rewound it could undo that"})
 	}
-	return rep, rep.Err()
+	if err != nil {
+		return rep, err
+	}
+	s.undoMu.Lock()
+	_ = s.dropUndoLocked(id)
+	s.undoMu.Unlock()
+	return rep, nil
 }
 
 // applyTasks performs planned tasks as Restore does: deletions deepest first, then
@@ -358,8 +381,8 @@ func (s *Store) applyTasks(tasks []*task) {
 	}
 }
 
-// RestoreWithUndo is Restore (with default options: every file, no force) that first
-// captures what it is about to overwrite, so that RestoreUndo can put it back. The
+// RestoreWithUndo is Restore (every file, no force, Captured) that first captures
+// what it is about to overwrite, so that RestoreUndo can put it back. The
 // capture is taken, the files written and the capture sealed while the store is held
 // exclusively, so no recorded write can come in between. It returns the capture's id
 // ("" when nothing was written).
@@ -383,14 +406,14 @@ func (s *Store) RestoreWithUndo(id string) (RestoreReport, string, error) {
 			}
 			s.mu.Lock()
 			history = s.docsLocked(idx)
-			label := "restore " + s.cps[idx].ID
+			label := restoreLabel + s.cps[idx].ID
 			s.mu.Unlock()
 			var err error
 			doc, err = s.captureUndo(label, keys)
 			return err
 		},
 	}
-	rep, ch, err := s.restore(id, RestoreOpts{}, hook)
+	rep, ch, err := s.restore(id, RestoreOpts{Captured: true}, hook)
 	changed = ch
 	if doc == nil {
 		return rep, "", err
@@ -416,7 +439,7 @@ func (s *Store) RestoreWithUndo(id string) (RestoreReport, string, error) {
 			d.Before, d.After = history, after
 		}
 	}); serr != nil {
-		return rep, "", errors.Join(err, serr)
+		return rep, doc.ID, errors.Join(err, serr) // unsealed, but it holds what was overwritten
 	}
 	return rep, doc.ID, err
 }
@@ -631,6 +654,16 @@ func (s *Store) nextUndoIDLocked() (string, error) {
 
 // saveUndoLocked writes a capture atomically.
 func (s *Store) saveUndoLocked(doc *undoDoc) error {
+	var out []*undoRec
+	for _, r := range doc.Files {
+		if filepath.IsAbs(filepath.FromSlash(r.Path)) {
+			out = append(out, r)
+		}
+	}
+	if s.undoOut == nil {
+		s.undoOut = map[string][]*undoRec{}
+	}
+	s.undoOut[doc.ID] = out
 	data, err := json.Marshal(doc)
 	if err != nil {
 		return fmt.Errorf("checkpoint: %w", err)
@@ -655,9 +688,16 @@ func (s *Store) loadUndoLocked(id string) (*undoDoc, error) {
 	if err := json.Unmarshal(b, &doc); err != nil || doc.ID != undoID(seq) || doc.V > undoVersion || len(doc.Files) > maxUndoFiles {
 		return nil, fmt.Errorf("%w: %.40q is damaged", ErrUnknownUndo, id)
 	}
-	files := doc.Files[:0]
+	files := make([]*undoRec, 0, len(doc.Files))
 	seen := map[string]bool{}
+	for _, r := range s.undoOut[doc.ID] {
+		seen[r.Path] = true
+		files = append(files, r)
+	}
 	for _, rec := range doc.Files {
+		if rec != nil && !seen[rec.Path] && filepath.IsAbs(filepath.FromSlash(rec.Path)) {
+			doc.lost = append(doc.lost, cleanText(rec.Path, maxKeyBytes))
+		}
 		if rec == nil || validKey(rec.Path) != nil || seen[rec.Path] || s.validState(&rec.Pre) != nil {
 			continue
 		}
@@ -703,6 +743,7 @@ func (s *Store) dropUndoLocked(id string) error {
 	if !ok {
 		return fmt.Errorf("%w: %.40q", ErrUnknownUndo, id)
 	}
+	delete(s.undoOut, undoID(seq))
 	if err := os.Remove(filepath.Join(s.undoDir(), undoID(seq)+".json")); err != nil && !isMissing(err) {
 		return fmt.Errorf("checkpoint: %w", err)
 	}
@@ -713,7 +754,7 @@ func (s *Store) dropUndoLocked(id string) error {
 func (s *Store) pruneUndosLocked() {
 	seqs := s.undoSeqsLocked()
 	for len(seqs) > maxUndos {
-		_ = os.Remove(filepath.Join(s.undoDir(), undoID(seqs[0])+".json"))
+		_ = s.dropUndoLocked(undoID(seqs[0]))
 		seqs = seqs[1:]
 	}
 }

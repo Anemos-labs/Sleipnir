@@ -41,7 +41,7 @@ When you design an interface, ask: can it have fewer operations, simpler paramet
 
 ## Design it twice
 
-For an interface that many parts will depend on, sketch two or three radically different shapes (different operations, different seam placement) and compare them on depth, locality and where the seam sits before choosing. Say in the agreement or report which you rejected and why.
+For an interface that many parts will depend on, sketch two or three radically different shapes (different operations, different seam placement) and compare them on depth, locality and where the seam sits before choosing. Say in the brief or report which you rejected and why.
 
 ## Wide changes
 

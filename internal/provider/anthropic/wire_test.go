@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1137,22 +1138,31 @@ func TestBuildWarnsAboutToolResultOrder(t *testing.T) {
 }
 
 func TestBuildLargePrompt(t *testing.T) {
-	// 40 turns of 100 KB tool results: must stay linear and valid.
-	p := &core.Prompt{Model: "m", Tools: testTools(), Messages: []core.Message{user(core.Text("start"))}}
+	// 40 turns of 100 KB tool results: must stay linear and valid. Linear is measured as allocation per byte of body, which a
+	// machine's load does not change: doubling the thread keeps it flat, where work that copied the thread once per turn doubles it.
 	big := strings.Repeat("line of output\n", 7000)
-	for i := 0; i < 40; i++ {
-		id := fmt.Sprintf("toolu_%d", i)
-		p.Messages = append(p.Messages,
-			asst(core.ToolUse(id, "bash", json.RawMessage(`{"command":"ls"}`))),
-			user(core.ToolResult(id, false, core.Text(big))))
+	perByte := func(turns int) (float64, int) {
+		p := &core.Prompt{Model: "m", Tools: testTools(), Messages: []core.Message{user(core.Text("start"))}}
+		for i := 0; i < turns; i++ {
+			id := fmt.Sprintf("toolu_%d", i)
+			p.Messages = append(p.Messages,
+				asst(core.ToolUse(id, "bash", json.RawMessage(`{"command":"ls"}`))),
+				user(core.ToolResult(id, false, core.Text(big))))
+		}
+		p.Breakpoints = []core.Breakpoint{bp(ref(2*turns, 0), 0, "thread")}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		b := build(t, p, anthropic.Options{}, true)
+		runtime.ReadMemStats(&after)
+		return float64(after.TotalAlloc-before.TotalAlloc) / float64(len(b.Body)), len(b.Body)
 	}
-	p.Breakpoints = []core.Breakpoint{bp(ref(80, 0), 0, "thread")}
-	start := time.Now()
-	b := build(t, p, anthropic.Options{}, true)
-	if len(b.Body) < 4<<20 {
-		t.Fatalf("body only %d bytes", len(b.Body))
+	half, _ := perByte(20)
+	full, size := perByte(40)
+	if size < 4<<20 {
+		t.Fatalf("body only %d bytes", size)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("build took %v", d)
+	t.Logf("allocated %.1f bytes per body byte at 20 turns, %.1f at 40", half, full)
+	if full > 1.5*half {
+		t.Fatalf("allocation per body byte grew from %.1f to %.1f when the thread doubled: building is not linear", half, full)
 	}
 }

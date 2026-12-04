@@ -11,7 +11,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
 )
 
-// Untrusted text (model text, tool output, file names, mail, notices) leaves the translator as plain strings that are sanitized for
+// Untrusted text (model text, tool output, file names, notices, child agents' reports) leaves the translator as plain strings that are sanitized for
 // display (tools.SanitizeForTerminal: escape sequences, control, bidirectional and invisible characters removed), masked where a part
 // looks like a secret (internal/rl/redact: provider keys, tokens, private keys, credentials in URLs, bearer values, key=value
 // secrets, high-entropy values next to a key-like word) and cut to a bound. The page escapes every string it renders as well.
@@ -22,9 +22,10 @@ const (
 	capOut     = 200   // tool.out
 	capReason  = 300   // tool.reason, refuse.reason, sys.text
 	capDoing   = 120   // state.doing
-	capMail    = 32768 // mail.text, in bytes: a mail is shown whole (lists cut it to one line on the page)
+	capReport  = 2000  // agent.report
+	capPrompt  = 600   // agent.prompt
 	capNote    = 160   // note.text, verdict left items
-	capWhy     = 200   // break.why, stall.text, handover.error
+	capWhy     = 200   // break.why
 	capPlan    = 160   // a plan step
 	capID      = 64    // an id, a name, a kind
 	capPath    = 300   // a file path

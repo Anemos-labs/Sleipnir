@@ -52,7 +52,6 @@ func TestAReadOnlyRoleRunsTheProjectsTests(t *testing.T) {
 	}
 	client, model := startMock(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	o := opts(t, repo, client, model)
-	o.Swarm = true
 	s, err := session.New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)

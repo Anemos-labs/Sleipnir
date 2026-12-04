@@ -2,6 +2,7 @@ package state
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
@@ -19,15 +20,15 @@ type toolInput struct {
 	ID       string `json:"id"`
 	Title    string `json:"title"`
 	Text     string `json:"text"`
-	Task     string `json:"task"`
-	Role     string `json:"role"`
-	To       string `json:"to"`
-	Agent    string `json:"agent"`
+	Name     string `json:"name"`
+	Work     string `json:"work"`
+	Prompt   string `json:"prompt"`
+	IDs      []any  `json:"ids"`
 	Patch    string `json:"patch"`
 }
 
 // toolSummary says what a call was asked to do, in a short line: the command of bash, the path of the file tools, the pattern
-// of grep, the URL of a fetch, what a swarm tool was asked. It is text the model chose, made one line and cut.
+// of grep, the URL of a fetch, what the agent tool was asked. It is text the model chose, made one line and cut.
 func toolSummary(name string, in *toolInput) string {
 	path := firstOf(in.Path, in.FilePath)
 	var v string
@@ -47,33 +48,57 @@ func toolSummary(name string, in *toolInput) string {
 		v = in.URL
 	case "web_search":
 		v = in.Query
-	case "task":
-		v = in.Action
-		if t := firstOf(in.ID, in.Title); t != "" {
-			v += " " + t
-		}
-	case "spawn":
-		v = firstOf(in.Role, "worker") + " " + firstOf(in.Task, in.Agent)
-	case "mail":
-		v = "to " + in.To + ": " + in.Text
-	case "note":
-		v = in.Text
-	case "wait":
-		v = "waiting for the team"
+	case "agent":
+		v = agentSummary(in)
 	default:
 		v = firstOf(in.Command, path, in.Pattern, in.URL, in.Query, in.Action, in.Title, in.Text)
 	}
 	return clean(v, textShort)
 }
 
-// toolStatus maps file mutations to editing and wait to waiting, using generic tool activity
+// agentSummary is the line of a call of the agent tool: the action and what it is about ("spawn code auth-tests: write the
+// tests", "wait auth-tests-1, docs-2", "send auth-tests-1: also cover the errors").
+func agentSummary(in *toolInput) string {
+	v := firstOf(in.Action, "agent")
+	switch in.Action {
+	case "spawn":
+		if in.Work != "" {
+			v += " " + in.Work
+		}
+		if in.Name != "" {
+			v += " " + in.Name
+		}
+	case "wait", "status":
+		var ids []string
+		for _, x := range in.IDs {
+			if id, ok := x.(string); ok && id != "" {
+				ids = append(ids, id)
+			}
+		}
+		if len(ids) > 0 {
+			v += " " + strings.Join(ids, ", ")
+		}
+	default:
+		if in.ID != "" {
+			v += " " + in.ID
+		}
+	}
+	if in.Prompt != "" {
+		v += ": " + in.Prompt
+	}
+	return v
+}
+
+// toolStatus maps file mutations to editing and the agent tool's wait to waiting (for child agents), using generic tool activity
 // otherwise.
-func toolStatus(name string) Status {
+func toolStatus(name, action string) Status {
 	switch name {
 	case "edit", "write", "apply_patch":
 		return StatusEditing
-	case "wait":
-		return StatusWaiting
+	case "agent":
+		if action == "wait" {
+			return StatusWaiting
+		}
 	}
 	return StatusTool
 }
@@ -110,12 +135,12 @@ func (s *State) onToolCall(e events.Event, t time.Time) {
 		a.tools = append(a.tools[:0], a.tools[1:]...)
 	}
 	a.failed = failure{}
-	a.tools = append(a.tools, openTool{id: id, name: name, summary: toolSummary(name, &p.Input), t: t, seq: e.Seq, status: toolStatus(name)})
+	a.tools = append(a.tools, openTool{id: id, name: name, summary: toolSummary(name, &p.Input), t: t, seq: e.Seq, status: toolStatus(name, p.Input.Action)})
+	a.Line = clean(name+" "+toolSummary(name, &p.Input), textShort)
 	if a.run == runIdle || a.run == runDone || a.run == runError {
 		a.run = runThinking // it is working: whatever said it had stopped is out of date
 	}
 	a.active(t)
-	a.syncBusy(t)
 	a.refresh()
 }
 
@@ -147,7 +172,6 @@ func (s *State) onToolResult(e events.Event, t time.Time) {
 			a.Stuck.Active = false // a call succeeded: it got out of the loop
 		}
 		a.active(t)
-		a.syncBusy(t)
 		a.refresh()
 	}
 	glyph, kind := GlyphOK, FeedTool

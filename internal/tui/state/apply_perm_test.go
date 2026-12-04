@@ -22,7 +22,7 @@ func TestAPermissionQuestionIsPendingUntilItsDecisionArrives(t *testing.T) {
 	b := newB()
 	st := New()
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
-	apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "code"))
 	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 	apply(t, st, b.Call("w-1", "c1", "bash", map[string]any{"command": "rm -rf build"}))
 	b.Advance(ms(10))
@@ -200,8 +200,8 @@ func TestAQuestionEndsWithTheRunOfItsAgent(t *testing.T) {
 		name string
 		end  func(b *statetest.Builder) events.Event
 	}{
-		{"agent.end", func(b *statetest.Builder) events.Event {
-			return b.Emit("w-1", events.TypeAgentEnd, map[string]any{"id": "w-1", "state": "idle", "evidence": ""})
+		{"agent.state", func(b *statetest.Builder) events.Event {
+			return b.TreeState("w-1", "idle", 1, "", 0, "")
 		}},
 		{"agent.state idle", func(b *statetest.Builder) events.Event {
 			return b.Emit("w-1", events.TypeAgentState, map[string]any{"id": "w-1", "state": "idle", "line": "", "task": ""})
@@ -214,7 +214,7 @@ func TestAQuestionEndsWithTheRunOfItsAgent(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			b := newB()
 			st := New()
-			apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"), b.Spawn("w-2", "backend", "T2", "mgr"))
+			apply(t, st, b.Spawn("w-1", "main", "code"), b.Spawn("w-2", "main", "code"))
 			apply(t, st, b.PermAsk("w-1", "", "bash", "make", "r"), b.PermAsk("w-2", "", "bash", "make", "r"), b.PermAsk("w-1", "", "bash", "go test", "r"))
 			if a := agentOf(t, st.Snapshot(), "w-1"); a.Status != StatusAsking || a.Asking != 2 {
 				t.Fatalf("before: %s %d", a.Status, a.Asking)
@@ -243,7 +243,7 @@ func TestAQuestionEndsWithTheRunOfItsAgent(t *testing.T) {
 func TestTheSessionEndingEndsEveryQuestion(t *testing.T) {
 	b := newB()
 	st := New()
-	apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "code"))
 	apply(t, st, b.PermAsk("w-1", "", "bash", "make", "r"))
 	apply(t, st, b.PermAsk("", "", "bash", "make", "r")) // a question of no agent (kernel-level)
 	apply(t, st, b.PermAsk("ghost", "", "read", "", "r", "/x"))
@@ -359,7 +359,7 @@ func TestAQuestionPutsAnAgentThatHadStoppedBackToWork(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			b := newB()
 			st := New()
-			apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+			apply(t, st, b.Spawn("w-1", "main", "code"))
 			apply(t, st, b.Emit("w-1", events.TypeAgentState, map[string]any{"id": "w-1", "state": state, "line": "", "task": ""}))
 			apply(t, st, b.PermAsk("w-1", "backend", "bash", "make", "r"))
 			if a := agentOf(t, st.Snapshot(), "w-1"); a.Status != StatusAsking || a.Asking != 1 {

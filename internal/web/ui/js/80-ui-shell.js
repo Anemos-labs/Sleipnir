@@ -1,24 +1,19 @@
-/* 80-ui-shell.js: the persistent chrome (SL.ui.shell): HUD, session strip, view tabs, replay banner, footer, phone nav.
- * It is mounted once, under the shell scope, and re-renders from the active session. Nothing here is view-specific.
- *
- * Each fact is said once. The header holds the goal and how long the session has run, what it spent against its budget, and the
- * team (how many workers are busy, and a warning only while rate limits or provider errors slow it down). The cache rings (reuse, and how long the
- * cache stays warm) show only with the full cache detail (Settings › Appearance); otherwise that detail is the Cache view's cards
- * (cache.sum, cache.hit, cache.head) and the rate detail is the Cockpit's Governor card (gov). The session strip names the sessions,
- * and the spend of all of them only when there are several; the status bar says what the session is doing and its tokens, and the
- * model and session id. The warm ring's 25 ticks are a fraction of the prefix's real cache lifetime (m.ttl); the connection chip
- * says connected or reconnecting, with the server's address in its tooltip. */
+/* 80-ui-shell.js: the persistent chrome (SL.ui.shell): the sessions sidebar, the header of the main column (the session, its goal,
+ * what it spent, how many child agents work), the banners (a replay with its controls, a recorded session, a snapshot that did not
+ * load, a question while a page covers the conversation), the status line under the message box and the permission mode's menu. It is
+ * mounted once, under the shell scope, and re-renders from the active session. */
 (function (SL) {
   'use strict';
-  const U = SL.u, { $, $$, esc, mk, fmtUsd, fmtSpend, planTag, spendOf, mmss, clock, pct, hitCls } = U, calc = SL.calc;
+  const U = SL.u, { $, $$, esc, mk, fmtUsd, fmtSpend, planTag, spendOf, mmss } = U, calc = SL.calc;
   const ui = SL.ui = SL.ui || {};
-  const WARM_LIFE = 25, WARM_RED = 8, RING_C = 2 * Math.PI * 22, HIT_C = 2 * Math.PI * 19;
-  const SESS_GLYPH = { run: '●', ask: '?', idle: '◌', done: '✓', paused: '⏸' };
-  const ST_WORD = { run: 'running', ask: 'needs you', idle: 'at the prompt', done: 'done', paused: 'paused' };
-  /** "N tokens at unknown prices are not counted" when some are, else ''. */
+  const ST_WORD = { run: 'running', ask: 'needs you', idle: 'ready', done: 'done', paused: 'paused' };
+  /** The pushpin of a pinned session (the server reopens it when it starts). */
+  const PIN_ICON = '<svg class="spn" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M9.6 1.4l5 5-1.3.5-2.7 2.7.4 3.1-1.2 1.2-3.1-3.1-3.9 3.9-.7-.7 3.9-3.9-3.1-3.1 1.2-1.2 3.1.4 2.7-2.7z" fill="currentColor"/></svg>';
+  ui.pinIcon = PIN_ICON;
+  /** "; N tokens at unknown prices are not counted" when some are, else ''. */
   const unpricedNote = n => n > 0 ? '; ' + U.fmtN(n) + ' tokens at unknown prices are not counted' : '';
   /** A turn's model request without an answer for 45 s or more: "waiting for the model (1m 05s)". */
-  ui.waitingFor = (A, vt) => { if (!A || A.reqSince == null || !['think', 'tool', 'edit', 'wait'].includes(A.state)) return ''; const s = vt - A.reqSince; if (s < 45) return ''; const n = Math.floor(s); return 'waiting for the model (' + (n < 60 ? n + 's' : Math.floor(n / 60) + 'm ' + String(n % 60).padStart(2, '0') + 's') + ')'; };
+  ui.waitingFor = (A, vt) => { if (!A || A.reqSince == null || A.down || !['think', 'tool', 'edit', 'wait'].includes(A.state)) return ''; const s = vt - A.reqSince; if (s < 45) return ''; const n = Math.floor(s); return 'waiting for the model (' + (n < 60 ? n + 's' : Math.floor(n / 60) + 'm ' + String(n % 60).padStart(2, '0') + 's') + ')'; };
 
   /** The background jobs of a session (meta.jobs: the server's list, oldest first). */
   const jobsOf = S => (S && S.meta && Array.isArray(S.meta.jobs) ? S.meta.jobs : []);
@@ -69,168 +64,199 @@
   };
 
   function mount(sc) {
-    const H = { disp: 1, txt: {}, ticks: [], lastReq: -9999, pulseT: -1 };
-    const txt = (key, el, v) => { if (H.txt[key] !== v) { H.txt[key] = v; el.textContent = v; } };
-    /* ---- HUD ---- */
-    const g = $('#warmTicks');
-    for (let i = 0; i < WARM_LIFE; i++) { const a = -Math.PI / 2 + i / WARM_LIFE * 2 * Math.PI, c = Math.cos(a), s = Math.sin(a), ln = U.sv('line', { class: 'ring-tick', x1: 32 + 26 * c, y1: 32 + 26 * s, x2: 32 + 30 * c, y2: 32 + 30 * s }, g); H.ticks.push(ln); }
-    $('#warmArc').style.strokeDasharray = RING_C; $('#hitArc').style.strokeDasharray = HIT_C;
+    const H = { txt: {} };
+    const txt = (key, el, v) => { if (el && H.txt[key] !== v) { H.txt[key] = v; el.textContent = v; } };
+    const app = $('#app');
+
+    /* ---- the header: the session's name and goal, what it spent, how many agents work ---- */
     sc.update((S, m) => {
-      if (!S || !m) return; const c = calc.totals(m), meta = S.meta, nW = Math.max(S.roster.length - 1, meta.swarm || 0);   // a team's size is its slots, not the workers started so far
-      const goalText = meta.goalText || (m.goal.state !== 'cleared' && m.goal.objective) || '';   /* the server's goal events name it too */
-      $('#goalLab').textContent = 'Goal'; const gs = $('#goalState'); gs.hidden = !goalText; const gst = m.goal.state; gs.textContent = gst === 'met' ? 'met ✓' : gst === 'paused' ? 'paused' : gst === 'cleared' ? 'cleared' : 'active'; gs.style.color = gst === 'met' ? 'var(--ok)' : gst === 'paused' ? 'var(--warm)' : '';
-      txt('goalT', $('#goalT'), goalText || 'No goal yet: talk with the manager, or type /goal to give the team one');
-      txt('cost', $('#vCost'), fmtSpend(c, 2)); $('#vCost').title = c.plan ? fmtSpend(c, 4) + ' ' + U.PLAN_HELP : fmtUsd(c.cost, 4) + ' (list prices)' + unpricedNote(c.unpriced);
-      /* a plan's usage fills no budget: the budget counts what is billed per token, and the plan bills nothing per token. A session that
-         mixes the two fills its gauge with the billed part; one that is all the plan's says the budget is not touched */
-      { const only = U.planOnly(c); txt('budget', $('#vBudget'), only ? 'on your plan' : (c.plan ? 'plan · ' : '') + (meta.budget ? 'of ' + fmtUsd(meta.budget, 2) + ' budget' : 'no budget limit')); $('#vBudget').className = c.plan ? 'plantag' : '';
-        const gf = $('#gaugeFill'), gw = gf.parentNode, hb = gw.parentNode; gw.classList.toggle('plan', !!c.plan); gw.setAttribute('aria-label', only ? 'budget not used: the plan bills nothing per token' : !meta.budget ? 'no budget set' : 'budget used: ' + Math.round(U.budgetPct(c, meta.budget)) + '% billed, ' + fmtUsd(c.cost, 2) + ' of ' + fmtUsd(meta.budget, 2));
-        hb.title = c.plan ? U.PLAN_HELP + ': the budget (--budget-usd) counts only what is billed per token' + (meta.budget ? ', ' + fmtUsd(c.cost, 2) + ' of ' + fmtUsd(meta.budget, 2) + ' so far' : '') : 'the budget of this session (--budget-usd)';
-        gf.style.width = (meta.budget && !only ? Math.max(1.6, U.budgetPct(c, meta.budget)) : 0) + '%'; }
-      $('#hitArc').style.strokeDashoffset = HIT_C * (1 - c.pct / 100); txt('hit', $('#hitTxt'), String(c.pct)); $('#ringHit').title = 'cache hit ratio: ' + U.fmtN(c.read) + ' of ' + U.fmtN(c.prompt) + ' prompt tokens were read from the cache (' + c.hit1 + '%). The Cache view has the detail.';
-      $('#ringHit').classList.toggle('dip', c.pct < 80);
-      const hired = S.roster.length - 1, part = hired > 0 && hired < nW;   // fewer workers than slots: both numbers are said, so the header agrees with the cards
-      txt('teamLab', $('#teamLab'), nW ? 'manager + ' + (part ? hired + ' of ' : '') + nW + ' worker' + (nW === 1 ? '' : 's') : 'single agent');
-      { const solo = !nW; $('#vAct').hidden = solo; if (!solo) { txt('act', $('#vActN'), String(calc.active(m))); txt('actOf', $('#vActOf'), 'of ' + (part ? hired : nW)); } }
-      /* rate limits are said only while they slow the team down; the rates themselves are the Cockpit's Governor card */
-      { const r4 = m.r429 || 0, rt = m.retries || 0, slow = r4 + rt > 0, ge = $('#govTxt'), gt = slow ? (r4 ? 'slowed by rate limits: ' + r4 + ' refused (429) · ' : 'slowed by provider errors: ') + rt + ' retr' + (rt === 1 ? 'y' : 'ies') : ''; ge.hidden = !slow; txt('gov', ge, gt); ge.title = slow ? (r4 ? 'the provider refused or delayed requests' : 'requests failed (network errors, 5xx) and were retried') + '; the Governor card of the Cockpit shows requests per minute, 429s and retries' : ''; }
-      $('#vAct').parentNode.title = nW ? 'the team: ' + nW + ' worker slots · ' + calc.started(m) + ' started · ' + calc.active(m) + ' working now (not idle, not done)' : 'one agent: the manager works alone (no workers)';
-      const cut = S.truncated ? '<span class="warm">showing the first ' + U.fmtN(S.truncated) + ' events: the log has more</span>' : '';
-      const b = $('#banner'); if (S.loading) { const sec = Math.max(0, Math.ceil((S.loading.next - Date.now()) / 1000)); b.hidden = false; b.innerHTML = '<b>Not loaded</b><span class="warm">could not load ' + esc(S.name) + ': ' + (sec ? 'retrying in ' + sec + ' s' : 'retrying') + '</span><span class="dim">' + esc(S.loading.why) + '</span><span class="sp"></span>'; }
-      else if (S.replay) { b.hidden = false; b.innerHTML = '<b>Replay</b><span>' + mmss(S.vt) + ' of ' + mmss(S.wt) + '</span><span>' + (S.replay.playing ? 'playing ' + S.replay.speed + 'x' : 'paused') + '</span><span class="dim">' + (S.recorded ? (S.follow ? 'watching ' + esc(S.sid) + ' · read-only · the run belongs to another process' : esc(S.sid) + ' · a recorded session, read-only') : 'the whole cockpit follows the log; actions act on the live session') + '</span>' + cut + '<span class="sp"></span><button type="button" data-act="live">go live</button>'; }
-      else if (S.recorded) { b.hidden = false; b.innerHTML = '<b>' + (S.follow ? 'Watching' : 'Recorded') + '</b><span class="dim">' + (S.follow ? 'watching ' + esc(S.sid) + ' · read-only · the run belongs to another process' : esc(S.sid) + ' · a recorded session, read-only: ↺ Resume continues it') + '</span>' + cut + '<span class="sp"></span>'; }
-      else b.hidden = true;
-      const q = calc.openQuestion(S.wm), qb = $('#qBanner');   /* questions come from the world model: a replay never hides one */ qb.hidden = !q; if (q) $('#qBannerT').textContent = q.agent + ' asks: ' + q.cmd;
-      renderTabs(S); renderFooter(S, m); paintMode(S);
+      if (!S || !m) return; const c = calc.totals(m), meta = S.meta;
+      const goalText = meta.goalText || (m.goal.state !== 'cleared' && m.goal.objective) || '', gst = goalText ? (m.goal.state === 'met' || m.goal.state === 'paused' ? m.goal.state : 'active') : 'none';
+      txt('name', $('#topName'), S.placeholder ? 'Sleipnir' : S.name);
+      const gb = $('#goalBtn'); gb.dataset.goal = gst; gb.hidden = S.placeholder;
+      txt('goalT', $('#goalT'), goalText ? (gst === 'met' ? 'Goal met: ' : gst === 'paused' ? 'Paused: ' : '') + goalText : 'No goal');
+      gb.title = goalText ? 'The goal (' + (gst === 'met' ? 'met' : gst) + '): ' + goalText + '. Opens the goal and its plan.' : 'No goal yet: talk with the agent, or type /goal to give it one. Opens the goal sheet.';
+      /* what it spent against its budget; a plan's usage fills no budget */
+      const only = U.planOnly(c), b = meta.budget, nA = calc.active(m), kids = calc.workers(m).length;
+      const bud = '<button type="button" class="tm-bud linkbtn" id="costBtn" aria-haspopup="dialog" aria-label="What this session spent: ' + esc(fmtSpend(c, 2)) + '. Opens the cost and the cache" title="' + esc(c.plan ? fmtSpend(c, 4) + ' ' + U.PLAN_HELP : fmtUsd(c.cost, 4) + ' at list prices' + unpricedNote(c.unpriced)) + (b && !only ? ', of a ' + fmtUsd(b, 2) + ' budget (--budget-usd)' : '') + '"><b>' + esc(fmtSpend(c, 2)) + '</b>' + planTag(c) + (b && !only ? '<span class="gauge" role="img" aria-label="budget used: ' + Math.round(U.budgetPct(c, b)) + '%"><i style="width:' + Math.max(2, U.budgetPct(c, b)) + '%"></i></span>' : '') + '</button>';
+      const act = kids ? '<button type="button" class="tm-act linkbtn" data-panel-go="agents" title="the child agents: ' + kids + ' started, ' + nA + ' at work now (ctrl+g)">' + (nA ? '<svg class="spin" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-opacity=".25" stroke-width="1.8"/><path d="M8 2.5a5.5 5.5 0 0 1 5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>' + nA + ' of ' + kids + ' agents at work' : kids + ' agent' + (kids === 1 ? '' : 's')) + '</button>' : '';
+      const slow = m.order.some(id => m.ag[id].down) ? '<span class="warm" title="requests per minute ' + (m.rpm || 0) + ', refused (429) ' + (m.r429 || 0) + ', retries ' + (m.retries || 0) + '">' + (m.order.some(id => m.ag[id].down && /429/.test(m.ag[id].down.why)) ? 'rate limited' : 'retrying') + '</span>' : '';
+      /* a session that asks nothing says so in the header, also while a page covers the message box and its mode button */
+      const mo = meta.mode === 'bypass' || meta.mode === 'yolo' ? '<span class="tm-mode" title="permission mode ' + meta.mode + ': ' + (meta.mode === 'yolo' ? 'it asks nothing at all' : 'it asks nothing, except about the very dangerous') + '; deny rules, guarded paths and the publishing limits still apply">' + meta.mode + '</span>' : '';
+      const tm = S.placeholder ? '' : slow + act + mo + bud, te = $('#topMeta'); if (te._h !== tm) { te._h = tm; te.innerHTML = tm; }
+      /* the banners: a snapshot that did not load, a replay (with its controls), a recorded session */
+      const cut = S.truncated ? '<span class="warm">showing the first ' + U.fmtN(S.truncated) + ' events: the log has more</span>' : '', bn = $('#banner');
+      let bh = '';
+      if (S.loading) { const sec = Math.max(0, Math.ceil((S.loading.next - Date.now()) / 1000)); bh = '<b>Not loaded</b><span class="warm">could not load ' + esc(S.name) + ': ' + (sec ? 'retrying in ' + sec + ' s' : 'retrying') + '</span><span class="dim">' + esc(S.loading.why) + '</span>'; }
+      else if (S.replay) bh = replayHtml(S) + cut;
+      else if (S.recorded) bh = '<b>' + (S.follow ? 'Watching' : 'Recorded') + '</b><span class="dim">' + (S.follow ? esc(S.sid) + ' · read-only · the run belongs to another process' : esc(S.sid) + ' · a recorded session, read-only') + '</span>' + cut + '<span class="sp"></span>' + (S.follow ? '' : '<button class="btn sm" type="button" data-act="replay">Replay</button><button class="btn sm pri" type="button" data-act="resume">Resume</button>');
+      bn.hidden = !bh; bn.classList.toggle('warn', !!S.loading); if (bn._h !== bh) { bn._h = bh; bn.innerHTML = bh; }
+      const q = calc.openQuestion(S.wm), qb = $('#qBanner');   /* questions come from the world model: a replay never hides one */
+      qb.hidden = !q; if (q) $('#qBannerT').textContent = (q.agent === 'main' ? 'The main agent' : q.agent) + ' asks: ' + q.cmd;
+      renderSide(); renderFooter(S, m); paintMode(S);
     });
-    sc.frame((dtView, vt, S) => {
-      if (!S || !S.m) return; const m = S.m;
-      txt('el', $('#vElapsed'), mmss(vt)); const gap = S.replay ? S.wt - vt : 0, lh = $('#liveHint'); lh.hidden = gap < 1; if (gap >= 1) txt('lh', lh, ' · live +' + Math.round(gap) + 's');   /* a replay: how far behind the live edge it is */
-      const left = calc.warmLeft(m, vt), tgt = Math.max(0, left) / (m.ttl || WARM_LIFE), rw = $('#ringWarm'), low = left > 0 && left < WARM_RED, cold = left <= 0, still = ui.still();
-      if (tgt > H.disp) H.disp = still ? tgt : Math.min(tgt, H.disp + dtView * 3.4); else H.disp = tgt;
-      rw.classList.toggle('low', low); rw.classList.toggle('cold', cold); $('#warmArc').style.strokeDashoffset = RING_C * (1 - H.disp);
-      const lit = Math.ceil(H.disp * WARM_LIFE - 1e-6); for (let i = 0; i < H.ticks.length; i++) { const on = i < lit; if (H.ticks[i]._on !== on) { H.ticks[i]._on = on; H.ticks[i].classList.toggle('on', on); } }
-      txt('warm', $('#warmTxt'), cold ? 'cold' : clock(left)); const wt = $('#warmTxt'); wt.style.fill = cold || low ? 'var(--err)' : ''; wt.style.fontSize = cold ? '12px' : '15px';
-      txt('wnote', $('#warmNote'), cold ? 'expired: the next request pays full price' : low ? 'expires in ' + clock(left) + ' unless a request lands' : 'refills on each request');
-      if (H.lastReq !== m.lastReq) { const fresh = m.lastReq > H.lastReq && Math.abs(vt - m.lastReq) < 1.5; H.lastReq = m.lastReq; if (fresh && !ui.still() && !S.replay) { rw.classList.remove('pulse'); void rw.offsetWidth; rw.classList.add('pulse'); const last = m.reqLog[m.reqLog.length - 1]; $('#warmFlash').style.stroke = last && last.ratio === 0 ? 'var(--err)' : 'var(--ok)'; } }
-      if ((SL.loop.frameNo & 7) === 0) { renderFooter(S, m); stripCosts(); }
+    /** The replay bar: where the playhead is, play or pause, back and forward, the speed, a slider to seek, and Go live. */
+    function replayHtml(S) {
+      const r = S.replay, playing = r && r.playing;
+      return '<b>Replay</b><div class="rp-ctl"><button class="btn sm" type="button" data-rp="home" aria-label="To the start">⏮</button><button class="btn sm" type="button" data-rp="back" aria-label="Back 10 seconds">−10 s</button><button class="btn sm" type="button" data-rp="play">' + (playing ? 'Pause' : 'Play') + '</button><button class="btn sm" type="button" data-rp="fwd" aria-label="Forward 10 seconds">+10 s</button>' +
+        '<span class="seg" role="group" aria-label="Speed">' + [1, 2, 4, 8].map(x => '<button type="button" data-sp="' + x + '" aria-pressed="' + (r && r.speed === x) + '">' + x + '×</button>').join('') + '</span></div>' +
+        '<input type="range" min="0" max="' + Math.max(1, Math.round(S.wt)) + '" step="1" value="' + Math.round(S.vt) + '" data-rp="seek" aria-label="Seek in the recording"><span class="num" data-rpt>' + mmss(S.vt) + ' / ' + mmss(S.wt) + '</span><span class="sp"></span>' +
+        (S.recorded ? '<span class="dim">' + esc(S.sid) + ' · read-only</span>' + (S.follow ? '' : '<button class="btn sm pri" type="button" data-act="resume">Resume</button>') : '<button class="btn sm pri" type="button" data-act="live">Go live</button>');
+    }
+    sc.frame((dt, vt, S) => { if (!S || !S.replay) return; const t = $('[data-rpt]'), sl = $('[data-rp="seek"]'); if (t) txt('rpt', t, mmss(vt) + ' / ' + mmss(S.wt)); if (sl && document.activeElement !== sl) sl.value = String(Math.round(vt)); });
+    sc.listen($('#banner'), 'click', e => {
+      const S = SL.sessions.active; if (!S) return; const a = e.target.closest('[data-act]'), rp = e.target.closest('[data-rp]'), sp = e.target.closest('[data-sp]');
+      if (a && a.dataset.act === 'live') { S.goLive(); S.touch(); return; }
+      if (a && a.dataset.act === 'resume') { const r = SL.sessions.recorded.find(x => x.id === S.sid); if (ui.dialogs) ui.dialogs.newSession({ resume: S.sid, model: r && r.model || undefined, cwd: r && r.cwd || S.meta.cwd || undefined }); return; }
+      if (a && a.dataset.act === 'replay') { S.seek(0, true); S.touch(); return; }
+      if (sp) { if (!S.replay) S.seek(S.vt, true); S.replay.speed = +sp.dataset.sp; S.replay.playing = true; S.touch(); return; }
+      if (!rp || rp.dataset.rp === 'seek') return; const k = rp.dataset.rp;
+      if (k === 'home') S.seek(0, false); else if (k === 'back') S.seek(Math.max(0, S.vt - 10), S.replay ? S.replay.playing : false); else if (k === 'fwd') S.seek(S.vt + 10, S.replay ? S.replay.playing : false);
+      else if (k === 'play') { if (!S.replay) S.seek(S.vt, true); else S.replay.playing = !S.replay.playing; }
+      S.touch();
     });
+    sc.listen($('#banner'), 'input', e => { const sl = e.target.closest('[data-rp="seek"]'); if (!sl) return; const S = SL.sessions.active; S.seek(+sl.value, false); S.touch(); });
     sc.listen($('#goalBtn'), 'click', () => ui.sheets.goal());
-    sc.listen($('#brand'), 'click', e => { e.preventDefault(); SL.views.show('cockpit'); });
-    sc.listen($('#banner'), 'click', e => { if (e.target.closest('[data-act="live"]')) { const S = SL.sessions.active; S.goLive(); S.touch(); } });
+    sc.listen($('#brand'), 'click', e => { e.preventDefault(); SL.views.show('chat'); });
+    sc.listen($('#topMeta'), 'click', e => { if (e.target.closest('[data-panel-go]') && ui.panel) ui.panel.show('agents'); });
+    sc.listen($('#qBanner'), 'click', () => { SL.views.show('chat'); sc.timeout(() => { const st = $('#qSlot .qstrip'); if (st) st.focus({ preventScroll: false }); }, 30); });
+    sc.listen($('#topBack'), 'click', () => SL.views.show('chat'));
+    sc.listen($('#sOpt'), 'click', e => ui.sessionMenu(e.currentTarget));
 
-    /* ---- the left rail (views) lives in 96-ui-nav.js; it re-renders from the same update hook ---- */
-    function renderTabs(S) { if (ui.nav) ui.nav.render(S); }
-    sc.on('view-mounted', () => { const S = SL.sessions.active; if (S) renderTabs(S); });
-    sc.on('needs-changed', () => { if (ui.nav) ui.nav.sig = ''; });
-
-    /* ---- session strip: browser-like tabs, + New, ↺ Resume; on the right the inbox, the all-sessions budget and the connection chip ---- */
-    const strip = $('#sstrip');
-    const SESS_ICON = { run: '●', ask: '?', idle: '◌', done: '✓', paused: '⏸' };
-    /** The pushpin of a pinned tab (the server reopens its session when it starts). */
-    const PIN_ICON = '<svg class="spn" viewBox="0 0 16 16" width="11" height="11" aria-hidden="true"><path d="M9.6 1.4l5 5-1.3.5-2.7 2.7.4 3.1-1.2 1.2-3.1-3.1-3.9 3.9-.7-.7 3.9-3.9-3.1-3.1 1.2-1.2 3.1.4 2.7-2.7z" fill="currentColor"/></svg>';
-    ui.pinIcon = PIN_ICON;
-    function stripHtml() {
-      const act = SL.sessions.active, nd = SL.sessions.needs(); let spent = 0, cap = 0, plans = false, n = SL.sessions.list.length;
-      SL.sessions.list.forEach(S => { const t = calc.totals(S.wm); spent += spendOf(t); if (t.plan) plans = true; cap += S.meta.budget || 0; });
-      let h = '<div class="stabs" role="tablist" aria-label="Sessions">' + SL.sessions.list.map(S => {
-        const st = S.state(), q = nd.filter(x => x.S === S).length, sel = S === act, gl = (S.meta.headless || S.follow) && st === 'run' ? '⟳' : SESS_ICON[st];
-        return '<div class="stabw' + (sel ? ' sel' : '') + '" role="presentation" data-state="' + st + '"><button class="stab' + (sel ? ' sel' : '') + '" role="tab" type="button" data-sid="' + esc(S.id) + '" aria-selected="' + sel + '" data-state="' + st + '" title="' + esc(S.name + ' · ' + S.meta.cwd + ' · ' + ST_WORD[st] + (S.meta.headless ? ' · headless job: nobody can answer' : '') + (S.pinned ? ' · pinned: sleipnir web reopens it when it starts, unless it needs your confirmation' : '') + ' (double-click to rename, middle-click to close)') + '"><i class="sg" aria-hidden="true">' + gl + '</i>' + (S.pinned ? PIN_ICON : '') + '<span class="sn">' + esc(S.name) + '</span>' + (S.meta.mode === 'bypass' || S.meta.mode === 'yolo' ? '<span class="dgm" title="' + esc(S.meta.mode) + ' mode: this session does not ask before it acts">⚠<span class="sr"> ' + esc(S.meta.mode) + ' mode</span></span>' : '') + (q ? '<span class="nb" title="a question waits for you">? ' + q + '</span>' : '') + '<span class="sr">' + ST_WORD[st] + (S.pinned ? ', pinned' : '') + (q ? ', ' + q + ' question' + (q > 1 ? 's' : '') + ' waiting' : '') + '</span></button><button class="stx" type="button" data-close="' + esc(S.id) + '" aria-label="Close ' + esc(S.name) + '" title="Close this session…">×</button></div>';
-      }).join('') + '</div>';
-      h += '<button class="sact" type="button" id="sNew" title="start another session (all the chat flags)"><span aria-hidden="true">+</span> New</button><button class="sact" type="button" id="sRes" title="resume a recorded session (↺)"><span aria-hidden="true">↺</span> Resume</button><button class="sact" type="button" id="sOpt" aria-haspopup="menu" title="rename, restart, stop or close the active session" aria-label="Session menu">⋯</button><span class="sp"></span>';
-      /* Needs you: with a question open anywhere, a loud badge (how many, how long the oldest has waited) that opens the oldest one, and
-         beside it the list of all of them; with none, a quiet button that opens the empty list */
-      const nq = nd.reduce((n, x) => n + (x.waiting || 1), 0);
-      h += nd.length ? '<button class="sact inbox has inboxbtn" type="button" id="sInbox" data-needgo title="open the question that has waited longest (switches to its session)" aria-label="' + nq + ' question' + (nq === 1 ? '' : 's') + ' wait for you: open the oldest"><i class="nyq" aria-hidden="true">?</i>Needs you <b class="num">' + nq + '</b><span class="nyage num" data-needage></span></button><button class="sact inboxall inboxbtn" type="button" id="sInboxAll" aria-haspopup="dialog" aria-expanded="false" title="every open question, in every session" aria-label="Every open question">▾</button>'
-        : '<button class="sact inbox inboxbtn" type="button" id="sInbox" aria-haspopup="dialog" aria-expanded="false" title="open questions in every session">Needs you <b class="num">0</b></button>';
-      /* the spend of every session: one session's spend is the header's, so the sum shows only beside a second session */
-      if (n > 1) h += '<button class="sact gbud" type="button" id="sBud" aria-haspopup="dialog" title="spent by every session this page runs, each against its own budget (list prices' + (plans ? '; ≈: ' + U.PLAN_HELP : '') + ')"><span class="dim">' + n + ' sessions spent</span> <b class="num" data-gbud>' + fmtSpend({ cost: spent, plan: plans }, 2) + '</b>' + (cap ? ' <span class="dim">of ' + fmtUsd(cap, 2) + '</span>' : '') + '</button>';
-      const upd = SL.live.hello && SL.live.hello.update; if (upd && upd.latest && upd.latest !== upd.current) h += '<button class="tag ok" type="button" id="sUpd" title="' + esc(upd.notice || 'a newer release is out: sleipnir update installs it') + '">↑ ' + esc(upd.latest) + '</button>';
-      h += connHtml();
+    /* ---- the sidebar: the sessions this server runs, then the recorded ones; Needs you, the spend of all, the connection ---- */
+    const list = $('#sessList');
+    /** The folder a session row names: the folder's own name, with the one above it when another session's folder has the same
+     *  name (two sessions are told apart by where they work); nothing when the session is named after its folder and no other
+     *  session works in a folder of that name (the name says it already). */
+    function folderOf(S, live) {
+      const seg = p => String(p || '').split('/').filter(Boolean), mine = seg(S.meta.cwd), base = mine[mine.length - 1] || '';
+      if (!base) return '';
+      const clash = live.some(o => o !== S && seg(o.meta.cwd).pop() === base);
+      if (clash) return mine.length > 1 ? mine[mine.length - 2] + '/' + base : base;
+      return S.name === base ? '' : base;
+    }
+    /** What run a session was started for (research, scan or pentest: the server says), else ''. */
+    const KIND_WORD = { research: 'research', scan: 'scan', pentest: 'pentest' };
+    const kindOf = S => (ui.sessionKind ? ui.sessionKind.get(S.id) : '') || '';
+    function sessRow(S, sel, nq, live) {
+      const st = S.state(), sub = S.placeholder ? '' : folderOf(S, live || []);
+      return '<div class="stabw' + (sel ? ' sel' : '') + '" role="presentation" data-state="' + st + '"><button class="stab" type="button" data-sid="' + esc(S.id) + '" aria-current="' + (sel ? 'page' : 'false') + '" data-state="' + st + '" title="' + esc(S.name + ' · ' + S.meta.cwd + ' · ' + ST_WORD[st] + (S.meta.headless && !S.recorded ? ' · headless job: nobody can answer' : '') + (S.pinned ? ' · pinned: sleipnir web reopens it when it starts' : '') + ' (double-click to rename, middle-click to close)') + '">' +
+        '<span class="sdot" aria-hidden="true"></span><span class="stx-t"><span class="sn">' + (KIND_WORD[kindOf(S)] ? '<span class="skind" data-kind="' + kindOf(S) + '" title="a ' + KIND_WORD[kindOf(S)] + ' session">' + KIND_WORD[kindOf(S)] + '</span>' : '') + esc(S.name) + '</span>' + (S.placeholder ? '' : '<span class="ssub">' + (sub ? '<span class="sfold" title="' + esc(S.meta.cwd) + '">' + esc(sub) + '</span> · ' : '') + esc(ST_WORD[st]) + '</span>') + '</span>' + (S.pinned ? PIN_ICON : '') +
+        (S.meta.mode === 'bypass' || S.meta.mode === 'yolo' ? '<span class="dgm" title="' + esc(S.meta.mode) + ' mode: this session does not ask before it acts">⚠<span class="sr"> ' + esc(S.meta.mode) + ' mode</span></span>' : '') +
+        (nq ? '<span class="nb" title="a question waits for you">' + nq + '</span>' : '') + '<span class="sr">' + ST_WORD[st] + (nq ? ', ' + nq + ' question' + (nq > 1 ? 's' : '') + ' waiting' : '') + '</span></button>' +
+        (S.placeholder ? '' : '<button class="stx" type="button" data-close="' + esc(S.id) + '" aria-label="Close ' + esc(S.name) + '" title="Close this session…"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>') + '</div>';
+    }
+    function sideHtml() {
+      const act = SL.sessions.active, nd = SL.sessions.needs(), live = SL.sessions.list.filter(S => !S.placeholder);
+      let h = '<div class="side-sec">Sessions</div>' + (live.length ? live.map(S => sessRow(S, S === act, nd.filter(x => x.S === S).reduce((n, x) => n + (x.waiting || 1), 0), live)).join('') : '<p class="stubnote" style="padding:2px 10px">No session runs.</p>');
+      const open = new Set(SL.sessions.list.map(S => S.sid)), rec = (SL.sessions.recorded || []).filter(r => r && !open.has(r.id)).slice(0, 6);
+      if (rec.length) h += '<div class="side-sec">Recent</div><div class="side-rec">' + rec.map(r => '<div class="stabw"><button class="stab" type="button" data-rec="' + esc(r.id) + '" title="' + esc((r.name || r.id) + ' · ' + (r.cwd || '') + ': open it read-only, to replay or resume') + '"><span class="sdot" aria-hidden="true"></span><span class="stx-t"><span class="sn">' + esc(r.name || r.goal || r.id) + '</span><span class="ssub">' + esc([(r.cwd || '').split('/').filter(Boolean).pop(), r.lastWritten ? ago(r.lastWritten) : ''].filter(Boolean).join(' · ')) + '</span></span></button></div>').join('') + '</div>';
+      h += '<button type="button" class="side-more" data-more-rec title="every live and recorded session: resume, replay, prune">All sessions…</button>';
       return h;
     }
-    /** The connection chip: `● connected` while the stream is up (the address, loopback and the token in its tooltip), `○ reconnecting`
-     *  or `○ disconnected` (warm) while not. */
-    function connHtml() {
-      const L = SL.live, addr = esc(L.addr), st = L.state;
-      if (st === 'open' || st === 'connecting') return '<span class="conn" id="conn" title="connected to the Sleipnir server at ' + addr + ': served from loopback, with a launch token held in this tab"><span class="on">●</span> <span class="cx">connected</span></span>';
-      return '<span class="conn" id="conn" role="status" tabindex="0" style="color:var(--warm)" title="' + esc(st === 'down' ? 'the server at ' + L.addr + ' is gone: ' + (L.why || 'it stopped') + '; the page tries again every 2 s' : 'the stream from ' + L.addr + ' is down; the page reconnects by itself') + '"><span class="on" style="color:var(--warm)">○</span> <span class="cx" style="color:var(--warm)">' + (st === 'down' ? (L.stopped ? 'the server stopped' : 'disconnected') : 'reconnecting') + '</span></span>';
-    }
-    sc.on('conn', () => { strip._sig = ''; renderStrip(); });
-    /** The version beside the logo: the short label (v0.2.28), the full build in its tooltip (hello.server). */
-    function paintVer() {
-      const v = $('#brandVer'), sv = SL.live.hello && SL.live.hello.server; if (!v || !sv) return;
-      const t = sv.label || sv.version || ''; if (v.textContent !== t) { v.textContent = t; v.title = 'sleipnir ' + (sv.build || sv.version || ''); }
-    }
-    function renderStrip() {
+    const ago = ms => { const s = Math.max(0, (Date.now() - ms) / 1000); return s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
+    function renderSide() {
       paintVer();
-      const sig = SL.sessions.list.length + '#' + SL.sessions.list.map(S => S.id + S.name + S.state() + (S.meta.headless ? 'h' : '') + S.meta.mode).join('|') + '|' + (SL.sessions.active && SL.sessions.active.id) + '|' + SL.sessions.needs().map(x => x.S.id + x.q.id + ':' + x.waiting).join(',') + '|' + SL.live.state;
-      if (strip._sig !== sig) { strip._sig = sig; const fx = document.activeElement && document.activeElement.dataset ? (document.activeElement.dataset.sid || document.activeElement.id) : null; const tb = strip.querySelector('.stabs'), keep = tb ? tb.scrollLeft : 0; strip.innerHTML = stripHtml(); if (ui.approvals && ui.approvals.paintAges) ui.approvals.paintAges(); const tb2 = strip.querySelector('.stabs'); if (tb2) tb2.scrollLeft = keep; if (fx && !strip.contains(document.activeElement)) { const b = strip.querySelector('[data-sid="' + fx + '"]') || (fx && strip.querySelector('#' + CSS.escape(fx))); if (b) b.focus({ preventScroll: true }); } const sel = strip.querySelector('.stab.sel'); if (sel && tb2 && tb2.scrollWidth > tb2.clientWidth) { const r = sel.closest('.stabw'); if (r.offsetLeft < tb2.scrollLeft || r.offsetLeft + r.offsetWidth > tb2.scrollLeft + tb2.clientWidth) tb2.scrollLeft = r.offsetLeft - 8; } }
-      stripCosts();
+      const nd = SL.sessions.needs(), sig = SL.sessions.list.map(S => S.id + S.name + S.state() + S.meta.mode + (S.pinned ? 'p' : '') + S.meta.cwd).join('|') + '#' + (SL.sessions.active && SL.sessions.active.id) + '#' + nd.map(x => x.S.id + x.q.id + ':' + x.waiting).join(',') + '#' + (SL.sessions.recorded || []).length + '#' + Math.floor(Date.now() / 60000);
+      if (list._sig !== sig) { list._sig = sig; const fx = document.activeElement && list.contains(document.activeElement) ? document.activeElement.dataset.sid : null; list.innerHTML = sideHtml(); if (fx) { const b = list.querySelector('[data-sid="' + CSS.escape(fx) + '"]'); if (b) b.focus({ preventScroll: true }); } }
+      /* Needs you: how many questions wait in every session, and how long the oldest has */
+      const nq = nd.reduce((n, x) => n + (x.waiting || 1), 0), ib = $('#sInbox'), ih = nq ? '<span class="nyq" aria-hidden="true">?</span><span>Needs you · ' + nq + '</span><span class="nyage num" data-needage></span>' : '';
+      /* while the sidebar is folded (always, on a phone) its button counts the questions of the other sessions: they are seen nowhere else */
+      const act = SL.sessions.active, nqo = nd.filter(x => x.S !== act).reduce((n, x) => n + (x.waiting || 1), 0), sb = $('#sideBadge');
+      sb.hidden = !nqo; sb.textContent = nqo ? String(nqo) : ''; $('#sideOpen').setAttribute('aria-label', 'Show the sidebar' + (nqo ? ': ' + nqo + (nqo === 1 ? ' question waits' : ' questions wait') + ' in other sessions' : ''));
+      ib.hidden = !nq; if (ib._h !== ih) { ib._h = ih; ib.innerHTML = ih; ib.setAttribute('aria-label', nq + (nq === 1 ? ' question waits' : ' questions wait') + ' for you: open the oldest'); ib.title = 'open the question that has waited longest (switches to its session)'; if (ui.approvals && ui.approvals.paintAges) ui.approvals.paintAges(); }
+      /* the spend of every session, beside a second one */
+      const n = SL.sessions.list.filter(S => !S.placeholder).length, gb = $('#sBud'); gb.hidden = n < 2;
+      if (n > 1) { const { spent, cap, plans, carried } = calc.pageSpend(SL.sessions.list); const h = '<button type="button" class="linkbtn" id="sBudBtn" style="color:inherit;text-decoration:none" aria-haspopup="dialog" title="spent by every session this page runs, each against its own budget' + (cap ? '; ' + esc(fmtUsd(cap, 2)) + ' is the sum of their budgets' : '') + (carried > 0 ? '; a fork counts from where it was forked, so what it carried from its source is counted once' : '') + '">' + n + ' sessions spent <b data-gbud>' + esc(fmtSpend({ cost: spent, plan: plans }, 2)) + '</b>' + (cap ? ' of ' + esc(fmtUsd(cap, 2)) + ' <span class="dim">budgets</span>' : '') + '</button>'; if (gb._h !== h) { gb._h = h; gb.innerHTML = h; } }
+      paintConn();
     }
-    function stripCosts() {
-      const g = $('[data-gbud]', strip); if (!g) return;
-      let spent = 0, plans = false; SL.sessions.list.forEach(S => { const t = calc.totals(S.wm); spent += spendOf(t); if (t.plan) plans = true; });
-      const t = fmtSpend({ cost: spent, plan: plans }, 2); if (g.textContent !== t) g.textContent = t;
+    /** The connection line: connected (the address in its tooltip), or reconnecting, disconnected (warm); a newer release when there is one. */
+    function paintConn() {
+      const L = SL.live, st = L.state, up = st === 'open' || st === 'connecting', c = $('#conn'), upd = SL.live.hello && SL.live.hello.update;
+      const h = '<span class="on" aria-hidden="true"></span><span class="cx">' + (up ? 'Connected' : st === 'down' ? (L.stopped ? 'The server stopped' : 'Disconnected') : 'Reconnecting…') + '</span>' + (upd && upd.latest && upd.latest !== upd.current ? '<button class="tag ok upd" type="button" id="sUpd" title="' + esc(upd.notice || 'a newer release is out: sleipnir update installs it') + '">' + esc(upd.latest) + ' is out</button>' : '');
+      c.classList.toggle('down', !up); if (c._h !== h) { c._h = h; c.innerHTML = h; }
+      c.title = up ? 'connected to the Sleipnir server at ' + L.addr + ': served from loopback, with a launch token held in this tab' : st === 'down' ? 'the server at ' + L.addr + ' is gone: ' + (L.why || 'it stopped') + '; the page tries again every 2 s' : 'the stream from ' + L.addr + ' is down; the page reconnects by itself';
     }
-    sc.update(renderStrip); sc.on('sessions-changed', () => { strip._sig = ''; renderStrip(); }); sc.on('needs-changed', () => { strip._sig = ''; renderStrip(); }); sc.on('activated', () => { strip._sig = ''; renderStrip(); });
-    /** The Close confirm. An isolated team's verified work is applied first: the confirm says how, and the result toast is the
-     *  server's integration report. */
-    ui.closeSessionAsk = S => { if (S.placeholder) return; const iso = S.meta.isolation === 'worktree' && S.roster.length > 1 && !S.recorded;
-      ui.confirm({ title: 'Close the session', text: 'Close <b>' + esc(S.name) + '</b>? Its team stops and the tab goes away. The recorded log stays on disk and can be resumed with ↺.' + (S.pinned ? ' It is pinned: closing it unpins it, so it does not open again when the server starts.' : '') + (iso ? ' Its verified work is applied to your checkout first (' + (S.meta.commit ? 'as commits on the current branch' : 'as uncommitted edits') + ').' : ''), detail: SL.sessions.list.length < 2 && !S.recorded ? '<span class="warm">This is the last session: it cannot be closed. Start another first.</span>' : (SL.calc.openQuestion(S.wm) ? '<span class="warm">A question is still open in this session; closing it refuses the command.</span>' : ''), ok: 'Close it', danger: true, run: () => { const r = SL.act.closeSession(S.id); if (r && r.ok === false) { ui.toast(r.why || 'the last session cannot be closed: start another first', 'warm'); return; }
+    sc.on('conn', () => paintConn());
+    /** The version beside the name: the short label (v0.2.28), the full build in its tooltip (hello.server). */
+    function paintVer() { const v = $('#brandVer'), sv = SL.live.hello && SL.live.hello.server; if (!v || !sv) return; const t = sv.label || sv.version || ''; if (v.textContent !== t) { v.textContent = t; v.title = 'sleipnir ' + (sv.build || sv.version || ''); } }
+    sc.on('sessions-changed', () => { list._sig = ''; renderSide(); }); sc.on('needs-changed', () => { list._sig = ''; renderSide(); }); sc.on('activated', () => { list._sig = ''; renderSide(); });
+    sc.on('recorded-changed', () => { list._sig = ''; renderSide(); });
+    sc.interval(() => { if (!document.hidden) { list._sig = ''; renderSide(); } }, 60000);
+    if (SL.data && SL.data.load) SL.data.load('recorded');
+    /** The Close confirm. */
+    ui.closeSessionAsk = S => { if (S.placeholder) return;
+      ui.confirm({ title: 'Close the session', text: 'Close <b>' + esc(S.name) + '</b>? Its agents stop and it leaves the sidebar. The recorded log stays on disk and can be resumed.' + (S.pinned ? ' It is pinned: closing it unpins it, so it does not open again when the server starts.' : ''), detail: SL.sessions.list.length < 2 && !S.recorded ? '<span class="warm">This is the last session: it cannot be closed. Start another first.</span>' : (SL.calc.openQuestion(S.wm) ? '<span class="warm">A question is still open in this session; closing it refuses the command.</span>' : ''), ok: 'Close it', danger: true, run: () => { const r = SL.act.closeSession(S.id); if (r && r.ok === false) { ui.toast(r.why || 'the last session cannot be closed: start another first', 'warm'); return; }
         if (r && r.done) r.done.then(res => { if (!res || !res.ok) return; const ig = res.data && res.data.integration; if (ig && typeof ig === 'object' && ig.message) ui.toast(ig.message + (ig.applied === false && ig.hint ? ' (' + ig.hint + ')' : ''), ig.applied === false ? 'err' : 'ok'); else if (typeof ig === 'string' && ig) ui.toast(ig, / \(.*\)$/.test(ig) ? 'err' : 'ok'); else ui.toast('closed ' + S.name); }); } }); };
-    sc.listen(strip, 'click', e => {
+    sc.listen($('#side'), 'click', e => {
       const x = e.target.closest('[data-close]'); if (x) { const S = SL.sessions.get(x.dataset.close); if (S) ui.closeSessionAsk(S); return; }
-      const t = e.target.closest('[data-sid]'); if (t) { SL.act.switchSession(t.dataset.sid); return; }
-      if (e.target.closest('#sUpd')) { ui.openCommand ? ui.openCommand(['update']) : SL.views.show('tools'); return; }
-      if (e.target.closest('#conn')) { const L = SL.live; ui.toast(L.state === 'open' ? 'connected to ' + L.addr : L.state === 'down' ? 'disconnected: the page tries again every 2 s' : 'reconnecting to ' + L.addr, L.state === 'open' ? '' : 'warm'); return; }
-      if (e.target.closest('#sNew')) ui.dialogs.newSession(); else if (e.target.closest('#sRes')) ui.dialogs.resume(); else if (e.target.closest('[data-needgo]')) ui.approvals.goto(); else if (e.target.closest('#sInbox,#sInboxAll')) ui.inbox.toggle(e.target.closest('#sInbox,#sInboxAll')); else if (e.target.closest('#sOpt')) ui.sessionMenu(e.target.closest('#sOpt')); else if (e.target.closest('#sBud')) budgetPop(e.target.closest('#sBud'));
+      const t = e.target.closest('[data-sid]'); if (t) { SL.act.switchSession(t.dataset.sid); if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat'); if (ui.nav && ui.nav.closeSide) ui.nav.closeSide(); return; }
+      const rc = e.target.closest('[data-rec]'); if (rc) { const r = SL.act.openRecorded(rc.dataset.rec); if (r && r.ok === false) ui.toast(r.why, 'warm'); if (ui.nav && ui.nav.closeSide) ui.nav.closeSide(); return; }
+      if (e.target.closest('[data-more-rec]')) { SL.views.show('sessions'); return; }
+      if (e.target.closest('#sUpd')) { if (ui.openCommand) ui.openCommand(['update']); else SL.views.show('tools'); return; }
+      if (e.target.closest('#sNew')) ui.dialogs.newSession(); else if (e.target.closest('#sRes')) ui.dialogs.resume(); else if (e.target.closest('#sSearch')) SL.palette.open(''); else if (e.target.closest('#sInbox')) ui.approvals.goto(); else if (e.target.closest('#sBudBtn')) budgetPop(e.target.closest('#sBudBtn'));
     });
-    sc.listen(strip, 'dblclick', e => { const t = e.target.closest('[data-sid]'); if (t) { const S = SL.sessions.get(t.dataset.sid); if (S) ui.dialogs.rename(S); } });
-    sc.listen(strip, 'auxclick', e => { if (e.button !== 1) return; const t = e.target.closest('[data-sid]'); if (t) { e.preventDefault(); const S = SL.sessions.get(t.dataset.sid); if (S) ui.closeSessionAsk(S); } });
-    sc.listen(strip, 'keydown', e => {
-      const bs = $$('.stab', strip), i = bs.indexOf(document.activeElement);
-      if ((e.key === 'ArrowRight' || e.key === 'ArrowLeft') && i >= 0) { e.preventDefault(); bs[(i + (e.key === 'ArrowRight' ? 1 : bs.length - 1)) % bs.length].focus(); }
+    sc.listen(list, 'dblclick', e => { const t = e.target.closest('[data-sid]'); if (t) { const S = SL.sessions.get(t.dataset.sid); if (S) ui.dialogs.rename(S); } });
+    sc.listen(list, 'auxclick', e => { if (e.button !== 1) return; const t = e.target.closest('[data-sid]'); if (t) { e.preventDefault(); const S = SL.sessions.get(t.dataset.sid); if (S) ui.closeSessionAsk(S); } });
+    sc.listen(list, 'keydown', e => {
+      const bs = $$('.stab[data-sid]', list), i = bs.indexOf(document.activeElement);
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && i >= 0) { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); }
       else if (e.key === 'Home' && i >= 0) { e.preventDefault(); bs[0].focus(); } else if (e.key === 'End' && i >= 0) { e.preventDefault(); bs[bs.length - 1].focus(); }
-      else if ((e.key === 'Enter' || e.key === ' ') && i >= 0) { e.preventDefault(); SL.act.switchSession(bs[i].dataset.sid); }
       else if (e.key === 'F2' && i >= 0) { const S = SL.sessions.get(bs[i].dataset.sid); if (S) ui.dialogs.rename(S); }
       else if (e.key === 'Delete' && i >= 0) { const S = SL.sessions.get(bs[i].dataset.sid); if (S) ui.closeSessionAsk(S); }
     });
+    /** What the open session spent, and how much of its prompt the cache served: the header's figure opens it (a tap on a phone). */
+    function costPop(btn) {
+      const ex = $('.costpop'); if (ex) { ex._off(); return; }
+      const S = SL.sessions.active; if (!S || S.placeholder) return; const c = calc.totals(S.wm), b = S.meta.budget, only = U.planOnly(c);
+      const row = (k, v) => '<tr><td>' + k + '</td><td class="r num">' + v + '</td></tr>';
+      const p = mk('div', { class: 'popover costpop', role: 'dialog', 'aria-label': 'Cost and cache of ' + S.name },
+        '<h3 style="margin:2px 4px 8px;font-size:14px">' + esc(S.name) + ': cost and cache</h3><table class="tbl"><tbody>' +
+        row('spent', esc(fmtSpend(c, 4)) + planTag(c)) + row('budget', b && !only ? esc(fmtUsd(b, 2)) + ' <span class="dim">(' + Math.round(U.budgetPct(c, b)) + '% used)</span>' : '<span class="dim">' + (only ? 'a plan fills no budget' : 'none') + '</span>') +
+        row('tokens', U.fmtK(c.prompt) + ' in · ' + U.fmtK(c.out) + ' out') +
+        row('cache hit', c.prompt ? '<b>' + c.hit1 + '%</b> <span class="dim">of the prompt (' + U.fmtK(c.read) + ' of ' + U.fmtK(c.prompt) + ' tokens) read from the cache</span>' : '<span class="dim">no request yet</span>') +
+        (c.saved > 0 ? row('saved by the cache', '≈ ' + esc(fmtUsd(c.saved, 3)) + ' <span class="dim">at list price, an estimate</span>') : '') +
+        '</tbody></table><div class="row2" style="margin:8px 4px 2px"><button class="btn sm" type="button" data-costgo="budget">Budget and cost by agent</button><button class="btn sm" type="button" data-costgo="cache">The Cache page</button></div>');
+      app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); const w = Math.min(400, ar.width - 16); p.style.top = (r.bottom - ar.top + 6) + 'px'; p.style.width = w + 'px'; p.style.left = Math.max(8, Math.min(r.right - ar.left - w, ar.width - w - 8)) + 'px';
+      const off = () => { p.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esck, true); };
+      const away = e => { if (!p.contains(e.target) && !e.target.closest('#costBtn')) off(); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); off(); btn.focus(); } };
+      p.addEventListener('click', e => { const g = e.target.closest('[data-costgo]'); if (!g) return; off(); if (g.dataset.costgo === 'cache') SL.views.show('cache'); else ui.settingsPage('budget'); });
+      document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esck, true); p._off = off; btn.setAttribute('aria-expanded', 'true'); }
+    sc.listen($('#topMeta'), 'click', e => { const b = e.target.closest('#costBtn'); if (b) costPop(b); });
     /** the all-sessions budget: spent against each session's own budget (the budget is per session; this is the sum) */
     function budgetPop(btn) {
       const ex = $('.budpop'); if (ex) { if (ex._off) ex._off(); else ex.remove(); return; }
-      const rows = SL.sessions.list.map(S => { const c = calc.totals(S.wm), b = S.meta.budget; return '<tr><td class="bright">' + esc(S.name) + '</td><td class="r num">' + fmtSpend(c, 3) + planTag(c) + '</td><td class="r dim num">' + (b ? 'of ' + fmtUsd(b, 2) : 'no budget') + '</td><td><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i style="width:' + U.budgetPct(c, b) + '%"></i></div></td></tr>'; }).join('');
+      const rows = SL.sessions.list.filter(S => !S.placeholder).map(S => { const c = calc.totals(S.wm), b = S.meta.budget, k = spendOf(calc.carried(S.wm, c)); return '<tr><td>' + esc(S.name) + (k > 0 ? '<div class="dim" style="font-size:11px">' + esc(fmtUsd(k, 3)) + ' of it from before the fork</div>' : '') + '</td><td class="r num">' + fmtSpend(c, 3) + planTag(c) + '</td><td class="r dim">' + (b ? 'of ' + fmtUsd(b, 2) : 'no budget') + '</td><td><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i style="width:' + U.budgetPct(c, b) + '%"></i></div></td></tr>'; }).join('');
       const unp = SL.sessions.list.reduce((s, S) => s + calc.totals(S.wm).unpriced, 0), plans = SL.sessions.list.some(S => calc.totals(S.wm).plan);
-      const p = mk('div', { class: 'popover budpop', role: 'dialog', 'aria-label': 'Spend of every session' }, '<h3 class="lab" style="margin:0 0 8px">spend of every session</h3><table class="tbl"><tbody>' + rows + '</tbody></table><p class="stubnote" style="margin:8px 0 0">Each session has its own budget (--budget-usd); a turn pauses itself at its limit. List prices; the sum is an estimate' + (unp > 0 ? '; ' + U.fmtN(unp) + ' tokens at unknown prices are not counted' : '') + '.' + (plans ? ' A figure marked <span class="plantag">plan</span> is ' + U.PLAN_HELP + ': no budget counts the plan\'s part, and its gauge fills with what was billed.' : '') + '</p>');
-      const app = $('#app'); app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); p.style.top = (r.bottom - ar.top + 4) + 'px'; p.style.right = Math.max(8, ar.right - r.right) + 'px';
+      const p = mk('div', { class: 'popover budpop', role: 'dialog', 'aria-label': 'Spend of every session' }, '<h3 style="margin:2px 4px 8px;font-size:14px">Spend of every session</h3><table class="tbl"><tbody>' + rows + '</tbody></table><p class="stubnote" style="margin:8px 4px 2px">Each session has its own budget (--budget-usd); a turn pauses itself at its limit. List prices; the sum is an estimate' + (unp > 0 ? '; ' + U.fmtN(unp) + ' tokens at unknown prices are not counted' : '') + '.' + (SL.sessions.list.some(S => S.wm && S.wm.carried) ? ' A fork’s figure includes what its source spent before the fork; the sum counts that once.' : '') + (plans ? ' A figure marked <span class="plantag">plan</span> is ' + U.PLAN_HELP + '.' : '') + '</p>');
+      app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); p.style.bottom = (ar.bottom - r.top + 6) + 'px'; p.style.left = Math.max(8, r.left - ar.left) + 'px'; p.style.width = 'min(440px,calc(100vw - 16px))';
       const off = () => { p.remove(); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esck, true); };
-      const away = e => { if (!p.contains(e.target) && !e.target.closest('#sBud')) off(); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); off(); btn.focus(); } };
+      const away = e => { if (!p.contains(e.target) && !e.target.closest('#sBudBtn')) off(); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); off(); btn.focus(); } };
       document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esck, true); p._off = off; }
-    sc.interval(() => { if (!document.hidden) stripCosts(); }, 1000);
 
-    /* ---- footer ---- */
+    /* ---- the status line under the message box: what the main agent does, the tokens, the background jobs; the model ---- */
     function renderFooter(S, m) {
-      const mg = m.ag.mgr, c = calc.totals(m), q = calc.openQuestion(S.wm), slow = ui.waitingFor(mg, S.vt), word = m.goal.state === 'met' ? 'goal met' : q ? q.agent + ' waits for your answer' : mg.state === 'wait' ? 'manager waiting for the team' : S.replay ? 'replay' : slow ? 'manager ' + slow : 'manager ' + (mg.doing || mg.state);
-      const col = m.goal.state === 'met' ? 'var(--ok)' : q ? 'var(--warm)' : 'var(--mgr)', sl = $('#statusLine');
-      /* the status bar says what the session does and its tokens; the time and the spend are the header's (on a phone, whose header
-         has no room for the time, the time is said here instead); Esc is named by the rail's Interrupt turn while a turn runs */
-      const h = '<span class="dot" style="--c:' + col + '">●</span><span>' + esc(word) + '</span><span class="dim ph-only">·</span><span class="num ph-only">' + mmss(S.vt) + '</span><span class="dim">·</span><span class="num" title="tokens of every agent of the session: ↑ sent to the model (input), ↓ written by it (output)">tokens ↑' + U.fmtK(c.prompt) + ' ↓' + U.fmtK(c.out) + '</span>' + (m.goal.state === 'met' ? '<button class="btn sm" type="button" data-act="again">↺ run it again</button>' : '') + jobsChip(S);
+      const mg = m.ag.main, c = calc.totals(m), q = calc.openQuestion(S.wm), slow = ui.waitingFor(mg, S.vt), sg = ui.SG && ui.SG[mg.state] ? ui.SG[mg.state][1] : mg.state;
+      const word = S.placeholder ? 'no session' : m.goal.state === 'met' ? 'goal met' : q ? (q.agent === 'main' ? 'the main agent' : q.agent) + ' waits for your answer' : S.replay ? 'replay' : slow ? slow : (mg.state === 'idle' ? (calc.turnRunning(m) ? 'working' : 'ready') : (mg.doing || sg));
+      const col = m.goal.state === 'met' ? 'var(--ok)' : q ? 'var(--warm)' : mg.state !== 'idle' ? 'var(--accent)' : 'var(--faint)', sl = $('#statusLine');
+      const h = '<span class="dot" style="--c:' + col + '"></span><span>' + esc(word) + '</span>' + (c.prompt || c.out ? '<span class="tok" title="tokens of every agent of the session: sent to the model (input), the share of it the cache served, and written by it (output)">tokens <b class="num">' + U.fmtK(c.prompt) + '</b> in' + (c.prompt ? ' <span class="tokc">(' + c.pct + '% cached)</span>' : '') + ' · <b class="num">' + U.fmtK(c.out) + '</b> out</span>' : '') + (m.goal.state === 'met' && !S.readOnly ? '<button class="btn sm" type="button" data-act="again">Run it again</button>' : '') + jobsChip(S);
       if (sl._h !== h) { sl._h = h; sl.innerHTML = h; }
-      txt('fm', $('#footModel'), S.placeholder ? '' : S.meta.model + ' · ' + S.sid);
+      txt('fm', $('#footModel'), S.placeholder ? '' : S.meta.model);
+      $('#footModel').title = S.placeholder ? '' : S.meta.model + ' · session ' + S.sid;
     }
-    sc.listen($('#statusLine'), 'click', e => { if (e.target.closest('[data-act="again"]')) SL.act.restartTeam({ swarm: SL.sessions.active.meta.swarm, force: true }); else if (e.target.closest('[data-act="jobs"]')) ui.jobs.open(); });
-    /** The status bar's chip of the background jobs that run (a dev server, a watcher): how many, and how many serve a local address. */
+    sc.listen($('#statusLine'), 'click', e => { if (e.target.closest('[data-act="again"]')) { const r = SL.act.restart([]); if (r && r.ok === false) ui.toast(r.why, 'warm'); } else if (e.target.closest('[data-act="jobs"]')) ui.jobs.open(); });
+    /** The status line's chip of the background jobs that run (a dev server, a watcher): how many, and how many serve a local address. */
     function jobsChip(S) {
       const all = jobsOf(S); if (!all.length) return '';
       const run = all.filter(j => j.kind !== 'stray' && j.status === 'running'), strays = all.length - all.filter(j => j.kind !== 'stray').length;
       const srv = run.filter(j => j.urls && j.urls.length).length, parts = [];
-      if (srv) parts.push('▶ ' + srv + ' serving'); if (run.length > srv) parts.push((srv ? '' : '◷ ') + (run.length - srv) + ' job' + (run.length - srv === 1 ? '' : 's')); if (strays) parts.push('⚠ ' + strays + ' stray');
-      if (!parts.length) parts.push('◷ ' + all.length + ' ended job' + (all.length === 1 ? '' : 's'));
+      if (srv) parts.push(srv + ' serving'); if (run.length > srv) parts.push((run.length - srv) + ' job' + (run.length - srv === 1 ? '' : 's')); if (strays) parts.push(strays + ' stray');
+      if (!parts.length) parts.push(all.length + ' ended job' + (all.length === 1 ? '' : 's'));
       return '<button class="btn sm jobchip' + (strays ? ' stray' : run.length ? '' : ' idle') + '" type="button" data-act="jobs" title="the background jobs the agents started and the processes their commands left running: their output, open them, or stop one (/jobs)">' + parts.join(' · ') + '</button>';
     }
 
-    /* ---- the mode chip (composer) ---- */
-    /* the permission mode of the chat box: a dropdown. The button only opens the menu; a mode changes when an item is picked (or by shift+tab in the message box, which cycles default, accept-edits, plan) */
+    /* ---- the permission mode of the message box: a dropdown. The button only opens the menu; a mode changes when an item is picked
+       (or by shift+tab in the message box, which steps default, accept-edits, plan) ---- */
     const mBtn = $('#modeBtn');
     function paintMode(S) { const d = S.meta.mode === 'bypass' || S.meta.mode === 'yolo'; txt('mode', $('#modeTxt'), (d ? '⚠ ' : '') + S.meta.mode); mBtn.classList.toggle('danger', d); mBtn.setAttribute('aria-label', 'Permission mode: ' + S.meta.mode + (d ? ' (dangerous)' : '') + '. Opens a menu.'); mBtn.title = 'Permission mode: ' + S.meta.mode + '. Opens a menu; nothing changes until you pick one. shift+tab in the message box cycles default, accept-edits, plan.'; }
     const MODE_MENU = ['default', 'accept-edits', 'plan'];
@@ -272,7 +298,6 @@
     sc.listen(mBtn, 'click', () => ui.modeMenu.toggle());
     sc.listen(mBtn, 'keydown', e => { if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !ui.modeMenu.isOpen()) { e.preventDefault(); ui.modeMenu.toggle(); } });
     sc.onUnmount(() => ui.modeMenu.close(false));
-    sc.listen($('#qBanner'), 'click', () => { if (ui.rail) ui.rail.open(); $('#app').dataset.pv = 'radio'; });
   }
   ui.shell = { mount };
 })(SL);

@@ -210,7 +210,7 @@ func (x *exporter) atifAgent(we *workEpisode, ai int, children map[string][]stri
 			if refs := children[st.ID]; len(refs) > 0 {
 				k := 0
 				for i, o := range st.Observations {
-					if o.Name == "spawn" {
+					if o.Name == "agent" {
 						k = i
 						break
 					}

@@ -15,10 +15,10 @@ import (
 func newOfKind(t testing.TB, kind string) wire.Event {
 	t.Helper()
 	for _, e := range []wire.Event{
-		&wire.Say{}, &wire.Sys{}, &wire.Tool{}, &wire.Note{}, &wire.State{}, &wire.Task{}, &wire.Plan{}, &wire.Verdict{}, &wire.Req{}, &wire.Use{}, &wire.Warm{},
-		&wire.Gov{}, &wire.Mail{}, &wire.Ckpt{}, &wire.Ask{}, &wire.Answer{}, &wire.Queue{}, &wire.Merge{}, &wire.Break{}, &wire.Compact{}, &wire.Stream{},
-		&wire.Diff{}, &wire.Goal{}, &wire.Final{}, &wire.Steer{}, &wire.Interrupt{}, &wire.Refuse{}, &wire.More{}, &wire.Turn{}, &wire.Stall{},
-		&wire.Handover{}, &wire.Layers{},
+		&wire.Say{}, &wire.Sys{}, &wire.Tool{}, &wire.State{}, &wire.Agent{}, &wire.Plan{}, &wire.Verdict{}, &wire.Req{}, &wire.Use{}, &wire.Warm{},
+		&wire.Gov{}, &wire.Ckpt{}, &wire.Ask{}, &wire.Answer{}, &wire.Break{}, &wire.Compact{}, &wire.Stream{},
+		&wire.Diff{}, &wire.Goal{}, &wire.Final{}, &wire.Steer{}, &wire.Interrupt{}, &wire.Refuse{}, &wire.More{}, &wire.Turn{},
+		&wire.Layers{},
 	} {
 		if wire.KindOf(e) == kind {
 			return e
@@ -68,7 +68,7 @@ func TestTheCannedSessionIsInTheEventVocabulary(t *testing.T) {
 		t.Errorf("the continuation starts at %.1f, not after %.1f", first, Now)
 	}
 	// What a page must be able to show: the common kinds, in both halves of the session.
-	for _, k := range strings.Fields("say tool note state task plan verdict req use warm gov mail ckpt ask queue merge break compact stream diff goal steer refuse more turn stall layers") {
+	for _, k := range strings.Fields("say sys tool state agent plan verdict req use warm gov ckpt ask break compact stream diff goal steer refuse more turn layers") {
 		if !kinds[k] {
 			t.Errorf("the canned session has no %q event", k)
 		}
@@ -137,18 +137,18 @@ func TestFrameClassesAreTheHubClasses(t *testing.T) {
 		key         string
 	}{
 		{&wire.Say{Who: "you"}, true, false, ""},
-		{&wire.State{ID: "be-1"}, true, false, ""},
-		{&wire.Tool{ID: "be-1"}, true, false, ""},
+		{&wire.State{ID: "catalogue"}, true, false, ""},
+		{&wire.Tool{ID: "catalogue"}, true, false, ""},
 		{&wire.Ask{}, true, false, ""},
 		{&wire.Answer{}, true, false, ""},
-		{&wire.Req{ID: "be-1"}, true, false, ""},
-		{&wire.Use{ID: "be-1"}, false, true, "use/shop/be-1"},
-		{&wire.Layers{ID: "mgr"}, false, true, "layers/shop/mgr"},
+		{&wire.Req{ID: "catalogue"}, true, false, ""},
+		{&wire.Use{ID: "catalogue"}, false, true, "use/shop/catalogue"},
+		{&wire.Layers{ID: "main"}, false, true, "layers/shop/main"},
 		{&wire.Gov{}, false, true, "gov/shop"},
 		{&wire.Warm{}, false, true, "warm/shop"},
 		{&wire.Plan{}, false, true, "plan/shop"},
 		{&wire.Verdict{}, false, true, "verdict/shop"},
-		{&wire.Queue{}, false, true, "queue/shop"},
+		{&wire.Agent{ID: "cart"}, true, false, ""},
 		{&wire.Diff{File: "a.go"}, false, true, "diff/shop/a.go"},
 		{&wire.Ckpt{CID: "c01"}, true, false, ""},
 		{&wire.Ckpt{CID: "c01", Files: 2}, false, true, "ckpt/shop/c01"},

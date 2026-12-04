@@ -359,13 +359,8 @@ func sameMessages(a, b []json.RawMessage) bool {
 	return true
 }
 
-// rootAgent is the index of the manager, or of the first agent without a parent.
+// rootAgent is the index of the first agent without a parent: the agent the task was given to.
 func rootAgent(ep *rl.Episode) int {
-	for i, a := range ep.Agents {
-		if a.Role == rl.RoleManager {
-			return i
-		}
-	}
 	for i, a := range ep.Agents {
 		if a.Parent == "" {
 			return i

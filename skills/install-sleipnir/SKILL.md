@@ -88,8 +88,9 @@ Tell the person, in a few lines:
 - where the binary is and its version (`sleipnir --version` or the install output);
 - which provider and model are configured, and that the key lives in
   `~/.sleipnir/auth.json` or their shell, not in the project;
-- how to start: `cd their-project && sleipnir` opens the team chat (a manager and eight
-  workers); `sleipnir --swarm 0` is a single agent; `sleipnir web` is the browser UI;
+- how to start: `cd their-project && sleipnir` opens the chat with the main agent, which
+  starts child agents for parts of a job when that pays; `sleipnir --no-agents` keeps it to
+  a single agent; `sleipnir web` is the browser UI;
 - what is left for them, if anything (a PATH line, a login, a doctor failure).
 
 Docs: docs/GETTING-STARTED.md, docs/PROVIDERS.md, docs/CONFIGURATION.md.

@@ -265,7 +265,7 @@ func TestUndoCaptureFromDiskIsVetted(t *testing.T) {
 		t.Fatal(err)
 	}
 	rep, err := e.s.RestoreUndo(id)
-	if err != nil || len(rep.Files) != 0 || e.read("a.txt") != "a" {
+	if err != nil || len(rep.Files) != rep.Count(OutcomeKept) || e.read("a.txt") != "a" {
 		t.Fatalf("a vetted capture does nothing: %+v %v", rep, err)
 	}
 }

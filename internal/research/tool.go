@@ -265,7 +265,7 @@ func StatusText(root string, r *Run) string {
 	fmt.Fprintf(&b, "Pages written %d/%d planned · fact-checked %d · %d words\n", c.Pages, c.Planned, c.Reviewed, c.Words)
 	if r.Plan != nil {
 		b.WriteString("Tracks:")
-		for _, tr := range r.Plan.Tracks {
+		for i, tr := range r.Plan.Tracks {
 			ns, nf := 0, 0
 			for _, s := range r.Sources {
 				if contains(s.Tracks, tr.ID) {
@@ -277,7 +277,10 @@ func StatusText(root string, r *Run) string {
 					nf++
 				}
 			}
-			fmt.Fprintf(&b, " %s %s (%d sources, %d findings);", tr.ID, clipText(tr.Title, 40), ns, nf)
+			if i > 0 {
+				b.WriteString(";")
+			}
+			fmt.Fprintf(&b, " %s %s (%d %s, %d %s)", tr.ID, clipText(tr.Title, 40), ns, plural(ns, "source", "sources"), nf, plural(nf, "finding", "findings"))
 		}
 		b.WriteString("\n")
 	}
@@ -635,7 +638,7 @@ func (t *Tool) cite(ctx context.Context, env *tools.Env, in input) (string, erro
 	}
 	s := r.SourceByID(id)
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s: %s (%s, %s) — %d quotes found on the page and kept, %d in all.", id, s.Title, s.Site, s.Kind, added, len(s.Quotes))
+	fmt.Fprintf(&b, "%s: %s (%s, %s) — %d %s found on the page and kept, %d in all.", id, s.Title, s.Site, s.Kind, added, plural(added, "quote", "quotes"), len(s.Quotes))
 	if len(rejected) > 0 {
 		b.WriteString("\nNot kept:\n- " + strings.Join(rejected, "\n- "))
 	}
@@ -737,9 +740,9 @@ func (t *Tool) note(env *tools.Env, in input) (string, error) {
 		return "", err
 	}
 	if existed {
-		return fmt.Sprintf("%s already records this claim; its sources now include the ones you named. %d findings in all.", id, len(r.Findings)), nil
+		return fmt.Sprintf("%s already records this claim; its sources now include the ones you named. %d %s in all.", id, len(r.Findings), plural(len(r.Findings), "finding", "findings")), nil
 	}
-	return fmt.Sprintf("%s noted (%s confidence). %d findings in all.", id, conf, len(r.Findings)), nil
+	return fmt.Sprintf("%s noted (%s confidence). %d %s in all.", id, conf, len(r.Findings), plural(len(r.Findings), "finding", "findings")), nil
 }
 
 // snippet records code from a mature project, after finding it on its page.
@@ -1144,7 +1147,7 @@ func (t *Tool) check(in input) (string, error) {
 	var b strings.Builder
 	err := t.store.View(in.Run, func(r *Run) error {
 		rep := Check(t.store.root, r)
-		fmt.Fprintf(&b, "Phase %s: %d problems, %d warnings.\n", rep.Phase, len(rep.Problems), len(rep.Warnings))
+		fmt.Fprintf(&b, "Phase %s: %d %s, %d %s.\n", rep.Phase, len(rep.Problems), plural(len(rep.Problems), "problem", "problems"), len(rep.Warnings), plural(len(rep.Warnings), "warning", "warnings"))
 		all := append(append([]Problem(nil), rep.Problems...), rep.Warnings...)
 		if in.Offset < 0 || in.Offset > len(all) {
 			in.Offset = 0
@@ -1177,9 +1180,10 @@ func (t *Tool) build(in input) (string, error) {
 		t.OnBuild(snap)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "wiki built: %s/index.html, %d pages, %d sources, search over %d entries.", filepath.ToSlash(rel(t.store.root, SiteDir(t.store.root, r.Slug))), res.Pages, len(r.Sources), res.Indexed)
+	fmt.Fprintf(&b, "wiki built: %s/index.html, %d %s, %d %s, search over %d %s.", filepath.ToSlash(rel(t.store.root, SiteDir(t.store.root, r.Slug))), res.Pages, plural(res.Pages, "page", "pages"),
+		len(r.Sources), plural(len(r.Sources), "source", "sources"), res.Indexed, plural(res.Indexed, "entry", "entries"))
 	if n := res.Report.Blocking(); n > 0 {
-		fmt.Fprintf(&b, "\n%d problems keep it from being finished (action check lists them); the first:", n)
+		fmt.Fprintf(&b, "\n%d %s from being finished (action check lists them); the first:", n, plural(n, "problem keeps it", "problems keep it"))
 		k := 0
 		for _, p := range res.Report.Problems {
 			if p.Phase == PhasePublish {

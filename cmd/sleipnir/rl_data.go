@@ -34,7 +34,7 @@ type sample struct {
 // findSamples resolves each path to the rollouts under it: a sample directory
 // (it holds episode.json), a run directory (its <task>/<sample> children), or a
 // directory of run directories. A directory that holds a session's log
-// (events.jsonl) and no episode.json is an ordinary session (chat, run, swarm,
+// (events.jsonl) and no episode.json is an ordinary session (chat, run,
 // web, or a directory of them): its episode is built from the log, with no task,
 // no policy and no verifier verdict, so it is flagged weak_label and every model
 // in it is a teacher. The result is sorted by path, so exports are deterministic

@@ -16,7 +16,7 @@ const mcpServeUsage = `usage: sleipnir mcp serve [flags]
 
 Serves Sleipnir over the Model Context Protocol on stdin and stdout, so that
 another harness (Claude Code, Codex, an editor) can start goals with Sleipnir's
-agents and teams and follow them. Each goal runs as 'sleipnir run --json'.
+agents (the main agent and the child agents it starts) and follow them. Each goal runs as 'sleipnir run --json'.
 The flags are the limits of every run; a caller cannot widen them.
 
 A caller names each run's folder (sleipnir_start's cwd), and may have a new

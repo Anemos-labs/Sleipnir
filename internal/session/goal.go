@@ -20,7 +20,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/plan"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/scan"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -42,7 +41,7 @@ func (s *Session) ClearGoalPlan() {
 }
 
 // JudgeGoal checks completion against searchable durable tool evidence across
-// workers and turns. Inspection is read-only and bounded; failures never certify
+// agents and turns. Inspection is read-only and bounded; failures never certify
 // completion. worked reports tool activity in the latest agent turn. A goal that
 // drives a deep scan is judged from the scan's ledger instead (scanJudgment).
 //
@@ -103,15 +102,6 @@ func (s *Session) JudgeGoal(ctx context.Context, g *goal.State) (v goal.Verdict,
 		c = g.Reconcile(c)
 		confirm = c.Kind
 		v = goal.Confirm(v, c)
-	}
-	if v.Kind == goal.Done && s.Swarm != nil {
-		snapshot := s.Swarm.Board.Snapshot()
-		for _, task := range snapshot.Tasks {
-			if goalTaskUnfinished(task, snapshot) {
-				v = goal.Verdict{Kind: goal.Continue, Reason: "the task board still contains unfinished work", Left: []string{"Repair or explicitly resolve existing task " + task.ID + " before completing the goal"}}
-				break
-			}
-		}
 	}
 	left := v.Left
 	if left == nil {
@@ -187,13 +177,6 @@ func (s *Session) judgeOn(ctx context.Context, g *goal.State, j judgeRunner, ans
 		return goal.Verdict{Kind: goal.Continue}, err
 	}
 	prompt.Messages[0].Blocks = append(prompt.Messages[0].Blocks, core.Text("Current harness roster (requested model identities, not proof of task correctness):\n"+roster))
-	if s.Swarm != nil {
-		var board strings.Builder
-		for _, task := range s.Swarm.Board.Snapshot().Tasks {
-			fmt.Fprintf(&board, "%s %s closure=%s target=%s %s\n", task.ID, task.Status, task.Closure.Kind(), task.Closure.Target(), task.Title)
-		}
-		prompt.Messages[0].Blocks = append(prompt.Messages[0].Blocks, core.Text("Current task board (status only, not proof of correctness):\n"+board.String()))
-	}
 	est := core.NewBytesEstimator()
 	unread := 0  // answers in a row that were neither an evidence request nor a verdict
 	empties := 0 // answers in a row with no text at all
@@ -422,39 +405,6 @@ func judgeInspection(text string) (req evidenceRequest, ok bool) {
 	return req, ok
 }
 
-// goalTaskUnfinished distinguishes unresolved work from explicit dispositions.
-// Superseded chains must terminate in a completed replacement; cycles, missing
-// targets, blocked work and exhausted verification remain incomplete.
-func goalTaskUnfinished(task swarm.Task, snapshot *swarm.Snapshot) bool {
-	seen := map[string]bool{}
-	following := false
-	for {
-		if seen[task.ID] {
-			return true
-		}
-		seen[task.ID] = true
-		if task.Status == swarm.StatusDone {
-			return false
-		}
-		if task.Status != swarm.StatusFailed {
-			return true
-		}
-		switch task.Closure.Kind() {
-		case swarm.CloseCanceled, swarm.CloseDenied:
-			return following
-		case swarm.CloseSuperseded:
-			following = true
-			var ok bool
-			task, ok = snapshot.Task(task.Closure.Target())
-			if !ok {
-				return true
-			}
-		default:
-			return true
-		}
-	}
-}
-
 // judgeEvent is the log record of a judge's verdict: its kind, its reason and what it found missing, so that the history of a
 // session shows the verdicts a standing goal had.
 const judgeEvent = "goal.judge"
@@ -509,8 +459,6 @@ func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) 
 		return "goal paused: " + why + ". /goal resume goes on, /goal clear drops it", "", j
 	}
 	switch {
-	case s.Swarm != nil && s.Swarm.Stopped():
-		return pause("you stopped the team")
 	case errors.Is(turnErr, context.Canceled):
 		return pause("you interrupted it")
 	case turnErr != nil:
@@ -526,15 +474,12 @@ func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) 
 		return pause("the turn failed")
 	}
 	v, worked, err := s.JudgeGoal(ctx, g)
-	if s.Swarm != nil && s.Swarm.Stopped() {
-		return pause("you stopped the team") // stopped while the judge ran: a continuation would lift the person's stop
-	}
 	if err != nil {
 		j.Err = err
 		if pe, ok := provider.AsError(err); ok && pe.Outage() != provider.NotOutage && ctx.Err() == nil && g.Outages < goal.MaxOutageTurns && g.Turns < g.Max {
 			// The judge's model is down after its own retries: the goal goes on, a bounded number of times in a row, as it does
-			// after a turn that failed on an outage, and the next judge sees this turn's work as well. In a team build the
-			// judge's endpoint stopped answering for a few minutes and the goal stayed paused while the person was away.
+			// after a turn that failed on an outage, and the next judge sees this turn's work as well: a judge's endpoint
+			// that stops answering for a few minutes would otherwise leave the goal paused while the person is away.
 			g.Outages++
 			g.Turns++
 			why := short(tools.SanitizeForTerminal(pe.Error()), 100)
@@ -571,82 +516,21 @@ func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) 
 // GoalResume takes the pause off g and returns a note for the person and the message that sends the agent on ("" when there is
 // none). A goal paused on a turn that was not judged (it was interrupted or failed, the chat was restarted, or the judge could not be
 // asked) is judged first: the judge's last verdict predates that turn, and its "not met yet" would send the agent to redo work it may
-// have done since; j is that judgment (zero when there was none). While the team's board has unfinished tasks the judge is not asked,
-// since it could not find the goal met, and the continuation names those tasks instead of the stale verdict. g is changed.
+// have done since; j is that judgment (zero when there was none). g is changed.
 func (s *Session) GoalResume(ctx context.Context, g *goal.State) (note, next string, j GoalJudgment) {
 	unjudged := g.Unjudged
 	g.Paused, g.Repeats, g.Unjudged, g.Outages = "", 0, false, 0
 	g.Max = g.Turns + goal.MaxTurns
 	if unjudged {
-		if open := s.unfinishedGoalTasks(); len(open) > 0 {
-			// The judge's verdict could only be "not met": a goal is not met while its board has unfinished work (JudgeGoal). Asking
-			// it costs minutes of evidence reads before the team goes on; the last verdict is stale, so the continuation leaves it out.
-			g.Turns++
-			why := "the board still has unfinished tasks (" + strings.Join(open, ", ") + ")"
-			return "goal resumed without judging the interrupted turn: " + why, s.GoalContinuation(g, goal.Verdict{Kind: goal.Continue, Reason: why}), j
-		}
-		if s.Swarm != nil && len(s.Swarm.Board.Snapshot().Tasks) == 0 {
-			// The team was interrupted before its manager handed out any work (a restart during the first plan): there is nothing for
-			// the judge to read yet, and its evidence reads would hold the team for minutes. The next turn's end is judged as usual.
-			g.Turns++
-			why := "the team has no tasks yet: the manager's plan was interrupted"
-			return "goal resumed without judging the interrupted turn: " + why, s.GoalContinuation(g, goal.Verdict{Kind: goal.Continue, Reason: why}), j
-		}
 		return s.GoalJudged(ctx, g, nil)
 	}
 	g.Turns++
 	return "", s.GoalContinuation(g, goal.Verdict{Kind: goal.Continue, Reason: g.Reason}), j
 }
 
-// unfinishedGoalTasks are the ids of the team's tasks that keep a goal from being met (goalTaskUnfinished), at most maxListed of them
-// and then "+N more"; nil without a team.
-func (s *Session) unfinishedGoalTasks() []string {
-	if s.Swarm == nil {
-		return nil
-	}
-	const maxListed = 5
-	snapshot := s.Swarm.Board.Snapshot()
-	var ids []string
-	n := 0
-	for _, task := range snapshot.Tasks {
-		if goalTaskUnfinished(task, snapshot) {
-			if n++; n <= maxListed {
-				ids = append(ids, task.ID)
-			}
-		}
-	}
-	if n > maxListed {
-		ids = append(ids, fmt.Sprintf("+%d more", n-maxListed))
-	}
-	return ids
-}
-
-// GoalContinuation is the message that sends the agent on after verdict v (goal.Continuation), with, for the manager of a team, the
-// workers that are free (swarm.FreeCapacity), sized to what the verdict found missing.
+// GoalContinuation is the message that sends the agent on after verdict v (goal.Continuation).
 func (s *Session) GoalContinuation(g *goal.State, v goal.Verdict) string {
-	msg := goal.Continuation(g, s.GoalPlan(), v)
-	if s.Swarm != nil {
-		if line := s.Swarm.FreeCapacity(leftCount(v.Left)); line != "" {
-			msg += "\n\n" + line
-		}
-	}
-	return msg
-}
-
-// leftCount is how many items a verdict's left list stands for: its entries, where a closing "and N more..." entry stands for N.
-func leftCount(left []string) int {
-	n := 0
-	for _, l := range left {
-		var more int
-		if _, err := fmt.Sscanf(strings.TrimSpace(l), "and %d more", &more); err == nil && more > 0 {
-			n += more
-			continue
-		}
-		if strings.TrimSpace(l) != "" {
-			n++
-		}
-	}
-	return n
+	return goal.Continuation(g, s.GoalPlan(), v)
 }
 
 // withUnheard is the answer a judge reads: the latest one, after the answers of earlier turns that no judge could read (unheard).
@@ -694,14 +578,14 @@ func (s *Session) noteObjective(g *goal.State) {
 	s.mu.Unlock()
 	if slug := pentest.ObjectiveSlug(g.Objective); slug != "" {
 		if s.pentest == nil {
-			s.notice("", "pentest: this goal drives the run "+slug+", but the pentest plugin is off, so the team has no pentest tool: stop, run sleipnir plugins enable pentest, and start the session again")
+			s.notice("", "pentest: this goal drives the run "+slug+", but the pentest plugin is off, so the session has no pentest tool: stop, run sleipnir plugins enable pentest, and start the session again")
 		} else if err := s.pentest.store.Bind(slug); err != nil {
 			s.notice("", "pentest: "+err.Error())
 		}
 	}
 	if slug := scan.ObjectiveSlug(g.Objective); slug != "" {
 		if s.scan == nil {
-			s.notice("", "scan: this goal drives the scan "+slug+", but the scan plugin is off, so the team has no scan tool: stop, run sleipnir plugins enable scan, and start the session again")
+			s.notice("", "scan: this goal drives the scan "+slug+", but the scan plugin is off, so the session has no scan tool: stop, run sleipnir plugins enable scan, and start the session again")
 		} else if _, err := s.scan.store.Bind(slug); err != nil {
 			s.notice("", "scan: "+err.Error())
 		}
@@ -856,8 +740,8 @@ func restorePlans(log string, store *plan.Store) {
 			if json.Unmarshal(c.Input, &in) != nil {
 				return nil
 			}
-			// As the plan tool judged it: a manager's steps may be doing at once.
-			if items, err := plan.NormalizeSaved(in.Items, e.Agent == managerAgent); err == nil {
+			// As the plan tool judged it.
+			if items, err := plan.NormalizeSaved(in.Items, false); err == nil {
 				last[e.Agent] = applied{id: c.ID, prev: store.Get(e.Agent)}
 				store.Set(e.Agent, items)
 			}

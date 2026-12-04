@@ -2,61 +2,12 @@ package agentdefs
 
 import (
 	"context"
-	"go/ast"
-	"go/parser"
-	"go/token"
-	"go/types"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/perm"
 )
-
-// Role must keep the fields of swarm.Role, in order, so that the swarm can
-// convert with swarm.Role(def.ToRole()). This package may not import the swarm,
-// so the test reads its source instead; it is skipped when the file is not
-// where the repository layout puts it.
-func TestRoleMatchesSwarmRole(t *testing.T) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, filepath.Join("..", "swarm", "roles.go"), nil, 0)
-	if err != nil {
-		t.Skipf("cannot read the swarm's roles.go: %v", err)
-	}
-	var want []string
-	ast.Inspect(f, func(n ast.Node) bool {
-		ts, ok := n.(*ast.TypeSpec)
-		if !ok || ts.Name.Name != "Role" {
-			return true
-		}
-		st, ok := ts.Type.(*ast.StructType)
-		if !ok {
-			return true
-		}
-		for _, fld := range st.Fields.List {
-			// ExprString, not a type assertion to *ast.Ident: a slice or
-			// pointer field added to swarm.Role must show up as drift, not
-			// as a nil dereference in this test.
-			typ := types.ExprString(fld.Type)
-			for _, name := range fld.Names {
-				want = append(want, name.Name+" "+typ)
-			}
-		}
-		return false
-	})
-	if len(want) == 0 {
-		t.Skip("swarm.Role not found in roles.go")
-	}
-	var got []string
-	rt := reflect.TypeOf(Role{})
-	for i := 0; i < rt.NumField(); i++ {
-		got = append(got, rt.Field(i).Name+" "+rt.Field(i).Type.String())
-	}
-	if strings.Join(got, ", ") != strings.Join(want, ", ") {
-		t.Fatalf("agentdefs.Role no longer matches swarm.Role:\n got %v\nwant %v", got, want)
-	}
-}
 
 func TestProfileRules(t *testing.T) {
 	tests := []struct {

@@ -13,7 +13,10 @@ func TestEffortCommandShowsChangesAndResetsWithoutRestart(t *testing.T) {
 		{"/effort", "effort: default"},
 		{"/effort MAX", "effort: max"},
 		{"/effort medium", "effort: medium"},
-		{"/effort unrecognized", "effort: default"},
+		{"/effort unrecognized", "effort: the level is default, none, minimal, low, medium, high, xhigh or max; got \"unrecognized\""},
+		{"/effort", "effort: medium"}, // a word that names no level leaves the effort as it was
+		{"/effort very high", "effort: xhigh"},
+		{"/effort ultra", "effort: max"},
 		{"/effort low", "effort: low"},
 		{"/effort default", "effort: default"},
 	} {

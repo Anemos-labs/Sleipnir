@@ -218,7 +218,7 @@ func (t *Tool) seams(in input, agent string) (string, error) {
 			if !r.seamReady(s) {
 				return fmt.Errorf("%s joins a shard that is not mapped yet: map %s and %s first", s.ID, s.A, s.B)
 			}
-			if s.Claimed != "" && s.Claimed != agent {
+			if t.taken(s.Claimed, agent) {
 				return fmt.Errorf("%s is claimed by %s; take another", s.ID, s.Claimed)
 			}
 			s.Claimed, s.Seen = agent, len(s.Edges)
@@ -322,7 +322,7 @@ func (t *Tool) seam(ctx context.Context, in input, agent string) (string, error)
 	if !snap.seamReady(s) {
 		return "", fmt.Errorf("%s joins a shard that is not mapped yet: map %s and %s first", s.ID, s.A, s.B)
 	}
-	if s.Claimed != "" && s.Claimed != agent {
+	if t.taken(s.Claimed, agent) {
 		return "", fmt.Errorf("%s is claimed by %s; take another", s.ID, s.Claimed)
 	}
 	if s.Claimed != agent {

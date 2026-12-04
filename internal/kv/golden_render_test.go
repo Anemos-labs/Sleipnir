@@ -53,7 +53,7 @@ func goldenTools(t testing.TB) []core.ToolSpec {
 	return tools
 }
 
-// boardView is the always-fresh tail as the swarm renders it (a <live> frame).
+// boardView is the always-fresh tail as a harness renders it (a <live> frame).
 func boardView(version int, t2 string) string {
 	return "<live board=\"v" + strconv.Itoa(version) + "\">\n" +
 		"you: be-1 (backend) · T-1 · ctx 2k\n" +

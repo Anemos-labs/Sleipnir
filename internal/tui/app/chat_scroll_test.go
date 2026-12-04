@@ -51,13 +51,11 @@ func TestToolSummary(t *testing.T) {
 		{"grep", `{"pattern":"TODO"}`, "TODO"},
 		{"web_fetch", `{"url":"https://example.com/x"}`, "https://example.com/x"},
 		{"web_search", `{"query":"go generics"}`, "go generics"},
-		{"task", `{"action":"accept","id":"T1"}`, "accept T1"},
-		{"task", `{"action":"create","title":"Fix Slugify"}`, "Fix Slugify"},
-		{"task", `{"action":"list"}`, "list"},
-		{"spawn", `{"role":"backend","task":"T1","brief":"x"}`, "backend · T1"},
-		{"spawn", `{"agent":"be-2","task":"T4"}`, "be-2 · T4"},
-		{"spawn", `{"task":"fix the parser"}`, "fix the parser"},
-		{"spawn", `{"role":"tester"}`, "tester"},
+		{"agent", `{"action":"spawn","work":"test","name":"auth-tests","prompt":"cover the refresh\nand the errors"}`, "spawn test auth-tests · cover the refresh …"},
+		{"agent", `{"action":"wait","ids":["auth-1","docs-2"]}`, "wait auth-1, docs-2"},
+		{"agent", `{"action":"wait"}`, "wait"},
+		{"agent", `{"action":"send","id":"auth-1","prompt":"also the errors"}`, "send auth-1 · also the errors"},
+		{"agent", `{"action":"close","id":"auth-1","discard":true}`, "close auth-1"},
 		{"bash", `{}`, ""},
 		{"bash", `not json`, ""},
 		{"bash", ``, ""},
@@ -141,12 +139,12 @@ func TestAFailedToolIsMarkedAndKeepsItsOutput(t *testing.T) {
 	}
 }
 
-func TestAWorkersToolIsOneLine(t *testing.T) {
+func TestAChildsToolIsOneLine(t *testing.T) {
 	k := goldenLook(true)
 	call := core.Block{ToolName: "bash", Input: []byte(`{"command":"go test ./..."}`)}
-	lines, exp := k.toolLines(doneTool{agent: "be-2", worker: true, call: call, res: toolResult{Text: "a\nb\nc"}, took: time.Second}, 70)
-	if got := plainLines(lines); len(got) != 1 || got[0] != "[be-2] ● Bash go test ./...  ✓ 1.0s" || exp != nil {
-		t.Errorf("a worker's call is one line that says whose it is: %q", got)
+	lines, exp := k.toolLines(doneTool{agent: "be-2", child: true, call: call, res: toolResult{Text: "a\nb\nc"}, took: time.Second}, 70)
+	if got := plainLines(lines); len(got) != 1 || got[0] != "be-2 › ● Bash go test ./...  ✓ 1.0s" || exp != nil {
+		t.Errorf("a child's call is one line that says whose it is: %q", got)
 	}
 }
 
@@ -216,8 +214,8 @@ func TestPromptLinesCutAVeryLongPrompt(t *testing.T) {
 func TestNoticeLinesHangUnderTheirSign(t *testing.T) {
 	k := goldenLook(true)
 	got := plainLines(k.noticeLines("be-2", "warn", "a rather long warning that has to go over more than one line of the window", 30, false))
-	if len(got) < 3 || !strings.HasPrefix(got[0], "  ⚠ [be-2] ") || !strings.HasPrefix(got[1], "           ") {
-		t.Errorf("a notice of a worker says whose, and hangs: %q", got)
+	if len(got) < 3 || !strings.HasPrefix(got[0], "be-2 › ⚠ ") || !strings.HasPrefix(got[1], "         ") {
+		t.Errorf("a notice of a child says whose, and hangs: %q", got)
 	}
 	got = plainLines(k.noticeLines("main", "error", "boom", 30, true))
 	if !reflect.DeepEqual(got, []string{"  ✗ boom"}) {
@@ -232,8 +230,8 @@ func TestNoticeLinesHangUnderTheirSign(t *testing.T) {
 func TestTurnSummaryIsOneLine(t *testing.T) {
 	k := goldenLook(true)
 	res := TurnResult{Steps: 3, CostUSD: 0.0123, HitRatio: 0.5}
-	got := k.turnSummary(1400*time.Millisecond, res, 100).Plain()
-	for _, want := range []string{"──", duration(time.Second), "3 steps", widget.USD(0.0123)} {
+	got := k.turnSummary(1400*time.Millisecond, 3, res, 100).Plain()
+	for _, want := range []string{"── 1s ·", "3 tool calls", widget.USD(0.0123)} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the summary %q lacks %q", got, want)
 		}
@@ -242,10 +240,14 @@ func TestTurnSummaryIsOneLine(t *testing.T) {
 	if strings.Contains(got, "cache") || strings.Contains(got, "saved") {
 		t.Errorf("the summary carries statistics: %q", got)
 	}
-	if got := k.turnSummary(time.Second, TurnResult{Steps: 1}, 100).Plain(); !strings.Contains(got, "1 step") || strings.Contains(got, "1 steps") {
-		t.Errorf("one step: %q", got)
+	if got := k.turnSummary(time.Second, 1, TurnResult{Steps: 1}, 100).Plain(); !strings.Contains(got, "1 tool call") || strings.Contains(got, "1 tool calls") {
+		t.Errorf("one tool call: %q", got)
 	}
-	if w := k.turnSummary(time.Hour, res, 20).Width(); w > 20 {
+	// a turn in which no agent called a tool (an answer from what the model knows) says nothing of tools, not "0 tool calls"
+	if got := k.turnSummary(time.Second, 0, TurnResult{Steps: 1}, 100).Plain(); strings.Contains(got, "tool") || strings.Contains(got, "step") {
+		t.Errorf("no tool call: %q", got)
+	}
+	if w := k.turnSummary(time.Hour, 3, res, 20).Width(); w > 20 {
 		t.Errorf("the summary is cut to the window: %d cells", w)
 	}
 }
@@ -330,34 +332,16 @@ func TestTextLinesTabsAndEscapes(t *testing.T) {
 	}
 }
 
-// The banner says when the chat is a team and how big: the default chat is one, and nothing else on the screen says so.
-func TestBannerSaysHowBigTheTeamIs(t *testing.T) {
-	k := goldenLook(true)
-	solo := strings.Join(plainLines(k.bannerLines(ChatInfo{Version: "dev", Model: "m", Cwd: "/p"}, 100)), "\n")
-	team := strings.Join(plainLines(k.bannerLines(ChatInfo{Version: "dev", Model: "m", Cwd: "/p", Swarm: true, Workers: 8}, 100)), "\n")
-	if strings.Contains(solo, "team") || !strings.Contains(team, "manager + 8 workers") {
-		t.Errorf("solo:\n%s\nteam:\n%s", solo, team)
-	}
-	// and what the team is for, once: a person who has never seen it should not have to guess why there are eight
-	if strings.Contains(solo, "manager") || !strings.Contains(team, "manager can edit files") {
-		t.Errorf("the team's one line of explanation is missing, or shown to a single agent:\n%s", team)
-	}
-}
-
-// A long directory gives way, keeping its tail, so that the model, the budget and the size of the team are always on the line: they were
-// cut off the end of it, where nobody could tell the chat was a team. On a narrow screen what does not fit is left out (the directory first,
-// then the version, then the budget), not cut off the end.
-func TestBannerShortensALongDirectoryNotTheBudgetOrTheTeam(t *testing.T) {
+// A long directory gives way, keeping its tail, so that the model and the budget are always on the line. On a narrow screen what does
+// not fit is left out (the directory first, then the version, then the budget), not cut off the end.
+func TestBannerShortensALongDirectoryNotTheBudgetOrTheModel(t *testing.T) {
 	k := goldenLook(true)
 	info := ChatInfo{Version: "dev", Model: "deepseek/deepseek-v4-flash", Cwd: "/Users/someone/dev/work/clients/acme-corp/platform/services/billing-api",
-		Budget: "budget $50.00", Swarm: true, Workers: 8}
+		Budget: "budget $50.00"}
 	for _, width := range []int{120, 100, 90, 80, 60, 52} {
 		first := plainLines(k.bannerLines(info, width))[0]
-		if !strings.Contains(first, "8 workers") || !strings.Contains(first, "deepseek-v4-flash") || cell.StringWidth(first) > width {
-			t.Errorf("width %d: the team and the model are on the line, which fits (%d cells):\n%s", width, cell.StringWidth(first), first)
-		}
-		if width >= 80 && !strings.Contains(first, "manager + 8 workers") {
-			t.Errorf("width %d: the team is named as a manager and its workers:\n%s", width, first)
+		if !strings.Contains(first, "deepseek-v4-flash") || cell.StringWidth(first) > width {
+			t.Errorf("width %d: the model is on the line, which fits (%d cells):\n%s", width, cell.StringWidth(first), first)
 		}
 		if width >= 80 && !strings.Contains(first, "budget $50.00") {
 			t.Errorf("width %d: the budget is on the line:\n%s", width, first)
@@ -369,7 +353,7 @@ func TestBannerShortensALongDirectoryNotTheBudgetOrTheTeam(t *testing.T) {
 	if first := plainLines(k.bannerLines(info, 300))[0]; !strings.Contains(first, info.Cwd) {
 		t.Errorf("a wide screen shows the whole directory:\n%s", first)
 	}
-	if first := plainLines(k.bannerLines(info, 80))[0]; strings.Contains(first, "acme") || strings.Contains(first, "…") {
+	if first := plainLines(k.bannerLines(info, 64))[0]; strings.Contains(first, "acme") || strings.Contains(first, "…") {
 		t.Errorf("with no room for a useful piece of the directory, none of it is shown:\n%s", first)
 	}
 }

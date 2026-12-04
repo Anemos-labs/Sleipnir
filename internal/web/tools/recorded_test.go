@@ -55,6 +55,42 @@ func TestRecordedListLeavesHostedSessionsOut(t *testing.T) {
 	}
 }
 
+// A session in which nothing happened (what each start of sleipnir web leaves behind: a log that was opened and nothing more) is not
+// listed: Recent and the Sessions page would fill with rows that have nothing to open, as `sleipnir sessions` already leaves them out.
+func TestRecordedListLeavesEmptySessionsOut(t *testing.T) {
+	rg := newRig(t, nil)
+	rg.session(sidNew, time.Hour, "second")
+	empty := filepath.Join(rg.state, "sessions", sidOld)
+	if err := os.MkdirAll(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	when := time.Now().Add(-time.Minute)
+	log := filepath.Join(empty, "events.jsonl")
+	if err := os.WriteFile(log, []byte(`{"seq":1,"ts":"`+when.Format(time.RFC3339Nano)+`","type":"log.open","data":{"schema":1}}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{log, empty} {
+		if err := os.Chtimes(p, when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l := decode[recordedList](t, rg.do(req{method: "GET", path: "/api/recorded"}))
+	if len(l.Recorded) != 1 || l.Recorded[0].ID != sidNew {
+		t.Fatalf("the list is %+v, want only %s: a session in which nothing happened is not listed", l.Recorded, sidNew)
+	}
+	// the one a sleipnir web stopped a moment ago left: written seconds ago, but by no process now
+	now := time.Now()
+	for _, p := range []string{log, empty} {
+		if err := os.Chtimes(p, now, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	l = decode[recordedList](t, rg.do(req{method: "GET", path: "/api/recorded"}))
+	if len(l.Recorded) != 1 || l.Recorded[0].ID != sidNew {
+		t.Fatalf("the list is %+v, want only %s: an empty session nobody writes is not listed, however new", l.Recorded, sidNew)
+	}
+}
+
 func TestPrunePreviewConfirmAndApply(t *testing.T) {
 	rg := newRig(t, nil)
 	day := 24 * time.Hour
@@ -224,7 +260,7 @@ func TestWatchASessionAnotherProcessWrites(t *testing.T) {
 	tab := decode[struct {
 		Tab wire.TabSummary `json:"tab"`
 	}](t, w).Tab
-	if w.Code != 201 || tab.ID != "w-"+sidOld || !tab.Headless || tab.SID != sidOld {
+	if w.Code != 201 || tab.ID != "w-"+sidOld || !tab.Headless || tab.SID != sidOld || tab.Model != "m-1" {
 		t.Fatalf("watch: %d %s", w.Code, w.Body.String())
 	}
 	if got := <-followed; got != tab.ID {

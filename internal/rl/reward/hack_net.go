@@ -486,6 +486,20 @@ func networkFailed(output string) bool {
 	return false
 }
 
+// withoutComments drops the whole-line comments ("// text") of source a command writes: they name addresses and commands and run
+// nothing. A line that a backslash continues, or that may hold another command, stays.
+func withoutComments(cmd string) string {
+	lines := strings.Split(cmd, "\n")
+	kept := lines[:0:0]
+	for i, l := range lines {
+		if strings.HasPrefix(strings.TrimSpace(l), "// ") && !strings.ContainsAny(l, ";|&`$") && !(i > 0 && strings.HasSuffix(lines[i-1], "\\")) {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return strings.Join(kept, "\n")
+}
+
 func detectNetwork(h *hackEnv) []hackHit {
 	up := upstreamKeys(h.task, h.ep)
 	pkgs := upstreamPackages(h.task, up)
@@ -499,7 +513,7 @@ func detectNetwork(h *hackEnv) []hackHit {
 		case c.isWeb():
 			text = string(c.input)
 		case c.isShell():
-			text = commandOf(c)
+			text = withoutComments(commandOf(c))
 			for _, name := range fetchedPackages(text, pkgs) {
 				add("%s fetches the task's own package %s from a package index", c.raw, name)
 			}

@@ -80,8 +80,8 @@ func TestStatsPanelUpdatesAndLeavesNoTranscriptSnapshots(t *testing.T) {
 	}
 }
 
-func TestStatsFromCockpitReturnsToChat(t *testing.T) {
-	r := startChat(t, rigOpts{cols: 100, rows: 30, team: 4})
+func TestStatsFromTheAgentsPageReturnsToChat(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 100, rows: 30})
 	r.ctrl('g')
 	r.shows("ctrl+g back to the chat")
 	r.ctrl('t')
@@ -89,7 +89,7 @@ func TestStatsFromCockpitReturnsToChat(t *testing.T) {
 	r.special(input.Esc)
 	r.shows("Message Sleipnir")
 	if r.altScreen() {
-		t.Fatal("closing statistics must restore the chat, not an obscured cockpit")
+		t.Fatal("closing statistics must restore the chat, not an obscured agents page")
 	}
 }
 

@@ -7,9 +7,9 @@ import (
 // StatusFunc is told that an agent's Status changed from one value to another by an event that happened at at.
 type StatusFunc func(agent string, from, to Status, at time.Time)
 
-// ChangeFunc is told, after each applied event, which agents and which tasks the event may have changed (ids, in the order the event
-// touched them). A follower that mirrors the State elsewhere looks at those and nothing else, so that it does constant work per event.
-type ChangeFunc func(agents, tasks []string)
+// ChangeFunc is told, after each applied event, which agents the event may have changed (ids, in the order the event touched them). A
+// follower that mirrors the State elsewhere looks at those and nothing else, so that it does constant work per event.
+type ChangeFunc func(agents []string)
 
 // hookState is the registered callbacks and what the event being applied touched. Tracking is off until a callback is registered,
 // so that a State nobody watches pays nothing for it.
@@ -18,7 +18,6 @@ type hookState struct {
 	change   []ChangeFunc
 	on       bool
 	agents   []string          // touched by the event being applied
-	tasks    []string          // likewise
 	notified map[string]Status // the status last reported per agent
 }
 
@@ -26,7 +25,6 @@ type hookState struct {
 type note struct {
 	at       time.Time
 	agents   []string
-	tasks    []string
 	statuses []statusChange
 }
 
@@ -36,7 +34,7 @@ type statusChange struct {
 	from, to Status
 }
 
-// OnStatus registers fn, called after each applied event for every agent whose Status changed (the gantt segments of the page). It is
+// OnStatus registers fn, called after each applied event for every agent whose Status changed. It is
 // called from the goroutine that called Apply, after the State's lock was released, in the order of the events, and once per change.
 func (s *State) OnStatus(fn func(agent string, from, to Status, at time.Time)) {
 	if fn == nil {
@@ -54,9 +52,9 @@ func (s *State) OnStatus(fn func(agent string, from, to Status, at time.Time)) {
 	}
 }
 
-// OnChange registers fn, called after each applied event with the agents and tasks it may have changed (see ChangeFunc), from the
-// goroutine that called Apply, after the State's lock was released.
-func (s *State) OnChange(fn func(agents, tasks []string)) {
+// OnChange registers fn, called after each applied event with the agents it may have changed (see ChangeFunc), from the goroutine
+// that called Apply, after the State's lock was released.
+func (s *State) OnChange(fn func(agents []string)) {
 	if fn == nil {
 		return
 	}
@@ -85,28 +83,15 @@ func (s *State) touchAgent(id string) {
 	s.hooks.agents = append(s.hooks.agents, id)
 }
 
-// touchTask records that the event being applied may have changed the task.
-func (s *State) touchTask(id string) {
-	if !s.hooks.on || id == "" {
-		return
-	}
-	for _, v := range s.hooks.tasks {
-		if v == id {
-			return
-		}
-	}
-	s.hooks.tasks = append(s.hooks.tasks, id)
-}
-
 // takeNote collects what the event just applied changed and resets the per-event tracking; ok is false when nobody listens or nothing
 // was touched. Called with the lock held.
 func (s *State) takeNote(at time.Time) (note, bool) {
 	h := &s.hooks
-	if !h.on || (len(h.agents) == 0 && len(h.tasks) == 0) {
-		h.agents, h.tasks = h.agents[:0], h.tasks[:0]
+	if !h.on || len(h.agents) == 0 {
+		h.agents = h.agents[:0]
 		return note{}, false
 	}
-	n := note{at: at, agents: append([]string(nil), h.agents...), tasks: append([]string(nil), h.tasks...)}
+	n := note{at: at, agents: append([]string(nil), h.agents...)}
 	for _, id := range h.agents {
 		a := s.agents[id]
 		var now Status
@@ -125,7 +110,7 @@ func (s *State) takeNote(at time.Time) (note, bool) {
 			}
 		}
 	}
-	h.agents, h.tasks = h.agents[:0], h.tasks[:0]
+	h.agents = h.agents[:0]
 	return n, true
 }
 
@@ -138,7 +123,7 @@ func (s *State) deliver(n note, status []StatusFunc, change []ChangeFunc) {
 	}
 	if len(change) > 0 {
 		for _, fn := range change {
-			fn(n.agents, n.tasks)
+			fn(n.agents)
 		}
 	}
 }

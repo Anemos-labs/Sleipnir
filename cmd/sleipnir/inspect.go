@@ -39,9 +39,9 @@ func cmdInspect(ctx context.Context, args []string) error {
 	fs.Usage = func() {
 		printHelp(os.Stderr, `usage: sleipnir inspect [flags] [SESSION | DIR]
 
-Serves a read-only web dashboard for the cache engine and the swarm, built from
-the session's event log: hit ratios, prompt layers per request, compactions,
-cache anomalies, swarm coordination and cost against a no-cache and a naive
+Serves a read-only web dashboard for the cache engine and the agent tree, built
+from the session's event log: hit ratios, prompt layers per request, compactions,
+cache anomalies, the child agents and cost against a no-cache and a naive
 baseline. With nothing named it is the newest session; a SESSION is an id (or the start of one), as "sleipnir replay" takes. A DIR is a session directory (events.jsonl and blobs/), or a directory of
 sessions to browse, such as the output of `+"`sleipnir rl rollout`"+`. While the session
 is still writing, the page follows the log live.

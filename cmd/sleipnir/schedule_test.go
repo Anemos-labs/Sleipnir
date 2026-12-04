@@ -11,6 +11,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/harden"
 	"github.com/anemos-labs/sleipnir/internal/sched"
+	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
 func TestDaemonTickStartsWhatIsDueOnceAndRecordsHowItEnded(t *testing.T) {
@@ -93,5 +94,81 @@ func TestScheduleAddExplainsAMissingCronAndModel(t *testing.T) {
 	}
 	if err := cmdSchedule(context.Background(), []string{"add", "--cron", "0 9 * * *", "--model", "mock/mock-1", "say hi"}); err != nil {
 		t.Errorf("a job with a model: %v", err)
+	}
+}
+
+// A job a session's command adds runs no looser than that session: the session's git mode when it names none, a stricter one when
+// it asks, and a looser one is refused. The person's own terminal (no session) chooses freely, and a job naming none keeps the
+// configuration's mode.
+func TestScheduleAddKeepsTheSessionsGitMode(t *testing.T) {
+	for _, c := range []struct{ asked, session, want string }{
+		{"", "", ""}, {"github", "", "github"}, {"", "local", "local"}, {"", "fork", "fork"}, {"local", "fork", "local"},
+		{"fork", "fork", "fork"}, {"github", "fork", "refused"}, {"fork", "local", "refused"}, {"nope", "", "refused"},
+	} {
+		got, err := jobGit(c.asked, c.session)
+		if err != nil {
+			got = "refused"
+		}
+		if got != c.want {
+			t.Errorf("--git %q in a %q session: %q, want %q", c.asked, c.session, got, c.want)
+		}
+	}
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(root, "state"))
+	t.Setenv(session.GitModeVar, "local")
+	t.Chdir(root)
+	if err := cmdSchedule(context.Background(), []string{"add", "--cron", "@daily", "--model", "mock/mock-1", "--git", "github", "push it"}); err == nil {
+		t.Error("a local session's command scheduled a github job")
+	}
+	if err := cmdSchedule(context.Background(), []string{"add", "--cron", "@daily", "--model", "mock/mock-1", "--sandbox", "docker", "tidy"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := scheduleStore().List()
+	if err != nil || len(jobs) != 1 || jobs[0].Git != "local" || jobs[0].Sandbox != "docker" {
+		t.Fatalf("jobs %+v %v", jobs, err)
+	}
+	var list bytes.Buffer
+	if err := listJobs(&list, scheduleStore(), time.Now()); err != nil || !strings.Contains(list.String(), "default, GitHub access Off (--git local), sandbox docker") {
+		t.Errorf("the list does not say what the job runs with: %v\n%s", err, list.String())
+	}
+}
+
+// The terminal pauses and resumes a job as the web page's Schedule does: a paused job stays listed and the daemon skips it, a resumed
+// one is due again, and an unknown id is an error that names it.
+func TestSchedulePauseAndResume(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(root, "state"))
+	t.Chdir(root)
+	if err := cmdSchedule(context.Background(), []string{"add", "--cron", "@hourly", "--model", "mock/mock-1", "tidy"}); err != nil {
+		t.Fatal(err)
+	}
+	st := scheduleStore()
+	later := time.Now().Add(3 * time.Hour)
+	if err := cmdSchedule(context.Background(), []string{"pause", "j1"}); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _ := st.List()
+	if len(jobs) != 1 || !jobs[0].Paused || len(sched.Due(jobs, later)) != 0 {
+		t.Fatalf("after pause: %+v", jobs)
+	}
+	var list bytes.Buffer
+	if err := listJobs(&list, st, later); err != nil || !strings.Contains(list.String(), "paused") {
+		t.Errorf("the list does not say the job is paused: %v\n%s", err, list.String())
+	}
+	var out bytes.Buffer
+	if err := pauseJob(&out, st, "j1", false, later); err != nil || !strings.Contains(out.String(), "j1: resumed; runs next at") {
+		t.Fatalf("resume: %v %q", err, out.String())
+	}
+	jobs, _ = st.List()
+	if jobs[0].Paused || len(sched.Due(jobs, later)) != 1 {
+		t.Errorf("after resume: %+v", jobs)
+	}
+	if err := cmdSchedule(context.Background(), []string{"resume", "j9"}); err == nil || !strings.Contains(err.Error(), `"j9"`) {
+		t.Errorf("an unknown job: %v", err)
+	}
+	if err := cmdSchedule(context.Background(), []string{"pause"}); err == nil || !strings.Contains(err.Error(), "want a job id") {
+		t.Errorf("no id: %v", err)
 	}
 }

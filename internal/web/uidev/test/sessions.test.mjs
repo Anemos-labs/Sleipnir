@@ -55,10 +55,11 @@ test('every field of a recorded session is shown as text', () => {
 test('the prune preview and the confirm texts', () => {
   const { SL } = page({ modules: ['91-views-b.js'] }), S = SL.toolkit.sessions;
   assert.equal(S.pruneText({ list: [rec('a', { ageS: 40 * 86400, mb: 2 })], mb: 2 }), 'would delete 1 session (2.0 MB):\n  a  40d  2.0 MB\n\nnothing is deleted without --yes');
+  assert.equal(S.pruneText({ list: [rec('m', { ageS: 300, mb: 2 }), rec('h', { ageS: 30 * 3600, mb: 2 }), rec('o', { ageS: 120 * 86400, mb: 2 })], mb: 6 }), 'would delete 3 sessions (6.0 MB):\n  m  5m  2.0 MB\n  h  30h  2.0 MB\n  o  4mo  2.0 MB\n\nnothing is deleted without --yes', 'ages read as the terminal\'s lists write them: a session of five minutes is not an hour old');
   assert.equal(S.pruneText({ list: [], mb: 0 }), 'would delete 0 sessions (0.0 MB):\n  none\n\nnothing is deleted without --yes');
   assert.equal(S.pruneText({ error: 'bad --older-than: 3x' }), 'bad --older-than: 3x');
   const sp = S.deleteSpec([rec('a'), rec('b')], 'delete');
-  assert.equal(sp.title, 'Delete 2 recorded sessions'); assert.equal(sp.ok, 'Delete them'); assert.match(sp.text, /Edits left in worker trees are kept as Git branches/);
+  assert.equal(sp.title, 'Delete 2 recorded sessions'); assert.equal(sp.ok, 'Delete them'); assert.match(sp.text, /Edits left in child agents’ worktrees are kept as Git branches/);
   assert.equal(S.deleteSpec([rec('a')], 'prune').title, 'Prune with --yes');
   assert.equal(S.doneNote('deleted', { list: [rec('a')], mb: 1.25 }).head, 'deleted 1 session, freed 1.3 MB');
 });
@@ -111,4 +112,6 @@ test('a live session card shows hostile text as text', () => {
   assert.ok(!hasMarkup(html)); assert.deepEqual(plain(scriptAttrs(html)), []); assert.ok(html.includes('&lt;img'));
   assert.match(html, /data-stop/); S.recorded = true; S.follow = true;
   const ro = SL.toolkit.sessions.cardHtml(S); assert.doesNotMatch(ro, /data-stop/); assert.match(ro, /watching/);
+  assert.match(html, />headless</, 'a session of this server that nobody answers says so');
+  assert.doesNotMatch(ro, /headless|nobody can answer/, 'a session another process runs (a terminal chat) is watched here: its person answers there');
 });

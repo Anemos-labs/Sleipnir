@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"math/rand"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -175,29 +176,6 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 
 	a.recordRequest(reqID, r, hot, check, prof, KindMain, true)
 
-	started := func(bool) {}
-	sharedWarm := false
-	if a.cfg.Gate != nil {
-		key := a.gateKey(&stack, prof, r.Prompt.Params)
-		// A gate that can tell who is asking lets a request that outranks the primer of
-		// a cold prefix through at once, as the governor would (a manager's request must
-		// not wait for a worker that is still queued for its slot).
-		var s func(bool)
-		var gerr error
-		if pg, ok := a.cfg.Gate.(PriorityGate); ok {
-			s, gerr = pg.EnterPrio(ctx, key, a.cfg.Priority)
-		} else {
-			s, gerr = a.cfg.Gate.Enter(ctx, key)
-		}
-		if gerr != nil {
-			return nil, 0, gerr
-		}
-		started = s
-		if w, ok := a.cfg.Gate.(interface{ Warm(string) bool }); ok {
-			sharedWarm = w.Warm(key)
-		}
-	}
-
 	req := &provider.Request{Prompt: r.Prompt, Label: reqID, Capture: a.cfg.CaptureTokens}
 	if prof.BindingControls && (opt.dropBinding || rebased) {
 		// Right after a declared rebase any thinking the strip missed would be a
@@ -217,9 +195,6 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	var reps repeatWatch
 	resp, err := a.call(callCtx, req, a.cfg.Priority, func(e provider.Event) {
 		a.forward(e)
-		if e.Kind == provider.EvStart {
-			started(true)
-		}
 		if stall != nil && e.Kind != provider.EvStart && e.Kind != provider.EvReset {
 			stall.Stop() // the model is answering: headers alone are not an answer (a stalled gateway sends them)
 		}
@@ -227,7 +202,6 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 			cancelCall(nil)
 		}
 	})
-	started(err == nil)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errImageStall) {
 		err = stallError()
 	}
@@ -250,14 +224,8 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 
 	// What should the provider have read? The exact prefix shared with the
 	// previous request, up to what its cache markers let it find, scaled by how far
-	// off our estimator was on that request. A first request has no predecessor;
-	// if the gate says the shared prefix was already warm when it was admitted,
-	// the shared prefix is the expectation.
+	// off our estimator was on that request. A first request has no predecessor.
 	expected := int(float64(check.ReadableTokens) * scale)
-	firstCheck := false
-	if first && sharedWarm && !prof.Cache.MessageBoundaries {
-		expected, firstCheck = r.SharedPrefixTokens(a.est), true
-	}
 
 	a.mu.Lock()
 	prevStart := a.lastStart
@@ -310,7 +278,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	if anomaly {
 		a.emit(events.TypeCacheAnomaly, map[string]any{
 			"kind": "low_hit", "req": reqID, "expected_read": expected, "actual_read": u.CacheReadTokens,
-			"missed": missed, "diverged": check.Diverged, "first_request": firstCheck,
+			"missed": missed, "diverged": check.Diverged,
 		})
 		if streak == 0 {
 			why, level := "", "warn"
@@ -532,22 +500,6 @@ func (a *Agent) cacheKey(s *kv.Stack) string {
 	return fmt.Sprintf("sl:%s:%s:%d", sid, s.GlobalKey().Short(), a.shard())
 }
 
-// gateKey identifies the physical prefix a request needs warm, for the fan-out
-// gate. It is two levels joined by "|", outermost first: the shared prefix on
-// this agent's engine (model, tools, constitution, shared pin, the request
-// parameters that key the messages tier, and the routing shard where the provider
-// routes by key) and, inside it, the role prefix (the role pin too). The gate
-// elects one primer per level, so agents of a second role, or on a second shard,
-// are not released onto a prefix that is still cold for them.
-func (a *Agent) gateKey(s *kv.Stack, prof provider.Profile, p core.Params) string {
-	shard := 0
-	if prof.Cache.KeyRouting {
-		shard = a.shard()
-	}
-	shared := fmt.Sprintf("%s/%d/%s.%s.%s", s.GlobalKey().Short(), shard, p.Thinking, p.Effort, p.ToolChoice)
-	return shared + "|" + s.PrefixKey().Short()
-}
-
 // retryNotice is the line a person sees while a request is being repeated: what failed (the kind of
 // failure, the HTTP status and what the endpoint said, bounded) and when the next attempt is. "server;
 // retrying in 877ms" says nothing to someone who has to decide whether to wait or to change model.
@@ -581,7 +533,7 @@ func outage(pe *provider.Error, unreachable bool) bool {
 }
 
 // maxOutageDelay is the longest wait between two attempts of a request that keeps failing for an outage: often enough to
-// notice when the endpoint is back, rarely enough that a swarm of workers waiting together is not a load on it.
+// notice when the endpoint is back, rarely enough that many agents waiting together are not a load on it.
 const maxOutageDelay = 30 * time.Second
 
 // retryDelay says whether a request that failed on attempt (counting from 0) is tried again, and after how long. Every failure gets
@@ -645,7 +597,11 @@ func (a *Agent) callOn(ctx context.Context, prov provider.Provider, req *provide
 			return nil, err
 		}
 		began := time.Now()
-		resp, err := prov.Do(ctx, req, on)
+		heard := on
+		if !failed.IsZero() && on != nil {
+			heard = a.recovered(on, req.Label, attempt, failed)
+		}
+		resp, err := prov.Do(ctx, req, heard)
 		if resp != nil {
 			rel(&resp.Usage, err)
 		} else {
@@ -704,6 +660,20 @@ func (a *Agent) callOn(ctx context.Context, prov provider.Provider, req *provide
 		}
 	}
 	return nil, last
+}
+
+// recovered is on for an attempt that follows failed ones: the first piece of the response it passes on is recorded as the endpoint
+// answering again (model.recover), so that nobody is told of an outage while a long answer streams.
+func (a *Agent) recovered(on func(provider.Event), label string, attempts int, failed time.Time) func(provider.Event) {
+	var once sync.Once
+	return func(e provider.Event) {
+		if e.Kind != provider.EvReset {
+			once.Do(func() {
+				a.emit(events.TypeModelRecover, map[string]any{"req": label, "attempts": attempts, "down_ms": time.Since(failed).Milliseconds()})
+			})
+		}
+		on(e)
+	}
 }
 
 // clipError is an error's text as a retry's event keeps it: at most 300 bytes, cut at a rune boundary.

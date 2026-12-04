@@ -25,9 +25,11 @@ func TestOptionsIsACopyWithoutTheHooksOfTheHost(t *testing.T) {
 	repo := newRepo(t)
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	o := opts(t, repo, client, model)
-	on := true
-	o.Mailman = &on
-	o.RoleModels = map[string]string{"backend": "mock/mock-1"}
+	o.CaptureTokens = false // the judge's model is built from the configuration, whose provider captures no tokens
+	o.RoleModels = map[string]string{session.JudgeRole: "mock/mock-1"}
+	// The judge's model is resolved from the configuration, which wants some provider's key to exist; the test's own, not
+	// whatever the person running the tests has.
+	t.Setenv("HEIMDALLM_API_KEY", "test-key-never-sent")
 	o.Allow = []string{"Bash(go test:*)"}
 	o.MCPServers = map[string]json.RawMessage{"studio": json.RawMessage(`{"command": "studio-mcp", "disabled": true}`)}
 	o.Sink = agent.NopSink{}
@@ -46,13 +48,12 @@ func TestOptionsIsACopyWithoutTheHooksOfTheHost(t *testing.T) {
 	if got.Cwd != repo || got.Root != repo || got.Model != "mock-1" || got.Provider == nil || got.ModelInfo == nil || !got.TrustProject {
 		t.Errorf("the copy lost what the session was built with: %+v", got)
 	}
-	got.RoleModels["backend"] = "other/x"
+	got.RoleModels[session.JudgeRole] = "other/x"
 	got.Allow[0] = "Bash(rm:*)"
 	got.MCPServers["studio"][2] = 'X'
 	got.MCPServers["other"] = json.RawMessage(`{"command": "other"}`)
-	*got.Mailman = false
 	again := s.Options()
-	if again.RoleModels["backend"] != "mock/mock-1" || again.Allow[0] != "Bash(go test:*)" || !*again.Mailman ||
+	if again.RoleModels[session.JudgeRole] != "mock/mock-1" || again.Allow[0] != "Bash(go test:*)" ||
 		len(again.MCPServers) != 1 || string(again.MCPServers["studio"]) != `{"command": "studio-mcp", "disabled": true}` {
 		t.Errorf("changing the copy changed the session: %+v", again)
 	}

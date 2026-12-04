@@ -79,13 +79,9 @@ func rlBranch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 	defer rg.Close()
 	rg.Runner.Progress = progressPrinter(stderr)
-	swarm, agents, single, terr := pf.team()
-	if terr != nil {
-		return fmt.Errorf("rl branch: %w", terr)
-	}
 	fmt.Fprintf(stderr, "branching %s at savepoints %v, %d each, with %s into %s\n", *from, points, *k, pol.Model, *out)
 	sum, err := rg.Runner.Branch(ctx, tasks[0], env.BranchRequest{Trunk: *from, Points: points, Siblings: *k, Horizon: *horizon, CompactFirst: *compactFirst}, env.RolloutOpts{
-		RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture, Swarm: swarm, Agents: agents, Single: single,
+		RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture,
 		RoleModels: pf.roleModels, TargetPrice: rf.target, Seed: pf.seed, KeepFailed: rf.keepFailed, Budget: rf.budget(stderr),
 	})
 	if sum != nil {

@@ -42,15 +42,14 @@ func TestPlanOnlyDropsTheAllowRulesAndStaysInPlanMode(t *testing.T) {
 	}
 }
 
-// PlanOnly is a probe: a request it would ask about is refused by it alone. It puts no question to the manager or the person and records
+// PlanOnly is a probe: a request it would ask about is refused by it alone. It puts no question to the person and records
 // nothing in the session's audit (a pool's probe once left "perm.ask" and "perm.decide by no one" in the log for questions nobody was
 // asked) and keeps no rule.
 func TestPlanOnlyAsksNoOneAndRecordsNothing(t *testing.T) {
 	home := t.TempDir()
-	var audits, delegated, prompted, persisted int
+	var audits, prompted, persisted int
 	e, err := NewEngine(Config{Root: t.TempDir(), Home: home, Mode: ModeAcceptEdits, Ask: []string{"Edit(~/.sleipnir/**)"},
 		Audit:    func(Audit) { audits++ },
-		Delegate: func(context.Context, Request) (Decision, string) { delegated++; return Decision{}, "" },
 		Prompter: func(context.Context, Request) Decision { prompted++; return Decision{Allow: true} },
 		Persist:  func(Scope, Rule) { persisted++ },
 	})
@@ -62,8 +61,8 @@ func TestPlanOnlyAsksNoOneAndRecordsNothing(t *testing.T) {
 	if d := po.Check(context.Background(), note); d.Allow {
 		t.Fatalf("plan mode wrote: %+v", d)
 	}
-	if audits+delegated+prompted+persisted != 0 {
-		t.Errorf("the probe reached out: audit %d, delegate %d, prompter %d, persist %d", audits, delegated, prompted, persisted)
+	if audits+prompted+persisted != 0 {
+		t.Errorf("the probe reached out: audit %d, prompter %d, persist %d", audits, prompted, persisted)
 	}
 	// the session's own engine still asks
 	if d := e.Check(context.Background(), note); !d.Allow || prompted != 1 {

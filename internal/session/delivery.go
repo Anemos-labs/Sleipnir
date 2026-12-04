@@ -29,6 +29,14 @@ func (s *Session) DeliveryCommand(arg string) string {
 		return "usage: /delivery fix|merge|both|off|resume (applies to one objective)"
 	}
 	switch f[0] {
+	case "fix", "merge", "both":
+		if s.Perm != nil && s.Perm.GitMode() != perm.GitHub {
+			// The objective would run without them (Run says so then): say it now, when the person can still change the access.
+			m := s.Perm.GitMode()
+			return fmt.Sprintf("auto-fix and auto-merge need full GitHub access; this session's is %s (--git %s): /restart --git github allows them", perm.GitName(m), m)
+		}
+	}
+	switch f[0] {
 	case "fix":
 		s.SetDelivery(true, false)
 	case "merge":
@@ -70,23 +78,21 @@ func (s *Session) DeliveryCommand(arg string) string {
 // Waiting on remote checks consumes no model requests. The process owns the loop,
 // so disconnecting a browser does not cancel it; cancellation pauses it.
 func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
-	if s.Swarm != nil && StopRequest(objective) {
-		// The person asked the team to stop: the harness stops it (StopTeam), and the manager is not run on the request.
-		line, _ := s.StopTeam(objective)
-		return &Result{Stopped: line, SessionID: s.ID, Dir: s.Dir}, nil
-	}
 	s.mu.Lock()
 	o := s.deliveryOptions
 	s.deliveryOptions = delivery.Options{}
 	s.mu.Unlock()
 	enabled := o.AutoFix || o.AutoMerge
+	if enabled && s.Perm != nil && s.Perm.GitMode() != perm.GitHub {
+		// Auto-fix and auto-merge push and change the pull request: the git mode decides whether anything may leave the machine,
+		// and the objective runs without them, unchanged.
+		s.notice("", fmt.Sprintf("delivery: auto-fix and auto-merge need the github git mode; this session's is %s, so this objective runs locally (--git github, or permissions.git, allows them)", s.Perm.GitMode()))
+		enabled = false
+	}
 	if !enabled {
 		return s.runTurn(ctx, objective)
 	}
 	dir := s.opts.Cwd
-	if s.Swarm != nil {
-		dir = s.Swarm.ManagerWorkdir()
-	}
 	c := s.delivery
 	if c == nil {
 		var err error
@@ -127,17 +133,9 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	if err != nil {
 		return result, err
 	}
-	if s.Swarm != nil {
-		c.Exec = s.deliveryExec(s.Swarm.ManagerWorkdir())
-	}
 	for {
 		if ctx.Err() != nil {
 			return result, ctx.Err()
-		}
-		if s.Swarm != nil {
-			if err := s.Swarm.BudgetError(); err != nil {
-				return result, err
-			}
 		}
 		if budget := s.Budget(); budget > 0 && s.Cost() >= budget {
 			return result, fmt.Errorf("delivery paused: budget reached")
@@ -199,7 +197,7 @@ func (s *Session) deliveryExec(dir string) delivery.Exec {
 		}
 		command := strings.Join(words, " ")
 		if s.Perm != nil {
-			req := perm.Request{Agent: s.mainAgent(), Role: s.mainRole(), Tool: "bash", Command: command, Cwd: dir, Writes: len(args) > 1 && args[0] == "pr" && args[1] == "merge"}
+			req := perm.Request{Agent: RootAgent, Role: agentRole, Tool: "bash", Command: command, Cwd: dir, Writes: len(args) > 1 && args[0] == "pr" && args[1] == "merge"}
 			c := s.Perm.Classify(req)
 			if c.Verdict == perm.Deny && !c.NoOneToAsk {
 				return nil, fmt.Errorf("delivery permission denied: %s", c.Why)
@@ -227,7 +225,7 @@ func (s *Session) deliveryExec(dir string) delivery.Exec {
 }
 
 // runPlanTurn runs one turn that may only read (perm.ReadOnly), whatever the session's mode and rules; the mode itself is left
-// alone, so a change the person makes meanwhile stays. The engine is held read-only for the turn too, so a swarm's workers, which run
+// alone, so a change the person makes meanwhile stays. The engine is held read-only for the turn too, so child agents, which run
 // under their own contexts, cannot write on its behalf.
 func (s *Session) runPlanTurn(ctx context.Context, goal string) (*Result, error) {
 	if s.Perm != nil {

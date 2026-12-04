@@ -166,13 +166,25 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		limit = defaultReadLines
 	}
 	end := total
-	if a.Section != "" {
-		hs := mdHeadings(body)
+	note := ""
+	var hs []mdHeading
+	if a.Section != "" && headed(disp) {
+		hs = mdHeadings(body)
+	}
+	if a.Section != "" && len(hs) == 0 {
+		// A name in a file without headings (a function, a constant): the file is read from where the name first stands. A refusal
+		// had models send the same call again.
+		note = fmt.Sprintf("\n[%s has no Markdown headings, so section names no part of it]", disp)
+		if n := lineOf(body, a.Section); n > 0 {
+			note = fmt.Sprintf("\n[%s has no Markdown headings: read from line %d, where %q first stands]", disp, n, displayLine([]byte(a.Section)))
+			if !a.Offset.Set {
+				offset = n
+			}
+		}
+		a.Section = ""
+	} else if a.Section != "" {
 		first, last, ok := findSection(hs, a.Section, total)
 		if !ok {
-			if len(hs) == 0 {
-				return k.fail("%s has no Markdown headings; read it without section", disp), nil
-			}
 			return k.fail("%s has no heading %q. Its headings:\n%s", disp, displayLine([]byte(a.Section)), headingList(hs)), nil
 		}
 		if !a.Offset.Set {
@@ -191,7 +203,7 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if out.last < end {
 		text += fmt.Sprintf("\n[showing lines %d-%d of %d; continue with offset=%d]", out.first, out.last, end, out.last+1)
 	}
-	res2 := k.ok(text)
+	res2 := k.ok(text + note)
 	res2.Meta = map[string]any{"path": disp, "lines": total, "from": out.first, "to": out.last}
 	if a.Section != "" {
 		res2.Meta["section"] = a.Section
@@ -311,4 +323,36 @@ func displayLine(line []byte) string {
 		}
 	}
 	return s
+}
+
+// lineOf is the number of the first line of body that holds name as a whole word (1-based), 0 when none does.
+func lineOf(body []byte, name string) int {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return 0
+	}
+	word := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for from := 0; ; {
+		i := bytes.Index(body[from:], []byte(name))
+		if i < 0 {
+			return 0
+		}
+		i += from
+		j := i + len(name)
+		if (i == 0 || !word(body[i-1]) || !word(name[0])) && (j == len(body) || !word(body[j]) || !word(name[len(name)-1])) {
+			return 1 + bytes.Count(body[:i], []byte{'\n'})
+		}
+		from = i + 1
+	}
+}
+
+// headed reports whether a file of this name may have Markdown headings: in code and configuration a line that starts with # is a comment.
+func headed(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case "", ".md", ".markdown", ".mdx", ".mdown", ".txt":
+		return true
+	}
+	return false
 }

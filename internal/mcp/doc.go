@@ -28,7 +28,7 @@
 // # The tool list is frozen
 //
 // Every agent of a session sends the same tools array, byte for byte, so the
-// provider caches it once for the whole swarm; a change to it rewrites the
+// provider caches it once for the whole session; a change to it rewrites the
 // cached prefix of every agent. So the model-visible part of a server's tools is
 // never live. Manager.Snapshot takes an immutable snapshot (names sorted,
 // descriptions sanitised and capped with a marker, schemas canonical JSON, the
@@ -111,7 +111,7 @@
 //
 // OAuth and other interactive authentication (pass a token in headers), MCP
 // tasks, resumable SSE streams for POST responses, resource subscriptions, and
-// the writes an MCP tool makes: they bypass Sleipnir's leases, staleness checks
+// the writes an MCP tool makes: they bypass Sleipnir's write guard, staleness checks
 // and checkpoints, so permission rules are the only barrier around them.
 //
 // A streamable HTTP server can only announce a change on the GET stream, which

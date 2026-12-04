@@ -183,31 +183,31 @@ func TestParseDropRule(t *testing.T) {
 	}
 }
 
-// dsTeam records a team run in which deepseek is the policy (every step trainable):
-// a manager, a frontend worker with a compactor call, and a backend worker that
+// dsTree records a run in which deepseek is the policy (every step trainable):
+// a root agent, a frontend child with a compactor call, and a backend child that
 // writes one style sheet and edits Go code.
-func dsTeam(t testing.TB, sample int, tags []string) export.Source {
+func dsTree(t testing.TB, sample int, tags []string) export.Source {
 	t.Helper()
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", dsModel)
-	mgr.Tokens = true
-	mgr.User("Ship the shop page")
-	mgr.Step(trajtest.Call{Text: "spawn the frontend", Tool: "spawn", Input: `{"role":"frontend","task":"T1"}`, Result: "started"})
-	fe := b.Spawn("mgr", "fe-1", "frontend", dsModel, "T1")
+	root := b.Agent("main", "worker", dsModel)
+	root.Tokens = true
+	root.User("Ship the shop page")
+	root.Step(trajtest.Call{Text: "start the frontend", Tool: "agent", Input: `{"action":"spawn","name":"page"}`, Result: "started"})
+	fe := b.Spawn("main", "fe-1", "frontend", dsModel, "page")
 	fe.Tokens = true
 	fe.User("Begin task T1")
 	fe.Step(trajtest.Call{Text: "layout", Tool: "edit", Input: `{"path":"shop/view.go","old_string":"a","new_string":"b"}`, Result: "ok"})
 	fe.Fork(`{"keep_from":"t2"}`, "")
 	fe.Step(trajtest.Call{Text: "page done"})
-	b.End(fe, "idle")
-	be := b.Spawn("mgr", "be-1", "backend", dsModel, "T2")
+	b.State(fe, "idle")
+	be := b.Spawn("main", "be-1", "backend", dsModel, "api")
 	be.Tokens = true
 	be.User("Begin task T2")
 	be.Step(trajtest.Call{Text: "theme", Tool: "write", Input: `{"path":"web/site.css","content":"body{}"}`, Result: "ok"})
 	be.Step(trajtest.Call{Text: "api", Tool: "edit", Input: `{"path":"api/a.go","old_string":"x","new_string":"y"}`, Result: "ok"})
 	be.Step(trajtest.Call{Text: "api done"})
-	b.End(be, "idle")
-	mgr.Step(trajtest.Call{Text: "shipped"})
+	b.State(be, "idle")
+	root.Step(trajtest.Call{Text: "shipped"})
 	b.Outcome("verifier", true, 1)
 	run := traj.OpenWith(b.Events(), b.Blobs)
 	task := &rl.Task{ID: "shop", Tags: tags}
@@ -247,7 +247,7 @@ func trainedSteps(t *testing.T, f export.Format, out string) []string {
 }
 
 func TestDropRulesApplyToEveryTrainingFormat(t *testing.T) {
-	src := dsTeam(t, 0, nil)
+	src := dsTree(t, 0, nil)
 	all := map[string]bool{}
 	for _, a := range src.Episode.Agents {
 		for _, s := range a.Steps {
@@ -258,7 +258,7 @@ func TestDropRulesApplyToEveryTrainingFormat(t *testing.T) {
 		}
 	}
 	// fe-1's main steps and its compactor call (by role) and be-1's style sheet
-	// write (EditsUI) are front-end work; the manager and the Go edit are not.
+	// write (EditsUI) are front-end work; the root agent and the Go edit are not.
 	dropped := []string{"be-1.1", "fe-1.1", "fe-1.2", "fe-1.c1"}
 	for _, id := range dropped {
 		if !all[id] {
@@ -296,7 +296,7 @@ func TestDropRulesApplyToEveryTrainingFormat(t *testing.T) {
 	// A tag on the task makes every deepseek step front-end work.
 	o := export.DefaultOptions(export.FormatSteps)
 	o.KeepFlat, o.Drop = true, rules
-	if out, st := run(t, []export.Source{dsTeam(t, 0, []string{"ui"})}, o); len(lines(out)) != 0 {
+	if out, st := run(t, []export.Source{dsTree(t, 0, []string{"ui"})}, o); len(lines(out)) != 0 {
 		t.Errorf("a task tagged ui keeps %d records; drops %v", len(lines(out)), st.Drops)
 	}
 	// The archives keep everything.
@@ -313,7 +313,7 @@ func TestDropRulesApplyToEveryTrainingFormat(t *testing.T) {
 // A role teacher constrains trainable steps too: deepseek is the policy here, and
 // the frontend's steps, its compactor call included, must come from another model.
 func TestRoleTeacherDropsTrainableSteps(t *testing.T) {
-	src := dsTeam(t, 0, nil)
+	src := dsTree(t, 0, nil)
 	o := export.DefaultOptions(export.FormatSteps)
 	o.KeepFlat = true
 	o.RoleTeachers = map[string][]string{"frontend": {"claude-*"}}
@@ -327,7 +327,7 @@ func TestRoleTeacherDropsTrainableSteps(t *testing.T) {
 	if st.Drops["step:role_teacher"] != 3 || st.DroppedByRole["frontend"]["role_teacher"] != 2 || st.DroppedByRole["compactor"]["role_teacher"] != 1 {
 		t.Errorf("drops %v by role %v; want 3 role_teacher drops (2 frontend, 1 compactor)", st.Drops, st.DroppedByRole)
 	}
-	if !reflect.DeepEqual(got, []string{"be-1.1", "be-1.2", "be-1.3", "mgr.1", "mgr.2"}) {
+	if !reflect.DeepEqual(got, []string{"be-1.1", "be-1.2", "be-1.3", "main.1", "main.2"}) {
 		t.Errorf("trained on %v; the other roles are not constrained", got)
 	}
 	// The policy itself, when allowed, passes.
@@ -474,8 +474,8 @@ func TestCheckLengthDropRate(t *testing.T) {
 }
 
 func TestExcludedSourcesAreDroppedEverywhere(t *testing.T) {
-	keep := dsTeam(t, 0, nil)
-	gone := dsTeam(t, 1, nil)
+	keep := dsTree(t, 0, nil)
+	gone := dsTree(t, 1, nil)
 	gone.Excluded = true
 	for _, f := range export.Formats() {
 		o := export.DefaultOptions(f)

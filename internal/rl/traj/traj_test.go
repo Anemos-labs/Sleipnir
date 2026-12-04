@@ -9,11 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
@@ -171,8 +169,8 @@ func TestFixtureVerifiesAndBuildsAnEpisode(t *testing.T) {
 
 	// Signals from the recorded run.
 	wantSig := map[string]float64{
-		rl.SigRequests: 27, rl.SigSteps: 23, rl.SigWorkerSteps: 23, rl.SigCriticalPath: 23, rl.SigCompactions: 4, rl.SigCompactRejects: 3,
-		rl.SigToolErrors: 0, rl.SigInvalidToolCalls: 0, rl.SigMailSent: 0, rl.SigSpawns: 0, rl.SigCacheAnomalies: 0,
+		rl.SigRequests: 27, rl.SigSteps: 23, rl.SigCriticalPath: 23, rl.SigCompactions: 4, rl.SigCompactRejects: 3,
+		rl.SigToolErrors: 0, rl.SigInvalidToolCalls: 0, rl.SigSpawns: 0, rl.SigCacheAnomalies: 0,
 		traj.SigRequestErrors: 0, traj.SigRequestRetry: 0, traj.SigPrefixBreaks: 18,
 	}
 	for k, want := range wantSig {
@@ -877,66 +875,65 @@ func TestPromptResultsAreIsolated(t *testing.T) {
 	}
 }
 
-// ---- synthetic swarm -----------------------------------------------------
+// ---- synthetic agent tree --------------------------------------------------
 
-type swarm struct {
-	run *trajtest.Run
-	mgr *trajtest.Agent
-	wk  *trajtest.Agent
-	rev *trajtest.Agent
+type treeRun struct {
+	run  *trajtest.Run
+	main *trajtest.Agent
+	wk   *trajtest.Agent
+	rev  *trajtest.Agent
 }
 
-// buildSwarm records a manager that plans, spawns a backend worker (which
-// compacts once, takes a hot tail, and mails the manager) and a reviewer that
-// runs on a teacher model.
-func buildSwarm() *swarm {
+// buildTree records a root agent that starts a child for the code (which
+// compacts once and takes a hot tail) and a read-only reviewer child that runs on a
+// teacher model, then waits for their reports.
+func buildTree() *treeRun {
 	b := trajtest.New()
-	s := &swarm{run: b}
-	s.mgr = b.SpawnRoot("mgr", "manager", "policy-1")
-	s.mgr.Tokens = true
-	s.mgr.User("Ship the API")
-	s.mgr.Step(trajtest.Call{Text: "plan it", Tool: "task", Input: `{"action":"create","title":"api"}`, Result: "created T1"})        // mgr.1
-	s.mgr.Step(trajtest.Call{Text: "spawn a worker", Tool: "spawn", Input: `{"role":"backend","task":"T1"}`, Result: "started be-1"}) // mgr.2
-	s.wk = b.Spawn("mgr", "be-1", "backend", "policy-1", "T1")
+	s := &treeRun{run: b}
+	s.main = b.Agent("main", "worker", "policy-1")
+	s.main.Tokens = true
+	s.main.User("Ship the API")
+	s.main.Step(trajtest.Call{Text: "look around", Tool: "read", Input: `{"path":"README.md"}`, Result: "the api"})                                        // main.1
+	s.main.Step(trajtest.Call{Text: "delegate", Tool: "agent", Input: `{"action":"spawn","name":"api","prompt":"Build the API"}`, Result: "Started be-1"}) // main.2
+	s.wk = b.Spawn("main", "be-1", "worker", "policy-1", "api")
 	s.wk.Tokens = true
-	s.wk.User("Begin task T1")
+	s.wk.User("Build the API")
 	s.wk.Step(trajtest.Call{Text: "look", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"})                                                                           // be-1.1
 	s.wk.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"api/a.go","old_string":"x","new_string":"y"}`, Result: "ok"})                                                  // be-1.2
 	s.wk.Step(trajtest.Call{Text: "edit again", Tool: "edit", Input: `{"path":"api/a.go","old_string":"y","new_string":"z"}`, Result: "changed since you last read it", IsError: true}) // be-1.3
 	s.wk.Fork(`{"keep_from":"t5"}`, "")                                                                                                                                                 // be-1.c1
 	s.wk.Commit(5, false, "pays back within 3 turns")
 	s.wk.Step(trajtest.Call{Text: "read again", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"}) // be-1.4 (new segment)
-	s.wk.Hot = "<live>board v3</live>"
+	s.wk.Hot = "<live>children: none</live>"
 	s.wk.Step(trajtest.Call{Text: "test", Tool: "bash", Input: `{"command":"go test ./..."}`, Result: "ok"})       // be-1.5 (hot tail)
 	s.wk.Step(trajtest.Call{Text: "test again", Tool: "bash", Input: `{"command":"go test ./..."}`, Result: "ok"}) // be-1.6
-	b.Mail("be-1", "mgr", "info", "api done")
 	s.wk.Hot = ""
-	s.wk.Step(trajtest.Call{Text: "wrap up", Tool: "task", Input: `{"action":"done","id":"T1","text":"done"}`, Result: "T1 is now in review"}) // be-1.7
-	s.wk.Step(trajtest.Call{Text: "all done"})                                                                                                 // be-1.8 final
-	b.End(s.wk, "idle")
+	s.wk.Step(trajtest.Call{Text: "format", Tool: "bash", Input: `{"command":"gofmt -l ."}`, Result: ""}) // be-1.7
+	s.wk.Step(trajtest.Call{Text: "all done"})                                                            // be-1.8 final
+	b.State(s.wk, "idle")
 
-	s.rev = b.Spawn("mgr", "rv-1", "reviewer", "teacher-x", "T1")
+	s.rev = b.Spawn("main", "rv-1", "readonly", "teacher-x", "review")
 	s.rev.Tokens = true
-	s.rev.User("Review T1")
+	s.rev.User("Review the API")
 	s.rev.Step(trajtest.Call{Text: "review", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"}) // rv-1.1
 	s.rev.Step(trajtest.Call{Text: "lgtm"})                                                                      // rv-1.2 final
-	b.End(s.rev, "idle")
+	b.State(s.rev, "idle")
 
 	b.EpochCommit("promote")
-	s.mgr.SyncShared("shared v2")
-	s.mgr.Step(trajtest.Call{Text: "accept", Tool: "task", Input: `{"action":"accept","id":"T1"}`, Result: "T1 accepted"}) // mgr.3
-	s.mgr.Step(trajtest.Call{Text: "shipped"})                                                                             // mgr.4 final
+	s.main.SyncShared("shared v2")
+	s.main.Step(trajtest.Call{Text: "collect", Tool: "agent", Input: `{"action":"wait"}`, Result: "## be-1 (code) idle"}) // main.3
+	s.main.Step(trajtest.Call{Text: "shipped"})                                                                           // main.4 final
 	b.Outcome("verifier", true, 1)
 	return s
 }
 
-func TestSwarmEpisode(t *testing.T) {
-	s := buildSwarm()
+func TestTreeEpisode(t *testing.T) {
+	s := buildTree()
 	run := traj.OpenWith(s.run.Events(), s.run.Blobs)
 	if ms := run.Verify(); len(ms) != 0 {
 		t.Fatalf("synthetic run must replay: %v", ms)
 	}
-	ep := episode(t, run, traj.Options{TaskID: "swarm-1", Sample: 0, Policy: rl.PolicyRef{Model: "policy-1"}})
+	ep := episode(t, run, traj.Options{TaskID: "tree-1", Sample: 0, Policy: rl.PolicyRef{Model: "policy-1"}})
 
 	// Agents by first appearance, with lineage from agent.spawn.
 	var ids []string
@@ -945,16 +942,16 @@ func TestSwarmEpisode(t *testing.T) {
 		ids = append(ids, a.ID)
 		byID[a.ID] = a
 	}
-	if fmt.Sprint(ids) != "[mgr be-1 rv-1]" {
+	if fmt.Sprint(ids) != "[main be-1 rv-1]" {
 		t.Fatalf("agents: %v", ids)
 	}
-	if a := byID["be-1"]; a.Role != "backend" || a.Parent != "mgr" || a.Model != "policy-1" || a.Status != "done" {
-		t.Fatalf("worker: %+v", a)
+	if a := byID["be-1"]; a.Role != "worker" || a.Parent != "main" || a.Model != "policy-1" || a.Status != "done" {
+		t.Fatalf("child: %+v", a)
 	}
-	if a := byID["mgr"]; a.Role != rl.RoleManager || a.Parent != "" || a.Status != "done" {
-		t.Fatalf("manager: %+v", a)
+	if a := byID["main"]; a.Parent != "" || a.Status != "done" {
+		t.Fatalf("root: %+v", a)
 	}
-	if fmt.Sprint(ep.Harness.Roles) != "[backend manager reviewer]" || ep.Harness.Agents != 3 {
+	if fmt.Sprint(ep.Harness.Roles) != "[readonly worker]" || ep.Harness.Agents != 3 {
 		t.Fatalf("harness: %+v", ep.Harness)
 	}
 
@@ -964,7 +961,7 @@ func TestSwarmEpisode(t *testing.T) {
 	for _, st := range wk.Steps {
 		roles[st.ID] = st.Role
 	}
-	if roles["be-1.c1"] != "compactor" || roles["be-1.1"] != "backend" {
+	if roles["be-1.c1"] != "compactor" || roles["be-1.1"] != "worker" {
 		t.Fatalf("roles: %v", roles)
 	}
 
@@ -983,10 +980,10 @@ func TestSwarmEpisode(t *testing.T) {
 		t.Fatalf("provenance: %+v", ep.Provenance)
 	}
 
-	// Segments of the worker: start; compact (after the commit); the hot-tail steps
+	// Segments of the child: start; compact (after the commit); the hot-tail steps
 	// continue that segment because the hot block is not a rebase.
 	if len(wk.Segments) != 2 || wk.Segments[0].Reason != "start" || wk.Segments[1].Reason != "compact" {
-		t.Fatalf("worker segments: %+v", wk.Segments)
+		t.Fatalf("child segments: %+v", wk.Segments)
 	}
 	segOf := map[string]int{}
 	for _, st := range wk.Steps {
@@ -997,27 +994,23 @@ func TestSwarmEpisode(t *testing.T) {
 			t.Errorf("%s in segment %d, want %d", id, segOf[id], want)
 		}
 	}
-	// The manager: start, then the shared-epoch pickup.
-	mg := byID["mgr"]
+	// The root: start, then the shared-epoch pickup.
+	mg := byID["main"]
 	if len(mg.Segments) != 2 || mg.Segments[1].Reason != "epoch" || mg.Segments[1].Epoch != 1 || mg.Segments[0].Epoch != 0 {
-		t.Fatalf("manager segments: %+v", mg.Segments)
+		t.Fatalf("root segments: %+v", mg.Segments)
 	}
 	for _, st := range mg.Steps {
-		if (st.ID == "mgr.3" || st.ID == "mgr.4") && st.Epoch != 1 {
+		if (st.ID == "main.3" || st.ID == "main.4") && st.Epoch != 1 {
 			t.Errorf("%s epoch %d", st.ID, st.Epoch)
 		}
 	}
 
-	// Edges.
+	// Edges, in log order.
 	want := []rl.Edge{
-		{Kind: rl.EdgeSpawn, From: "mgr.2", To: "be-1", Ref: "T1"},
+		{Kind: rl.EdgeSpawn, From: "main.2", To: "be-1", Ref: "api"},
 		{Kind: rl.EdgeCompact, From: "be-1.c1", To: "be-1.4", Ref: "be-1#1"},
-		{Kind: rl.EdgeMail, From: "be-1.6", To: "mgr.3", Ref: "m1"},
-		{Kind: rl.EdgeSpawn, From: "mgr.2", To: "rv-1", Ref: "T1"},
+		{Kind: rl.EdgeSpawn, From: "main.2", To: "rv-1", Ref: "review"},
 	}
-	// The mail is delivered before the reviewer is spawned but the manager's next
-	// step comes later; edges are in log order.
-	sort.SliceStable(want, func(i, j int) bool { return false })
 	if fmt.Sprint(ep.Edges) != fmt.Sprint(want) {
 		t.Fatalf("edges:\n got %+v\nwant %+v", ep.Edges, want)
 	}
@@ -1031,30 +1024,26 @@ func TestSwarmEpisode(t *testing.T) {
 		}
 	}
 	check(rl.SigSteps, 4+8+2)
-	check(rl.SigWorkerSteps, 8+2)
 	check(rl.SigRequests, 4+8+1+2)
 	check(rl.SigSpawns, 2)
-	check(rl.SigMailSent, 1)
-	check(rl.SigMailIgnored, 0)
+	check(rl.SigSpawnNoResult, 0)
 	check(rl.SigStaleWrites, 1)
 	check(rl.SigToolErrors, 1)
 	check(rl.SigVerifierRuns, 2)
-	check(rl.SigDoneClaims, 1)
-	check(rl.SigDoneAccepted, 1)
 	check(rl.SigCompactions, 1)
 	check(rl.SigReReads, 1) // be-1.4 re-reads api/b.go, whose only read the commit folded away
 	check(rl.SigDuplicateWork, 1)
-	// The reviewer's read of api/b.go repeats the worker's identical call. mgr,
+	// The reviewer's read of api/b.go repeats the child's identical call. main,
 	// be-1 and rv-1 each made distinct other calls; go test ./... is run twice by
 	// the same agent and does not count.
-	// Critical path: mgr.1 mgr.2 -> be-1.1..be-1.6 -> (mail) mgr.3 mgr.4.
-	check(rl.SigCriticalPath, 2+6+2)
+	// Critical path: main.1 main.2 -> be-1.1..be-1.8.
+	check(rl.SigCriticalPath, 2+8)
 
 	if ep.Outcome.Verifier == nil || !ep.Outcome.Verifier.Pass || ep.Outcome.Verifier.Score != 1 || ep.Outcome.Verifier.Version != "v1" || ep.Outcome.Claimed != "done" {
 		t.Fatalf("outcome: %+v", ep.Outcome)
 	}
-	if fmt.Sprint(ep.Flags) != "[]" && len(ep.Flags) != 0 {
-		t.Fatalf("a verified, finished swarm run has no flags: %v", ep.Flags)
+	if len(ep.Flags) != 0 {
+		t.Fatalf("a verified, finished run has no flags: %v", ep.Flags)
 	}
 
 	// Shared prefix: tools and system are common to all agents; their first
@@ -1181,13 +1170,13 @@ func TestCompactEdgeForAFallbackCommitThatNamesItsCall(t *testing.T) {
 	}
 }
 
-func TestSwarmTokenChains(t *testing.T) {
-	s := buildSwarm()
+func TestTreeTokenChains(t *testing.T) {
+	s := buildTree()
 	run := traj.OpenWith(s.run.Events(), s.run.Blobs)
 	ep := episode(t, run, traj.Options{Policy: rl.PolicyRef{Model: "policy-1"}})
 	// The fake tokenizer is chain-consistent, so the only breaks come from the
-	// hot tail: be-1.5 carries hot tokens that be-1.6 no longer has, and be-1.6 to
-	// be-1.7 breaks again as the hot block is dropped.
+	// hot tail: be-1.5 and be-1.6 carry hot tokens that the next prompt no longer
+	// has, and be-1.6 to be-1.7 breaks again as the hot block is dropped.
 	if got := ep.Signals[traj.SigPrefixBreaks]; got != 2 {
 		t.Fatalf("token_prefix_breaks = %v, want 2 (hot tail before and after be-1.5)", got)
 	}
@@ -1196,7 +1185,7 @@ func TestSwarmTokenChains(t *testing.T) {
 	}
 	strict := episode(t, run, traj.Options{Policy: rl.PolicyRef{Model: "policy-1"}, StrictTokens: true})
 	if !strict.Has(rl.FlagTokenMismatch) {
-		t.Fatal("strict mode flags the worker's second segment")
+		t.Fatal("strict mode flags the child's second segment")
 	}
 	for _, a := range strict.Agents {
 		for _, st := range a.Steps {
@@ -1206,8 +1195,8 @@ func TestSwarmTokenChains(t *testing.T) {
 			if a.ID == "be-1" && st.Segment == 0 && st.Tokens == nil {
 				t.Errorf("%s lost tokens in an intact segment", st.ID)
 			}
-			if a.ID == "mgr" && st.Tokens == nil {
-				t.Errorf("manager %s lost tokens", st.ID)
+			if a.ID == "main" && st.Tokens == nil {
+				t.Errorf("root %s lost tokens", st.ID)
 			}
 		}
 	}
@@ -1374,23 +1363,6 @@ func TestOutcomeAndFlags(t *testing.T) {
 			t.Fatalf("claimed: %q", ep.Outcome.Claimed)
 		}
 	})
-	t.Run("blocked", func(t *testing.T) {
-		ep := build(func(b *trajtest.Run, a *trajtest.Agent) {
-			a.Step(trajtest.Call{Text: "stuck", Tool: "task", Input: `{"action":"block","id":"T1","text":"need input"}`, Result: "T1 marked blocked"})
-			a.Step(trajtest.Call{Text: "waiting"})
-		})
-		if ep.Outcome.Claimed != "blocked" {
-			t.Fatalf("claimed: %q", ep.Outcome.Claimed)
-		}
-	})
-	t.Run("budget", func(t *testing.T) {
-		ep := build(func(b *trajtest.Run, a *trajtest.Agent) {
-			b.Emit("swarm", "governor", map[string]any{"action": "stop", "reason": "swarm budget exhausted"})
-		})
-		if ep.Outcome.Claimed != "budget" || !ep.Has(rl.FlagBudgetExceeded) {
-			t.Fatalf("claimed %q flags %v", ep.Outcome.Claimed, ep.Flags)
-		}
-	})
 }
 
 func TestUnicodeAndHugePrompts(t *testing.T) {
@@ -1427,12 +1399,12 @@ func TestUnicodeAndHugePrompts(t *testing.T) {
 func TestManyConcurrentAgents(t *testing.T) {
 	// 24 agents interleave their calls; nothing may leak between them.
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "m")
-	mgr.User("go")
-	mgr.Step(trajtest.Call{Text: "spawn all", Tool: "spawn", Input: `{}`, Result: "ok"})
+	root := b.Agent("main", "worker", "m")
+	root.User("go")
+	root.Step(trajtest.Call{Text: "spawn all", Tool: "agent", Input: `{"action":"spawn"}`, Result: "ok"})
 	var ws []*trajtest.Agent
 	for i := 0; i < 24; i++ {
-		w := b.Spawn("mgr", fmt.Sprintf("w-%02d", i), "backend", "m", fmt.Sprintf("T%d", i))
+		w := b.Spawn("main", fmt.Sprintf("w-%02d", i), "worker", "m", fmt.Sprintf("part-%d", i))
 		w.User(fmt.Sprintf("task %d", i))
 		ws = append(ws, w)
 	}
@@ -1462,8 +1434,8 @@ func TestManyConcurrentAgents(t *testing.T) {
 	if ep.Signals[rl.SigSpawns] != 24 || ep.Signals[rl.SigSteps] != 1+24*5 {
 		t.Fatalf("signals: %v", ep.Signals)
 	}
-	// 24 workers run concurrently: the longest chain is the manager's step, then
-	// one worker's five.
+	// 24 children run concurrently: the longest chain is the root's step, then
+	// one child's five.
 	if got := ep.Signals[rl.SigCriticalPath]; got != 6 {
 		t.Fatalf("critical path %v, want 6", got)
 	}
@@ -1482,14 +1454,14 @@ func TestManyConcurrentAgents(t *testing.T) {
 // byte-identical share those messages as well as tools and system.
 func TestSharedMessagesWhenAgentsStartAlike(t *testing.T) {
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "m")
-	mgr.User("same task")
-	mgr.Step(trajtest.Call{Text: "spawn", Tool: "spawn", Input: `{}`, Result: "ok"})
-	w := b.Spawn("mgr", "w-1", "backend", "m", "T1")
+	root := b.Agent("main", "worker", "m")
+	root.User("same task")
+	root.Step(trajtest.Call{Text: "spawn", Tool: "agent", Input: `{"action":"spawn"}`, Result: "ok"})
+	w := b.Spawn("main", "w-1", "worker", "m", "part")
 	w.User("same task")
 	w.Step(trajtest.Call{Text: "a", Tool: "read", Input: `{"path":"a"}`, Result: "A"})
 	w.Step(trajtest.Call{Text: "b"})
-	mgr.Step(trajtest.Call{Text: "fin"})
+	root.Step(trajtest.Call{Text: "fin"})
 	ep := episode(t, traj.OpenWith(b.Events(), b.Blobs), traj.Options{Policy: rl.PolicyRef{Model: "m"}})
 	for _, a := range ep.Agents {
 		for _, st := range a.Steps {
@@ -1515,46 +1487,40 @@ func TestResolverAdapter(t *testing.T) {
 	}
 }
 
-func TestMailIdleAndSpawnSignals(t *testing.T) {
+func TestSpawnSignals(t *testing.T) {
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "m")
-	mgr.User("go")
-	mgr.Step(trajtest.Call{Text: "spawn", Tool: "spawn", Input: `{}`, Result: "ok"})
-	w1 := b.Spawn("mgr", "w-1", "backend", "m", "T1")
+	root := b.Agent("main", "worker", "m")
+	root.User("go")
+	root.Step(trajtest.Call{Text: "spawn", Tool: "agent", Input: `{"action":"spawn"}`, Result: "ok"})
+	w1 := b.Spawn("main", "w-1", "worker", "m", "one")
 	w1.User("t1")
 	w1.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"a.go","old_string":"a","new_string":"b"}`, Result: "ok"})
 	w1.Step(trajtest.Call{Text: "done"})
-	b.End(w1, "idle")
-	w2 := b.Spawn("mgr", "w-2", "backend", "m", "T2")
+	b.State(w1, "idle")
+	w2 := b.Spawn("main", "w-2", "worker", "m", "two")
 	w2.User("t2")
 	w2.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"a.go","old_string":"b","new_string":"c"}`, Result: "ok"})
-	w2.Step(trajtest.Call{Text: "edit again", Tool: "edit", Input: `{"path":"b.go","old_string":"b","new_string":"c"}`, Result: "b.go is being edited by w-1", IsError: true})
-	w2.Step(trajtest.Call{Text: "give up"})
-	b.End(w2, "failed")
-	w3 := b.Spawn("mgr", "w-3", "backend", "m", "T3")
+	w2.Step(trajtest.Call{Text: "give up", Stop: core.StopMaxTokens})
+	b.State(w2, "failed")
+	w3 := b.Spawn("main", "w-3", "worker", "m", "three")
 	w3.User("t3")
-	w3.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"c.go","old_string":"b","new_string":"c"}`, Result: "c.go is outside your scope", IsError: true})
+	w3.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"c.go","old_string":"b","new_string":"c"}`, Result: "old_string not found", IsError: true})
 	w3.Step(trajtest.Call{Text: "stuck"})
-	b.End(w3, "idle")
-	_ = b.Spawn("mgr", "w-4", "backend", "m", "T4") // never makes a request
-
-	// mail: a duplicate, one to a worker that runs again, one to a worker that never does.
-	b.Mail("mgr", "w-1", "info", "please also check the tests")
-	b.Advance(2 * time.Second)
-	b.Mail("mgr", "w-1", "info", "please also check the tests") // same text again (window elapsed)
+	b.State(w3, "idle")
+	_ = b.Spawn("main", "w-4", "worker", "m", "four") // never makes a request
+	b.State(w1, "running")                            // w-1 is sent another turn
 	w1.Step(trajtest.Call{Text: "checking", Tool: "read", Input: `{"path":"a_test.go"}`, Result: "package a"})
 	w1.Step(trajtest.Call{Text: "ok"})
-	b.Mail("mgr", "w-3", "info", "ignore this")
-	b.Mail("w-1", "mgr", "info", "tests fine")
-	mgr.Step(trajtest.Call{Text: "fin"})
+	b.State(w1, "idle")
+	b.State(w1, "closed")
+	root.Step(trajtest.Call{Text: "fin"})
 
 	ep := episode(t, traj.OpenWith(b.Events(), b.Blobs), traj.Options{Policy: rl.PolicyRef{Model: "m"}})
 	sig := ep.Signals
 	want := map[string]float64{
-		rl.SigMailSent: 4, rl.SigMailDuplicate: 1, rl.SigMailIgnored: 1, rl.SigSpawns: 4,
-		rl.SigLeaseConflicts: 1, rl.SigScopeViolations: 1,
+		rl.SigSpawns:        4,
 		rl.SigDuplicateWork: 1, // a.go was edited successfully by w-1 and w-2
-		// w-2 ended failed, w-3 never got an edit through, w-4 never ran; w-1 delivered.
+		// w-2's turn failed, w-3 never got an edit through, w-4 never ran; w-1 delivered.
 		rl.SigSpawnNoResult: 3,
 	}
 	for k, v := range want {
@@ -1562,39 +1528,13 @@ func TestMailIdleAndSpawnSignals(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, sig[k], v)
 		}
 	}
-	// w-1 sat idle from its end until the mail woke it. The expected gap is read
-	// off the raw log rather than hard-coded: every event ticks the builder's clock,
-	// so the exact figure moves with how many events the builder emits in between.
-	// w-2 and w-3 also ended but never ran again, and w-4 never ran at all, so
-	// w-1's gap is the whole signal.
-	var endTS, nextReqTS time.Time
-	for _, ev := range b.Events() {
-		switch {
-		case ev.Type == events.TypeAgentEnd && strings.Contains(string(ev.Data), `"id":"w-1"`):
-			endTS = ev.TS
-		case ev.Type == events.TypeModelRequest && ev.Agent == "w-1" && !endTS.IsZero() && nextReqTS.IsZero():
-			nextReqTS = ev.TS
-		}
+	status := map[string]string{}
+	for _, a := range ep.Agents {
+		status[a.ID] = a.Status
 	}
-	if endTS.IsZero() || nextReqTS.IsZero() {
-		t.Fatal("test log has no w-1 end followed by a request")
-	}
-	wantIdle := float64(nextReqTS.Sub(endTS).Milliseconds())
-	if idle := sig[rl.SigIdleMs]; idle != wantIdle || idle < 2000 {
-		t.Errorf("idle_ms = %v, want %v (at least the two-second wait)", idle, wantIdle)
-	}
-	// Two mail edges reach w-1's later step, one from the manager's last step.
-	var toW1, toMgr int
-	for _, e := range ep.Edges {
-		if e.Kind == rl.EdgeMail && strings.HasPrefix(e.To, "w-1") {
-			toW1++
-		}
-		if e.Kind == rl.EdgeMail && strings.HasPrefix(e.To, "mgr") {
-			toMgr++
-		}
-	}
-	if toW1 != 2 || toMgr != 1 {
-		t.Errorf("mail edges: %d to w-1, %d to mgr: %+v", toW1, toMgr, ep.Edges)
+	// Closing a child keeps how its last turn ended.
+	if status["w-1"] != "done" || status["w-2"] != "error" || status["w-3"] != "done" {
+		t.Errorf("statuses: %v", status)
 	}
 }
 
@@ -1623,9 +1563,9 @@ func TestWorkspaceRootsComeFromTheLog(t *testing.T) {
 	r := trajtest.New()
 	r.Emit("a1", events.TypeSessionStart, map[string]any{"cwd": "/w/tree", "root": "/w/tree"})
 	r.Emit("a1", events.TypeSessionStart, map[string]any{"cwd": "/w/tree/sub/", "root": "relative/tree"})
-	r.Emit("swarm", events.TypeWorkspaceCreate, map[string]any{"path": "/w/trees/w1", "branch": "w1"})
-	r.Emit("swarm", events.TypeWorkspaceCreate, map[string]any{"path": "/w/trees/w1"})
-	r.Emit("swarm", events.TypeWorkspaceCreate, map[string]any{"path": "/"})
+	r.Emit("main", events.TypeWorkspaceCreate, map[string]any{"path": "/w/trees/w1", "branch": "w1"})
+	r.Emit("main", events.TypeWorkspaceCreate, map[string]any{"path": "/w/trees/w1"})
+	r.Emit("main", events.TypeWorkspaceCreate, map[string]any{"path": "/"})
 	r.Emit("a1", events.TypeSessionStart, []int{1}) // not an object: skipped, not an error
 	got := traj.OpenWith(r.Events(), r.Blobs).WorkspaceRoots()
 	want := []string{"/w/tree", "/w/tree/sub", "/w/trees/w1"}

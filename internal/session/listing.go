@@ -64,25 +64,14 @@ type Recorded struct {
 	Resumable, Interrupted, Locked bool
 	// Live is Locked, or a log written within LiveWindow: the session is being written now.
 	Live bool
-	// Integration is how the end of an isolated team's run went, from the log's last swarm.integration event (nil: none).
-	Integration *Integration
 	// ListUSD and Plan are what a subscription plan covered (Summary.ListUSD).
 	ListUSD float64
 	Plan    bool
-	// Mailman is the mailman mode of the last run (Summary.Mailman).
-	Mailman bool
 	// Pinned says the session is pinned (pins.json beside the sessions directory): sleipnir web tries to reopen it when it starts.
 	Pinned bool
-}
-
-// Integration is the end of an isolated run as a listing reports it: whether the verified result reached the checkout, and when it
-// did not, the message and the one command that gets it.
-type Integration struct {
-	Applied   bool   `json:"applied"`
-	Committed bool   `json:"committed,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	Message   string `json:"message"`
-	Hint      string `json:"hint,omitempty"`
+	// Empty says nothing happened in the session: nobody asked anything and no turn ran (a chat opened and closed, the session a
+	// start of sleipnir web made and nobody used). It has nothing to resume or to read.
+	Empty bool
 }
 
 // Summary is what a listing reads from a session's log in one pass.
@@ -100,19 +89,17 @@ type Summary struct {
 	First string
 	// Cwd and Root are the working directory and the project root of the first session.start.
 	Cwd, Root string
-	// Mailman is the mailman mode of the last session.start (--mailman).
-	Mailman bool
 	// Started is the time of the first session.start, Last the time of the last event.
 	Started, Last time.Time
-	// Agents counts the distinct agents that wrote to the log: the manager and the workers, without the harness's own writers
-	// (swarm, harness, curator, its worktrees such as _integration) and its service agents (the mailman, spawned with service set).
+	// Agents counts the distinct agents that wrote to the log: the main agent and its children, without the harness's own writers
+	// (harness, curator, and names that start with an underscore) and its service agents (spawned with service set).
 	Agents int
 	// EndReason is the reason of the last session.end; Open is true when a session.start follows the last session.end (or there is
 	// no end at all): the last run did not close the session.
 	EndReason string
 	Open      bool
-	// Integration is the end of an isolated run (nil: none recorded).
-	Integration *Integration
+	// Mode is the permission mode of the last perm.state: what the session may do without asking now ("" when the log has none).
+	Mode string
 }
 
 // maxFirst bounds Summary.First, in runes; listings cut it much shorter.
@@ -135,11 +122,6 @@ func Summarize(path string) Summary {
 	agents, services := map[string]bool{}, map[string]bool{}
 	var (
 		started bool
-		iso     struct {
-			Base   string `json:"base"`
-			Commit bool   `json:"commit"`
-		}
-		applied string
 		// what the responses after the last session.end report: the spend of a run that has not ended
 		open responseSpend
 	)
@@ -156,12 +138,9 @@ func Summarize(path string) Summary {
 		}
 		switch e.Type {
 		case events.TypeSessionStart:
-			var d struct {
-				Model, Cwd, Root string
-				Mailman          bool `json:"mailman"`
-			}
+			var d struct{ Model, Cwd, Root string }
 			_ = json.Unmarshal(e.Data, &d)
-			s.Model, s.Mailman = d.Model, d.Mailman
+			s.Model = d.Model
 			if !started {
 				started, s.Started, s.Cwd, s.Root = true, e.TS, d.Cwd, d.Root
 			}
@@ -176,6 +155,11 @@ func Summarize(path string) Summary {
 			}
 		case events.TypeModelResponse:
 			open.add(e.Data)
+		case events.TypePermState:
+			var d struct{ Mode string }
+			if json.Unmarshal(e.Data, &d) == nil && d.Mode != "" {
+				s.Mode = d.Mode
+			}
 		case events.TypeUserInput:
 			if s.First == "" {
 				var d struct{ Text, Origin string }
@@ -194,24 +178,6 @@ func Summarize(path string) Summary {
 			_ = json.Unmarshal(e.Data, &d)
 			s.CostUSD, s.ListUSD, s.Plan, s.EndReason, s.Open = d.Cost, d.List, d.Plan, d.Reason, false
 			open = responseSpend{}
-		case isolationEvent:
-			_ = json.Unmarshal(e.Data, &iso)
-		case integrationStateEvent:
-			var d struct {
-				Applied string `json:"applied"`
-			}
-			_ = json.Unmarshal(e.Data, &d)
-			applied = d.Applied
-		case events.TypeSwarmIntegration:
-			var d struct {
-				Branch    string `json:"branch"`
-				Applied   bool   `json:"applied"`
-				Committed bool   `json:"committed"`
-				Reason    string `json:"reason"`
-				Files     []string
-			}
-			_ = json.Unmarshal(e.Data, &d)
-			s.Integration = integrationOf(d.Branch, d.Reason, d.Applied, d.Committed, len(d.Files), iso.Commit, iso.Base, applied)
 		}
 	}
 	for id := range agents {
@@ -227,9 +193,8 @@ func Summarize(path string) Summary {
 	return s
 }
 
-// harnessWriter reports whether a writer of a log is the harness itself, never an agent of the team: the swarm, the harness and the
-// curator (the names the terminal's State reads as no agent), and a worktree of its own, whose name starts with an underscore (the
-// integration tree, _integration).
+// harnessWriter reports whether a writer of a log is the harness itself, never an agent: the names the terminal's State reads as no
+// agent (harness, curator, and swarm, an older release's team), and a name that starts with an underscore, which the harness keeps for its own worktrees.
 func harnessWriter(name string) bool {
 	return name == "swarm" || name == "harness" || name == "curator" || strings.HasPrefix(name, "_")
 }
@@ -265,34 +230,6 @@ func amount(f float64) float64 {
 		return 0
 	}
 	return f
-}
-
-// integrationOf words the end of an isolated run as the swarm reports it (swarm.IntegrationReport): the message, and for a result
-// that stayed on its branch the one command that gets it.
-func integrationOf(branch, reason string, ok, committed bool, files int, commitMode bool, base, applied string) *Integration {
-	in := &Integration{Applied: ok, Committed: committed, Branch: branch}
-	switch {
-	case ok && committed:
-		in.Message = "The verified result was committed onto your branch (branch " + branch + ")."
-	case ok:
-		in.Message = "The verified result was applied to your working tree as uncommitted changes (branch " + branch + ")."
-	default:
-		from := applied
-		if from == "" {
-			from = base
-		}
-		if commitMode || from == "" {
-			in.Hint = "git merge " + branch
-		} else {
-			in.Hint = "git diff --binary " + from + " " + branch + " | git apply --3way"
-		}
-		why := reason
-		if why == "" {
-			why = "it could not be applied safely"
-		}
-		in.Message = "The result was NOT applied to your checkout (" + why + "). It is safe on branch " + branch + ". To get it: " + in.Hint
-	}
-	return in
 }
 
 // collapse joins the words of s with single spaces and cuts the result at n runes.
@@ -499,8 +436,7 @@ func evictGone(root string, seen map[string]bool) {
 func recordedOf(id, dir string, fi, log fs.FileInfo, c cachedListing) Recorded {
 	r := Recorded{
 		ID: id, Dir: dir, First: c.sum.First, Model: c.sum.Model, Cwd: c.sum.Cwd, CostUSD: c.sum.CostUSD, Bytes: c.bytes,
-		Agents: c.sum.Agents, Resumable: c.resumable, Integration: c.sum.Integration, ListUSD: c.sum.ListUSD, Plan: c.sum.Plan,
-		Mailman: c.sum.Mailman,
+		Agents: c.sum.Agents, Resumable: c.resumable, ListUSD: c.sum.ListUSD, Plan: c.sum.Plan, Empty: c.sum.First == "" && c.sum.Started.IsZero(),
 	}
 	r.LastWritten = fi.ModTime()
 	if log.ModTime().After(r.LastWritten) {

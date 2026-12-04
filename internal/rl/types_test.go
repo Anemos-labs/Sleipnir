@@ -11,14 +11,14 @@ import (
 func TestEpisodeRoundTrip(t *testing.T) {
 	ep := Episode{
 		Schema: SchemaEpisode, ID: "t/0", TaskID: "t", Group: "t@p", Sample: 0,
-		Policy: PolicyRef{Model: "m", RoleModels: map[string]string{"worker": "w"}},
-		Agents: []Agent{{ID: "mgr", Role: RoleManager, Steps: []Step{{
-			ID: "mgr.1", Kind: KindMain, Role: RoleManager, Model: "m", Trainable: true,
-			Prompt:     PromptRef{Req: "mgr.1", WireHash: core.Hash("abc"), SharedPrefix: "g1", SharedMessages: 1},
+		Policy: PolicyRef{Model: "m", RoleModels: map[string]string{"compactor": "c"}},
+		Agents: []Agent{{ID: "main", Role: RoleWorker, Steps: []Step{{
+			ID: "main.1", Kind: KindMain, Role: RoleWorker, Model: "m", Trainable: true,
+			Prompt:     PromptRef{Req: "main.1", WireHash: core.Hash("abc"), SharedPrefix: "g1", SharedMessages: 1},
 			Completion: Completion{Turn: core.Turn{ID: 3, Role: core.RoleAssistant, Blocks: []core.Block{core.Text("ok")}}, Stop: core.StopEnd},
 			Tokens:     &TokenTrace{CompletionIDs: []int32{1, 2}, Logprobs: []float32{-0.1, -0.2}},
 		}}}},
-		Edges: []Edge{{Kind: EdgeSpawn, From: "mgr.1", To: "w1"}},
+		Edges: []Edge{{Kind: EdgeSpawn, From: "main.1", To: "w1"}},
 		Outcome: Outcome{Verifier: &Verdict{Kind: "verifier", Pass: true, Score: 1,
 			Units: map[string]UnitScore{"parser": {Passed: 4, Total: 4, Weight: 2}}, Guards: &GuardScore{Kept: 9, Total: 9}}},
 		Reward:  Reward{Total: 0.9, Components: map[string]float64{"outcome": 1, "cost": -0.1}},

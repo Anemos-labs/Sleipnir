@@ -12,21 +12,21 @@ package parity
 // read that file.
 //
 // The recordings are the demo's handbook session (statetest.DemoEvents) and shop session (the log behind the translator's golden
-// streams), a hand-built team log that holds what those do not: a goal and its verdicts, permission questions, stalls, a
-// handover, a conflict, a failed worker, the harness's mailman, a retry, checkpoints; and a hand-built log of a team on a ChatGPT
-// plan, whose usage bills nothing and is shown at the API list price. The hand-built logs' page streams are written by this test
-// (translate.Replay) and checked in, so that the JavaScript half reads what the translator really makes of them.
+// streams), a hand-built agent tree log that holds what those do not: a goal and its verdicts, permission questions, children that
+// were merged, one whose merge conflicted, one that failed and one still working, a nested child, a retry, checkpoints; and a
+// hand-built log of a session on a ChatGPT plan, whose usage bills nothing and is shown at the API list price. The hand-built logs'
+// page streams are written by this test (translate.Replay) and checked in, so that the JavaScript half reads what the translator
+// really makes of them.
 //
 // The facts, with the definitions both halves keep:
 //
-//	agents                 agents of the run, the manager included and the harness's own service agents (the mailman) left out
-//	manager_state          the manager's state at the end: done, idle, waiting, asking, stuck or working
-//	workers_by_state       how many workers are in each of those states (a state nobody is in is left out)
-//	tasks                  tasks on the board
-//	tasks_by_status        tasks by todo, running, verify, merged and failed (a task the board failed counts as failed only)
-//	merged_tasks           the ids of the merged tasks, in order
-//	merge_conflicts        submissions to the merge queue that conflicted
-//	merge_bounced          submissions sent back to their worker (a conflict, a failed verification, a refusal)
+//	agents                 agents of the session: the main agent and every child agent
+//	main_state             the main agent's state at the end: done, idle, waiting, asking, stuck or working
+//	children_by_state      how many child agents are in each of those states (a state nobody is in is left out)
+//	children_by_work       child agents by their kind of work (plan, code, test, review, research, docs)
+//	max_depth              the deepest child's depth (0 with no children)
+//	merges                 children whose last merge applied files without conflict
+//	merge_conflicts        children whose last merge left conflicts
 //	tokens_prompt          prompt tokens: uncached input, cache reads and cache writes
 //	tokens_cache_read      prompt tokens read from the cache
 //	tokens_cache_write     prompt tokens written to the cache
@@ -43,22 +43,13 @@ package parity
 //	questions_asked        permission questions put to a person
 //	checkpoints            checkpoints of the project's files
 //	checkpoint_files       files held by them, summed
-//	mail_sent              messages sent between agents
-//	mail_delivered         messages delivered
-//	mail_dropped           messages that were not delivered
 //	goal_state             none, active, paused, met or cleared
 //	goal_turns             turns the standing goal has used
 //	goal_verdict           the kind of the judge's last verdict: continue, done or blocked
-//	stalls_open            supervision findings raised and not cleared
-//	handovers              phases of tasks changing hands
-//	alerts_open            board alerts raised and not cleared
 //	compactions            compactions committed
 //	cache_breaks           cache anomalies
 //	retries                request attempts repeated after a retryable failure
 //	rate_limited           retries that were rate limits
-//
-// The token, cost and cache facts count every response of the log, those of the harness's own service agents (the mailman) included:
-// the run spent them, though the agents list leaves those agents out. The page gets them from the translator's svc event.
 
 import (
 	"bytes"
@@ -76,7 +67,6 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/tui/state/statetest"
 	"github.com/anemos-labs/sleipnir/internal/web/translate"
@@ -103,7 +93,7 @@ type recording struct {
 var recordings = []recording{
 	{name: "handbook", events: func(testing.TB) []events.Event { return statetest.DemoEvents() }},
 	{name: "shop", events: shopLog},
-	{name: "team", events: teamLog, stream: "team.ui.jsonl"},
+	{name: "tree", events: treeLog, stream: "tree.ui.jsonl"},
 	{name: "plan", events: planLog, stream: "plan.ui.jsonl"},
 }
 
@@ -127,13 +117,14 @@ func shopLog(t testing.TB) []events.Event {
 	return evs
 }
 
-// ---- the team recording -------------------------------------------------------------------------------------------------------------
+// ---- the hand-built recordings ----------------------------------------------------------------------------------------------------------
 
 // logBuilder makes a log: events with rising seqs and times, one session.
 type logBuilder struct {
-	seq uint64
-	at  time.Time
-	evs []events.Event
+	session string
+	seq     uint64
+	at      time.Time
+	evs     []events.Event
 }
 
 // add appends an event dt after the previous one.
@@ -144,27 +135,18 @@ func (b *logBuilder) add(dt time.Duration, agent, typ string, data any) {
 	}
 	b.seq++
 	b.at = b.at.Add(dt)
-	b.evs = append(b.evs, events.Event{Seq: b.seq, TS: b.at, Session: "team", Agent: agent, Type: typ, Data: raw})
+	b.evs = append(b.evs, events.Event{Seq: b.seq, TS: b.at, Session: b.session, Agent: agent, Type: typ, Data: raw})
 }
 
-// teamLog is a log of a small isolated team with a mailman, hand-built from the shapes the producers write (internal/session,
-// internal/swarm, internal/agent, internal/workspace): a goal and its judge, a board of five tasks in every column, a handover, a
-// conflicting, a refused and a failing merge, a refused and an asked permission, a retry under a rate limit, checkpoints, a stall and an
-// alert, and a run that is not over: one worker failed, one is asking, one is thinking and the manager waits for the team.
-func teamLog(testing.TB) []events.Event {
-	b := &logBuilder{at: time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)}
+// treeLog is a log of the main agent and a tree of child agents, hand-built from the shapes the producers write (internal/session,
+// internal/tree, internal/agent): a goal and its judge, four children of the main agent and one grandchild, a merge that applied, one
+// that conflicted, a child that failed, a refused and an asked permission, a retry under a rate limit, checkpoints, a compaction and a
+// cache anomaly, and a run that is not over: one child asks, the grandchild thinks and the main agent waits for its children.
+func treeLog(testing.TB) []events.Event {
+	b := &logBuilder{session: "tree", at: time.Date(2026, 10, 10, 12, 0, 0, 0, time.UTC)}
 	const step = 150 * time.Millisecond
-	task := func(op, id, status, owner string, rev uint64, extra map[string]any) map[string]any {
-		m := map[string]any{"op": op, "version": rev + 1, "task": id, "status": status, "owner": owner, "line": "", "result": "", "evidence": "",
-			"attempts": 1, "rev": rev, "files": []string{"api/" + id + "/**"}, "closure": nil, "blocked_on": "", "verification_failures": 0,
-			"title": "task " + id, "role": "backend", "deps": []string{}}
-		for k, v := range extra {
-			m[k] = v
-		}
-		return m
-	}
 	req := func(id string) map[string]any {
-		return map[string]any{"req": id, "kind": "main", "model": "m1", "prefix_key": "pk-team",
+		return map[string]any{"req": id, "kind": "main", "model": "m1", "prefix_key": "pk-tree",
 			"sections":    []map[string]any{{"name": "shared", "tokens": 1000, "hash": "h1"}, {"name": "role", "tokens": 200}, {"name": "notes", "tokens": 50}, {"name": "spine", "tokens": 30}},
 			"breakpoints": []map[string]any{{"label": "shared", "ttl": int64(300 * time.Second)}}}
 	}
@@ -172,101 +154,83 @@ func teamLog(testing.TB) []events.Event {
 		return map[string]any{"req": id, "model": "m1", "usage": map[string]any{"input_tokens": in, "cache_read_tokens": read, "cache_write_5m_tokens": write, "output_tokens": out},
 			"cost_usd": cost, "total_ms": 400, "stop": stop}
 	}
-	spawn := func(id, role, taskID string) map[string]any {
-		return map[string]any{"id": id, "role": role, "task": taskID, "model": "m1", "by": "mgr", "parent": "mgr"}
+	spawn := func(id, parent, name, work, iso string, depth int) map[string]any {
+		return map[string]any{"id": id, "parent": parent, "name": name, "work": work, "model": "m1", "depth": depth, "isolation": iso,
+			"external": false, "brief": "", "prompt": "do the " + name}
+	}
+	st := func(id, state string, turn int, extra map[string]any) map[string]any {
+		m := map[string]any{"id": id, "state": state, "turn": turn}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
 	}
 
 	b.add(0, "", "log.open", map[string]any{"schema": 1})
-	b.add(step, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work/team", "cwd": "/work/team", "isolation": "worktree", "mailman": true,
+	b.add(step, "", "session.start", map[string]any{"model": "m1", "root": "/work/tree", "cwd": "/work/tree",
 		"models": map[string]any{"m1": map[string]any{"source": "given", "input_per_m": 1.0, "output_per_m": 4.0, "cache_read_per_m": 0.1,
 			"cache_write_5m_per_m": 1.25, "cache_write_1h_per_m": 2.0, "ttl_s": 300}}})
-	b.add(step, "mgr", "user.input", map[string]any{"text": "Build the API: a catalogue, a cart, handlers, documentation"})
+	b.add(step, "main", "user.input", map[string]any{"text": "Build the API: a catalogue, a cart, handlers, documentation"})
 	b.add(step, "", "goal.state", map[string]any{"goal": map[string]any{"Objective": "Build the API", "Turns": 1, "Max": 20}})
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"})
-	b.add(step, "mgr", "agent.state", map[string]any{"id": "mgr", "state": "running", "line": "", "task": ""})
-	b.add(step, "mgr", "model.request", req("r1"))
-	b.add(step, "mgr", "model.response", resp("r1", 800, 0, 1200, 120, 0.0035, "tool_use"))
-	for i, id := range []string{"T1", "T2", "T3", "T4", "T5"} {
-		extra := map[string]any{}
-		if id == "T2" {
-			extra["deps"] = []string{"T1"}
-		}
-		b.add(step, "mgr", "board.op", task("create", id, "todo", "", 0, extra))
-		_ = i
+	b.add(step, "main", "model.request", req("r1"))
+	b.add(step, "main", "model.response", resp("r1", 800, 0, 1200, 120, 0.0035, "tool_use"))
+	b.add(step, "main", "tool.call", map[string]any{"id": "a1", "name": "agent", "input": map[string]any{"action": "spawn", "name": "catalogue", "work": "code"}})
+	b.add(step, "main", "agent.spawn", spawn("catalogue-1", "main", "catalogue", "code", "worktree", 1))
+	b.add(step, "main", "tool.result", map[string]any{"id": "a1", "name": "agent", "error": false, "ms": 3})
+	b.add(step, "main", "agent.spawn", spawn("cart-1", "main", "cart", "code", "worktree", 1))
+	b.add(step, "main", "agent.spawn", spawn("survey-1", "main", "survey", "research", "readonly", 1))
+	b.add(step, "main", "agent.spawn", spawn("docs-1", "main", "docs", "docs", "worktree", 1))
+	for _, id := range []string{"catalogue-1", "cart-1", "survey-1", "docs-1"} {
+		b.add(step, "main", "agent.state", st(id, "running", 1, nil))
 	}
-	b.add(step, "swarm", "agent.spawn", spawn("be-1", "backend", "T1"))
-	b.add(step, "swarm", "agent.spawn", spawn("rv-1", "reviewer", ""))
-	b.add(step, "swarm", "agent.spawn", spawn("sc-1", "scout", ""))
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "mm-1", "role": "mailman", "service": true, "model": "m1"})
-	b.add(step, "be-1", "board.op", task("claim", "T1", "doing", "be-1", 1, nil))
-	b.add(step, "be-1", "model.request", req("r2"))
-	b.add(step, "be-1", "model.response", resp("r2", 300, 1200, 0, 60, 0.0012, "tool_use"))
-	b.add(step, "be-1", "tool.call", map[string]any{"id": "w1", "name": "write", "input": map[string]any{"path": "/work/team/api/items.go", "content": "package api\n"}})
-	b.add(step, "be-1", "tool.result", map[string]any{"id": "w1", "name": "write", "error": false, "ms": 12})
-	b.add(step, "be-1", "tool.call", map[string]any{"id": "b1", "name": "bash", "input": map[string]any{"command": "rm -rf build"}})
-	b.add(step, "be-1", "perm.decide", map[string]any{"tool": "bash", "command": "rm -rf build", "role": "backend", "allow": false, "by": "policy", "reason": "a deny rule matches"})
-	b.add(step, "be-1", "tool.result", map[string]any{"id": "b1", "name": "bash", "error": true, "refused": true, "ms": 3})
-	b.add(step, "rv-1", "model.request", req("r3"))
-	b.add(step, "rv-1", "model.response", resp("r3", 200, 900, 0, 30, 0.0006, "tool_use"))
-	b.add(step, "rv-1", "perm.ask", map[string]any{"tool": "bash", "command": "npm test", "role": "reviewer", "reason": "runs the tests"})
-	b.add(step, "rv-1", "perm.decide", map[string]any{"tool": "bash", "command": "npm test", "role": "reviewer", "allow": true, "by": "user", "remember": "session"})
-	b.add(step, "mm-1", "model.request", req("m-1"))
-	b.add(step, "mm-1", "model.response", resp("m-1", 200, 0, 0, 40, 0.0004, "end_turn"))
-	b.add(step, "be-1", "mail.send", map[string]any{"id": "m1", "from": "be-1", "to": "rv-1", "kind": "info", "text": "catalogue: GET /items?page&size"})
-	b.add(step, "rv-1", "mail.deliver", map[string]any{"id": "m1", "from": "be-1"})
-	b.add(step, "be-1", "mail.send", map[string]any{"id": "m2", "from": "be-1", "to": "sc-1", "kind": "info", "text": "please map the cart"})
-	b.add(step, "sc-1", "mail.drop", map[string]any{"id": "m2", "from": "be-1", "reason": "its run had ended"})
+	b.add(step, "main", "agent.worktree", map[string]any{"id": "catalogue-1", "dir": "/state/worktrees/tree/catalogue-1", "base": "abcdef0"})
+	b.add(step, "main", "agent.worktree", map[string]any{"id": "cart-1", "dir": "/state/worktrees/tree/cart-1", "base": "abcdef0"})
+	b.add(step, "catalogue-1", "model.request", req("r2"))
+	b.add(step, "catalogue-1", "model.response", resp("r2", 300, 1200, 0, 60, 0.0012, "tool_use"))
+	b.add(step, "catalogue-1", "tool.call", map[string]any{"id": "w1", "name": "write", "input": map[string]any{"path": "/state/worktrees/tree/catalogue-1/api/items.go", "content": "package api\n"}})
+	b.add(step, "catalogue-1", "tool.result", map[string]any{"id": "w1", "name": "write", "error": false, "ms": 12})
+	b.add(step, "catalogue-1", "tool.call", map[string]any{"id": "b1", "name": "bash", "input": map[string]any{"command": "rm -rf build"}})
+	b.add(step, "catalogue-1", "perm.decide", map[string]any{"tool": "bash", "command": "rm -rf build", "role": "worker", "allow": false, "by": "policy", "reason": "a deny rule matches"})
+	b.add(step, "catalogue-1", "tool.result", map[string]any{"id": "b1", "name": "bash", "error": true, "refused": true, "ms": 3})
+	b.add(step, "survey-1", "model.request", req("r3"))
+	b.add(step, "survey-1", "model.response", resp("r3", 200, 900, 0, 30, 0.0006, "end_turn"))
+	b.add(step, "main", "agent.state", st("survey-1", "idle", 1, map[string]any{"stop": "end_turn", "report": "the API document and the data agree", "cost_usd": 0.0006}))
 	b.add(step, "", "checkpoint", map[string]any{"id": "cp_0001", "label": "turn 1: build the API", "files": []string{}, "agents": []string{}, "time": b.at.Format(time.RFC3339Nano)})
-	b.add(2*time.Second, "", "checkpoint", map[string]any{"id": "cp_0001", "label": "turn 1: build the API", "files": []string{"api/items.go", "api/cart.go"}, "agents": []string{"be-1"}, "time": b.at.Format(time.RFC3339Nano), "added": 40, "removed": 2})
-	b.add(step, "", "checkpoint", map[string]any{"id": "cp_0002", "label": "turn 2: handlers", "count": 3, "agents": []string{"be-1"}, "time": b.at.Format(time.RFC3339Nano), "safety": true})
-	b.add(step, "", "swarm.stall", map[string]any{"action": "raise", "kind": "claimed_no_progress", "task": "T1", "agent": "be-1", "detail": "be-1 claimed T1 9 minutes ago and has not reported progress"})
-	b.add(step, "", "board.op", map[string]any{"op": "alert", "version": 20, "kind": "stalled", "key": "be-1", "text": "be-1 has been quiet for 9 minutes"})
-	b.add(step, "", "board.op", map[string]any{"op": "alert", "version": 21, "kind": "idle", "key": "sc-1", "text": "sc-1 is idle"})
-	b.add(step, "", "board.op", map[string]any{"op": "alert-clear", "version": 22, "kind": "idle", "key": "sc-1"})
-	b.add(step, "be-1", "cache.anomaly", map[string]any{"kind": "low_hit", "expected_read": 4500, "actual_read": 0, "req": "r2"})
-	b.add(step, "be-1", "compact.commit", map[string]any{"snap_tokens": 1400, "spine_added": 125, "retained_tokens": 500})
-	b.add(step, "be-1", "model.error", map[string]any{"req": "r4", "kind": "rate_limit", "status": 429, "attempt": 1, "delay_ms": 2000})
-	b.add(step, "", "governor", map[string]any{"action": "rate-limited", "rate_per_min": 30, "pause_ms": 1000, "inflight": 3, "queued": 2})
-	b.add(step, "be-1", "merge.queued", map[string]any{"position": 1, "task": "T1: task T1"})
-	b.add(step, "be-1", "merge.merged", map[string]any{"task": "T1: task T1", "after": "abcdef0123456789", "files": []string{"api/items.go"}, "verified": true})
-	b.add(step, "be-1", "task.merge", map[string]any{"task": "T1", "outcome": "merged", "commit": "abcdef0123456789"})
-	b.add(step, "be-1", "board.op", task("finish", "T1", "review", "be-1", 2, nil))
-	b.add(step, "mgr", "board.op", task("finish", "T1", "done", "be-1", 3, map[string]any{"closure": map[string]any{"kind": "verified"}}))
-	b.add(step, "be-1", "board.op", task("claim", "T2", "doing", "be-1", 1, map[string]any{"deps": []string{"T1"}}))
-	b.add(step, "be-1", "merge.queued", map[string]any{"position": 1, "task": "T2: task T2"})
-	b.add(step, "be-1", "merge.verify_failed", map[string]any{"task": "T2: task T2", "cmd": "go test ./api/...", "exit_code": 1})
-	b.add(step, "mgr", "swarm.handover", map[string]any{"phase": "begin", "task": "T2", "from": "be-1", "to": "be-2", "by": "mgr"})
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "be-2", "role": "backend", "task": "T2", "model": "m1", "by": "mgr", "parent": "mgr", "handover_from": "be-1"})
-	b.add(step, "mgr", "board.op", task("assign", "T2", "doing", "be-2", 2, map[string]any{"deps": []string{"T1"}}))
-	b.add(step, "mgr", "swarm.handover", map[string]any{"phase": "done", "task": "T2", "from": "be-1", "to": "be-2", "by": "mgr", "closure": map[string]any{"kind": "handed_off", "target": "be-2"}})
-	b.add(step, "be-1", "agent.end", map[string]any{"id": "be-1", "state": "idle"})
-	b.add(step, "be-2", "merge.queued", map[string]any{"position": 1, "task": "T2: task T2"})
-	b.add(step, "be-2", "merge.merged", map[string]any{"task": "T2: task T2", "after": "bcdef01234567890", "files": []string{"api/cart.go"}, "verified": true})
-	b.add(step, "be-2", "task.merge", map[string]any{"task": "T2", "outcome": "merged", "commit": "bcdef01234567890"})
-	b.add(step, "mgr", "board.op", task("finish", "T2", "done", "be-2", 3, map[string]any{"closure": map[string]any{"kind": "verified"}}))
-	b.add(step, "be-2", "board.op", task("claim", "T4", "doing", "be-2", 1, nil))
-	b.add(step, "be-2", "merge.queued", map[string]any{"position": 1, "task": "T4: task T4"})
-	b.add(step, "be-2", "merge.conflict", map[string]any{"task": "T4: task T4", "files": []string{"api/server.go"}, "hunks": 2})
-	b.add(step, "be-2", "merge.queued", map[string]any{"position": 1, "task": "T4: task T4"})
-	b.add(step, "be-2", "merge.rejected", map[string]any{"task": "T4: task T4", "reason": "it changes a protected file"})
-	b.add(step, "mgr", "board.op", task("finish", "T3", "failed", "", 1, map[string]any{"closure": map[string]any{"kind": "superseded", "target": "T2"}}))
-	b.add(step, "sc-1", "agent.end", map[string]any{"id": "sc-1", "state": "failed", "evidence": "the repository could not be read"})
-	b.add(step, "rv-1", "agent.end", map[string]any{"id": "rv-1", "state": "done", "evidence": "no files edited; no tests run"})
-	b.add(step, "swarm", "agent.spawn", spawn("fe-1", "frontend", ""))
-	b.add(step, "fe-1", "model.request", req("r5"))
-	b.add(step, "be-2", "perm.ask", map[string]any{"tool": "bash", "command": "npm install --save-dev vitest", "role": "backend", "reason": "installs a package"})
+	b.add(step, "main", "agent.state", st("catalogue-1", "idle", 1, map[string]any{"stop": "end_turn", "report": "the catalogue in api/items.go", "cost_usd": 0.0012}))
+	b.add(step, "main", "agent.merge", map[string]any{"id": "catalogue-1", "applied": []string{"api/items.go"}, "conflicts": []string{}, "into": "main"})
+	b.add(2*time.Second, "", "checkpoint", map[string]any{"id": "cp_0001", "label": "turn 1: build the API", "files": []string{"api/items.go", "api/cart.go"}, "agents": []string{"catalogue-1"}, "time": b.at.Format(time.RFC3339Nano), "added": 40, "removed": 2})
+	b.add(step, "cart-1", "model.request", req("r4"))
+	b.add(step, "cart-1", "model.error", map[string]any{"req": "r4", "kind": "rate_limit", "status": 429, "attempt": 1, "delay_ms": 2000})
+	b.add(step, "cart-1", "model.request", req("r4"))
+	b.add(step, "cart-1", "model.response", resp("r4", 400, 1200, 0, 90, 0.0015, "tool_use"))
+	b.add(step, "cart-1", "cache.anomaly", map[string]any{"kind": "low_hit", "expected_read": 4500, "actual_read": 0, "req": "r4"})
+	b.add(step, "cart-1", "compact.commit", map[string]any{"snap_tokens": 1400, "spine_added": 125, "retained_tokens": 500})
+	b.add(step, "cart-1", "agent.spawn", spawn("cart-tests-1", "cart-1", "cart-tests", "test", "worktree", 2))
+	b.add(step, "cart-1", "agent.state", st("cart-tests-1", "running", 1, nil))
+	b.add(step, "cart-tests-1", "model.request", req("r5"))
+	b.add(step, "main", "agent.state", st("cart-1", "idle", 1, map[string]any{"stop": "end_turn", "report": "the cart, with a conflict in api/server.go", "cost_usd": 0.0015}))
+	b.add(step, "main", "agent.merge", map[string]any{"id": "cart-1", "applied": []string{}, "conflicts": []string{"api/server.go"}, "into": "main"})
+	b.add(step, "", "checkpoint", map[string]any{"id": "cp_0002", "label": "turn 2: handlers", "count": 3, "agents": []string{"catalogue-1"}, "time": b.at.Format(time.RFC3339Nano), "safety": true})
+	b.add(step, "docs-1", "model.request", req("r6"))
+	b.add(step, "docs-1", "model.response", resp("r6", 250, 900, 0, 40, 0.0007, "tool_use"))
+	b.add(step, "docs-1", "perm.ask", map[string]any{"tool": "bash", "command": "npm install --save-dev markdownlint", "role": "worker", "reason": "installs a package"})
+	b.add(step, "main", "agent.spawn", spawn("handlers-1", "main", "handlers", "code", "worktree", 1))
+	b.add(step, "main", "agent.state", st("handlers-1", "failed", 1, map[string]any{"error": "the worktree could not be made", "cost_usd": 0.0}))
 	b.add(step, "", "goal.state", map[string]any{"goal": map[string]any{"Objective": "Build the API", "Turns": 3, "Max": 20}})
-	b.add(step, "", "goal.judge", map[string]any{"verdict": "continue", "reason": "T4 and T5 unfinished", "left": []string{"T4 merged", "T5 done"}})
-	b.add(step, "mgr", "tool.call", map[string]any{"id": "wt1", "name": "wait", "input": map[string]any{"until": []string{"T4"}}})
-	b.add(1500*time.Millisecond, "mgr", "notice", map[string]any{"level": "info", "msg": "the team is working"})
+	b.add(step, "", "goal.judge", map[string]any{"verdict": "continue", "reason": "the cart's conflict is not resolved", "left": []string{"cart merged", "handlers written"}})
+	b.add(step, "main", "model.request", req("r7"))
+	b.add(step, "main", "model.response", resp("r7", 300, 2000, 0, 50, 0.0009, "tool_use"))
+	b.add(step, "main", "tool.call", map[string]any{"id": "wt1", "name": "agent", "input": map[string]any{"action": "wait"}})
+	b.add(1500*time.Millisecond, "main", "notice", map[string]any{"level": "info", "msg": "waiting for the child agents"})
 	return b.evs
 }
 
-// planLog is a log of a small team on a ChatGPT plan, hand-built from the shapes the producers write: session.start records the model's
-// API list prices with plan: true, and every response, the manager's, a worker's, a compactor fork's and the mailman's, bills nothing
-// (cost_usd 0) and carries its value at the list price (list_usd). The facts are those figures, summed as both interfaces show them.
+// planLog is a log of a session on a ChatGPT plan with one child agent, hand-built from the shapes the producers write: session.start
+// records the model's API list prices with plan: true, and every response, the main agent's, the child's and a compactor fork's, bills
+// nothing (cost_usd 0) and carries its value at the list price (list_usd). The facts are those figures, summed as both interfaces show
+// them.
 func planLog(testing.TB) []events.Event {
-	b := &logBuilder{at: time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)}
+	b := &logBuilder{session: "plan", at: time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)}
 	const step = 200 * time.Millisecond
 	req := func(id, kind string) map[string]any {
 		return map[string]any{"req": id, "kind": kind, "model": "gpt-6-luna", "prefix_key": "pk-plan",
@@ -279,33 +243,32 @@ func planLog(testing.TB) []events.Event {
 			"cost_usd": 0.0, "list_usd": list, "total_ms": 900, "stop": "tool_use", "side": side}
 	}
 	b.add(0, "", "log.open", map[string]any{"schema": 1})
-	b.add(step, "", "session.start", map[string]any{"model": "gpt-6-luna", "provider": "chatgpt", "swarm": true, "root": "/work/plan", "cwd": "/work/plan", "mailman": true,
+	b.add(step, "", "session.start", map[string]any{"model": "gpt-6-luna", "provider": "chatgpt", "root": "/work/plan", "cwd": "/work/plan",
 		"models": map[string]any{"gpt-6-luna": map[string]any{"source": "table", "plan": true, "input_per_m": 0.10, "output_per_m": 0.50, "cache_read_per_m": 0.01,
 			"cache_write_5m_per_m": 0.125, "cache_write_1h_per_m": 0.125, "ttl_s": 300, "context": 200000}}})
-	b.add(step, "mgr", "user.input", map[string]any{"text": "Add a health endpoint"})
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "gpt-6-luna"})
-	b.add(step, "mgr", "model.request", req("p1", "main"))
-	b.add(step, "mgr", "model.response", resp("p1", 4300, 0, 400, false))
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "gpt-6-luna", "by": "mgr", "parent": "mgr"})
-	b.add(step, "swarm", "agent.spawn", map[string]any{"id": "mm-1", "role": "mailman", "service": true, "model": "gpt-6-luna"})
-	b.add(step, "be-1", "model.request", req("p2", "main"))
-	b.add(step, "be-1", "model.response", resp("p2", 300, 4000, 900, false))
-	for i := 0; i < 8; i++ { // the worker reads its way through the code, a request and a tool call at a time
+	b.add(step, "main", "user.input", map[string]any{"text": "Add a health endpoint"})
+	b.add(step, "main", "model.request", req("p1", "main"))
+	b.add(step, "main", "model.response", resp("p1", 4300, 0, 400, false))
+	b.add(step, "main", "agent.spawn", map[string]any{"id": "health-1", "parent": "main", "name": "health", "work": "code", "model": "gpt-6-luna", "depth": 1, "isolation": "worktree", "prompt": "add GET /health"})
+	b.add(step, "main", "agent.state", map[string]any{"id": "health-1", "state": "running", "turn": 1})
+	b.add(step, "health-1", "model.request", req("p2", "main"))
+	b.add(step, "health-1", "model.response", resp("p2", 300, 4000, 900, false))
+	for i := 0; i < 8; i++ { // the child reads its way through the code, a request and a tool call at a time
 		id := fmt.Sprintf("p2.%d", i)
-		b.add(step, "be-1", "model.request", req(id, "main"))
-		b.add(step, "be-1", "model.response", resp(id, 150+10*i, 4300, 120, false))
+		b.add(step, "health-1", "model.request", req(id, "main"))
+		b.add(step, "health-1", "model.response", resp(id, 150+10*i, 4300, 120, false))
 		call := fmt.Sprintf("c%d", i)
-		b.add(step, "be-1", "tool.call", map[string]any{"id": call, "name": "read", "input": map[string]any{"path": fmt.Sprintf("/work/plan/api/f%d.go", i)}})
-		b.add(step, "be-1", "tool.result", map[string]any{"id": call, "name": "read", "error": false, "ms": 4})
+		b.add(step, "health-1", "tool.call", map[string]any{"id": call, "name": "read", "input": map[string]any{"path": fmt.Sprintf("/work/plan/api/f%d.go", i)}})
+		b.add(step, "health-1", "tool.result", map[string]any{"id": call, "name": "read", "error": false, "ms": 4})
 	}
-	b.add(step, "be-1", "model.request", req("p3", "main"))
-	b.add(step, "be-1", "model.response", resp("p3", 1200, 4300, 1500, false))
-	b.add(step, "be-1", "model.request", req("p3c", "compact"))
-	b.add(step, "be-1", "model.response", resp("p3c", 900, 4300, 600, true))
-	b.add(step, "mm-1", "model.request", req("m1", "main"))
-	b.add(step, "mm-1", "model.response", resp("m1", 500, 0, 80, false))
-	b.add(step, "mgr", "model.request", req("p4", "main"))
-	b.add(step, "mgr", "model.response", resp("p4", 200, 4300, 120, false))
+	b.add(step, "health-1", "model.request", req("p3", "main"))
+	b.add(step, "health-1", "model.response", resp("p3", 1200, 4300, 1500, false))
+	b.add(step, "health-1", "model.request", req("p3c", "compact"))
+	b.add(step, "health-1", "model.response", resp("p3c", 900, 4300, 600, true))
+	b.add(step, "main", "agent.state", map[string]any{"id": "health-1", "state": "idle", "turn": 1, "stop": "end_turn", "report": "GET /health in api/health.go"})
+	b.add(step, "main", "agent.merge", map[string]any{"id": "health-1", "applied": []string{"api/health.go"}, "conflicts": []string{}, "into": "main"})
+	b.add(step, "main", "model.request", req("p4", "main"))
+	b.add(step, "main", "model.response", resp("p4", 200, 4300, 120, false))
 	return b.evs
 }
 
@@ -339,46 +302,39 @@ func stateFacts(evs []events.Event) map[string]any {
 	sn := st.Snapshot()
 	f := map[string]any{}
 
-	agents, workers := 0, map[string]int{}
+	children, work := map[string]int{}, map[string]int{}
+	depth, merges, conflicts, responses := 0, 0, 0, 0
+	f["main_state"] = "none"
 	for _, a := range sn.Agents {
-		if a.Service || a.Role == swarm.MailmanRoleName {
+		responses += a.Requests
+		if a.Parent == "" {
+			if a.ID == st.Main() || a.ID == "main" {
+				f["main_state"] = stateClass(a.Status)
+			}
 			continue
 		}
-		agents++
-		if a.ID == "mgr" || a.ID == "main" {
-			f["manager_state"] = stateClass(a.Status)
-			continue
+		children[stateClass(a.Status)]++
+		if a.Work != "" {
+			work[a.Work]++
 		}
-		workers[stateClass(a.Status)]++
-	}
-	f["agents"], f["workers_by_state"] = agents, workers
-	if _, ok := f["manager_state"]; !ok {
-		f["manager_state"] = "none"
-	}
-
-	merged := []string{} // a run with nothing merged has an empty list, as the page computes it
-	for _, id := range st.TaskIDs() {
-		if tk, ok := st.Task(id); ok && tk.State == state.TaskMerged {
-			merged = append(merged, id)
+		depth = max(depth, a.Depth)
+		if m := a.Merge; m != nil {
+			switch {
+			case m.Conflicted > 0:
+				conflicts++
+			case m.Error == "" && m.Files > 0:
+				merges++
+			}
 		}
 	}
-	c := sn.Board.Counts
-	f["tasks"] = len(sn.Board.Tasks)
-	f["tasks_by_status"] = map[string]int{"todo": c.Todo, "running": c.Running, "verify": c.Verifying, "merged": c.Merged, "failed": c.Failed}
-	f["merged_tasks"] = merged
-	f["merge_conflicts"], f["merge_bounced"] = sn.Merge.Counts.Conflicts, sn.Merge.Counts.Bounced
+	f["agents"], f["children_by_state"], f["children_by_work"] = len(sn.Agents), children, work
+	f["max_depth"], f["merges"], f["merge_conflicts"] = depth, merges, conflicts
 
 	tot := sn.Totals
 	f["tokens_prompt"], f["tokens_cache_read"] = tot.Tokens.Prompt(), tot.Tokens.CacheRead
 	f["tokens_cache_write"], f["tokens_output"] = tot.Tokens.CacheWrite, tot.Tokens.Output
 	f["cost_usd"], f["savings_usd"], f["cache_hit_ratio"] = round6(tot.CostUSD), round6(tot.Savings.SavedUSD), round6(tot.HitRatio())
 	f["list_usd"], f["plan"] = round6(tot.ListUSD), tot.Plan
-	responses := 0
-	for _, a := range sn.Agents {
-		if !a.Service && a.Role != swarm.MailmanRoleName {
-			responses += a.Requests
-		}
-	}
 	f["main_responses"] = responses
 	f["tool_calls"], f["tool_errors"] = tot.ToolCalls, tot.ToolErrors
 	f["permission_denials"], f["questions_asked"] = sn.Perms.Denied, sn.Perms.Asked
@@ -388,14 +344,12 @@ func stateFacts(evs []events.Event) map[string]any {
 		files += ck.Files
 	}
 	f["checkpoints"], f["checkpoint_files"] = len(sn.Checkpoints), files
-	f["mail_sent"], f["mail_delivered"], f["mail_dropped"] = sn.Mail.Counts.Sent, sn.Mail.Counts.Delivered, sn.Mail.Counts.Ignored
 
 	goalState, turns, verdict := "none", 0, ""
 	if g := sn.Goal; g != nil {
 		goalState, turns, verdict = g.State(), g.Turns, g.Verdict
 	}
 	f["goal_state"], f["goal_turns"], f["goal_verdict"] = goalState, turns, verdict
-	f["stalls_open"], f["handovers"], f["alerts_open"] = len(sn.Stalls), len(sn.Handovers), len(sn.Board.Alerts)
 	f["compactions"], f["cache_breaks"] = tot.Compactions, tot.Anomalies
 	f["retries"], f["rate_limited"] = tot.Retries, tot.RateLimited
 	return f
@@ -499,7 +453,7 @@ func encodeFacts(t testing.TB, f map[string]any) []byte {
 	return append(b, '\n')
 }
 
-// ---- the page stream of the team recording ------------------------------------------------------------------------------------------------
+// ---- the page stream of a hand-built recording ------------------------------------------------------------------------------------------------
 
 // teamStream is the page stream the translator makes of a log: a Replay of it, one encoded event per line.
 func teamStream(t testing.TB, evs []events.Event) []byte {
@@ -517,7 +471,7 @@ func teamStream(t testing.TB, evs []events.Event) []byte {
 	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), buf.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	raws, err := translate.Replay(context.Background(), dir, translate.Config{Tab: "facts", Root: "/work/team"})
+	raws, err := translate.Replay(context.Background(), dir, translate.Config{Tab: "facts", Root: "/work/" + evs[0].Session})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -581,7 +535,7 @@ func TestTerminalFacts(t *testing.T) {
 	}
 }
 
-// The page stream of the team recording, which the JavaScript half reads, is what the translator makes of the log now.
+// The page streams of the hand-built recordings, which the JavaScript half reads, is what the translator makes of the log now.
 func TestFactsStreamsAreCurrent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the stream holds POSIX paths, as the goldens of internal/web/translate do (scripts/windows-excluded.txt); the other systems compare it")

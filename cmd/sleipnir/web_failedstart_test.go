@@ -21,7 +21,7 @@ func TestWebNewSessionWithoutAnyModelIsRefused(t *testing.T) {
 	for len(r.h.Tabs()) > 0 && time.Now().Before(deadline) { // the server's own first tab fails the same way, and is removed
 		time.Sleep(20 * time.Millisecond)
 	}
-	code, body := r.do("POST", "/api/sessions", map[string]any{"cwd": project, "swarm": 0})
+	code, body := r.do("POST", "/api/sessions", map[string]any{"cwd": project})
 	if code != 422 || !strings.Contains(string(body), `"code":"model"`) || !strings.Contains(string(body), "choose a model") {
 		t.Fatalf("a session without a model = %d %s, want 422 model", code, body)
 	}
@@ -31,7 +31,7 @@ func TestWebNewSessionWithoutAnyModelIsRefused(t *testing.T) {
 	// the configuration the sessions are handed is the one that decides: a default there is a model
 	r.h.base.Config = config.Defaults()
 	r.h.base.Config.Models.Default = "mock/mock-1"
-	if code, body := r.do("POST", "/api/sessions", map[string]any{"cwd": project, "swarm": 0}); code < 200 || code >= 300 {
+	if code, body := r.do("POST", "/api/sessions", map[string]any{"cwd": project}); code < 200 || code >= 300 {
 		t.Errorf("a session whose configuration names a default model = %d %s", code, body)
 	}
 	if n := len(r.h.Tabs()); n != 1 {
@@ -52,7 +52,7 @@ func TestWebFailedStartTakesAModel(t *testing.T) {
 	for len(r.h.Tabs()) > 0 && time.Now().Before(deadline) {
 		time.Sleep(20 * time.Millisecond)
 	}
-	r.json("POST", "/api/sessions", map[string]any{"cwd": project, "swarm": 0, "name": "dead", "model": "groq/no-key"}, 201, nil)
+	r.json("POST", "/api/sessions", map[string]any{"cwd": project, "name": "dead", "model": "groq/no-key"}, 201, nil)
 	tab := r.h.tab("dead")
 	if tab == nil {
 		t.Fatal("no tab dead")
@@ -68,7 +68,7 @@ func TestWebFailedStartTakesAModel(t *testing.T) {
 		t.Errorf("a message to a tab that did not start = %d %s, want 409 no_session with the reason", code, body)
 	}
 	var model struct{ Restarted bool }
-	r.json("POST", "/api/sessions/dead/model", wire.ModelRequest{Roles: map[string]string{"manager": "mock/mock-1"}}, 200, &model)
+	r.json("POST", "/api/sessions/dead/model", wire.ModelRequest{Ref: "mock/mock-1"}, 200, &model)
 	if !model.Restarted {
 		t.Error("a model for a tab that did not start did not start it again")
 	}

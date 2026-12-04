@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -210,7 +211,6 @@ func newWebRig(t *testing.T, d webDefaults, base session.Options) *webRig {
 		t.Fatal(err)
 	}
 	h.base = base
-	h.base.NoBudget = h.unlimitedByDefault()       // as newWebHost leaves it
 	h.bridge = h.newBridge(testFloor, time.Minute) // a floor that a loaded machine cannot outrun between seeing a question and answering it
 	srv, err := web.New(web.Config{Addr: "127.0.0.1:0", Routes: h.register, Hub: webHubConfig})
 	if err != nil {
@@ -366,6 +366,29 @@ func (r *frameLog) waitEv(tab, kind string, want map[string]any) map[string]any 
 	return got
 }
 
+// waitEvN waits for the n-th event (from 1) of a kind of a tab whose fields include want: the end of the second turn, say, and not
+// the first turn's, which is already in the stream.
+func (r *frameLog) waitEvN(n int, tab, kind string, want map[string]any) map[string]any {
+	r.t.Helper()
+	var got map[string]any
+	seen := 0
+	r.waitFor(fmt.Sprintf("ev %d %s %v of %s", n, kind, want, tab), func(f frame) bool {
+		e := f.ev()
+		if e == nil || e["k"] != kind || (tab != "" && e["_tab"] != tab) {
+			return false
+		}
+		for k, v := range want {
+			if fmt.Sprint(e[k]) != fmt.Sprint(v) {
+				return false
+			}
+		}
+		seen++
+		got = e
+		return seen == n
+	})
+	return got
+}
+
 // ready waits until a tab's session has started and returns the tab.
 func (r *webRig) ready(id string) wire.TabSummary {
 	r.t.Helper()
@@ -413,7 +436,7 @@ func sayScript(text string) func(c *mock.Call) mock.Reply {
 
 // soloDefaults are the server's defaults for a single agent in project.
 func soloDefaults(project string) webDefaults {
-	return webDefaults{Cwd: project, Workers: 0, WorkersGiven: true, Mode: "accept-edits"}
+	return webDefaults{Cwd: project, Mode: "accept-edits"}
 }
 
 // A message is echoed when it is delivered, runs a turn whose answer streams to the page, and ends with final; the snapshot has it.
@@ -434,7 +457,7 @@ func TestWebHostRunsATurnAndStreamsIt(t *testing.T) {
 	}
 	r.waitEv(tab.ID, "say", map[string]any{"who": "you", "text": "hi"})
 	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
-	r.waitEv(tab.ID, "say", map[string]any{"who": "mgr"})
+	r.waitEv(tab.ID, "say", map[string]any{"who": "main"})
 	r.waitEv(tab.ID, "final", nil)
 	r.waitEv(tab.ID, "turn", map[string]any{"s": "end"})
 	var snap wire.TabSnapshot
@@ -442,7 +465,7 @@ func TestWebHostRunsATurnAndStreamsIt(t *testing.T) {
 	if snap.Seq == 0 || len(snap.Events) == 0 || len(snap.Hist) != 1 || snap.Hist[0] != "hi" || snap.Meta.Mode == nil || *snap.Meta.Mode != "accept-edits" {
 		t.Errorf("snapshot seq %d, %d events, hist %q, mode %v", snap.Seq, len(snap.Events), snap.Hist, snap.Meta.Mode)
 	}
-	if !strings.Contains(string(bytes.Join(rawsToBytes(snap.Events), nil)), `"who":"mgr"`) {
+	if !strings.Contains(string(bytes.Join(rawsToBytes(snap.Events), nil)), `"who":"main"`) {
 		t.Error("the snapshot lacks the answer")
 	}
 	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "  "}); code != 400 {
@@ -613,7 +636,7 @@ func TestWebHostAsksThePageAndTakesItsAnswer(t *testing.T) {
 	ask := r.waitEv(tab.ID, "ask", nil)
 	q, _ := ask["q"].(map[string]any)
 	qid, _ := q["id"].(string)
-	if !qidRE.MatchString(qid) || q["kind"] != "edit" || q["agent"] != "mgr" || q["cwd"] != "." || q["path"] != "notes.txt" || !strings.Contains(fmt.Sprint(q["change"]), "+hello") {
+	if !qidRE.MatchString(qid) || q["kind"] != "edit" || q["agent"] != "main" || q["cwd"] != "." || q["path"] != "notes.txt" || !strings.Contains(fmt.Sprint(q["change"]), "+hello") {
 		t.Fatalf("ask %v: want the change the write asks to make, its path, and the directory relative to the project", ask)
 	}
 	var open struct{ Questions []wire.OpenQuestion }
@@ -678,6 +701,46 @@ func TestWebHostInterruptRefusesTheQuestionAndPausesTheGoal(t *testing.T) {
 	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/steer", map[string]string{"text": "x"}); code != 409 {
 		t.Errorf("a steer with nothing running = %d", code)
 	}
+}
+
+// A person whose model's provider does not answer moves the conversation to another model at once: the turn stops, the model changes and
+// the agent goes on, without a message of theirs.
+func TestWebHostSwitchesTheModelOfATurnThatWaitsForItsProvider(t *testing.T) {
+	project := webWorld(t)
+	_, base := newWebModel(t, func(c *mock.Call) mock.Reply {
+		if strings.Contains(c.LastUser(), "Go on with what you were doing") {
+			return mock.Reply{Text: "going on"}
+		}
+		return mock.Reply{Fault: &mock.Fault{Status: 503, Message: "overloaded"}}
+	})
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "first"}, 200, nil)
+	r.waitFor("the outage in the agent's state", func(f frame) bool { return strings.Contains(string(f.data), `"down":{"why":"fails with HTTP 503"`) })
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Ref: "mock/mock-1", Now: true}, 200, nil)
+	r.waitEv(tab.ID, "say", map[string]any{"who": "main", "text": "going "})
+}
+
+// A switch of the model during an outage takes a standing goal up again: the interruption that makes way for it does not leave the goal paused.
+func TestWebHostSwitchingTheModelResumesTheGoal(t *testing.T) {
+	project := webWorld(t)
+	var up atomic.Bool
+	_, base := newWebModel(t, func(c *mock.Call) mock.Reply {
+		if strings.Contains(c.System, "You judge whether") {
+			return mock.Reply{Text: `{"verdict":"continue","reason":"nothing was done yet","left":["do it"]}`}
+		}
+		if up.Load() {
+			return mock.Reply{Text: "going on"}
+		}
+		return mock.Reply{Fault: &mock.Fault{Status: 503, Message: "overloaded"}}
+	})
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	r.json("POST", "/api/sessions/"+tab.ID+"/goal", wire.GoalRequest{Action: "set", Text: "do it"}, 200, nil)
+	r.waitFor("the outage in the agent's state", func(f frame) bool { return strings.Contains(string(f.data), `"down":{"why":"fails with HTTP 503"`) })
+	up.Store(true)
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Ref: "mock/mock-1", Now: true}, 200, nil)
+	r.waitEv(tab.ID, "say", map[string]any{"who": "main", "text": "going "})
 }
 
 // The restart family runs in process: /new starts a new session in the tab (a new generation and sid, an empty journal); /restart
@@ -760,11 +823,10 @@ func TestWebHostHostsSeveralSessions(t *testing.T) {
 	r.json("POST", "/api/sessions/"+first.ID+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
 	r.waitEv(first.ID, "final", nil)
 
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: other, Swarm: &zero, Name: "other"}, ClientID: "c1"}, 201, &created)
+	r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: other, Name: "other"}, ClientID: "c1"}, 201, &created)
 	var again struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: other, Swarm: &zero, Name: "other"}, ClientID: "c1"}, 201, &again)
+	r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: other, Name: "other"}, ClientID: "c1"}, 201, &again)
 	if again.Tab.ID != created.Tab.ID {
 		t.Errorf("a repeated client id made another tab: %s and %s", created.Tab.ID, again.Tab.ID)
 	}
@@ -820,6 +882,10 @@ func TestWebHostSessionSettings(t *testing.T) {
 		t.Errorf("effort %+v", eff)
 	}
 	r.json("POST", path+"/effort", wire.EffortRequest{Level: "extreme"}, 400, nil)
+	r.json("POST", path+"/effort", wire.EffortRequest{Level: "very high"}, 200, &eff) // the chat's spellings of a level
+	if eff.Requested != "xhigh" {
+		t.Errorf("effort %+v", eff)
+	}
 	r.json("POST", path+"/budget", wire.BudgetRequest{USD: 5}, 200, nil)
 	r.waitEv(tab.ID, "sys", map[string]any{"glyph": "◇"})
 	r.json("POST", path+"/budget", wire.BudgetRequest{USD: -1}, 400, nil)
@@ -840,14 +906,25 @@ func TestWebHostSessionSettings(t *testing.T) {
 	if found["allow Bash(go test:*)"] != "the tests preset" || found["deny Bash(rm:*)"] != "this session" {
 		t.Errorf("rules %v", found)
 	}
-	iso := "worktree"
-	r.json("PATCH", path+"/launch", wire.LaunchPatch{Isolation: &iso}, 200, nil)
-	bad := "docker"
-	r.json("PATCH", path+"/launch", wire.LaunchPatch{Isolation: &bad}, 400, nil)
+	on := true
+	r.json("PATCH", path+"/launch", wire.LaunchPatch{NoMcp: &on, Agents: &wire.AgentPolicy{MaxConcurrent: 4, Models: []wire.AgentModel{{Model: "mock/mock-1", Work: []string{"code"}}}}}, 200, nil)
+	r.json("PATCH", path+"/launch", wire.LaunchPatch{Agents: &wire.AgentPolicy{Models: []wire.AgentModel{{Model: "mock/mock-1", Work: []string{"cook"}}}}}, 400, nil)
 	var snap wire.TabSnapshot
 	r.json("GET", path+"/snapshot", nil, 200, &snap)
-	if snap.Meta.Isolation == nil || *snap.Meta.Isolation != "worktree" || snap.Meta.Launch == nil || !strings.Contains(*snap.Meta.Launch, "--isolation worktree") {
-		t.Errorf("staged isolation in meta: %v %v", snap.Meta.Isolation, snap.Meta.Launch)
+	if g, n := snap.Meta.Git, snap.Meta.NextGit; g == nil || n == nil || *n != *g {
+		t.Errorf("with no git mode staged the session starts again with its own: git %v, nextGit %v", g, n)
+	}
+	fork := "fork"
+	r.json("PATCH", path+"/launch", wire.LaunchPatch{Git: &fork}, 200, nil)
+	r.json("GET", path+"/snapshot", nil, 200, &snap)
+	if g, n := snap.Meta.Git, snap.Meta.NextGit; g == nil || *g == fork || n == nil || *n != fork {
+		t.Errorf("the staged git mode is the next start's, not the running one's: git %v, nextGit %v", g, n)
+	}
+	if snap.Meta.Launch == nil || !strings.Contains(*snap.Meta.Launch, "--no-mcp=true") {
+		t.Errorf("staged --no-mcp in meta: %v", snap.Meta.Launch)
+	}
+	if a := snap.Meta.Agents; a == nil || a.MaxConcurrent != 4 || len(a.Models) != 1 || a.Models[0].Model != "mock/mock-1" {
+		t.Errorf("staged delegation policy in meta: %+v", a)
 	}
 	var slash struct{ Slash []wire.SlashEntry }
 	r.json("GET", path+"/slash", nil, 200, &slash)
@@ -954,8 +1031,7 @@ func TestWebHostTrustStep(t *testing.T) {
 	d.Projects = []string{other}
 	r := newWebRig(t, d, base)
 	r.ready("")
-	zero := 0
-	req := wire.NewSessionRequest{Cwd: other, Swarm: &zero, TrustProject: true}
+	req := wire.NewSessionRequest{Cwd: other, TrustProject: true}
 	code, body := r.do("POST", "/api/sessions", req)
 	if code != 409 || !strings.Contains(string(body), "trust_required") {
 		t.Fatalf("an untrusted project = %d %s", code, body)
@@ -988,12 +1064,12 @@ func TestWebHostTrustStep(t *testing.T) {
 // The chat's flags are parsed by one parser for the chat, the restarts and the New session dialog: the dialog's request becomes the
 // arguments the dialog's command line shows, and they give the options the request asked for.
 func TestChatFlagsAreSharedWithTheNewSessionDialog(t *testing.T) {
-	eight, five, forty := 8, 5.0, 40
-	req := wire.NewSessionRequest{Cwd: "/p", Model: "mock/mock-1", Mode: "bypass", Swarm: &eight, Isolation: "worktree", Verify: "go test {dirs}",
-		Commit: true, Mailman: true, Budget: &five, CompactAt: &forty, Rules: []string{"tests", "Bash(make:*)"}, TrustProject: true, NoMcp: true,
-		RoleModels: map[string]string{"scout": "a/b", "backend": "c/d"}}
+	five, forty := 5.0, 40
+	req := wire.NewSessionRequest{Cwd: "/p", Model: "mock/mock-1", Mode: "bypass",
+		Budget: &five, CompactAt: &forty, Rules: []string{"tests", "Bash(make:*)"}, TrustProject: true, NoMcp: true,
+		RoleModels: map[string]string{"judge": "a/b", "compactor": "c/d"}}
 	args := argsFor(req)
-	want := "--cwd /p --model mock/mock-1 --mode bypass --swarm 8 --isolation worktree --verify go test {dirs} --commit --mailman --budget-usd 5 --compact-at 40 --allow tests --allow Bash(make:*) --trust-project --no-mcp --role-model backend=c/d --role-model scout=a/b"
+	want := "--cwd /p --model mock/mock-1 --mode bypass --budget-usd 5 --compact-at 40 --allow tests --allow Bash(make:*) --trust-project --no-mcp --role-model compactor=c/d --role-model judge=a/b"
 	if got := strings.Join(args, " "); got != want {
 		t.Errorf("argsFor:\n got %s\nwant %s", got, want)
 	}
@@ -1002,12 +1078,12 @@ func TestChatFlagsAreSharedWithTheNewSessionDialog(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := f.options()
-	if !o.Interactive || o.Cwd != "/p" || o.Model != "mock/mock-1" || string(o.Mode) != "bypass" || !o.Swarm || o.Workers != 8 || o.Isolation != "worktree" ||
-		o.Verify != "go test {dirs}" || !o.Commit || o.Mailman == nil || !*o.Mailman || o.BudgetUSD != 5 || o.CompactAtPercent != 40 || !o.TrustProject || !o.NoMCP ||
-		o.RoleModels["scout"] != "a/b" || len(o.Allow) < 10 {
+	if !o.Interactive || o.Cwd != "/p" || o.Model != "mock/mock-1" || string(o.Mode) != "bypass" ||
+		o.BudgetUSD != 5 || o.CompactAtPercent != 40 || !o.TrustProject || !o.NoMCP ||
+		o.RoleModels["judge"] != "a/b" || len(o.Allow) < 10 {
 		t.Errorf("options %+v", o)
 	}
-	for _, bad := range [][]string{{"--mode", "sideways"}, {"--isolation", "docker"}, {"--swarm", "-1"}, {"--budget-usd", "-2"}, {"--compact-at", "95"}, {"positional"}, {"--nope"}, {"--resume", "x", "--continue"}} {
+	for _, bad := range [][]string{{"--mode", "sideways"}, {"--agents-max", "-1"}, {"--agent-model", "a/b=cook"}, {"--role-model", "scout=a/b"}, {"--budget-usd", "-2"}, {"--compact-at", "95"}, {"positional"}, {"--nope"}, {"--resume", "x", "--continue"}} {
 		if _, err := parseChatFlags(bad); err == nil {
 			t.Errorf("parseChatFlags(%q) accepted it", bad)
 		}
@@ -1080,7 +1156,9 @@ func TestAQuestionThatCannotBeSentIsRefused(t *testing.T) {
 func TestGoalSubmissionCarriesDeliveryAuthorization(t *testing.T) {
 	m, base := newWebModel(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "held objective"} })
 	m.hold("delivery-goal-fixture")
-	r := newWebRig(t, soloDefaults(webWorld(t)), base)
+	world := webWorld(t)
+	base.Config.Permissions.Git = perm.GitHub // delivery publishes, which only the github git mode allows
+	r := newWebRig(t, soloDefaults(world), base)
 	tab := r.ready("")
 	path := "/api/sessions/" + tab.ID
 	r.json("POST", path+"/goal", wire.GoalRequest{Action: "set", Text: "delivery-goal-fixture", AutoFix: true, AutoMerge: true}, 200, nil)

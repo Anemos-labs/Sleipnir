@@ -28,16 +28,8 @@ var (
 	ErrUnmerged = errors.New("workspace: branch has commits that are not merged anywhere else")
 	// ErrRemoved: the tree was removed.
 	ErrRemoved = errors.New("workspace: tree was removed")
-	// ErrBroken: the merge queue could not restore its integration tree and refuses
-	// further work until repaired.
-	ErrBroken = errors.New("workspace: merge queue is broken")
-	// ErrClosed: the queue or manager was closed.
-	ErrClosed = errors.New("workspace: closed")
 	// ErrNoCommits: the repository has no commit to base trees on.
 	ErrNoCommits = errors.New("workspace: repository has no commits")
-	// ErrNotFastForward: the user's branch cannot be fast-forwarded to the
-	// integration tip.
-	ErrNotFastForward = errors.New("workspace: not a fast-forward")
 	// ErrTooLarge: a file or a patch exceeds its limit.
 	ErrTooLarge = errors.New("workspace: too large")
 	// ErrUnsupported: the operation does not apply to this kind of workspace.

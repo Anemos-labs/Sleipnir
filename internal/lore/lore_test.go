@@ -131,3 +131,23 @@ func TestProjectDir(t *testing.T) {
 		t.Error("not stable")
 	}
 }
+
+// A project opened through a symbolic link has the key of the project; TypedKey is the key of the path as typed, which earlier
+// versions used, and a path that is not there is keyed as it is.
+func TestKeyResolvesLinks(t *testing.T) {
+	repo := t.TempDir()
+	link := filepath.Join(t.TempDir(), "linked")
+	if err := os.Symlink(repo, link); err != nil {
+		t.Skipf("no symbolic links here: %v", err)
+	}
+	if Key(link) != Key(repo) {
+		t.Errorf("Key(link) %s, Key(project) %s", Key(link), Key(repo))
+	}
+	if TypedKey(link) == Key(link) || !strings.HasPrefix(TypedKey(link), "linked-") {
+		t.Errorf("TypedKey(link) %s", TypedKey(link))
+	}
+	missing := filepath.Join(repo, "not-there")
+	if Key(missing) != TypedKey(missing) || !strings.HasPrefix(Key(missing), "not-there-") {
+		t.Errorf("Key(missing) %s", Key(missing))
+	}
+}

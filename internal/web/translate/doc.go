@@ -5,13 +5,15 @@
 //
 // # Sources
 //
-// Three sources feed it. The agent.Sink it hands the session (Sink, NewSink) gives what the log does not hold: streamed text (say
-// and stream, continued by more), tool calls as they start and end (an immediate state, the tool row with its output's first line,
-// the code stream of a write, the diff of a file written), notices and retries. The session's log (Attach) gives everything else,
-// folded by a per-tab internal/tui/state State: agent states (with the doing line of the running tool), token tables, hit ratios,
-// prompt layers, the warm clock, the governor, tasks and their closures, the merge queue, mail, cache anomalies, compactions,
-// supervision findings, handovers, checkpoints, the plan of the main agent and the standing goal and its verdicts. The host adds
-// its own (Emit, Question, Answered): the person's messages, turns, steers, interrupts, questions and answers.
+// Three sources feed it. The agent.Sink it hands the session (Sink, NewSink) gives what the log does not hold: streamed text (say for
+// the main agent, stream for a child agent, each continued by more), tool calls as they start and end (an immediate state, the tool
+// row with its output's first line, the code stream of a write, the diff of a file written), notices and retries. Every agent of the
+// session's agent tree shares the sink, so a child's prose and tool rows are events that name the child. The session's log (Attach)
+// gives everything else, folded by a per-tab internal/tui/state State: the roster of the agent tree (in tree order), each child's
+// life in it (agent events: queued, running, idle, failed, cancelled, closed, with its turns, report and merge), agent states (with
+// the doing line of the running tool), token tables, hit ratios, prompt layers, the warm clock, the governor, cache anomalies,
+// compactions, checkpoints, the plan of the main agent and the standing goal and its verdicts. The host adds its own (Emit,
+// Question, Answered): the person's messages, turns, steers, interrupts, questions and answers.
 //
 // A log another process writes is followed by polling (Follow; FollowDir publishes it for a read-only tab until the session ends), a
 // recorded session is read once (Replay, the Replay view of a recorded tab, which opens read-only and plays its log), and a session
@@ -34,13 +36,13 @@
 // deltas are dropped first, the loss is counted and reported once with a fresh state of every agent. A streamed message is cut at
 // 64 KiB, an event's text at 16 KiB, one-line fields at fixed caps in runes. The history of a resumed session keeps its newest
 // DefaultHistory events and is not read from a log over 256 MiB. Open questions, open tool calls, pending notices and the other
-// maps are bounded by the session's agents and tasks or by fixed caps. Per event the work is constant: the State is read through
-// accessors that copy one agent or one task, never a whole snapshot. One goroutine runs per translator (two while a log is
+// maps are bounded by the session's agents or by fixed caps. Per event the work is constant, except a rebuild of the roster when an
+// agent starts: the State is read through accessors that copy one agent, never a whole snapshot. One goroutine runs per translator (two while a log is
 // followed by polling), and Close stops them.
 //
 // # Text
 //
-// Model text, tool output, file names, mail and notices are data: they are sanitized for display (escape sequences, control,
+// Model text, tool output, file names, child agents' reports and notices are data: they are sanitized for display (escape sequences, control,
 // bidirectional and invisible characters removed), secret-shaped substrings are masked (internal/rl/redact, one redactor for the
 // process whose memo is bounded at 64 MiB), and they are cut. Streamed text is masked in pieces cut at white space, so that a
 // secret is never split across two of them. Nothing here ever reaches a prompt.

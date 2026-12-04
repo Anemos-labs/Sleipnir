@@ -59,7 +59,7 @@ func (r readThrough) GetMax(h core.Hash, max int64) ([]byte, error) {
 
 // pastArchive is recall's Past: the archived turns of an agent of an earlier session of this project. spec is "last" (or
 // "latest") or a session id; only a session of the same project, other than this one, can be read. who "" is the agent the
-// person talked to (the manager, or the single agent).
+// person talked to.
 func (s *Session) pastArchive(spec, who string) (*kv.Archive, string, error) {
 	spec = strings.TrimSpace(spec)
 	var dir string
@@ -83,7 +83,7 @@ func (s *Session) pastArchive(spec, who string) (*kv.Archive, string, error) {
 	}
 	candidates := []string{strings.TrimSpace(who)}
 	if candidates[0] == "" {
-		candidates = []string{managerAgent, soloAgent}
+		candidates = []string{RootAgent}
 	}
 	for _, id := range candidates {
 		ar, err := s.past.open(dir, id)
@@ -175,13 +175,13 @@ func (s *Session) searchPast(who, query string, limit int) (hits []kv.Hit, n int
 	return kv.Rank(docs, query, limit), len(dirs), nil
 }
 
-// pastDocs are the searchable turns of the session at dir: those of who, or with who "" of its manager, else its single agent.
+// pastDocs are the searchable turns of the session at dir: those of who, or with who "" of its main agent.
 // A turn logged more than once counts once, as its last copy.
 func pastDocs(dir, who string) []kv.Doc {
 	scope := filepath.Base(dir)
 	want := []string{who}
 	if who == "" {
-		want = []string{managerAgent, soloAgent}
+		want = []string{RootAgent}
 	}
 	byAgent := map[string][]kv.Doc{}
 	at := map[string]map[core.TurnID]int{}

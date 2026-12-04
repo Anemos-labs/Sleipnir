@@ -68,7 +68,7 @@ func secRevNewAgentCtx(t *testing.T, planner kv.Planner, fts []secRevTool, r moc
 	rig := &secRevRig{log: events.NewMemLog()}
 	a, err := agent.New(agent.Config{
 		ID: "be-1", Role: "backend", Model: model, Provider: client, Tools: reg, ToolSpecs: specs,
-		Const:  kv.NewLayer("const", kv.KindConst, 1, []kv.Segment{{Text: agent.Constitution(agent.ConstitutionOpts{Swarm: true})}}),
+		Const:  kv.NewLayer("const", kv.KindConst, 1, []kv.Segment{{Text: agent.Constitution(agent.ConstitutionOpts{})}}),
 		Shared: kv.NewLayer("shared", kv.KindShared, 1, []kv.Segment{{Key: "project", Text: strings.Repeat("The repo is a Go service. ", 150), Vol: kv.VolEpoch}}),
 		Params: core.Params{MaxTokens: 512}, Events: rig.log, Planner: planner, SessionID: "sec", MaxSteps: 60,
 		OnPromote: func(_ string, ps []kv.Promotion) {
@@ -85,11 +85,11 @@ func secRevNewAgentCtx(t *testing.T, planner kv.Planner, fts []secRevTool, r moc
 	return rig
 }
 
-// S22b: the constitution's injection rule names tool results, web pages and files. It does
-// not name peer mail, board notes/status, task text, recall output, or the repo instruction
-// files that become <shared-context> (which the same prompt tells the model to "trust").
+// S22b: the constitution's injection rule names tool results, web pages and files, and also
+// mail, other agents' status, notes, messages and reports, recall output, and the repo
+// instruction files that become <shared-context>.
 func TestSec_S22b_ConstitutionClassifiesPeerAndRepositoryTextAsUntrusted(t *testing.T) {
-	c := agent.Constitution(agent.ConstitutionOpts{Swarm: true})
+	c := agent.Constitution(agent.ConstitutionOpts{})
 	i := strings.Index(c, "# Safety")
 	if i < 0 {
 		t.Fatal("no Safety section")
@@ -98,7 +98,7 @@ func TestSec_S22b_ConstitutionClassifiesPeerAndRepositoryTextAsUntrusted(t *test
 	if j := strings.Index(safety[1:], "\n# "); j >= 0 {
 		safety = safety[:j+1]
 	}
-	for _, want := range []string{"mail", "other agents", "board"} {
+	for _, want := range []string{"mail", "other agents", "reports"} {
 		if !strings.Contains(strings.ToLower(safety), want) {
 			t.Errorf("S22b: the Safety section does not classify %q as untrusted data:\n%s", want, safety)
 		}

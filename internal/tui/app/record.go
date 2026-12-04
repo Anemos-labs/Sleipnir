@@ -9,8 +9,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/widget"
 )
 
-// UIFPS is the rate the animations are designed for: the cockpit's frame counter advances this often a second. A recording at a
-// lower rate skips frames of it, so that a gait or a spinner moves at the pace it has in a terminal.
+// UIFPS is the rate the animations are designed for: the views' frame counter advances this often a second. A recording at a
+// lower rate skips frames of it, so that a spinner or a fold moves at the pace it has in a terminal.
 const UIFPS = 15
 
 // RecordOptions say how a recorded session becomes a picture.
@@ -19,7 +19,7 @@ type RecordOptions struct {
 	Cols, Rows int
 	// FPS is the frames of the recording a second (default 5, at most UIFPS).
 	FPS int
-	// Speed is how many seconds of the session pass in one second of the recording (default 1). The demo's scripted team is over in
+	// Speed is how many seconds of the session pass in one second of the recording (default 1). A scripted demo session is over in
 	// a second or two, so its recording is slowed down (0.25) to be seen.
 	Speed float64
 	// Until stops the recording after the last event whose seq is not above it (0 means the whole log).
@@ -29,12 +29,12 @@ type RecordOptions struct {
 	From, Length time.Duration
 	// Hold is how long the last frame stays before the loop starts again (default 4 s).
 	Hold time.Duration
-	// Palette and Theme are the colours of the cockpit and of the terminal it is drawn on (the defaults of each when zero).
+	// Palette and Theme are the colours of the views and of the terminal it is drawn on (the defaults of each when zero).
 	Palette widget.Palette
 	Theme   svg.Theme
-	// NoAnim draws the standing horse and no arrival animation.
+	// NoAnim draws no arrival animation.
 	NoAnim bool
-	// View is the screen that is recorded (the cockpit when zero) and Agent the agent of the cache view.
+	// View is the screen that is recorded (the agents view when zero) and Agent the agent of the cache view.
 	View  View
 	Agent string
 	// Follow makes the cache view follow the agent that matters as the session goes: the one that got the newest answer.

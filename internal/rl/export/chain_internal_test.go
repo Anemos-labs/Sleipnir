@@ -7,7 +7,7 @@ import (
 
 // TestSameTurnIgnoresReasoning compares a completion rendered with its reasoning
 // against the same turn as a later prompt replays it (without reasoning), as a
-// recorded swarm session had them: the turn must be the same, while a turn with
+// recorded session had them: the turn must be the same, while a turn with
 // another call or another id must not.
 func TestSameTurnIgnoresReasoning(t *testing.T) {
 	replayed := json.RawMessage(`{"role":"assistant","content":null,"tool_calls":[{"function":{"arguments":"{\"action\": \"get\", \"id\": \"T2\"}","name":"task"},"id":"chatcmpl-tool-b03","type":"function"}]}`)

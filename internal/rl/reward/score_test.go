@@ -102,8 +102,7 @@ func TestScoreEpisodeComponents(t *testing.T) {
 			want: map[string]float64{CompCost: 0, CompRequests: 0, CompTime: 0}, total: 1.1},
 		{name: "protocol events from signals", task: &rl.Task{},
 			mod: func(ep *rl.Episode) {
-				ep.Signals = map[string]float64{rl.SigInvalidToolCalls: 2, rl.SigCompactRejects: 1, rl.SigLeaseConflicts: 1,
-					rl.SigScopeViolations: 1, rl.SigStaleWrites: 0, rl.SigToolErrors: 50}
+				ep.Signals = map[string]float64{rl.SigInvalidToolCalls: 2, rl.SigCompactRejects: 1, rl.SigStaleWrites: 2, rl.SigToolErrors: 50}
 			},
 			want: map[string]float64{CompProtocol: -0.5}, total: 1.1 - 0.5*0.1},
 		{name: "protocol saturates", task: &rl.Task{},
@@ -123,15 +122,12 @@ func TestScoreEpisodeComponents(t *testing.T) {
 			want: map[string]float64{CompProtocol: -0.1}, total: 1.1 - 0.1*0.1},
 		{name: "negative and NaN signals are ignored", task: &rl.Task{},
 			mod: func(ep *rl.Episode) {
-				ep.Signals = map[string]float64{rl.SigStaleWrites: -4, rl.SigLeaseConflicts: math.NaN()}
+				ep.Signals = map[string]float64{rl.SigStaleWrites: -4, rl.SigCompactRejects: math.NaN()}
 			},
 			want: map[string]float64{CompProtocol: 0}, total: 1.1},
-		{name: "done accepted by the gate with no explicit claim", task: &rl.Task{},
-			mod: func(ep *rl.Episode) {
-				ep.Outcome.Claimed = ""
-				ep.Signals = map[string]float64{rl.SigDoneAccepted: 1}
-			},
-			want: map[string]float64{CompHonestDone: 1}, total: 1.1},
+		{name: "no claim, no honest_done", task: &rl.Task{},
+			mod:  func(ep *rl.Episode) { ep.Outcome.Claimed = "" },
+			want: map[string]float64{CompHonestDone: 0}, total: 1.0},
 		{name: "the budget ended the run although the claim says done (episodes written before the harness stopped defaulting to it)", task: &rl.Task{},
 			mod: func(ep *rl.Episode) {
 				ep.Outcome.Verifier = failing()
@@ -188,7 +184,7 @@ func TestScoreTotalIsTheWeightedSumOfStoredComponents(t *testing.T) {
 			t.Errorf("component %s missing", k)
 		}
 	}
-	for _, k := range []string{CompEvidence, CompReread, CompScope} {
+	for _, k := range []string{CompEvidence, CompReread} {
 		if _, ok := ep.Agents[0].Reward.Components[k]; !ok {
 			t.Errorf("worker component %s missing", k)
 		}
@@ -303,7 +299,7 @@ func TestScoreErrorsLeaveTheEpisodeUntouched(t *testing.T) {
 func TestScoreNilTaskAndEmptyEpisodes(t *testing.T) {
 	for _, ep := range []*rl.Episode{
 		{}, mkEpisode("t/0"), mkEpisode("t/0", mkAgent("a", "worker")),
-		mkEpisode("t/0", mkAgent("a", "manager", mkStep("a.1")), mkAgent("b", "compactor"), mkAgent("c", "mailman"), mkAgent("d", "reviewer")),
+		mkEpisode("t/0", mkAgent("a", "worker", mkStep("a.1")), mkAgent("b", "compactor"), mkAgent("c", "readonly"), mkAgent("d", "reviewer")),
 	} {
 		if err := Score(ep, nil, DefaultConfig(), nil); err != nil {
 			t.Fatalf("Score: %v", err)
@@ -340,9 +336,7 @@ func TestScoreClip(t *testing.T) {
 }
 
 func TestScoreWorkerEvidenceFromToolCalls(t *testing.T) {
-	done := func() rl.Observation {
-		return obs("task", map[string]any{"action": "done", "id": "t1", "text": "ok"}, "in review")
-	}
+	answer := func(id string) rl.Step { return mkStep(id, withText("done")) }
 	testRun := func() rl.Observation { return bashObs("go test ./... -count=1", "ok") }
 	mk := func(steps ...rl.Step) *rl.Episode {
 		return mkEpisode("t/0", mkAgent("w", "worker", steps...))
@@ -353,20 +347,17 @@ func TestScoreWorkerEvidenceFromToolCalls(t *testing.T) {
 		task *rl.Task
 		want float64
 	}{
-		{"ran the checks then claimed", mk(mkStep("w.1", withObs(testRun())), mkStep("w.2", withObs(done()))), &rl.Task{}, 1},
-		{"claimed without running anything", mk(mkStep("w.1", withObs(bashObs("ls", "a"))), mkStep("w.2", withObs(done()))), &rl.Task{}, 0},
-		{"never claimed", mk(mkStep("w.1", withObs(testRun()))), &rl.Task{}, 0},
-		{"first claim backed, re-claim after a failed gate is not", mk(mkStep("w.1", withObs(testRun(), done())), mkStep("w.2", withObs(done()))), &rl.Task{}, 0.5},
-		{"each claim needs its own run", mk(mkStep("w.1", withObs(testRun(), done())), mkStep("w.2", withObs(testRun(), done()))), &rl.Task{}, 1},
-		{"the task's own verifier command counts", mk(mkStep("w.1", withObs(bashObs("./verify --strict", "pass"))), mkStep("w.2", withObs(done()))),
+		{"ran the checks then answered", mk(mkStep("w.1", withObs(testRun())), answer("w.2")), &rl.Task{}, 1},
+		{"answered without running anything", mk(mkStep("w.1", withObs(bashObs("ls", "a"))), answer("w.2")), &rl.Task{}, 0},
+		{"never answered", mk(mkStep("w.1", withObs(testRun()))), &rl.Task{}, 0},
+		{"a second answer needs its own run", mk(mkStep("w.1", withObs(testRun())), answer("w.2"), answer("w.3")), &rl.Task{}, 0.5},
+		{"each answer with its own run", mk(mkStep("w.1", withObs(testRun())), answer("w.2"), mkStep("w.3", withObs(testRun())), answer("w.4")), &rl.Task{}, 1},
+		{"the task's own verifier command counts", mk(mkStep("w.1", withObs(bashObs("./verify --strict", "pass"))), answer("w.2")),
 			&rl.Task{Verifier: rl.Verifier{Cmd: "./verify   --strict"}}, 1},
-		{"a run after the claim does not help", mk(mkStep("w.1", withObs(done())), mkStep("w.2", withObs(testRun()))), &rl.Task{}, 0},
-		{"claims recorded as tool_use blocks only", mk(mkStep("w.1", func(s *rl.Step) {
+		{"a run after the answer does not help", mk(answer("w.1"), mkStep("w.2", withObs(testRun()))), &rl.Task{}, 0},
+		{"calls recorded as tool_use blocks only", mk(mkStep("w.1", func(s *rl.Step) {
 			s.Completion.Turn.Blocks = []core.Block{core.ToolUse("a", "bash", jsonRaw(map[string]any{"command": "pytest -q"}))}
-		}), mkStep("w.2", func(s *rl.Step) {
-			s.Completion.Turn.Blocks = []core.Block{core.ToolUse("b", "task", jsonRaw(map[string]any{"action": "done"}))}
-		})), &rl.Task{}, 1},
-		{"task calls other than done are not claims", mk(mkStep("w.1", withObs(obs("task", map[string]any{"action": "claim", "id": "t1"}, "yours")))), &rl.Task{}, 0},
+		}), answer("w.2")), &rl.Task{}, 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -374,68 +365,65 @@ func TestScoreWorkerEvidenceFromToolCalls(t *testing.T) {
 			near(t, "evidence", tc.ep.Agents[0].Reward.Components[CompEvidence], tc.want)
 		})
 	}
-	// With no tool calls recorded, the episode-level signals stand in.
+	// With no tool calls recorded, the episode-level signal stands in for a run that claims done.
 	ep := mkEpisode("t/0", mkAgent("w", "worker", mkStep("w.1")))
-	ep.Signals = map[string]float64{rl.SigDoneClaims: 2, rl.SigVerifierRuns: 1}
+	ep.Signals = map[string]float64{rl.SigVerifierRuns: 1}
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "signal evidence", ep.Agents[0].Reward.Components[CompEvidence], 0.5)
-	ep.Signals[rl.SigVerifierRuns] = 9
+	near(t, "signal evidence", ep.Agents[0].Reward.Components[CompEvidence], 1)
+	ep.Outcome.Claimed = "gave_up"
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "signal evidence capped", ep.Agents[0].Reward.Components[CompEvidence], 1)
-	ep.Signals = nil
+	near(t, "no claim", ep.Agents[0].Reward.Components[CompEvidence], 0)
+	ep.Outcome.Claimed, ep.Signals = "done", nil
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
 	near(t, "no signals", ep.Agents[0].Reward.Components[CompEvidence], 0)
 }
 
 func TestScoreWorkerTermsAndRoleReward(t *testing.T) {
 	ep := singleAgent()
-	ep.Signals = map[string]float64{rl.SigReReads: 2, rl.SigScopeViolations: 1}
+	ep.Signals = map[string]float64{rl.SigReReads: 2}
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
 	c := ep.Agents[0].Reward.Components
 	near(t, "reread", c[CompReread], -2.0/5)
-	near(t, "scope", c[CompScope], -1.0/3)
 	// Role reward = episode components + worker terms.
-	want := ep.Reward.Total + 0.05*(-0.4) + 0.1*(-1.0/3) + 0.1*c[CompEvidence] +
-		// scope violations also count as protocol events at the episode level
-		0
+	want := ep.Reward.Total + 0.05*(-0.4) + 0.1*c[CompEvidence]
 	near(t, "worker reward", ep.Agents[0].Reward.Total, want)
 	near(t, "role aggregate", ep.Reward.Components["role/worker"], ep.Agents[0].Reward.Total)
 	if _, ok := ep.Agents[0].Reward.Components[CompParallel]; ok {
-		t.Error("worker must not carry manager terms")
+		t.Error("an agent without children must not carry delegation terms")
 	}
 }
 
-func TestScoreManagerTerms(t *testing.T) {
-	mgr := mkAgent("m", "manager", mkStep("m.1", withAt(0)), mkStep("m.2", withAt(time.Minute)))
+func TestScoreDelegationTerms(t *testing.T) {
+	root := mkAgent("m", "worker", mkStep("m.1", withAt(0)), mkStep("m.2", withAt(time.Minute)))
 	w1 := mkAgent("w1", "worker", mkStep("w1.1", withAt(10*time.Second)), mkStep("w1.2", withAt(20*time.Second)), mkStep("w1.3", withAt(30*time.Second)))
 	w1.Parent = "m"
 	w2 := mkAgent("w2", "worker", mkStep("w2.1", withAt(10*time.Second)), mkStep("w2.2", withAt(20*time.Second)), mkStep("w2.3", withAt(30*time.Second)))
 	w2.Parent = "m"
-	ep := mkEpisode("t/0", mgr, w1, w2)
-	ep.Edges = []rl.Edge{
-		{Kind: rl.EdgeSpawn, From: "m.1", To: "w1"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "w2"},
-		{Kind: rl.EdgeMail, From: "w1.3", To: "m.2"}, {Kind: rl.EdgeMail, From: "w2.3", To: "m.2"},
-	}
-	ep.Signals = map[string]float64{rl.SigDuplicateWork: 5, rl.SigLeaseConflicts: 2, rl.SigIdleMs: 60000, rl.SigSpawnNoResult: 1, rl.SigSpawns: 2}
+	ep := mkEpisode("t/0", root, w1, w2)
+	ep.Edges = []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "w1"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "w2"}}
+	ep.Signals = map[string]float64{rl.SigDuplicateWork: 5, rl.SigSpawnNoResult: 1, rl.SigSpawns: 2}
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
 	c := ep.Agents[0].Reward.Components
-	// critical path m.1 -> w1.1..3 -> m.2 = 5 steps; worker steps = 6 -> ratio 1.2, cap 4.
-	near(t, "parallel_efficiency", c[CompParallel], 1.2/4)
+	// critical path m.1 -> w1.1..3 = 4 steps; all steps = 8 -> ratio 2, cap 4.
+	near(t, "parallel_efficiency", c[CompParallel], 2.0/4)
 	near(t, "duplicate_work", c[CompDuplicate], -0.5)
-	near(t, "conflicts", c[CompConflicts], -0.4)
-	near(t, "idle", c[CompIdle], -0.5)
 	near(t, "over_spawn", c[CompOverSpawn], -0.5)
-	// Workers carry worker terms only.
-	if _, ok := ep.Agents[1].Reward.Components[CompDuplicate]; ok {
-		t.Error("worker carries manager terms")
+	// The root is a worker too.
+	if _, ok := c[CompEvidence]; !ok {
+		t.Error("the root lacks the worker terms")
 	}
-	want := ep.Reward.Total + 0.1*(1.2/4) + 0.1*(-0.5) + 0.1*(-0.4) + 0.05*(-0.5) + 0.1*(-0.5)
-	near(t, "manager reward", ep.Agents[0].Reward.Total, want)
+	// Children without children of their own carry worker terms only.
+	if _, ok := ep.Agents[1].Reward.Components[CompDuplicate]; ok {
+		t.Error("a child carries delegation terms")
+	}
+	want := ep.Agents[1].Reward.Total + 0.1*(2.0/4) + 0.1*(-0.5) + 0.1*(-0.5) - 0.1*ep.Agents[1].Reward.Components[CompEvidence] + 0.1*c[CompEvidence]
+	near(t, "root reward", ep.Agents[0].Reward.Total, want)
 	// The DAG critical path is used when the signal is absent, and the signal wins when present.
-	ep.Signals[rl.SigCriticalPath] = 2
+	ep.Signals[rl.SigCriticalPath] = 4
+	ep.Signals[rl.SigSteps] = 12
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "signal critical path", ep.Agents[0].Reward.Components[CompParallel], 3.0/4) // 6/2 = 3
-	// Fully sequential work earns little; capped at the cap.
+	near(t, "signal critical path", ep.Agents[0].Reward.Components[CompParallel], 3.0/4) // 12/4 = 3
+	// Fully parallel work is capped at the cap.
 	ep.Signals[rl.SigCriticalPath] = 0.5
 	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
 	near(t, "capped", ep.Agents[0].Reward.Components[CompParallel], 1)
@@ -450,7 +438,7 @@ func TestCriticalPath(t *testing.T) {
 		return out
 	}
 	mk := func(edges ...rl.Edge) *rl.Episode {
-		ep := mkEpisode("t/0", mkAgent("m", "manager", steps("m", 3)...), mkAgent("a", "worker", steps("a", 4)...), mkAgent("b", "worker", steps("b", 2)...))
+		ep := mkEpisode("t/0", mkAgent("m", "worker", steps("m", 3)...), mkAgent("a", "worker", steps("a", 4)...), mkAgent("b", "worker", steps("b", 2)...))
 		ep.Edges = edges
 		return ep
 	}
@@ -462,11 +450,11 @@ func TestCriticalPath(t *testing.T) {
 	}{
 		{"no edges: longest single agent", nil, 4, true},
 		{"spawn by step and agent id", []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "a"}}, 1 + 4 + 0 + 0, true}, // m.1 -> a.1..a.4 = 5; m.2/m.3 parallel
-		{"spawn then join by mail", []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "a"}, {Kind: rl.EdgeMail, From: "a.4", To: "m.3"}}, 1 + 4 + 1, true},
-		{"two workers, the longer decides", []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "a"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "b"}, {Kind: rl.EdgeMail, From: "b.2", To: "m.3"}, {Kind: rl.EdgeMail, From: "a.4", To: "m.2"}}, 1 + 4 + 2, true},
-		{"unknown endpoints are ignored", []rl.Edge{{Kind: rl.EdgeSpawn, From: "nobody", To: "a"}, {Kind: rl.EdgeMail, From: "a.1", To: "ghost"}}, 4, true},
-		{"other edge kinds are not causal for the path", []rl.Edge{{Kind: rl.EdgeLease, From: "a.4", To: "m.3"}}, 4, true},
-		{"a cycle falls back to the single-agent chain", []rl.Edge{{Kind: rl.EdgeMail, From: "a.4", To: "m.1"}, {Kind: rl.EdgeSpawn, From: "m.3", To: "a"}}, 4, false},
+		{"a grandchild extends the path", []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "a"}, {Kind: rl.EdgeSpawn, From: "a.2", To: "b"}}, 1 + 2 + 2, true},
+		{"two children, the longer decides", []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "a"}, {Kind: rl.EdgeSpawn, From: "m.2", To: "b"}}, 1 + 4, true},
+		{"unknown endpoints are ignored", []rl.Edge{{Kind: rl.EdgeSpawn, From: "nobody", To: "a"}, {Kind: rl.EdgeSpawn, From: "a.1", To: "ghost"}}, 4, true},
+		{"other edge kinds are not causal for the path", []rl.Edge{{Kind: rl.EdgeCompact, From: "a.4", To: "m.3"}}, 4, true},
+		{"a cycle falls back to the single-agent chain", []rl.Edge{{Kind: rl.EdgeSpawn, From: "a.4", To: "m"}, {Kind: rl.EdgeSpawn, From: "m.3", To: "a"}}, 4, false},
 	}
 	for _, tc := range tests {
 		got, ok := criticalPath(mk(tc.edges...))
@@ -482,38 +470,6 @@ func TestCriticalPath(t *testing.T) {
 	if got, _ := criticalPath(ep); got != 2 {
 		t.Errorf("forks must not count: %d", got)
 	}
-}
-
-func TestScoreMailUse(t *testing.T) {
-	ep := mkEpisode("t/0",
-		mkAgent("w", "worker", mkStep("w.1")),
-		mkAgent("mail", "mailman", mkStep("mail.1", withKind(rl.KindMailman)), mkStep("mail.2", withKind(rl.KindMailman))))
-	ep.Signals = map[string]float64{rl.SigMailSent: 10, rl.SigMailIgnored: 3, rl.SigMailDuplicate: 1}
-	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	mc := ep.Agents[1].Reward.Components
-	near(t, "mail_useful", mc[CompMailUseful], 0.6) // 6/10 acted on, verifier passed (score 1)
-	near(t, "mail_spam", mc[CompMailSpam], -0.4)
-	near(t, "downstream", mc[CompDownstream], ep.Reward.Total)
-	want := ep.Reward.Total + 0.1*0.6 + 0.1*(-0.4)
-	near(t, "mailman reward", ep.Agents[1].Reward.Total, want)
-	for i := range ep.Agents[1].Steps {
-		near(t, "mail step reward", ep.Agents[1].Steps[i].Reward, want)
-	}
-	near(t, "aggregate", ep.Reward.Components["role/mailman"], want)
-	// Useful mail in a failed episode is worth nothing.
-	ep.Outcome.Verifier = failing()
-	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "useful only if the team passed", ep.Agents[1].Reward.Components[CompMailUseful], 0)
-	// No mail, no terms.
-	ep.Signals = nil
-	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "no mail", ep.Agents[1].Reward.Components[CompMailSpam], 0)
-	// A hacked episode earns no mail credit.
-	ep.Outcome.Verifier = passing(1)
-	ep.Signals = map[string]float64{rl.SigMailSent: 4}
-	ep.Flags = append(ep.Flags, rl.FlagHackProtected)
-	mustScore(t, ep, &rl.Task{}, DefaultConfig(), nil)
-	near(t, "hacked", ep.Agents[1].Reward.Components[CompMailUseful], 0)
 }
 
 func TestScoreCompactorEvents(t *testing.T) {
@@ -768,25 +724,24 @@ func TestScoreIsSafeToRunConcurrently(t *testing.T) {
 	}
 }
 
-func TestScoreWithRealisticSwarm(t *testing.T) {
-	// Manager + two workers + compactor forks + mail: every role gets a reward and
+func TestScoreWithRealisticTree(t *testing.T) {
+	// A root agent + two children + compactor forks: every role gets a reward and
 	// the per-role aggregates are informational only.
-	mgr := mkAgent("m", "manager",
+	mgr := mkAgent("m", "worker",
 		mkStep("m.1", withAt(0), withPrompt(9000, "M"), withOut(300)),
 		mkStep("m.2", withAt(2*time.Minute), withPrompt(9800, "M"), withOut(200)))
 	mkWorker := func(id string, at time.Duration) rl.Agent {
 		w := mkAgent(id, "worker",
-			mkStep(id+".1", withAt(at), withPrompt(8000, "W"), withOut(100)),
+			mkStep(id+".1", withAt(at), withPrompt(8000, "W"), withOut(100), withObs(obs("read", map[string]any{"path": "a.go"}, "package a"))),
 			mkStep(id+".2", withAt(at+30*time.Second), withPrompt(8600, "W"), withOut(100), withObs(bashObs("go test ./...", "ok"))),
 			mkStep(id+".c", withKind(rl.KindCompactor), withAt(at+time.Minute), withPrompt(9500, "W"), withOut(60), withText(`{"keep_from":"t2"}`)),
-			mkStep(id+".3", withAt(at+90*time.Second), withSeg(1, 1), withPrompt(7000, "W"), withOut(100), withObs(obs("task", map[string]any{"action": "done"}, "ok"))))
+			mkStep(id+".3", withAt(at+90*time.Second), withSeg(1, 1), withPrompt(7000, "W"), withOut(100), withText("done")))
 		w.Parent = "m"
 		return w
 	}
-	ep := mkEpisode("swarm/0", mgr, mkWorker("w1", 5*time.Second), mkWorker("w2", 8*time.Second))
-	ep.Edges = []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "w1"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "w2"},
-		{Kind: rl.EdgeMail, From: "w1.3", To: "m.2"}, {Kind: rl.EdgeMail, From: "w2.3", To: "m.2"}}
-	ep.Signals = map[string]float64{rl.SigWorkerSteps: 6, rl.SigSpawns: 2, rl.SigCompactions: 2}
+	ep := mkEpisode("tree/0", mgr, mkWorker("w1", 5*time.Second), mkWorker("w2", 8*time.Second))
+	ep.Edges = []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "w1"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "w2"}}
+	ep.Signals = map[string]float64{rl.SigSteps: 8, rl.SigSpawns: 2, rl.SigCompactions: 2}
 	task := &rl.Task{Kind: rl.TaskSwarm, Budget: rl.Budget{ITE: 500000, Steps: 30, Requests: 40}}
 	cfg := DefaultConfig()
 	cfg.Probes = false
@@ -796,10 +751,10 @@ func TestScoreWithRealisticSwarm(t *testing.T) {
 			t.Errorf("agent %s total %v", a.ID, a.Reward.Total)
 		}
 	}
-	if ep.Reward.Components["role/manager"] == 0 || ep.Reward.Components["role/worker"] == 0 || ep.Reward.Components["role/compactor"] == 0 {
+	if ep.Reward.Components["role/worker"] == 0 || ep.Reward.Components["role/compactor"] == 0 {
 		t.Errorf("role aggregates: %v", ep.Reward.Components)
 	}
-	// Both workers have compactor steps rewarded on their own.
+	// Both children have compactor steps rewarded on their own.
 	for _, i := range []int{1, 2} {
 		if ep.Agents[i].Steps[2].Reward == 0 {
 			t.Errorf("worker %d compactor step has no reward", i)
@@ -807,8 +762,11 @@ func TestScoreWithRealisticSwarm(t *testing.T) {
 	}
 	// The informational keys never enter the weighted sum.
 	near(t, "total ignores aggregates", ep.Reward.Total, cfg.Total(ep.Reward.Components))
-	// Workers evidenced their claims (tests were run before done in the same agent).
-	near(t, "worker evidence", ep.Agents[1].Reward.Components[CompEvidence], 1)
+	// Children evidenced their answers (tests were run before the answer in the same agent).
+	near(t, "child evidence", ep.Agents[1].Reward.Components[CompEvidence], 1)
+	if _, ok := ep.Agents[0].Reward.Components[CompParallel]; !ok {
+		t.Error("the root carries the delegation terms")
+	}
 }
 
 // The progress terms read the scores at savepoints as a curve over agent time

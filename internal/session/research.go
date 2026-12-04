@@ -32,7 +32,7 @@ func (s *Session) researchShared() (kv.Segment, bool) {
 }
 
 // researchBuilt is told of every wiki build. When a kickoff run is published, its context page becomes part of every agent's
-// shared context: one declared epoch, the same for the whole team.
+// shared context: one declared epoch, the same for every agent.
 func (s *Session) researchBuilt(r *research.Run) {
 	text, ok := research.Context(s.opts.Root, r)
 	if !ok {
@@ -57,14 +57,10 @@ func (s *Session) researchBuilt(r *research.Run) {
 	segs = append(segs, kv.Segment{Key: researchSegment, Text: text, Vol: kv.VolEpoch})
 	l := kv.NewLayer("shared", kv.KindShared, version, segs)
 	s.Shared = l
-	sw, a := s.Swarm, s.Agent
+	a := s.Agent
 	s.mu.Unlock()
-	reason := "research " + r.Slug + " published"
-	switch {
-	case sw != nil:
-		sw.SetShared(l, reason)
-	case a != nil:
-		a.SyncShared(l, nil, reason)
+	if a != nil {
+		a.SyncShared(l, nil, "research "+r.Slug+" published")
 	}
 	s.notice("", "research "+r.Slug+" is published: its build context is now in every agent's shared context")
 }
@@ -161,15 +157,11 @@ func (s *Session) StartResearch(question, depth, mode, projectGoal string) (stri
 	return research.Objective(r, projectGoal, s.briefSpec(r)), nil
 }
 
-// briefSpec is the run's brief as its goal names it: relative to the session's directory when the brief is below it, else, and
-// always when the team works in trees of its own, by its absolute path in the checkout. A tree is made from the commits and the brief is written after it, so a relative path
-// would lead every agent to a file its tree does not have.
+// briefSpec is the run's brief as its goal names it: relative to the session's directory when the brief is below it, else by its
+// absolute path in the checkout.
 func (s *Session) briefSpec(r *research.Run) string {
 	spec := filepath.ToSlash(filepath.Join(".sleipnir", "research", r.Slug, "BRIEF.md"))
 	abs := filepath.Join(s.opts.Root, filepath.FromSlash(spec))
-	if s.iso != nil {
-		return filepath.ToSlash(abs)
-	}
 	if rel, err := filepath.Rel(s.opts.Cwd, abs); err == nil && !strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(rel)
 	}
@@ -246,9 +238,9 @@ func (s *Session) researchBuild(slug string) string {
 		return "build: " + err.Error()
 	}
 	s.researchBuilt(r)
-	msg := fmt.Sprintf("the wiki of %s: %s (%d pages)", slug, filepath.Join(res.Dir, "index.html"), res.Pages)
+	msg := fmt.Sprintf("the wiki of %s: %s (%d %s)", slug, filepath.Join(res.Dir, "index.html"), res.Pages, pluralS(res.Pages, "page", "pages"))
 	if n := res.Report.Blocking(); n > 0 {
-		msg += fmt.Sprintf("; %d problems remain (/research status %s)", n, slug)
+		msg += fmt.Sprintf("; %d %s (/research status %s)", n, pluralS(n, "problem remains", "problems remain"), slug)
 	}
 	return msg
 }
@@ -373,9 +365,9 @@ const maxResearchLeft = 8
 
 // researchJudgment is the verdict of a goal that drives a report research run, judged from the run's ledger rather than by a model:
 // every milestone of the brief is a measure `research status` reports, so the ledger is the evidence, and a model reading it can
-// only find one more thing to ask for, which keeps the team researching past the bars. The goal is met when the ledger says done;
+// only find one more thing to ask for, which keeps the agents researching past the bars. The goal is met when the ledger says done;
 // when only the build is missing, the harness builds the wiki, as the build action would. Otherwise the verdict is continue, with
-// the current phase's problems as what is left (the manager is sent on to those, and no more) and the ledger's version in the reason,
+// the current phase's problems as what is left (the agent is sent on to those, and no more) and the ledger's version in the reason,
 // so that a turn that changes nothing in the ledger counts as no progress. ok is false when g does not drive a report run of this
 // session (a kickoff run's goal is also the project's, and stays with the model judge).
 func (s *Session) researchJudgment(g *goal.State) (v goal.Verdict, ok bool) {

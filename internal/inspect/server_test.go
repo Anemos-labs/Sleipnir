@@ -69,7 +69,7 @@ func newTestServer(t testing.TB, dir string, mut func(*Config)) *Server {
 }
 
 func TestEveryEndpointServesJSON(t *testing.T) {
-	dir, res := synthDir(t, synthCfg{Workers: 3, Steps: 30, Anomalies: true})
+	dir, res := synthDir(t, synthCfg{Children: 3, Steps: 30, Anomalies: true})
 	srv := newTestServer(t, dir, nil)
 	h := srv.Handler()
 
@@ -127,10 +127,10 @@ func TestEveryEndpointServesJSON(t *testing.T) {
 	if an.Totals.Drift != 1 || an.Totals.LowHit != 1 || len(an.Anomalies) != 2 {
 		t.Errorf("anomalies = %+v", an.Totals)
 	}
-	var sw SwarmReport
-	getJSON(t, h, "/api/swarm", &sw)
-	if len(sw.Tasks) != 3 || sw.Totals.Spawns != 4 {
-		t.Errorf("swarm = %d tasks %d spawns", len(sw.Tasks), sw.Totals.Spawns)
+	var tr TreeReport
+	getJSON(t, h, "/api/tree", &tr)
+	if tr.Totals.Spawns != res.Spawns || len(tr.Spawns) != res.Spawns || tr.Totals.Merges != res.Merges || len(tr.Merges) != res.Merges || tr.Totals.Worktrees != res.Merges {
+		t.Errorf("tree = %+v, %d spawns and %d merges listed; want %d spawns and %d merges", tr.Totals, len(tr.Spawns), len(tr.Merges), res.Spawns, res.Merges)
 	}
 
 	rid := all.Requests[len(all.Requests)/2].ID
@@ -169,7 +169,7 @@ func TestEveryEndpointServesJSON(t *testing.T) {
 }
 
 func TestMethodsOtherThanGetAndHeadAreRefused(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 8})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 8})
 	h := newTestServer(t, dir, nil).Handler()
 	for _, method := range []string{"POST", "PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "CONNECT", "PROPFIND"} {
 		for _, path := range []string{"/", "/api/summary", "/api/events", "/healthz", "/nope"} {
@@ -197,7 +197,7 @@ func TestMethodsOtherThanGetAndHeadAreRefused(t *testing.T) {
 }
 
 func TestHostHeaderBlocksDNSRebinding(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 8})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 8})
 	h := newTestServer(t, dir, nil).Handler()
 	ok := []string{"127.0.0.1:8787", "127.0.0.1", "localhost:8787", "LOCALHOST", "Localhost:1", "[::1]:8787", "[::1]"}
 	for _, host := range ok {
@@ -216,7 +216,7 @@ func TestHostHeaderBlocksDNSRebinding(t *testing.T) {
 }
 
 func TestTokenIsRequiredAndComparedSafely(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 8})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 8})
 	const tok = "s3cret-token"
 	srv := newTestServer(t, dir, func(c *Config) { c.Token = tok })
 	h := srv.Handler()
@@ -299,7 +299,7 @@ func TestTokenIsRequiredAndComparedSafely(t *testing.T) {
 // the Location must stay on this origin: browsers read "//host" and "/\host" as
 // another site.
 func TestTokenRedirectNeverLeavesThisOrigin(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 0, MgrSteps: 2, Steps: 2})
+	dir, _ := synthDir(t, synthCfg{Children: 0, MainSteps: 2, Steps: 2})
 	const tok = "s3cret-token"
 	srv := newTestServer(t, dir, func(c *Config) { c.Token = tok })
 	h := srv.Handler()
@@ -333,7 +333,7 @@ func TestTokenRedirectNeverLeavesThisOrigin(t *testing.T) {
 }
 
 func TestNonLoopbackNeedsAToken(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	for _, addr := range []string{"0.0.0.0:8787", ":8787", "[::]:8787", "192.168.1.10:8787", "example.com:80", "10.0.0.1:0"} {
 		if _, err := NewServer(Config{Root: dir, Addr: addr}); err == nil || !strings.Contains(err.Error(), "--token") {
 			t.Errorf("NewServer(%q) without a token: %v, want a refusal that names --token", addr, err)
@@ -388,7 +388,7 @@ func TestNonLoopbackNeedsAToken(t *testing.T) {
 }
 
 func TestParametersCannotReachTheFilesystem(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 8})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 8})
 	secret := filepath.Join(filepath.Dir(dir), "secret.txt")
 	if err := os.WriteFile(secret, []byte("TOP SECRET"), 0o600); err != nil {
 		t.Fatal(err)
@@ -468,21 +468,19 @@ func TestLogStringsAreInertInEveryResponse(t *testing.T) {
 	b.emit("", "session.start", m{"model": xss[0], "provider": xss[1], "root": "/x/" + xss[2], "version": xss[3]})
 	b.emit("", "user.input", m{"text": xss[2]})
 	agent := xss[0]
-	b.emit("swarm", "agent.spawn", m{"id": agent, "role": xss[1], "task": xss[2], "by": xss[3], "model": xss[4]})
+	b.emit(agent, "agent.spawn", m{"id": agent, "parent": xss[3], "name": xss[2], "work": xss[1], "model": xss[4], "isolation": xss[0]})
 	b.req(agent, xss[3]+".1", []m{sec("shared", 100, xss[4])}, m{"model": xss[0], "role": xss[1], "cache_key": xss[2]})
 	b.resp(agent, xss[3]+".1", 10, 0, 100, 5, m{"model": xss[0]})
 	b.emit(agent, "tool.call", m{"id": "c1", "name": xss[1], "input": m{"command": xss[2], "path": xss[0]}})
 	b.emit(agent, "tool.result", m{"id": "c1", "name": xss[1], "chars": 1, "ms": 1})
-	b.emit(agent, "mail.send", m{"id": "m1", "from": agent, "to": xss[2], "kind": xss[3], "text": xss[0]})
 	b.emit(agent, "cache.anomaly", m{"kind": xss[0], "diverged": xss[1], "req": xss[3] + ".1"})
 	b.emit(agent, "compact.plan", m{"decision": "start", "mode": "fork", "reason": xss[2]})
-	b.emit(agent, "agent.end", m{"id": agent, "state": xss[0], "evidence": xss[1]})
-	b.emit("swarm", "governor", m{"note": xss[0]})
-	b.emit(agent, "lease", m{"path": xss[2], "action": xss[1]})
+	b.emit(agent, "agent.state", m{"id": agent, "state": xss[0], "report": xss[1]})
+	b.emit(agent, "agent.merge", m{"id": agent, "into": xss[3], "applied": []string{xss[2]}, "conflicts": []string{xss[1]}, "error": xss[0]})
 	b.emit(agent, "custom.type."+xss[0], m{"x": xss[1]})
 	h := newTestServer(t, b.dir, nil).Handler()
 	paths := []string{"/api/summary", "/api/agents", "/api/agent/" + url.PathEscape(agent), "/api/requests?tail=1", "/api/compactions", "/api/anomalies",
-		"/api/swarm", "/api/layers?text=1&req=" + url.QueryEscape(xss[3]+".1"), "/api/events?since=0&limit=100", "/api/sessions"}
+		"/api/tree", "/api/layers?text=1&req=" + url.QueryEscape(xss[3]+".1"), "/api/events?since=0&limit=100", "/api/sessions"}
 	for _, p := range paths {
 		rec := do(t, h, "GET", p, nil)
 		if rec.Code != 200 {
@@ -505,7 +503,7 @@ func TestLogStringsAreInertInEveryResponse(t *testing.T) {
 }
 
 func TestSecurityHeadersOnEveryResponse(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	srv := newTestServer(t, dir, func(c *Config) { c.Token = "tok" })
 	h := srv.Handler()
 	reqs := []struct {
@@ -536,7 +534,7 @@ func TestSecurityHeadersOnEveryResponse(t *testing.T) {
 }
 
 func TestStaticAssetsAreServedFromTheBinary(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	h := newTestServer(t, dir, nil).Handler()
 	want := map[string]string{"/": "text/html; charset=utf-8", "/index.html": "text/html; charset=utf-8", "/app.css": "text/css; charset=utf-8", "/js/app.js": "text/javascript; charset=utf-8",
 		"/js/lib.js": "text/javascript; charset=utf-8", "/favicon.svg": "image/svg+xml"}
@@ -656,7 +654,7 @@ func TestMultiSessionServer(t *testing.T) {
 }
 
 func TestRequestsWaitForALoadingSessionThenAnswer(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	srv := newTestServer(t, dir, func(c *Config) { c.LoadWait = 20 * time.Millisecond })
 	h := srv.Handler()
 	e := srv.reg.get("")
@@ -688,7 +686,7 @@ func TestRequestsWaitForALoadingSessionThenAnswer(t *testing.T) {
 }
 
 func TestUnreadableLogAnswers500WithoutLeakingThePath(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	srv := newTestServer(t, dir, nil)
 	h := srv.Handler()
 	if err := os.Remove(filepath.Join(dir, "events.jsonl")); err != nil {
@@ -701,7 +699,7 @@ func TestUnreadableLogAnswers500WithoutLeakingThePath(t *testing.T) {
 }
 
 func TestServeOverARealSocketAndShutDown(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 6})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 6})
 	srv := newTestServer(t, dir, func(c *Config) { c.Interval = 20 * time.Millisecond })
 	ln, err := Listen("127.0.0.1:0", "")
 	if err != nil {
@@ -759,7 +757,7 @@ func TestServeOverARealSocketAndShutDown(t *testing.T) {
 // A launch code stands in for the token once, on a page and within its time; the API never takes one, and the codes kept
 // stay bounded.
 func TestLaunchCodeIsSpentOnceOnAPage(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 8})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 8})
 	if code := newTestServer(t, dir, nil).LaunchCode(); code != "" {
 		t.Errorf("a server without a token handed out a launch code %q", code)
 	}

@@ -11,7 +11,8 @@
 //   - the key's name as people write it: Enter, Esc, Home, ctrl+k, shift+Left (the case does not matter here).
 // What a key does belongs in the second column. The few phrases of a first column that describe a key and are not one are in PROSE.
 //
-// The page has no keyboard shortcuts (94-keys.js): no key typed with nothing focused opens a view, and keys-web.json has no chords. That is
+// The page has one shortcut (94-keys.js): ctrl+g shows the Agents panel. No other key typed with nothing focused opens a view, and
+// keys-web.json has no chords. That is
 // held too: every single-character key is pressed on the page with nothing focused, and the view must stay as it was.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -153,7 +154,7 @@ test('no key opens a view: every single-character key pressed with nothing focus
   const singles = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i));   /* every printable ASCII character but space */
   const L = await boot(), opened = [];
   for (const k of singles) {
-    for (const from of ['cockpit', 'settings']) {
+    for (const from of ['chat', 'settings']) {
       if (L.SL.ui.hasModal()) L.SL.ui.closeModal();
       L.SL.views.show(from); L.doc.body.focus(); await L.settle();
       L.press(k); await L.settle();
@@ -161,4 +162,10 @@ test('no key opens a view: every single-character key pressed with nothing focus
     }
   }
   assert.deepEqual(opened, [], 'keys that changed the view or opened a dialog with nothing focused');
+});
+
+test('ctrl+g, the terminal\'s Agents key, is listed and is a key the page handles', async () => {
+  const { help } = await sheets(), handled = handledKeys();
+  assert.ok(help.some(r => parseKeys(r.keys).keys.includes('ctrl+g') && /Agents/.test(r.text)), 'the Help sheet lists ctrl+g');
+  assert.ok(handled.has('ctrl+g'), 'keys-web.json has ctrl+g');
 });

@@ -11,6 +11,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/goal"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // evidenceRequest retrieves immutable session records without granting the judge
@@ -29,7 +30,7 @@ type evidenceRequest struct {
 // command that produced it.
 func evidenceText(e events.Event, calls map[string]string) string {
 	switch e.Type {
-	case "goal.evidence", "delivery.evidence", events.TypeToolCall, events.TypeToolResult, events.TypeAgentSpawn, events.TypeAgentRestore, events.TypeTaskMerge, events.TypeMergeMerged, events.TypeMergeVerifyFail, events.TypeToolJob:
+	case "goal.evidence", "delivery.evidence", events.TypeToolCall, events.TypeToolResult, events.TypeAgentSpawn, events.TypeAgentRestore, events.TypeTaskMerge, events.TypeMergeMerged, events.TypeMergeVerifyFail, events.TypeToolJob, tree.EventMerge:
 		return string(e.Data)
 	case events.TypeTurnAppend:
 		var t core.Turn
@@ -77,12 +78,13 @@ func callLabel(data []byte) (id, label string) {
 	return c.ID, strings.TrimSpace(c.Name + " " + in)
 }
 
-// coordinationTools are the tools whose calls and results carry what agents wrote to each other (task text and evidence lines,
-// mail, plans, notes) rather than what ran. A search lists them after tool output, which holds the proof of what they claim.
-var coordinationTools = map[string]bool{"task": true, "pool": true, "mail": true, "wait": true, "spawn": true, "plan": true, "note": true, "memory": true}
+// coordinationTools are the tools whose calls and results carry what agents wrote to each other (a child's brief and report, plans,
+// notes) rather than what ran. A search lists them after tool output, which holds the proof of what they claim.
+var coordinationTools = map[string]bool{"agent": true, "plan": true, "note": true, "memory": true}
 
 // coordinationTool reports whether a call label (callLabel) or tool name names a coordination tool. The name is read as the agent
-// dispatches it (agent.BareToolName: "functions.task", "'task'", "task<|channel|>…" are the task tool), and "task.get" is "task"'s.
+// dispatches it (agent.BareToolName: "functions.agent", "'agent'", "agent<|channel|>…" are the agent tool), and "agent.wait" is
+// "agent"'s.
 func coordinationTool(label string) bool {
 	name, _, _ := strings.Cut(strings.TrimSpace(label), " ")
 	name, _, _ = strings.Cut(agent.BareToolName(name), ".")
@@ -293,7 +295,7 @@ func (s *Session) goalEvidence(ctx context.Context, g *goal.State, cutoff uint64
 			}
 			shown++
 		}
-		fmt.Fprintf(&out, "matching records=%d (%d tool output, then %d of coordination tools: task, pool, mail, plan…) shown=%d offset=%d (each newest first); next offset=%d\n",
+		fmt.Fprintf(&out, "matching records=%d (%d tool output, then %d of coordination tools: agent, plan, note, memory) shown=%d offset=%d (each newest first); next offset=%d\n",
 			output.n+relay.n, output.n, relay.n, shown, req.Offset, req.Offset+shown)
 	}
 	if shown == 0 {
@@ -335,7 +337,7 @@ func (s *Session) goalEvidenceCutoff() (uint64, error) {
 	return seq, s.Log.Flush()
 }
 
-// goalAgentIdentity records current harness identities without copying workers' conversations.
+// goalAgentIdentity records current harness identities without copying agents' conversations.
 type goalAgentIdentity struct {
 	ID    string `json:"id"`
 	Role  string `json:"role"`
@@ -347,14 +349,13 @@ type goalAgentIdentity struct {
 // of implementation correctness or of a provider's internal routing.
 func (s *Session) goalRuntimeRoster() []goalAgentIdentity {
 	var roster []goalAgentIdentity
-	if s.Swarm != nil {
-		snapshot := s.Swarm.Board.Snapshot()
-		for _, a := range s.Swarm.LiveAgents() {
-			info, _ := snapshot.Agent(a.ID())
-			roster = append(roster, goalAgentIdentity{a.ID(), info.Role, a.ModelID()})
-		}
-	} else if a := s.Main(); a != nil {
+	if a := s.Main(); a != nil {
 		roster = append(roster, goalAgentIdentity{a.ID(), "solo", a.ModelID()})
+	}
+	if s.Tree != nil {
+		for _, st := range s.Tree.Snapshot() {
+			roster = append(roster, goalAgentIdentity{st.ID, "child", st.Model})
+		}
 	}
 	return roster
 }

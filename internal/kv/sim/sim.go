@@ -1,6 +1,6 @@
 // Package sim is a deterministic cost simulator for prompt-cache policies.
 //
-// It replays one synthetic agentic-coding workload (a manager plus workers doing
+// It replays one synthetic agentic-coding workload (a parent agent plus child agents doing
 // tool-heavy tasks over a shared project) under different context policies and
 // prices every request against an explicit model of the provider's cache: exact
 // prefix chains, TTL or LRU eviction, entries readable only after the first
@@ -85,12 +85,12 @@ func Marketplace(engines int) Provider {
 		TTFBBase: 1200 * time.Millisecond, TTFBPerToks: 40 * time.Millisecond}
 }
 
-// Workload parameterises the synthetic swarm.
+// Workload parameterises the synthetic workload: a parent agent and its child agents.
 type Workload struct {
-	Agents int // concurrent workers
+	Agents int // concurrent child agents
 	Tasks  int // total tasks
 	Seed   int64
-	// Waves splits the tasks into sequential swarm launches separated by WaveGap
+	// Waves splits the tasks into sequential launches separated by WaveGap
 	// of idleness (default 12 minutes: longer than a 5-minute cache lifetime, so
 	// each launch starts cold). 0 or 1 means a single launch.
 	Waves   int

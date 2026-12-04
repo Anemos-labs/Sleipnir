@@ -1,8 +1,8 @@
 [
   {
-    "name": "swarm",
-    "caption": "The swarm cockpit: nine agents on one shared prefix, worker mail, a stuck agent, the provider losing its cache, and the merge queue sending one piece back.",
-    "view": "cockpit",
+    "name": "agents",
+    "caption": "The agents view: every agent of the session under the agent that started it, with its kind of work, model, state, cost and the last thing it did.",
+    "view": "agents",
     "cols": 100,
     "rows": 46,
     "fps": 5,

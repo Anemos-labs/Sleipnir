@@ -47,16 +47,13 @@ const (
 	CompProgress    = "progress"
 	CompRegressions = "regressions"
 
-	// Worker.
+	// Every working agent.
 	CompEvidence = "evidence"
 	CompReread   = "reread"
-	CompScope    = "scope"
 
-	// Manager.
+	// An agent that started child agents.
 	CompParallel  = "parallel_efficiency"
 	CompDuplicate = "duplicate_work"
-	CompConflicts = "conflicts"
-	CompIdle      = "idle"
 	CompOverSpawn = "over_spawn"
 
 	// Compactor.
@@ -65,10 +62,6 @@ const (
 	CompFidelity   = "fidelity"
 	CompRebase     = "rebase_cost"
 	CompDownstream = "downstream"
-
-	// Mailman / mail use.
-	CompMailUseful = "mail_useful"
-	CompMailSpam   = "mail_spam"
 )
 
 // Cap names (Config.Caps). Most cap a count so that a component reaches -1 (or
@@ -76,12 +69,9 @@ const (
 // one JSON file configures the whole scorer.
 const (
 	CapProtocol  = "protocol"            // protocol events at which the penalty saturates
-	CapParallel  = "parallel_efficiency" // worker_steps/critical_path at which the bonus saturates
+	CapParallel  = "parallel_efficiency" // steps/critical_path at which the bonus saturates
 	CapDuplicate = "duplicate_work"
-	CapConflicts = "conflicts"
-	CapIdle      = "idle" // milliseconds of idle worker time
 	CapReread    = "reread"
-	CapScope     = "scope"
 	CapRebase    = "rebase_cost" // ITE written by a commit's next request
 	CapWaste     = "waste"       // waste events (rl.WasteSignals) at which the waste penalty saturates
 	CapRegress   = "regressions" // drops of the progress score at which the regressions penalty saturates
@@ -128,12 +118,9 @@ func defaultWeights() map[string]float64 {
 
 		CompEvidence: 0.1,
 		CompReread:   0.05,
-		CompScope:    0.1,
 
 		CompParallel:  0.1,
 		CompDuplicate: 0.1,
-		CompConflicts: 0.1,
-		CompIdle:      0.05,
 		CompOverSpawn: 0.1,
 
 		CompValid:      0.1,
@@ -141,9 +128,6 @@ func defaultWeights() map[string]float64 {
 		CompFidelity:   0.2,
 		CompRebase:     0.1,
 		CompDownstream: 1.0,
-
-		CompMailUseful: 0.1,
-		CompMailSpam:   0.1,
 	}
 }
 
@@ -153,10 +137,7 @@ func defaultCaps() map[string]float64 {
 		CapProtocol:  10,
 		CapParallel:  4,
 		CapDuplicate: 10,
-		CapConflicts: 5,
-		CapIdle:      120_000,
 		CapReread:    5,
-		CapScope:     3,
 		CapRebase:    60_000,
 		CapWaste:     10,
 		CapRegress:   3,

@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,40 +28,6 @@ func TestHelpIsNotAnError(t *testing.T) {
 	}
 	if code := reportError(&buf, errors.New("boom \x1b[31mred")); code != 1 || !strings.HasPrefix(buf.String(), "sleipnir: boom ") || strings.Contains(buf.String(), "\x1b") {
 		t.Errorf("an error must exit 1 and be printed without control characters: %d %q", code, buf.String())
-	}
-}
-
-// `swarm -h` used to fail with "invalid value "-h" for flag -swarm": the shorthand
-// put --swarm in front of whatever followed.
-func TestSwarmShorthandUnderstandsHelpAndBadCounts(t *testing.T) {
-	// -h ends the process itself (flag.ExitOnError), so run the binary's own logic in a
-	// child process.
-	if os.Getenv("SLEIPNIR_TEST_CHILD") == "swarm-help" {
-		_ = cmdSwarm(context.Background(), []string{os.Getenv("SLEIPNIR_TEST_ARG")})
-		return
-	}
-	for _, arg := range []string{"-h", "--help", "help"} {
-		out, code := runSelf(t, "TestSwarmShorthandUnderstandsHelpAndBadCounts", "swarm-help", arg)
-		if code != 0 {
-			t.Errorf("swarm %s exited %d:\n%s", arg, code, out)
-		}
-		for _, want := range []string{"usage: sleipnir swarm <workers>", "-verify", "-isolation", "-budget-usd"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("swarm %s: the usage lacks %q:\n%s", arg, want, out)
-			}
-		}
-		if strings.Contains(out, "invalid value") {
-			t.Errorf("swarm %s: %s", arg, out)
-		}
-	}
-	for _, bad := range []string{"fix the login", "0", "-3"} {
-		err := cmdSwarm(context.Background(), []string{bad, "goal"})
-		if err == nil || !strings.Contains(err.Error(), "the first argument is the number of workers") || !strings.Contains(err.Error(), bad) {
-			t.Errorf("swarm %q: %v", bad, err)
-		}
-	}
-	if err := cmdSwarm(context.Background(), []string{"3"}); err == nil || !strings.Contains(err.Error(), "swarm: a prompt is required") {
-		t.Errorf("swarm 3 with no goal: %v", err)
 	}
 }
 

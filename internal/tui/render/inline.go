@@ -402,7 +402,11 @@ func (r *Inline) flushFull() bool {
 		if i >= len(r.fullRows) || r.fullRows[i] != rw.enc {
 			body = append(body, "\x1b["+itoa(i+1)+";1H"...)
 			body = append(body, rw.enc...)
-			body = append(body, eraseToEOL...)
+			if rw.w < r.cols {
+				// a row as wide as the terminal leaves the cursor on its last cell with a wrap pending, where erasing to the end of
+				// the line would erase that cell: such a row has nothing after it to erase
+				body = append(body, eraseToEOL...)
+			}
 		}
 	}
 	for i := len(rows); i < len(r.fullRows); i++ { // rows the page no longer has

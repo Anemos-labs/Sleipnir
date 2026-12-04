@@ -10,11 +10,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 )
 
 // prompts coordinates the questions put to a human. Two guarantees matter for
-// a swarm of agents sharing one screen:
+// a tree of agents sharing one screen:
 //
 //   - at most one prompt is on screen at a time (calls to the Prompter are
 //     serialised, and a waiting caller can still be cancelled through its ctx);
@@ -146,7 +145,7 @@ func canceledDecision(ctx context.Context) Decision {
 	return Decision{Reason: "approval canceled: " + ctx.Err().Error()}
 }
 
-// NoOneToAsk ends the refusal of a run that has nobody to ask (run, swarm, a rollout). A model
+// NoOneToAsk ends the refusal of a run that has nobody to ask (run, a rollout). A model
 // told only "approval required" spends its steps on other ways to the same action: a first run
 // against a real model made twenty-four tool calls of that kind (a script, another command, a
 // program that runs the tests) before it gave up. The text is fixed, so it costs the cache nothing.
@@ -159,7 +158,7 @@ const noOneToAskPhrase = "this run has no one to ask"
 func IsNoOneToAsk(text string) bool { return strings.Contains(text, noOneToAskPhrase) }
 
 // IsPolicyRefusal says whether text, a tool's refusal, is one a fixed policy made: an agent's confinement to its own tree, a built-in
-// protection, a deny rule, or plan mode and the read-only profile of a role (a reviewer, a scout), which refuse and never ask. No approval
+// protection, a deny rule, or plan mode and the read-only profile of a role (a read-only child agent), which refuse and never ask. No approval
 // changes such a refusal, and neither does another spelling of the same access ($HOME for ~, a cd first, a script), so whoever counts
 // refusals may count these whether or not the run has someone to ask.
 func IsPolicyRefusal(text string) bool {
@@ -174,8 +173,8 @@ func IsPolicyRefusal(text string) bool {
 	return false
 }
 
-// planModeRefusal and readOnlyRoleRefusal are how the refusals of plan mode (planReason) and of a read-only role (the swarm's wording of
-// it) say so.
+// planModeRefusal and readOnlyRoleRefusal are how the refusals of plan mode (planReason) and of a read-only role (the wording an older
+// release's team used, still read in its logs) say so.
 const (
 	planModeRefusal     = "plan mode (read-only): "
 	readOnlyRoleRefusal = " role is read-only: "
@@ -184,7 +183,7 @@ const (
 // askTimedOut and noAnswerInTime frame the refusal of a question that nobody answered in the time it was given, and unanswered that
 // of a question the prompter gave up on without an answer (no page had the interface open, the input ended). The sentences are
 // fixed, so they cost the cache nothing, and they say what the model can do: the person is not there, and asking again is refused
-// the same way. A manager told only "no answer" asked for the same network probe eight times in eleven minutes.
+// the same way. An agent told only "no answer" asked for the same network probe eight times in eleven minutes.
 const (
 	askTimedOut    = " (nobody answered within "
 	noAnswerInTime = ", so nothing was approved: " + noAnswerAdvice
@@ -213,10 +212,10 @@ func (e *Engine) resolveAsk(ctx context.Context, r Request, v verdict, again fun
 		return Decision{Reason: "approval required: " + v.reason + NoOneToAsk}
 	}
 	skey := settledKey(r, v)
-	// Waiters share the leader's answer, so they share a question only when the
-	// same answerers may settle it: an ask rule, or a stricter danger, in one
-	// waiter's policy keeps the fallback from answering for it.
-	key := fmt.Sprintf("%s\x00%s\x00%t\x00%t", promptKey(r), v.danger(r), v.askRule, e.fallbackFor(r, v))
+	// Waiters share the leader's answer, so they share a question only when it is
+	// put the same way: an ask rule in one waiter's policy keeps its answer from
+	// being remembered.
+	key := fmt.Sprintf("%s\x00%t", promptKey(r), v.askRule)
 	for {
 		if ctx.Err() != nil {
 			return canceledDecision(ctx)
@@ -261,7 +260,7 @@ func (e *Engine) lead(ctx context.Context, key, skey string, p *pending, r Reque
 	defer func() { <-e.pr.sem }()
 
 	// The questions are asked one at a time, and the person may have answered one of them "and don't ask again" while this one waited
-	// (a team of eight asks several at once): the rules may settle it now.
+	// (several agents ask at once): the rules may settle it now.
 	nv := again()
 	if nv.kind != vAsk {
 		p.canceled = false
@@ -300,55 +299,9 @@ func (e *Engine) lead(ctx context.Context, key, skey string, p *pending, r Reque
 		pctx, cancel = context.WithTimeout(ctx, e.cfg.AskTimeout)
 		defer cancel()
 	}
-	var fell chan Decision // the fallback's answer, when it settled the question before the person did
-	if e.fallbackFor(r, v) {
-		var withdrawCause context.CancelCauseFunc
-		pctx, withdrawCause = context.WithCancelCause(pctx)
-		withdraw := func() { withdrawCause(nil) }
-		defer withdraw()
-		fell = make(chan Decision, 1)
-		go func() {
-			t := time.NewTimer(e.cfg.FallbackAfter)
-			defer t.Stop()
-			select {
-			case <-t.C:
-			case <-pctx.Done():
-				return
-			}
-			asked := shown
-			asked.Remembers, asked.RememberRules, asked.OffersTests = "", nil, false
-			if fd, by := e.cfg.Fallback(pctx, asked); by != "" && pctx.Err() == nil {
-				fd.by, fd.Remember, fd.Preset = by, "", ""
-				fell <- fd
-				withdrawCause(&Settled{Allow: fd.Allow, By: by}) // the person's question is answered: take it off their screen
-			}
-		}()
-	}
 	d = e.cfg.Prompter(pctx, shown)
 	if ctx.Err() != nil {
 		return canceledDecision(ctx)
-	}
-	if !d.Allow && d.Reason == "no answer" { // the person did not answer: the fallback may have, and withdrawn the question
-		select {
-		case fd := <-fell: // nil when there is no fallback: never ready
-			p.canceled = false
-			if fd.Allow {
-				// the policy may have changed while the question waited: a deny rule or a stricter mode added since wins, and a
-				// question that is no longer one the fallback may answer is not its to approve
-				if nv := again(); nv.kind == vDeny {
-					fd = Decision{Reason: changedWhileAsked + nv.reason, by: "policy"}
-				} else if nv.kind == vAsk && e.Mode() == ModeBypass {
-					fd = Decision{Reason: bypassRefusal(nv.reason), by: "policy"} // bypass asks nothing: a question is refused, as Check does
-				} else if nv.kind == vAsk && !e.fallbackFor(r, nv) {
-					fd = Decision{Reason: "approval required: " + nv.reason + "; it is no longer a question " + fd.by + " may answer", by: "policy"}
-				}
-			}
-			if !fd.Allow {
-				e.pr.refuse(skey, fd, gen)
-			}
-			return fd
-		default:
-		}
 	}
 	if pctx.Err() != nil && !d.Allow && d.Reason == "no answer" {
 		// the time ran out and the prompter gave up on it (an answer that arrived as it did stands: it is not "no answer")
@@ -398,7 +351,7 @@ const changedWhileAsked = "the permissions changed while this was asked, and the
 // the request pass (or, for a refusal, fail). An answer to a question that a
 // user ask rule caused is not remembered: the rule would ask again anyway.
 func (e *Engine) remember(d Decision, v verdict) {
-	if d.Allow && d.Preset != "" { // "allow builds and tests for this session": one yes for every worker's go test, go build and the like
+	if d.Allow && d.Preset != "" { // "allow builds and tests for this session": one yes for every agent's go test, go build and the like
 		e.addPreset(d.Preset)
 	}
 	if d.Remember == ScopeOnce || v.askRule {
@@ -507,55 +460,3 @@ const (
 
 // bypassRefusal is the refusal of a question bypass mode does not ask, flagged for why.
 func bypassRefusal(why string) string { return BypassRefusal + why + bypassAdvice }
-
-// Danger is how far Config.Fallback may answer for the person: the most dangerous kind of question it settles.
-type Danger string
-
-// The kinds of question, from the least dangerous.
-const (
-	// DangerLow is a routine question (routine.go): inside the workspace, nothing guarded, no network but this machine.
-	DangerLow Danger = "low"
-	// DangerMedium is any question but the high-risk class, a guarded path and an ask rule of the person's: the network, a file
-	// outside the workspace, a command that cannot be checked beforehand.
-	DangerMedium Danger = "medium"
-	// DangerHigh is any question: the high-risk class, guarded paths and ask rules too.
-	DangerHigh Danger = "high"
-)
-
-// ParseDanger reads a Danger; "" is no fallback.
-func ParseDanger(s string) (Danger, error) {
-	switch d := Danger(strings.ToLower(strings.TrimSpace(s))); d {
-	case "", DangerLow, DangerMedium, DangerHigh:
-		return d, nil
-	}
-	return "", fmt.Errorf("unknown danger level %q (low, medium or high)", s)
-}
-
-// danger is the kind of question a verdict that asks is.
-func (v verdict) danger(r Request) Danger {
-	switch {
-	case v.routine:
-		return DangerLow
-	case v.askRule || v.tier == TierGuarded || v.tier == TierHard || r.Risk == RiskHigh:
-		return DangerHigh
-	}
-	return DangerMedium
-}
-
-// fallbackFor says whether Config.Fallback may answer a question of verdict v.
-func (e *Engine) fallbackFor(r Request, v verdict) bool {
-	if e.cfg.Fallback == nil || e.cfg.FallbackAfter <= 0 {
-		return false
-	}
-	rank := map[Danger]int{DangerLow: 1, DangerMedium: 2, DangerHigh: 3}
-	return rank[v.danger(r)] <= rank[e.cfg.FallbackUpTo]
-}
-
-// Settled is the cause of the end of a question the person was asked that Config.Fallback answered first (context.Cause of the
-// Prompter's context): the prompter shows who answered it, and how, instead of a cancellation.
-type Settled struct {
-	Allow bool
-	By    string
-}
-
-func (s *Settled) Error() string { return "answered by the " + s.By }

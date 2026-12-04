@@ -10,20 +10,20 @@ they do not guarantee it.
 |---|---|---|
 | G0 | Constitution and universal tool list | Session configuration |
 | G1 | Project map and instruction files | Shared epoch |
-| G2 | Role instructions | Role epoch |
+| G2 | Role instructions, the same bytes for every agent (a child's assignment comes in its first turn) | Role epoch |
 | G3 | Private notes | Compaction |
 | G4 | Summary spine | Compaction |
 | G5 | Conversation and tool results | Append between rebases |
-| G6 | Task board and relevant team updates | Route-dependent |
+| G6 | Live tail: the agent's plan and its open children | Route-dependent |
 
 Stable layers come first. All agents send the same tool list; permissions apply
 at execution time. The tool list is fixed for a session by its plugin set
 (docs/PLUGINS.md): a tool plugin that is off leaves its tools out for every
-agent alike, and a change waits for the team to start again, so the list never
+agent alike, and a change waits for the session to start again, so the list never
 changes under a running cache. Every stable layer is sent on every request and, once
 cached, read at the cached-input price: the constitution carries the full
-working guidance once for every agent, while shared and role context stay
-focused on what differs by project and by role.
+working guidance once for every agent, while shared context stays focused on
+what differs by project.
 
 ## Rendering
 
@@ -60,7 +60,7 @@ markers after stable layers and at a rolling thread boundary.
 
 Automatic caching is not interchangeable with explicit-marker caching.
 A mock that stores every token prefix cannot validate an API that writes only
-at message endings. Gate expectations and hit estimates must reflect those
+at message endings. Cache expectations and hit estimates must reflect those
 differences.
 
 ## Compaction
@@ -139,13 +139,15 @@ from there once; with one image attached, that is the span since the previous
 image. Retiring every image of an earlier run at the start of the next one
 costs the same as one more retirement.
 
-## Team requests
+## Concurrent requests
 
-A warm gate limits simultaneous cold starts. It waits for generated response
-content or completion, rather than a Responses queue/acceptance event.
-This is a scheduling heuristic; it does not confirm a cache entry exists.
-Independent server slots or replicas may each need a cold prefill. Warming one
-does not ensure the next concurrent request reaches that cache.
+Concurrent requests are not held back until a shared prefix is warm: child
+agents started together each send their first request at once, and each may
+pay a cold prefill. A forked child on its parent's model repeats a prefix its
+parent has already written, so it usually reads it. `sleipnir sim` models a
+warm gate as a policy, to price what holding back would save. Independent
+server slots or replicas may each need a cold prefill; warming one does not
+ensure the next concurrent request reaches that cache.
 
 Cache keys group related requests. They use the whole session identity and a
 stable shared-prefix hash. Providers may use them as routing hints; they do not
@@ -157,9 +159,12 @@ The Responses adapter sends the same key in `prompt_cache_key` and the
 Sending only the body field is insufficient to establish session affinity on
 every Responses route.
 
-Workers share only the context before their first difference. Role instructions,
-private notes, assignments, model choice, and provider serialization can limit
-reuse. A new worker does not automatically inherit the manager's private cache.
+Agents share only the context before their first difference. Every agent has the same
+role layer, so private notes, model choice and provider serialization are what limit
+reuse. A forked child (the default for every kind of work but review) starts from a copy
+of its parent's notes, spine and thread: on the parent's model its first request reads
+the parent's cached prefix, and its assignment follows it. Its recall reaches the turns
+it inherited. A fresh child starts from the shared layers and its assignment.
 
 ## Accounting and diagnostics
 
@@ -193,7 +198,7 @@ are separate from API-dollar estimates.
 Check stable request fields, complete message boundaries, reasoning replay,
 tool-result order, and the selected provider profile. Compare sequential
 requests before increasing concurrency. Test cancellation, compaction, resume,
-and worker fan-out separately.
+and child-agent fan-out separately.
 
 `sleipnir sim` models synthetic workloads. Its assumptions and cost tables are
 in [Cache economics](CACHE-ECONOMICS.md). Use [Validation](VALIDATION.md) for real

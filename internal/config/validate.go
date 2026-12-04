@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"math"
 	"net"
 	"net/url"
@@ -21,10 +20,9 @@ var (
 )
 
 var (
-	dialects   = []string{DialectAnthropic, DialectOpenAIChat, DialectOpenAIResponses}
-	permModes  = []perm.Mode{perm.ModeDefault, perm.ModeAcceptEdits, perm.ModePlan, perm.ModeBypass, perm.ModeYolo}
-	cacheTTLs  = []string{"5m", "1h"}
-	isolations = []string{IsolationNone, "shared", IsolationWorktree}
+	dialects  = []string{DialectAnthropic, DialectOpenAIChat, DialectOpenAIResponses}
+	permModes = []perm.Mode{perm.ModeDefault, perm.ModeAcceptEdits, perm.ModePlan, perm.ModeBypass, perm.ModeYolo}
+	cacheTTLs = []string{"5m", "1h"}
 )
 
 type validator struct{ issues []Issue }
@@ -68,7 +66,10 @@ func (c *Config) Validate() []Issue {
 	v.cache(c.Cache)
 	v.resources(c.Resources)
 	v.storage(c.Storage)
-	v.swarm(c.Swarm)
+	if m := strings.ToLower(strings.TrimSpace(c.Memory.Semantic)); m != "" && !slices.Contains(SemanticModes, m) {
+		v.err(seg("memory", "semantic"), "must be \"roles\", \"provider\" or \"off\", got %q", c.Memory.Semantic)
+	}
+	v.agents(c.Agents)
 	v.tools(c.Tools)
 	for _, k := range sortedKeys(c.Extra) {
 		if strings.HasPrefix(k, "$") { // "$schema" and friends
@@ -245,18 +246,13 @@ func (v *validator) rules(segs []string, action perm.Action, rules []string) {
 // overlap in sorted role order.
 func (v *validator) permissions(p Permissions) {
 	v.mode(seg("permissions", "mode"), p.Mode)
+	if _, err := perm.NormalGitMode(p.Git); err != nil {
+		v.err(seg("permissions", "git"), "%v", err)
+	}
 	v.rules(seg("permissions", "allow"), perm.Allow, p.Allow)
 	v.rules(seg("permissions", "ask"), perm.Ask, p.Ask)
 	v.rules(seg("permissions", "deny"), perm.Deny, p.Deny)
 	v.overlap(seg("permissions"), p.Allow, p.Deny)
-	if p.ManagerAnswersAfter != "" {
-		if d, err := time.ParseDuration(p.ManagerAnswersAfter); err != nil || d < 0 {
-			v.err(seg("permissions", "manager_answers_after"), "not a duration such as \"10m\" or \"0\"")
-		}
-	}
-	if _, err := perm.ParseDanger(p.ManagerAnswersUpTo); err != nil {
-		v.err(seg("permissions", "manager_answers_up_to"), "%s", err)
-	}
 	for _, role := range sortedKeys(p.Roles) {
 		r := p.Roles[role]
 		base := seg("permissions", "roles", role)
@@ -338,21 +334,31 @@ func (v *validator) resources(r Resources) {
 	}
 }
 
-// swarm validates concurrency limits, isolation mode, and a finite nonnegative dollar budget.
-func (v *validator) swarm(s Swarm) {
-	v.nonNegative(seg("swarm", "max_workers"), s.MaxWorkers)
-	v.nonNegative(seg("swarm", "requests_per_minute"), s.RequestsPerMinute)
-	v.nonNegative(seg("swarm", "max_concurrent_requests"), s.MaxConcurrentRequests)
-	v.nonNegative(seg("swarm", "max_verifies"), s.MaxVerifies)
-	v.nonNegative(seg("swarm", "merge_batch"), s.MergeBatch)
-	for _, m := range slices.Sorted(maps.Keys(s.ModelConcurrency)) {
-		v.nonNegative(seg("swarm", "model_concurrency", m), s.ModelConcurrency[m])
+// agentWork are the work kinds an agents.models entry may name.
+var agentWork = map[string]bool{"plan": true, "code": true, "test": true, "review": true, "research": true, "docs": true, "any": true}
+
+// agents checks the delegation policy.
+func (v *validator) agents(a Agents) {
+	v.nonNegative(seg("agents", "max_concurrent"), a.MaxConcurrent)
+	v.nonNegative(seg("agents", "max_total"), a.MaxTotal)
+	v.nonNegative(seg("agents", "max_depth"), a.MaxDepth)
+	v.nonNegative(seg("agents", "max_children"), a.MaxChildren)
+	switch a.Review {
+	case "", "cross-family", "any", "off":
+	default:
+		v.err(seg("agents", "review"), "must be cross-family, any or off, got %q", a.Review)
 	}
-	if s.Isolation != "" && !slices.Contains(isolations, s.Isolation) {
-		v.err(seg("swarm", "isolation"), "must be \"none\" or \"worktree\", got %q", s.Isolation)
-	}
-	if s.BudgetUSD < 0 || math.IsNaN(s.BudgetUSD) || math.IsInf(s.BudgetUSD, 0) {
-		v.err(seg("swarm", "budget_usd"), "must be zero (no limit) or a positive amount")
+	for i, m := range a.Models {
+		at := seg("agents", "models", strconv.Itoa(i))
+		if strings.TrimSpace(m.Model) == "" {
+			v.err(at, "needs a model")
+		}
+		for _, w := range m.Work {
+			if !agentWork[w] {
+				v.err(at, "unknown work %q: want plan, code, test, review, research, docs or any", w)
+			}
+		}
+		v.nonNegative(append(at, "max_concurrent"), m.MaxConcurrent)
 	}
 }
 

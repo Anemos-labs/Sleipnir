@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -161,7 +160,7 @@ func (j *Job) cancel() {
 }
 
 // terminate signals a started child and kills it if it is still there after
-// killAfter, leaving an isolated team's verified work time to land.
+// killAfter, leaving the run time to end cleanly.
 func (j *Job) terminate(cmd *exec.Cmd) {
 	p := cmd.Process
 	if err := p.Signal(syscall.SIGTERM); err != nil {
@@ -509,10 +508,9 @@ func (j *Job) wasStreamed(agent string) bool {
 
 // runArgs builds the child's arguments from the session's current options.
 func (j *Job) runArgs(sess *Session, goal string, resume string) ([]string, string, error) {
-	workers, _ := strconv.Atoi(sess.value("swarm"))
 	args, dir, err := mcpserve.Args(j.srv.mcpCfg, mcpserve.StartArgs{
 		Goal: goal, Cwd: sess.Cwd, Model: sess.value("model"),
-		Mode: sess.value("mode"), Workers: workers, Resume: resume,
+		Mode: sess.value("mode"), Resume: resume,
 	})
 	if err != nil {
 		return nil, "", err

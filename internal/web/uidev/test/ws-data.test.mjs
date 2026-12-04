@@ -1,6 +1,6 @@
 // ws-data.test.mjs: SL.ws (96b-ws-data.js), the Workspace's data layer on the workspace API, against a fake fetch: the index in the screen's
 // shape, points in time, what a file or a diff costs (one request, cached, stale while it is asked again), the marks that follow the server,
-// the dry run of a restore, apply verified work, the merge tab's answers, and the helpers that make hostile text printable and windowed.
+// the dry run of a restore, and the helpers that make hostile text printable and windowed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { context, load, fakeFetch, tick, plain } from './harness.mjs';
@@ -73,7 +73,7 @@ test('scrubber positions name API points: base, the checkpoint that begins there
   assert.equal(ws.kOf(I, 'base'), 0); assert.equal(ws.kOf(I, 'c02'), 2, 'the view names the checkpoint shown, whose change set is the last applied'); assert.equal(ws.kOf(I, null), 3); assert.equal(ws.kOf(I, 'nope'), 3);
 });
 
-test('rows at a point in time: existence, status, owner, counts, leases', async () => {
+test('rows at a point in time: existence, status, owner, counts', async () => {
   const W = world(idx()), ws = W.SL.ws, I = await ready(W), S = W.S;
   const at = k => Object.fromEntries(ws.rows(S, I, ws.setAt(I, k)).map(r => [r.path, r]));
   let r = at(0); assert.deepEqual(Object.keys(r).sort(), ['.env', 'main.go'], 'before anything: only what was there (a.go and c.ts do not exist yet; b.ts is created by c01)');
@@ -84,8 +84,6 @@ test('rows at a point in time: existence, status, owner, counts, leases', async 
   assert.equal(r['web/c.ts'].status, 'A'); assert.equal(r['.env'].protected.rule, 'Read(./.env)');
   assert.equal(ws.existsAt(I, 'web/b.ts', 2), true); assert.equal(ws.existsAt(I, 'web/b.ts', 3), false); assert.equal(ws.existsAt(I, 'web/c.ts', 2), false);
   assert.equal(ws.statusOf(I, 'web/b.ts', ws.setAt(I, 2)), 'A'); assert.equal(ws.statusOf(I, 'nothing', []), '-');
-  // a lease ends when its task is merged (the model says so), and is shown at every point
-  assert.ok(at(3)['api/a.go'].lease); S.m.merged.push('T1'); S.m.tasks.T1 = { st: 'merged' }; assert.equal(at(3)['api/a.go'].lease, null);
   assert.equal(ws.rows(S, I, ws.setAt(I, 3)), ws.rows(S, I, ws.setAt(I, 3)), 'memoised per point');
 });
 
@@ -149,7 +147,7 @@ test('the index is fetched again when the model says history moved (debounced, o
   const I = await ready(W); assert.equal(n, 1);
   for (let i = 0; i < 5; i++) { S.m.ver++; ws.info(S); } await tick(30); assert.equal(n, 1, 'nothing moved: no request');
   S.m.ckpts.push({ id: 'c05', files: 1 }); S.m.ver++; ws.info(S); S.m.ver++; ws.info(S); await tick(40); assert.equal(n, 2, 'one request for the burst'); assert.notEqual(ws.info(S), I);
-  fail = true; S.m.merged.push('T9'); S.m.ver++; ws.info(S); await tick(40); S.m.merged.push('T10'); S.m.ver++; ws.info(S); await tick(40);
+  fail = true; S.m.ckpts.push({ id: 'c06', files: 1 }); S.m.ver++; ws.info(S); await tick(40); S.m.ckpts.push({ id: 'c07', files: 1 }); S.m.ver++; ws.info(S); await tick(40);
   assert.ok(ws.info(S), 'the old index stays'); assert.equal(W.toasts.filter(t => t[1] === 'err').length, 1, 'the sentence is shown once'); assert.equal(W.toasts[0][0], 'the workspace failed');
 });
 
@@ -181,57 +179,15 @@ test('the dry run of a restore asks without a confirmation and maps the plan; a 
   const n = await W.SL.ws.ops.previewRestore(W.S, 'c09'); assert.deepEqual(plain(n), { ok: false, code: 'nothing', message: 'c09 has nothing to put back' });
 });
 
-test('apply verified work: a dry run needs no confirmation; the real call asks for one of its scope and sends the mode and message; the answer defaults to what is not said', async () => {
-  const W = world((m, p, q, call) => {
-    if (p === '/api/confirm') return ok({ id: 'id-' + JSON.parse(call.body).scope, scope: JSON.parse(call.body).scope, expires_in: 60 });
-    if (p.endsWith('/ws/accept')) { const b = JSON.parse(call.body); if (b.dryRun) return ok({ dryRun: true, waiting: true, canCommit: false, commitBlocked: 'dirty', files: ['a.go'], tasks: ['T1'], branch: 'main', message: 'would apply' }); if (b.message === 'dirty') return err(409, 'dirty', 'your checkout has changes', { hint: 'git stash' }); return ok({ commit: 'abc123', files: ['a.go'], branch: 'main', applied: true, committed: b.mode !== 'edits', message: 'applied 1 file' }); }
-    return idx()(m, p);
-  }); await ready(W); const ws = W.SL.ws;
-  const d = await ws.ops.accept(W.S, { dryRun: true, mode: 'commits' }); assert.equal(d.ok, true); assert.equal(d.result.canCommit, false); assert.equal(d.result.commitBlocked, 'dirty'); assert.deepEqual(plain(d.result.tasks), ['T1']); assert.equal(d.result.waiting, true);
-  let call = W.hits.filter(h => h.path.endsWith('/ws/accept')).pop(); assert.deepEqual(JSON.parse(call.body), { mode: 'commits', dryRun: true }); assert.equal(call.headers['X-Confirm'], undefined);
-  const r = await ws.ops.accept(W.S, { mode: 'edits', message: 'x'.repeat(300) }); assert.equal(r.ok, true); assert.equal(r.result.committed, false); assert.equal(r.result.message, 'applied 1 file');
-  call = W.hits.filter(h => h.path.endsWith('/ws/accept')).pop(); assert.equal(call.headers['X-Confirm'], 'id-accept:shop'); assert.equal(JSON.parse(call.body).mode, 'edits'); assert.equal(JSON.parse(call.body).message.length, 200, 'a message is one line, bounded');
-  const bad = await ws.ops.accept(W.S, { message: 'dirty' }); assert.equal(bad.ok, false); assert.equal(bad.code, 'dirty'); assert.equal(bad.detail.hint, 'git stash');
-  const n = ws.normAccept({}); assert.deepEqual(plain(n), { commit: '', files: [], branch: '', applied: false, committed: false, waiting: false, dryRun: false, commitBlocked: '', canCommit: true, message: '', tasks: [], scope: '' });
-  assert.equal(ws.normAccept({ canCommit: false }).canCommit, false); assert.equal(ws.normAccept({ commitBlocked: 'moved' }).canCommit, false);
-});
-
-test('apply verified work is waiting while the queue landed more than the last apply covered', async () => {
-  const q = { branch: 'b', tip: 't', healthy: true, waiting: [], landed: [{ agent: 'be-1', task: 'T1', commit: 'c1', files: ['a'] }], verify: 'go test' };
-  const W = world((m, p, qs, call) => (p === '/api/confirm' ? ok({ id: 'i' }) : p.endsWith('/ws/queue') ? ok(q) : p.endsWith('/ws/accept') ? ok({ commit: 'x', files: ['a'], branch: 'b', applied: true }) : idx()(m, p))), ws = W.SL.ws;
-  await ready(W); assert.equal(ws.acceptWaiting(W.S), false, 'not asked yet'); ws.merge.queue(W.S); await tick(5); assert.equal(ws.acceptWaiting(W.S), true);
-  await ws.ops.accept(W.S, {}); assert.equal(ws.acceptWaiting(W.S), false, 'what was applied is not waiting again'); ws.merge.queue(W.S); await tick(5);
-  assert.equal(ws.acceptWaiting(W.S), false); q.landed.push({ agent: 'fe-1', task: 'T2', commit: 'c2', files: ['b'] }); W.S.m.merged.push('T2'); ws.cfg.mergeTtlMs = 0; ws.merge.queue(W.S); await tick(5); assert.equal(ws.acceptWaiting(W.S), true);
-});
-
-test('the merge tab\'s answers: loading, ready, none (not isolated), error; verify output as runs, from either shape', async () => {
-  let mode = 'ok';
-  const W = world((m, p) => {
-    if (p.endsWith('/ws/worktrees')) return mode === 'ok' ? ok({ worktrees: [{ agent: 'be-1', path: '/w/be-1', branch: 'b/be-1', base: 'a', head: 'b', dirty: false }] }) : err(409, 'not_isolated', 'this team does not use worktrees');
-    if (p.endsWith('/ws/queue')) return mode === 'err' ? err(500, 'internal', 'boom') : ok({ branch: 'b', tip: 't', healthy: true, waiting: [], landed: [] });
-    if (p.endsWith('/ws/verify/T1')) return ok({ task: 'T1', cmd: 'go test', exitCode: 1, output: 'FAIL\n' });
-    if (p.endsWith('/ws/verify/T2')) return ok({ task: 'T2', cmd: 'go test', runs: [{ attempt: 1, exit: 1, ms: 5, out: 'bad' }, { attempt: 2, exit: 0, ms: 6, out: 'ok' }] });
-    if (p.endsWith('/ws/verify/T3')) return err(404, 'not_found', 'nothing ran');
-    return idx()(m, p);
-  }); const ws = W.SL.ws; await ready(W);
-  assert.equal(ws.merge.worktrees(W.S).state, 'loading'); await tick(5); const w = ws.merge.worktrees(W.S); assert.equal(w.state, 'ready'); assert.equal(w.data.worktrees[0].agent, 'be-1');
-  ws.merge.verify(W.S, 'T1'); ws.merge.verify(W.S, 'T2'); ws.merge.verify(W.S, 'T3'); await tick(5);
-  assert.deepEqual(plain(ws.merge.verify(W.S, 'T1').data), { task: 'T1', cmd: 'go test', runs: [{ attempt: 1, exit: 1, ms: 0, at: '', out: 'FAIL\n', truncated: false, timedOut: false }] });
-  assert.equal(ws.merge.verify(W.S, 'T2').data.runs.length, 2); assert.equal(ws.merge.verify(W.S, 'T2').data.runs[1].exit, 0);
-  assert.equal(ws.merge.verify(W.S, 'T3').state, 'none'); assert.equal(ws.merge.verify(W.S, 'T3').message, 'nothing ran');
-  mode = 'none'; const S2 = Object.assign({}, W.S, { id: 'shop', _wsd: undefined, sid: 's2' }); S2.m = W.S.m; assert.equal(ws.merge.worktrees(S2).state, 'loading'); await tick(5); assert.equal(ws.merge.worktrees(S2).state, 'none'); assert.equal(ws.merge.worktrees(S2).message, 'this team does not use worktrees');
-  mode = 'err'; assert.equal(ws.merge.queue(S2).state, 'loading'); await tick(5); assert.equal(ws.merge.queue(S2).state, 'error'); assert.equal(ws.merge.queue(S2).message, 'boom');
-});
-
 test('files owned: the live edge\'s rows of an agent; the file being written; typed content', async () => {
   const W = world(idx()), ws = W.SL.ws, S = W.S, I = await ready(W);
   assert.deepEqual(plain(ws.filesOf(S, 'be-2')), [{ path: 'api/a.go', st: 'A', add: 23, del: 2 }]); assert.deepEqual(plain(ws.filesOf(S, 'nobody')), []);
-  S.m.order = ['mgr', 'be-1']; S.m.ag = { mgr: { state: 'think' }, 'be-1': { state: 'edit', doing: 'Edit `api/a.go`', task: 'T1', stateT: 10 } };
-  assert.deepEqual(plain(ws.liveFile(S, I)), { path: 'api/a.go', ag: 'be-1', task: 'T1', since: 10 });
+  S.m.order = ['main', 'be-1']; S.m.ag = { main: { state: 'think' }, 'be-1': { state: 'edit', doing: 'Edit `api/a.go`', stateT: 10 } };
+  assert.deepEqual(plain(ws.liveFile(S, I)), { path: 'api/a.go', ag: 'be-1', since: 10 });
   assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), true); S.m.diff['api/a.go'] = { done: true, t: 11 }; assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), false, 'a diff after the agent began: done');
   S.m.diff['api/a.go'] = { done: true, t: 9 }; assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), true, 'an older diff is not this edit');
   S.m.streams = { 'be-1': { code: true, file: 'new.go', text: '0123456789', rate: 10, t0: 0 }, 'fe-1': { code: false, text: 'prose', rate: 10, t0: 0 } };
-  assert.deepEqual(plain(ws.pending(S, I, 'new.go', 0.5)), { path: 'new.go', text: '01234', done: false, ag: 'be-1', task: 'T1' });
+  assert.deepEqual(plain(ws.pending(S, I, 'new.go', 0.5)), { path: 'new.go', text: '01234', done: false, ag: 'be-1' });
   assert.equal(ws.pending(S, I, 'new.go', 1).done, true); assert.equal(ws.pending(S, I, 'new.go', 3), null, 'gone once the typing is over and the record is in'); assert.equal(ws.pendingAll(S, I, 0.5).length, 1, 'prose is not a file');
 });
 
@@ -278,13 +234,12 @@ test('a recorded, watched or placeholder tab never calls the workspace API: no r
     const W = world(idx()), ws = W.SL.ws, S = Object.assign(W.S, kind);
     assert.equal(ws.info(S), null); await tick(10); assert.equal(ws.info(S), null);
     const st = ws.status(S); assert.equal(st.state, 'none'); assert.ok(st.message.length > 10);
-    for (const e of [ws.merge.queue(S), ws.merge.worktrees(S), ws.merge.verify(S, 'T1')]) assert.equal(e.state, 'none');
-    assert.equal((await ws.ops.previewRestore(S, 'c01')).ok, false); assert.equal((await ws.ops.accept(S, { dryRun: true })).ok, false);
+    assert.equal((await ws.ops.previewRestore(S, 'c01')).ok, false);
     assert.deepEqual(plain(ws.filesOf(S, 'be-1')), []); assert.equal(W.hits.length, 0, 'no request at all for ' + JSON.stringify(kind)); assert.deepEqual(plain(W.toasts), []);
   }
 });
 
-test('paths, tasks and agents named like the members of Object.prototype are keys like any other', async () => {
+test('paths and agents named like the members of Object.prototype are keys like any other', async () => {
   const names = ['constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf'];
   const ch = (path, st, ag, task) => ({ path, status: st, added: 1, removed: 0, agents: [ag], task });
   const W = world((m, p) => (p.endsWith('/ws/index') ? ok(index({
@@ -293,7 +248,7 @@ test('paths, tasks and agents named like the members of Object.prototype are key
     reviewed: JSON.parse('{"constructor":"c01","__proto__":"c01"}'), reverted: [{ id: 'v_1', path: '__proto__', key: '1:1', t: 1 }], restore: null })) : null)), ws = W.SL.ws, S = W.S;
   W.S.m.tasks = { constructor: { st: 'merged' } }; W.S.m.merged = ['constructor'];
   const I = await ready(W); assert.equal(I.pos.length, 1); assert.deepEqual(plain(Object.keys(I.tl).sort()), names.slice().sort());
-  const rows = ws.rows(S, I, ws.setAt(I, 1)); assert.deepEqual(plain(rows.map(r => r.path).sort()), names.slice().sort()); assert.ok(rows.every(r => r.status === 'A' && r.owner === '__proto__' && r.task === 'constructor' && r.cp === 'c01' && r.lease === null), 'the lease ended with the merged task called constructor');
+  const rows = ws.rows(S, I, ws.setAt(I, 1)); assert.deepEqual(plain(rows.map(r => r.path).sort()), names.slice().sort()); assert.ok(rows.every(r => r.status === 'A' && r.owner === '__proto__' && r.cp === 'c01'), 'every row is its own, whatever its name');
   assert.equal(ws.lastId(I, '__proto__'), 'c01'); assert.deepEqual(plain(ws.touches(I, 'constructor', ws.setAt(I, 1)).map(t => t.id)), ['c01']); assert.equal(ws.statusOf(I, 'toString', ws.setAt(I, 1)), 'A');
   assert.equal(Object.keys(S.ws.reviewed).length, 2, 'both marks are own keys'); assert.equal(S.ws.reviewed['__proto__'], 'c01'); assert.equal(S.ws.reviewed.constructor, 'c01');
   const m = ws.marks(S); assert.deepEqual(plain(m.revs['__proto__']), [{ id: 'v_1', key: '1:1' }]); assert.equal(m.revs.constructor, undefined); assert.equal(ws.revertId(S, '__proto__', '1:1'), 'v_1');
@@ -301,14 +256,13 @@ test('paths, tasks and agents named like the members of Object.prototype are key
   assert.deepEqual(plain(ws.filesOf(S, '__proto__').map(r => r.path).sort()), names.slice().sort());
 });
 
-test('restore, revert and apply confirm the scope the server issued for what was shown, send it back, and take a 409 changed as a new thing to look at', async () => {
+test('restore and revert confirm the scope the server issued for what was shown, send it back, and take a 409 changed as a new thing to look at', async () => {
   const seen = [];
   const W = world((m, p, q, call) => {
     if (p === '/api/confirm') return ok({ id: 'id:' + JSON.parse(call.body).scope, scope: JSON.parse(call.body).scope, expires_in: 60 });
-    const b = call.body ? JSON.parse(call.body) : {}; if (/\/ws\/(restore|revert|accept)$/.test(p)) seen.push({ p: p.split('/').pop(), b, x: call.headers['X-Confirm'] });
+    const b = call.body ? JSON.parse(call.body) : {}; if (/\/ws\/(restore|revert)$/.test(p)) seen.push({ p: p.split('/').pop(), b, x: call.headers['X-Confirm'] });
     if (p.endsWith('/ws/restore')) return b.scope === 'restore:shop:c02:new' ? ok({ id: 'c02', files: [{ path: 'a.go', action: 'restore', outcome: 'done' }], applied: true, safety: 'c02s' }) : err(409, 'changed', 'the files changed since the preview', { id: 'c02', label: 'l', time: 't', files: [{ path: 'a.go', action: 'restore', outcome: 'planned', added: 1, removed: 2 }, { path: 'b.go', action: 'delete', outcome: 'planned' }], applied: false, scope: 'restore:shop:c02:new' });
     if (p.endsWith('/ws/revert')) return b.scope === 'revert:shop:new' ? ok({ id: 'v_1', path: b.path, key: b.key, t: 1 }) : err(409, 'changed', 'the file changed since the diff was drawn', { path: b.path, from: b.from, to: b.to, added: 1, removed: 1, hunks: [{ oldStart: 3, oldLines: 1, newStart: 3, newLines: 1, lines: [{ t: '-', s: 'x' }, { t: '+', s: 'y' }], scope: 'revert:shop:new' }] });
-    if (p.endsWith('/ws/accept')) return b.scope === 'accept:shop:new' ? ok({ applied: true, files: ['a'] }) : err(409, 'changed', 'the verified work changed', { dryRun: true, files: ['a', 'b'], tasks: ['T1'], scope: 'accept:shop:new', canCommit: true });
     return idx()(m, p);
   });
   const ws = W.SL.ws, S = W.S; await ready(W); W.toasts.length = 0;
@@ -322,8 +276,5 @@ test('restore, revert and apply confirm the scope the server issued for what was
   r = await ws.ops.revert(S, 'a.go', hk, 'base', 'live'); assert.equal(r.ok, false); assert.equal(r.code, 'changed'); assert.equal(r.diff.hunks[0].scope, 'revert:shop:new'); assert.deepEqual(plain(seen[3].b), { path: 'a.go', key: '3:3', from: 'base', to: 'live', scope: 'revert:shop:old' }); assert.equal(seen[3].x, 'id:revert:shop:old');
   const n = W.hits.filter(h => h.path.includes('/ws/diff')).length; const I = ws.info(S); assert.equal(ws.diffEntry(I, 'a.go', 'base', 'live').c.hunks[0].scope, 'revert:shop:new'); assert.equal(W.hits.filter(h => h.path.includes('/ws/diff')).length, n, 'the diff came with the answer');
   r = await ws.ops.revert(S, 'a.go', r.diff.hunks[0], 'base', 'live'); assert.equal(r.ok, true); assert.equal(seen[4].x, 'id:revert:shop:new');
-  // apply: the dry run's scope
-  r = await ws.ops.accept(S, { mode: 'edits', scope: 'accept:shop:old' }); assert.equal(r.ok, false); assert.equal(r.code, 'changed'); assert.deepEqual(plain(r.result.files), ['a', 'b']); assert.equal(r.result.scope, 'accept:shop:new'); assert.deepEqual(plain(seen[5].b), { mode: 'edits', scope: 'accept:shop:old' });
-  r = await ws.ops.accept(S, { mode: 'edits', scope: r.result.scope }); assert.equal(r.ok, true); assert.equal(seen[6].x, 'id:accept:shop:new');
   assert.deepEqual(plain(W.toasts), [], 'a changed answer is for the dialog to show, not a toast');
 });

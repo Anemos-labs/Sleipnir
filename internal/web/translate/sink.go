@@ -58,7 +58,10 @@ type sinkItem struct {
 	add, del       int
 	created, plain bool // write: the file was new; the result carried counts
 	took           time.Duration
-	spawned        string
+	// own says took is the tool's own time, without the time its questions waited for answers: what the agent gives the sink and
+	// writes as ms since tool.result says waited_ms. An older log's ms has the wait in it, which the translator then takes out.
+	own     bool
+	spawned string
 }
 
 // sinkQueue is the bounded queue of sink items: at most maxItems items and maxBytes bytes of text. Text deltas of one agent that
@@ -233,7 +236,7 @@ func (s *sink) ToolStart(agentID string, call core.Block) {
 
 // ToolEnd queues a finished tool call: its outcome, the first line of its output, its counts, and whether it was refused.
 func (s *sink) ToolEnd(agentID string, call core.Block, res *tools.Result, took time.Duration) {
-	it := sinkItem{op: opToolEnd, agent: s.who(agentID), at: s.t.now(), tid: call.ToolID, tool: call.ToolName, took: took}
+	it := sinkItem{op: opToolEnd, agent: s.who(agentID), at: s.t.now(), tid: call.ToolID, tool: call.ToolName, took: took, own: true}
 	in := decodeInput(call.Input)
 	root := s.t.cfg.Root
 	var txt string
@@ -241,8 +244,8 @@ func (s *sink) ToolEnd(agentID string, call core.Block, res *tools.Result, took 
 	if res != nil {
 		txt, meta, it.isErr = res.Text, res.Meta, res.IsError
 	}
-	if call.ToolName == "spawn" && !it.isErr {
-		it.spawned = spawnedIn(txt)
+	if call.ToolName == "agent" && !it.isErr {
+		it.spawned = str(meta["id"]) // the child an agent tool's spawn started (internal/tree Tool)
 	}
 	it.arg = argOf(root, call.ToolName, &in, it.spawned)
 	resultDetails(&it, root, call.ToolName, &in, txt, meta)

@@ -21,6 +21,6 @@ test('the footer counts the tokens of every agent of the session', async () => {
   const m = S.m, c = L.SL.calc.totals(m), mg = m.ag.mgr;   // the model the page draws (the events above went into it)
   assert.ok(c.prompt > mg.rd + mg.un && c.out > mg.out, 'the team used more than the manager');
   const line = L.$('#statusLine').textContent;
-  assert.ok(line.includes('↑' + L.SL.u.fmtK(c.prompt) + ' ↓' + L.SL.u.fmtK(c.out)), 'the footer shows the team\'s tokens: ' + line);
-  assert.ok(!line.includes('↑' + L.SL.u.fmtK(mg.rd + mg.un) + ' '), 'the footer does not show the manager\'s alone: ' + line);
+  assert.ok(line.includes('tokens ' + L.SL.u.fmtK(c.prompt) + ' in (' + c.pct + '% cached) · ' + L.SL.u.fmtK(c.out) + ' out'), 'the footer shows the team\'s tokens and the share the cache served: ' + line);
+  assert.ok(!line.includes('tokens ' + L.SL.u.fmtK(mg.rd + mg.un) + ' in'), 'the footer does not show the manager\'s alone: ' + line);
 });

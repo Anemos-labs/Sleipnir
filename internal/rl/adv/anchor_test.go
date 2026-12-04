@@ -183,10 +183,10 @@ func TestAnchorOnlyComparesWithinGroupsAndRoles(t *testing.T) {
 	if rep.Anchor.Groups != 2 || rep.Anchor.MaxSize != 2 {
 		t.Errorf("groups leaked into each other: %+v", rep.Anchor)
 	}
-	// A manager step and a worker step with the same prompt are different states
+	// A reviewer step and a worker step with the same prompt are different states
 	// for different roles.
-	m := mkEp("t/0", "t", mkAgent("m", "manager", 1, 1), mkAgent("w", "worker", 1, 1))
-	n := mkEp("t/1", "t", mkAgent("m", "manager", 0, 1), mkAgent("w", "worker", 0, 1))
+	m := mkEp("t/0", "t", mkAgent("m", "reviewer", 1, 1), mkAgent("w", "worker", 1, 1))
+	n := mkEp("t/1", "t", mkAgent("m", "reviewer", 0, 1), mkAgent("w", "worker", 0, 1))
 	for _, ep := range []*rl.Episode{m, n} {
 		for ai := range ep.Agents {
 			ep.Agents[ai].Steps[0].Prompt.WireHash = "same"

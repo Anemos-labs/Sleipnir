@@ -131,7 +131,7 @@ type screenFlags struct {
 
 // register binds screen-selection flags and, when requested, explicit viewport dimensions.
 func (s *screenFlags) register(fs *flag.FlagSet, withSize bool) {
-	fs.StringVar(&s.view, "view", "cockpit", "the screen to start on: cockpit, cache, mail or board (the keys o c m b change it)")
+	fs.StringVar(&s.view, "view", "agents", "the screen to start on: agents or cache (the keys g and c change it)")
 	fs.StringVar(&s.agent, "agent", "", "the agent the cache view is about (default: the one that was answered last)")
 	fs.BoolVar(&s.noAnim, "no-anim", false, "no animation: the horse stands and nothing moves")
 	if withSize {
@@ -180,8 +180,8 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	fs.Usage = func() {
 		printHelp(stderr, `usage: sleipnir replay [flags] [SESSION]
 
-Plays a recorded session back the way the cockpit showed it: the swarm, its cache
-and its mail, drawn from the session's event log and nothing else. SESSION is a
+Plays a recorded session back the way the agents page showed it: the agent tree
+and its caches, drawn from the session's event log and nothing else. SESSION is a
 session id (or the start of one), a session directory, an events.jsonl, or latest
 (the default).
 
@@ -248,7 +248,7 @@ flags:
 	return err
 }
 
-// renderGallery draws the recordings of a manifest into dir: the cockpit's from the session log, the chat's from the transcript each
+// renderGallery draws the recordings of a manifest into dir: the agents page's from the session log, the chat's from the transcript each
 // of them names. It prints, on stdout, one line "still SVG PNG SECONDS" for every still picture a recording wants (the picture PNG.png
 // is taken from SVG.svg at that second), which is what scripts/record-demo.sh takes the stills from.
 func renderGallery(stdout, stderr io.Writer, path, manifest, dir string) error {
@@ -334,9 +334,8 @@ func cmdWatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	fs.Usage = func() {
 		printHelp(stderr, `usage: sleipnir watch [flags] [SESSION]
 
-Shows a session as it is written: the swarm cockpit, the cache of each agent, the
-mail and the task board, drawn from the session's event log and nothing else, so it
-can be opened in a second terminal beside a run (or tmux pane) and closed again
+Shows a session as it is written: the agent tree and the cache of each agent,
+drawn from the session's event log and nothing else, so it can be opened in a second terminal beside a run (or tmux pane) and closed again
 without touching it. SESSION is a session id (or the start of one), a session
 directory, an events.jsonl, or latest (the default).
 

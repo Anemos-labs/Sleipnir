@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
 // atWidth makes every writer a terminal of w columns for the length of the test.
@@ -247,6 +249,17 @@ func TestSessionsListSkipsSessionsInWhichNothingWasAsked(t *testing.T) {
 	}
 	if !strings.Contains(o.String(), "the real goal") || strings.Contains(o.String(), "bbbbbb") || strings.Contains(o.String(), "cccccc") {
 		t.Errorf("the listing of one session:\n%s", o.String())
+	}
+	// a name given on the web comes first, as the web's Sessions page shows it
+	if err := session.UpdateMeta(filepath.Join(dir, "20261002-000001-aaaaaa"), func(m *session.Meta) { m.Name = "ledger work" }); err != nil {
+		t.Fatal(err)
+	}
+	o.Reset()
+	if err := printSessions(&o, &n, dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(o.String(), "ledger work · the real goal") {
+		t.Errorf("a named session's line:\n%s", o.String())
 	}
 }
 

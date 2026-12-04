@@ -122,6 +122,11 @@ func (t *bashTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 			"session. End the processes you started by their pid (the one a background job reports, or $! after starting one), "+
 			"or with a pattern only they match", what, os.Getpid()), nil
 	}
+	if count := m.opts.Children; count != nil && sleepPoll(command) {
+		if n := count(env.Agent); n > 0 {
+			return fail(env, "bash: %s", pollNote(n)), nil
+		}
+	}
 	if msg := missingLeadingCd(command, m.startDir(env, base), env.Root); msg != "" {
 		return fail(env, "bash: %s", msg), nil
 	}
@@ -320,6 +325,9 @@ func (m *Manager) runForeground(ctx context.Context, env *tools.Env, sh shellInf
 		note = strings.TrimSpace(note + "\n" + adm.Note)
 	}
 
+	if w, ok := env.Snap.(tools.CommandWatcher); ok {
+		defer w.WatchCommand(env.Agent)() // what the command creates is recorded, so that a rewind removes it
+	}
 	sk := newFGSink(env.Out, m.opts.CaptureBytes)
 	began := env.Now()
 	p, err := m.startProc(procSpec{

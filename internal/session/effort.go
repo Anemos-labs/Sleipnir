@@ -21,7 +21,7 @@ func (s *Session) SetEffort(value string) string {
 }
 
 // Effort returns the requested setting and its current mapping for the primary
-// model. Other team roles map the same preference onto their own model's range.
+// model. Child agents map the same preference onto their own model's range.
 func (s *Session) Effort() (requested, applied string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

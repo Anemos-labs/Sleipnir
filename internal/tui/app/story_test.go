@@ -12,31 +12,25 @@ import (
 
 func startPayload() map[string]any {
 	return map[string]any{
-		"version": "1.2.3", "model": "m", "provider": "prov", "dialect": "openai-chat", "swarm": true,
+		"version": "1.2.3", "model": "m", "provider": "prov", "dialect": "openai-chat",
 		"root": "/work/shop", "cwd": "/work/shop", "renderer": "sleipnir-kv/2", "recon_tokens": 25, "shared_hash": "0123456789abcdef0123",
 		"models": map[string]any{"m": map[string]any{"source": "given", "context": 200000, "input_per_m": 3.0, "output_per_m": 15.0,
 			"cache_read_per_m": 0.3, "cache_write_5m_per_m": 3.75, "cache_write_1h_per_m": 6.0, "ttl_s": 300}},
 	}
 }
 
-func taskOp(op, id, status, owner string, rev uint64, title string) map[string]any {
-	return map[string]any{"op": op, "version": rev, "task": id, "status": status, "owner": owner, "title": title, "line": "", "result": "",
-		"evidence": "", "attempts": 1, "rev": rev, "files": []string{"shop/" + id}}
-}
-
-// story is a session made by hand with what the views exist to show: a manager and two workers riding one prefix, a hit ratio that
-// climbs, breaks on a drifted layer and recovers, a compaction at a cold moment, a message, tasks on the board and a merge.
+// story is a session made by hand with what the views exist to show: the main agent and two child agents riding one prefix, a hit ratio
+// that climbs, breaks on a drifted layer and recovers, a compaction at a cold moment, a child whose worktree is merged and one that
+// still works.
 func story(tb testing.TB) []events.Event {
 	tb.Helper()
 	b := statetest.NewBuilder()
 	b.Emit("", events.TypeSessionStart, startPayload())
 	b.Emit("mgr", events.TypeUserInput, map[string]any{"text": "Build the shop: a catalogue, a cart and the checkout", "origin": "user"})
-	b.Spawn("mgr", "manager", "", "")
-	b.Spawn("w1", "backend", "the catalogue api", "mgr")
-	b.Spawn("w2", "frontend", "the cart page", "mgr")
-	b.Emit("mgr", events.TypeBoardOp, taskOp("create", "T1", "doing", "w1", 1, "the catalogue api"))
-	b.Emit("mgr", events.TypeBoardOp, taskOp("create", "T2", "doing", "w2", 2, "the cart page"))
-	b.Emit("mgr", events.TypeBoardOp, taskOp("create", "T3", "todo", "", 3, "the checkout"))
+	b.Spawn("w1", "mgr", "code")
+	b.Spawn("w2", "mgr", "test")
+	b.TreeState("w1", "running", 1, "", 0, "")
+	b.TreeState("w2", "running", 1, "", 0, "")
 	secs := func() []statetest.Sec {
 		return []statetest.Sec{{Name: "shared", Tokens: 900, BP: true}, {Name: "role", Tokens: 300, BP: true}, {Name: "notes", Tokens: 120}, {Name: "spine", Tokens: 60}}
 	}
@@ -73,9 +67,9 @@ func story(tb testing.TB) []events.Event {
 			b.Response(w, req, "m", 6400-read, read, 0, 150, 0.003)
 		}
 	}
-	b.Emit("w1", events.TypeMailSend, map[string]any{"id": "m1", "from": "w1", "to": "w2", "kind": "info", "text": "schema is ready: GET /orders returns {items, next}"})
-	b.Emit("w2", events.TypeMailSend, map[string]any{"id": "m2", "from": "w2", "to": "mgr", "kind": "request", "text": "need the price field in the catalogue"})
-	b.Emit("mgr", events.TypeBoardOp, taskOp("finish", "T1", "done", "w1", 4, "the catalogue api"))
+	b.Merge("w1", "mgr", []string{"shop/catalogue.go", "shop/catalogue_test.go"}, nil)
+	b.TreeState("w1", "idle", 1, "The catalogue api: GET /items returns {items, next}.", 0.012, "")
+	b.Call("w2", "t1", "bash", map[string]any{"command": "go test ./shop/..."})
 	return b.Events()
 }
 

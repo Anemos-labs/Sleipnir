@@ -106,7 +106,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-// newTransport returns a transport sized for many concurrent streams: a swarm multiplexes dozens of long-lived requests over a few
+// newTransport returns a transport sized for many concurrent streams: an agent tree multiplexes dozens of long-lived requests over a few
 // HTTP/2 connections.
 func newTransport() *http.Transport {
 	return &http.Transport{

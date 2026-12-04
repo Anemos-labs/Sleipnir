@@ -519,7 +519,7 @@ func keyStates() []keyState {
 	search := func(s string) bool { return strings.Contains(" ctrl+r ctrl+g ctrl+c esc enter backspace ", " "+s+" ") }
 	rw := func(f func()) func() string { f(); return nil }
 	opts := func(o rigOpts) func() rigOpts { return func() rigOpts { return o } }
-	team := opts(rigOpts{cols: 110, rows: 34, team: 8, mainAgent: "mgr"})
+	tree := opts(rigOpts{cols: 110, rows: 34, mainAgent: "main", tickClock: true})
 	withHistory := func() rigOpts {
 		h := input.NewHistory()
 		_ = h.Add("fix the build")
@@ -577,11 +577,13 @@ func keyStates() []keyState {
 			r.shows("1. Yes")
 			return func() string { return fmt.Sprint("answered ", len(ans)) }
 		}),
-		chatState("chat-cockpit", "the team's cockpit is open", team, all, func(r *chatRig) func() string {
+		chatState("chat-agents", "the agents page is open and longer than the screen", tree, all, func(r *chatRig) func() string {
 			return rw(func() {
 				b := statetest.NewBuilder()
 				log := sessionLog(b, 2, 0)
-				log = append(log, b.Spawn("be-1", "backend", "T1", "mgr"), b.Spawn("fe-1", "frontend", "T2", "mgr"))
+				for i := range 20 {
+					log = append(log, b.Spawn(fmt.Sprintf("child-%d", i+1), "main", "code"))
+				}
 				r.at(b.Now().Add(2 * time.Second))
 				r.emit(log...)
 				r.ctrl('g')
@@ -596,7 +598,7 @@ func keyStates() []keyState {
 			})
 		}),
 		watchState("watch-live", "sleipnir watch follows a session under way, on the cache view, an agent chosen", ViewCache, false, input.RuneKey('j', 0)),
-		watchState("watch-replay", "sleipnir replay is part of the way through a recording, on the cockpit", ViewCockpit, true),
+		watchState("watch-replay", "sleipnir replay is part of the way through a recording, on the agents view", ViewAgents, true),
 		watchState("watch-replay-cache", "sleipnir replay is part of the way through a recording, on the cache view, an agent chosen", ViewCache, true, input.RuneKey('j', 0)),
 	}
 }

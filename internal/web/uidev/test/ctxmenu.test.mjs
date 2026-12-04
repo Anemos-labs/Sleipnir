@@ -19,13 +19,13 @@ function pick(L, text) {
   b.dispatchEvent(new FakeEvent('click', { bubbles: true }));
 }
 
-test('a session tab has its own section: switch, rename, a new browser tab, its id, stop, start again, close', async () => {
+test('a session of the sidebar has its own section: switch, rename, a new browser tab, its id, stop, start again, close', async () => {
   const L = await boot({ two: true });
   const tab = L.$('.stab[data-sid="b"]'), e = rclick(tab);
   assert.equal(e.defaultPrevented, true, 'the browser menu is replaced');
   const r = menuRows(L);
   assert.equal(r[0], '# Session · b');
-  for (const want of ['Switch to it', 'Rename…', 'Open in a new browser tab', 'Copy the session id', 'Stop the run…', 'Start the team again…', 'Close this session…']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
+  for (const want of ['Switch to it', 'Rename…', 'Open in a new browser tab', 'Copy the session id', 'Stop the run…', 'Start it again…', 'Close this session…']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
   pick(L, 'Switch to it'); await L.settle();
   assert.equal(L.SL.sessions.active.id, 'b');
   assert.equal(L.$('.ctxmenu'), null, 'an entry closes the menu');
@@ -33,21 +33,22 @@ test('a session tab has its own section: switch, rename, a new browser tab, its 
   assert.ok(menuRows(L).includes('(off) Switch to it'), 'the active tab cannot be switched to');
 });
 
-test('an agent that is also on a task gets both sections, closest first; its entries open the drawer and fill the message box', async () => {
-  const L = await boot();
-  const st = L.$('.stall[data-ag="be-1"]'); assert.ok(st, 'the cockpit draws a stall for be-1');
-  rclick(st);
-  const r = menuRows(L), ia = r.indexOf('# Agent · be-1'), it = r.indexOf('# Task · T1');
-  assert.ok(ia >= 0 && it > ia, 'agent then task: ' + r.join(' | '));
-  assert.ok(r.includes('Stop this worker…'));
-  pick(L, 'Open its details'); await L.settle();
-  assert.equal(L.SL.ui.drawerOpen(), true);
-  L.SL.ui.closeDrawer();
-  rclick(L.$('.stall[data-ag="be-1"]')); pick(L, 'Ask the manager about be-1'); L.advance(100); await L.settle();
+test('a child agent\'s card has its section: show its card, ask the main agent about it, copy its name; the main agent has its own', async () => {
+  const roster = [{ id: 'main', depth: 0, model: 'm' }, { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'm' }];
+  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? { tab: { id: 'a', sid: 's-a', name: 'a', cwd: '/p/a', gen: 1, order: 0 }, gen: 1, seq: 2, now: 10, meta: { model: 'm', mode: 'default' }, roster, keyframe: [],
+    events: [{ seq: 1, t: 1, k: 'say', who: 'you', text: 'hi' }, { seq: 2, t: 2, k: 'sys', ch: 'main', glyph: '+', text: 'started be-1 (code, m)', ag: 'be-1' }], hist: [], questions: [] } : undefined });
+  await L.step(3);
+  const c = L.$('.acard[data-ag="be-1"]'); assert.ok(c, 'the conversation draws a card for be-1');
+  rclick(c.querySelector('.ac-h'));
+  const r = menuRows(L);
+  assert.equal(r[0], '# Agent · be-1'); for (const want of ['Show its card', 'Ask the main agent about it', 'Copy its name']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
+  assert.ok(!r.some(x => /Stop this worker|details/.test(x)), 'a child is observed, never steered from here');
+  pick(L, 'Ask the main agent about it'); L.advance(100); await L.settle();
   assert.equal(L.$('#input').value, 'About be-1: ');
+  assert.deepEqual(L.errors, []);
 });
 
-test('a message of the Radio can be copied, quoted, and your own line edited again', async () => {
+test('a message of the conversation can be copied, quoted, and your own line edited again', async () => {
   const L = await boot(); await L.step(1);
   const you = L.$('#talk .msg.you'); assert.ok(you, 'the conversation has your line');
   rclick(you);
@@ -62,7 +63,7 @@ test('a message of the Radio can be copied, quoted, and your own line edited aga
 test('nothing in particular: the page entries; the browser menu stays in fields, on links and with Shift', async () => {
   const L = await boot();
   rclick(L.$('#foot'));
-  assert.deepEqual(menuRows(L), ['# Sleipnir', 'Command palette…', 'Message the manager', 'New session…', 'Resume a recorded session…', 'Help']);
+  assert.deepEqual(menuRows(L), ['# Sleipnir', 'Command palette…', 'Write a message', 'New session…', 'Resume a recorded session…', 'Help']);
   pick(L, 'Command palette…'); await L.settle();
   assert.ok(L.$('.palette, [role="dialog"]'), 'the palette opened');
   L.press('esc'); await L.settle();

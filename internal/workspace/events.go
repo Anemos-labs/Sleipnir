@@ -4,34 +4,22 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/events"
 )
 
-// Event type names emitted by the manager and the merge queue. They follow the
-// dotted naming of internal/events; the session layer may register them next to
-// the other type constants.
+// Event type names emitted by the manager. They follow the dotted naming of
+// internal/events; the session layer may register them next to the other type
+// constants.
 const (
-	EventCreate   = "workspace.create"
-	EventRemove   = "workspace.remove"
-	EventPrune    = "workspace.prune"
-	EventCommit   = "workspace.commit"
-	EventReset    = "workspace.reset"
-	EventQueued   = "merge.queued"
-	EventMerged   = "merge.merged"
-	EventConflict = "merge.conflict"
-	// EventVerifyFailed is emitted when the verifier rejects a candidate, before
-	// the roll back; EventRolledBack once the integration tip is restored.
-	EventVerifyFailed = "merge.verify_failed"
-	EventRolledBack   = "merge.rolled_back"
-	EventRejected     = "merge.rejected"
-	EventFastForward  = "merge.fast_forward"
-	// EventBatch is a batch of waiting submissions merged together and verified once (QueueOptions.MaxBatch): its
-	// tasks, the verdict, and on a failure that the batch is split and its parts retried.
-	EventBatch = "merge.batch"
+	EventCreate = "workspace.create"
+	EventRemove = "workspace.remove"
+	EventPrune  = "workspace.prune"
+	EventCommit = "workspace.commit"
+	EventReset  = "workspace.reset"
 )
 
 // Event is one thing the workspace layer did, in a form independent of the
 // session's log.
 type Event struct {
 	Type string
-	// Agent is the agent the event is about (empty for events about the queue).
+	// Agent is the agent the event is about.
 	Agent string
 	Task  string
 	// Data holds the payload; keys are stable and values are JSON-friendly.

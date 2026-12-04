@@ -18,7 +18,7 @@ import (
 
 // Project virtual environments.
 //
-// A team that writes Python tests needs the packages they import (pytest, the project's own dependencies), and the system Python is
+// An agent that writes Python tests needs the packages they import (pytest, the project's own dependencies), and the system Python is
 // not theirs to change. What the tests preset allows instead (the rule Bash(python:venv)) is a virtual environment of the project:
 //
 //   - creating one in a directory of the workspace: python -m venv DIR, virtualenv DIR, uv venv [DIR];
@@ -34,7 +34,7 @@ import (
 // names is inside the workspace. The options of an install are a short list (requirement and constraint files and editable paths inside the workspace,
 // -U, -q, --pre, --no-input, --no-cache-dir, --disable-pip-version-check); an option that changes where packages come from (an index,
 // find-links, a trusted host) or where they go (--target, --prefix, --root, --user, --src, --break-system-packages), a URL or a
-// repository, or a file outside the workspace keeps the command asking, and it is then not routine. What the project's own files say (a
+// repository, or a file outside the workspace keeps the command asking. What the project's own files say (a
 // requirement file, pyproject.toml, setup.py, a pip.conf of the environment) is the project's: an install runs their build code, as a
 // test run runs the project's tests. The checks are made when the command is judged; a link swapped in before it runs is not seen.
 
@@ -74,7 +74,7 @@ func (ev *evaluator) venvCommand(s shellparse.Simple, cw *cwdSet) *venvUse {
 	python := shellparse.InterpreterName(base) == "python"
 	inBin := strings.Contains(prog, "/")
 	switch {
-	case named && python && hasPrefixArgs(args, "-m", "venv"):
+	case named && python && hasPrefixArgs(args, "-m", "venv") && !(len(args) == 3 && helpFlag(args[2])): // --help creates nothing
 		return ev.venvCreate(args[2:], venvTool{name: "python -m venv", flags: venvFlags, values: []string{"--prompt"}}, cw)
 	case named && base == "virtualenv":
 		return ev.venvCreate(args, venvTool{name: "virtualenv", flags: virtualenvFlags, values: []string{"--prompt"}}, cw)
@@ -675,4 +675,21 @@ func ownScript(real, name, shown string) (interp, why string) {
 		return "", notOwn
 	}
 	return interp, ""
+}
+
+// pythonModuleShadowed says why python -m module may run a file of the working directory instead of the standard library's module:
+// python puts the working directory first on its path, so a module.py or a module/ package there is what runs. It is "" when no
+// working directory the command may run in has one; a working directory that is not known is judged as having one.
+func pythonModuleShadowed(cw *cwdSet, module string) string {
+	if cw.unknown || len(cw.dirs) == 0 {
+		return "python -m " + module + " in a directory not known beforehand may import a " + module + " module of that directory"
+	}
+	for _, d := range cw.dirs {
+		for _, name := range []string{module + ".py", module} {
+			if _, err := os.Lstat(filepath.Join(d, name)); err == nil || !errors.Is(err, fs.ErrNotExist) {
+				return "python -m " + module + " would import " + filepath.Join(d, name) + " before the standard library's module"
+			}
+		}
+	}
+	return ""
 }

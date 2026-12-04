@@ -138,7 +138,7 @@ func Check(root string, r *Run) Report {
 			warn(PhasePlan, "", "the plan has %d pages besides the overview; %s research aims at %d at most", body, d.ID, d.MaxPages)
 		}
 		if r.Mode == ModeKickoff && !planHas(p, "context") {
-			add(PhasePlan, "", "a kickoff plan needs a page context: what the build should reuse, choose and avoid, for the team that builds the project")
+			add(PhasePlan, "", "a kickoff plan needs a page context: what the build should reuse, choose and avoid, for the agents that build the project")
 		}
 	}
 
@@ -248,7 +248,7 @@ func Check(root string, r *Run) Report {
 			add(PhaseWrite, pg.ID, "no page links to %s: link it from the overview or a related page with [[%s]]", pg.ID, pg.ID)
 		}
 		if len(refs.Links) < 2 && len(r.Pages) > 2 {
-			warn(PhaseWrite, pg.ID, "page %s links to %d other pages; related pages link to each other", pg.ID, len(refs.Links))
+			warn(PhaseWrite, pg.ID, "page %s links to %d other %s; related pages link to each other", pg.ID, len(refs.Links), plural(len(refs.Links), "page", "pages"))
 		}
 		if pg.ID != "index" && refs.Words < 150 {
 			add(PhaseWrite, pg.ID, "page %s has %d words; a page of %s research has %s", pg.ID, refs.Words, d.ID, d.Words)

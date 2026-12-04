@@ -14,9 +14,11 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/ptytest"
 )
@@ -147,27 +149,6 @@ func TestPlainChatCtrlCCancelsTheTurnNotTheSession(t *testing.T) {
 	if got, want := m.seen(), []string{"@slow", "@hello"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the model got the goals %q, want %q", got, want)
 	}
-}
-
-// A chat with a manager (--swarm) is the same: Ctrl-C cancels the manager's turn, not the session.
-func TestPlainChatSwarmCtrlCCancelsTheTurnNotTheSession(t *testing.T) {
-	m := startModel(t)
-	slow := m.on("@slow", say("slow turn finished").held())
-	m.on("@hello", say("hi there"))
-	w := newWorld(t, m.url())
-	c := startPlainChat(t, w, "--swarm", "8")
-
-	c.send("@slow")
-	slow.wait(t)
-	c.ctrlC()
-	c.expect("(cancelled)")
-	c.prompt()
-	slow.release()
-	c.send("@hello")
-	c.expect("hi there")
-	c.prompt()
-	c.ctrlD()
-	c.exited(0)
 }
 
 // A session that ended by two Ctrl-C at the prompt is a session that ended cleanly: it can be
@@ -564,15 +545,34 @@ func TestChatSlashCommandsFromAPipe(t *testing.T) {
 	assertRun(t, r, 0, []string{"hi there", "!this goal must not run"}, []string{
 		"/cost              tokens, cost and cache hit ratio so far",
 		"constitution", "thread (verbatim)",
-		"single agent session",
+		"no child agents yet",
 		"mode: default", "mode: plan", "unknown mode; use default, accept-edits, plan, bypass or yolo", "plan mode: read-only",
 		"no checkpoints yet (one is kept for each turn that changes a file)", "!cp_0001", `rewind: checkpoint: unknown checkpoint: "nope"`,
 		"usage: /diff <checkpoint id>", `diff: checkpoint: unknown checkpoint: "nope"`,
 		"## project", "reverse-engineering-ui", "no MCP servers in this session", "nothing to compact yet",
+		"mcp: reconnect refused: no MCP servers are configured", "!mcp: mcp:",
 		"unknown command /nothing; try /help",
 	})
 	if !regexp.MustCompile(`input \d+ \(uncached\) \+ \d+ cached-read \+ \d+ cache-write · output \d+ · hit \d+% · \$\d+\.\d{4}`).MatchString(r.stderr) {
 		t.Errorf("no cost line in:\n%s", r.stderr)
+	}
+	// /context counts the tool definitions too, and its rows add up to its total
+	rows := regexp.MustCompile(`(?m)(?:^|› )  (tools|constitution|shared pin|role pin|notes|spine|thread \(verbatim\)|total)\s+(\d+) tokens`).FindAllStringSubmatch(r.stderr, -1)
+	sum, total, tools := 0, -1, 0
+	for _, m := range rows {
+		n, _ := strconv.Atoi(m[2])
+		switch m[1] {
+		case "total":
+			total = n
+		case "tools":
+			tools = n
+			sum += n
+		default:
+			sum += n
+		}
+	}
+	if tools == 0 || total != sum {
+		t.Errorf("/context: tools %d, rows add to %d, total %d:\n%s", tools, sum, total, r.stderr)
 	}
 	if n := strings.Count(r.stderr, "/exit              quit"); n != 2 { // /help and /?
 		t.Errorf("the help was printed %d times, want 2", n)
@@ -624,6 +624,43 @@ func TestRunAsksOnTheTerminal(t *testing.T) {
 			if got := exists(filepath.Join(w.project, "approved.txt")); got != tc.allowed {
 				t.Errorf("approved.txt exists: %v, want %v", got, tc.allowed)
 			}
+		})
+	}
+}
+
+// A write is shown as the change it makes before it is asked about, in the line chat and in run, as the full chat and the web page show
+// it; and the line the call leaves says how long the tool worked once it was allowed, not how long the question waited.
+func TestLineQuestionShowsTheChangeAndTheToolsOwnTime(t *testing.T) {
+	for _, args := range [][]string{{"chat", "--plain"}, {"run", "@write"}} {
+		t.Run(args[0], func(t *testing.T) {
+			m := startModel(t)
+			m.on("@write", writes("approved.txt"))
+			w := newWorld(t, m.url())
+			c := &chatTerm{t: t, w: w, term: ptytest.Start(t, w.cmd(args...))}
+			if args[0] == "chat" {
+				c.prompt()
+				c.send("@write")
+			}
+			c.expect("wants to: write approved.txt")
+			c.expect("+from the model")
+			c.expect(linePrompt)
+			time.Sleep(1500 * time.Millisecond) // the person reads the change
+			c.send("y")
+			line, err := c.term.ExpectRegexp(`✓ write approved\.txt \(([^)]+)\)`, e2eGuard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if took, err := time.ParseDuration(line[1]); err != nil || took >= time.Second {
+				t.Errorf("the write took %s by its line: the time the question waited is counted as the tool's", line[1])
+			}
+			if args[0] == "chat" {
+				c.expect("· 1 tool call · ") // the line the turn ends on counts the calls of every agent, as the chat on a terminal and the page do
+				c.prompt()
+				c.ctrlD()
+			} else {
+				c.expect("2 steps")
+			}
+			c.exited(0)
 		})
 	}
 }
@@ -723,5 +760,5 @@ func TestChatDiffWithoutAnIdShowsTheLastChange(t *testing.T) {
 	m.on("@write", writes("approved.txt"))
 	w := newWorld(t, m.url())
 	r := w.run("@write\n/diff\n/quit\n", "chat", "--mode", "accept-edits")
-	assertRun(t, r, 0, nil, []string{"the newest that changed a file", "approved.txt"})
+	assertRun(t, r, 0, []string{"approved.txt (added, by main)"}, []string{"the newest that changed a file", "approved.txt"})
 }

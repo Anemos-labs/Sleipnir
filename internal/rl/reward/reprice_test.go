@@ -376,9 +376,9 @@ func TestRepriceEstimatesOutputWhenUsageIsMissing(t *testing.T) {
 }
 
 func TestRepriceTimelineForUnstampedAgents(t *testing.T) {
-	// No timestamps at all: agents are laid out one after the other, so a worker
-	// finds what the manager wrote warm (the warm gate's effect).
-	mgr := mkAgent("M", "manager", mkStep("M.1", withPrompt(5000, "g"), withOut(10)))
+	// No timestamps at all: agents are laid out one after the other, so a child
+	// finds what its parent wrote warm.
+	mgr := mkAgent("M", "worker", mkStep("M.1", withPrompt(5000, "g"), withOut(10)))
 	w := mkAgent("W", "worker", mkStep("W.1", withPrompt(4600, "g"), withOut(10)))
 	rep, err := RepriceWith(mkEpisode("t/0", mgr, w), anthropicLike(), RepriceOptions{SharedTokens: map[string]int{"g": 4000}})
 	if err != nil {
@@ -386,10 +386,10 @@ func TestRepriceTimelineForUnstampedAgents(t *testing.T) {
 	}
 	w1, _ := rep.StepOf(1, 0)
 	if w1.Read != 4000 {
-		t.Errorf("worker after the manager should read the shared prefix: %+v", w1.Bill)
+		t.Errorf("child after its parent should read the shared prefix: %+v", w1.Bill)
 	}
 	if w1.At <= 0 {
-		t.Errorf("synthesised time should follow the manager: %v", w1.At)
+		t.Errorf("synthesised time should follow the parent: %v", w1.At)
 	}
 	// Steps of one agent are spaced by more than the time to first byte, so each
 	// step can read its predecessor's write.

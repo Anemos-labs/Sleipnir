@@ -73,8 +73,7 @@ type Source struct {
 type Options struct {
 	Format Format
 	// Roles keeps only steps of these roles (step roles as recorded, plus "worker"
-	// as an alias for any role that is not manager, reviewer, compactor or
-	// mailman). Empty keeps all. canonical and atif are episode archives and ignore it.
+	// as an alias for any role that is not reviewer or compactor). Empty keeps all. canonical and atif are episode archives and ignore it.
 	Roles []string
 	// MinReward is the smallest episode reward an sft record, a dpo "chosen" side
 	// or a positive kto label may have. It is not applied to the RL formats, where
@@ -154,8 +153,8 @@ type Options struct {
 	// RoleTeachers restricts which models a role's steps may come from: a step whose
 	// role, or whose agent's role, has an entry here is dropped ("step:role_teacher")
 	// unless its model matches one of the entry's patterns (globs, as in DropRule).
-	// It applies to trainable steps too, and to the compactor and mailman calls an
-	// agent of that role makes. canonical and atif ignore it.
+	// It applies to trainable steps too, and to the compactor calls an agent of
+	// that role makes. canonical and atif ignore it.
 	RoleTeachers map[string][]string
 	// MaxSamples stops after this many records (0: no limit).
 	MaxSamples int
@@ -619,12 +618,6 @@ func cloneEpisode(ep *rl.Episode) *rl.Episode {
 		c.Outcome.Reviews = append(c.Outcome.Reviews, r.Clone())
 	}
 	c.Outcome.Labels = append([]string(nil), ep.Outcome.Labels...)
-	if ep.Outcome.Closures != nil {
-		c.Outcome.Closures = make(map[string]int, len(ep.Outcome.Closures))
-		for k, v := range ep.Outcome.Closures {
-			c.Outcome.Closures[k] = v
-		}
-	}
 	return &c
 }
 
@@ -746,7 +739,7 @@ func (x *exporter) roleMatches(role string) bool {
 		}
 		if f == rl.RoleWorker {
 			switch role {
-			case rl.RoleManager, rl.RoleReviewer, rl.RoleCompactor, rl.RoleMailman:
+			case rl.RoleReviewer, rl.RoleCompactor:
 			default:
 				return true
 			}

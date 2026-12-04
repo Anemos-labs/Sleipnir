@@ -255,11 +255,11 @@ func TestValidate(t *testing.T) {
 			mutate: func(c *Config) { c.Cache.CompactionMode = "background" },
 		},
 		{
-			name: "swarm",
+			name: "agents",
 			mutate: func(c *Config) {
-				c.Swarm = Swarm{MaxWorkers: -1, RequestsPerMinute: -1, MaxConcurrentRequests: -1, Isolation: "vm", BudgetUSD: -0.01}
+				c.Agents = Agents{MaxConcurrent: -1, MaxTotal: -1, MaxDepth: -1, MaxChildren: -1}
 			},
-			wantErr: []string{"swarm.budget_usd", "swarm.isolation", "swarm.max_concurrent_requests", "swarm.max_workers", "swarm.requests_per_minute"},
+			wantErr: []string{"agents.max_children", "agents.max_concurrent", "agents.max_depth", "agents.max_total"},
 		},
 		{
 			name:     "tools",
@@ -341,7 +341,24 @@ func validFull() *Config {
 	c.Permissions = Permissions{Mode: "accept-edits", Allow: []string{"Read", "Bash(go test:*)"}, Ask: []string{"Bash"}, Deny: []string{"Bash(rm:*)"},
 		Roles: map[string]RolePermissions{"reviewer": {Mode: "plan", Allow: []string{"Read"}}}}
 	c.Cache = Cache{SharedTTL: "1h", MinLayerForBreakpoint: 1500, CompactThresholdTokens: 60000, ThreadSoftLimitTokens: 20000, HotMaxTokens: 2000, AffinityShards: 4}
-	c.Swarm = Swarm{MaxWorkers: 8, RequestsPerMinute: 120, MaxConcurrentRequests: 16, Isolation: "worktree", BudgetUSD: 25}
+	c.Agents = Agents{MaxConcurrent: 16, MaxDepth: 2, Models: []AgentModel{{Model: "anthropic/claude-sonnet-5-5", Work: []string{"code", "test"}}}}
 	c.Tools = Tools{MaxOutputChars: 24000, DefaultTimeoutSec: 120, MaxTimeoutSec: 600, WebAllowHosts: []string{"docs.example.com"}}
 	return c
+}
+
+// memory.semantic takes one of its modes, in any case; anything else is an error, and an empty or unknown value reads as roles.
+func TestMemorySemanticMode(t *testing.T) {
+	for _, m := range []string{"", "roles", "Provider", " off "} {
+		if is := (&Config{Memory: Memory{Semantic: m}}).Validate(); len(is) != 0 {
+			t.Errorf("%q: %v", m, is)
+		}
+	}
+	if is := (&Config{Memory: Memory{Semantic: "always"}}).Validate(); len(is) != 1 || is[0].Path != "memory.semantic" {
+		t.Errorf("an unknown mode: %v", is)
+	}
+	for in, want := range map[string]string{"": SemanticRoles, "PROVIDER": SemanticProvider, "off": SemanticOff, "nonsense": SemanticRoles} {
+		if got := (Memory{Semantic: in}).SemanticMode(); got != want {
+			t.Errorf("SemanticMode(%q) = %q, want %q", in, got, want)
+		}
+	}
 }

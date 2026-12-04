@@ -24,6 +24,9 @@ type Options struct {
 	// the harness process's own ("K=V" entries). RL rollouts pass a private HOME
 	// and TMPDIR with no credentials at all. The secret scrub still runs over it.
 	BaseEnv []string
+	// ExtraEnv are "K=V" entries put over the environment of every command, after the secret scrub (the git mode's blocks:
+	// session.GitModeEnv).
+	ExtraEnv []string
 	// Tmp, when set, is the directory commands get as TMPDIR: a scratch place of the
 	// session's own, so that a build or test run does not write to the shared /tmp.
 	Tmp string
@@ -65,6 +68,9 @@ type Options struct {
 	Machine *machine.Budget
 	// MemoryCheck is how often the memory guard looks at the machine's free memory (default 1s).
 	MemoryCheck time.Duration
+	// Children, when set, counts the child agents of an agent that are still working. A command from such an agent that only
+	// waits (sleep, or a loop of sleep and file reads) is then not run, and the answer names the agent tool's wait action.
+	Children func(agent string) int
 }
 
 func (o Options) withDefaults() Options {
@@ -114,7 +120,7 @@ type Manager struct {
 	procs  map[*proc]struct{}
 	// lingering are the process groups of finished commands that still had a live member when the command ended: a server a
 	// command started with "nohup … &" and its output sent to a file holds no pipe of the harness, so nothing else keeps it in
-	// view. Shutdown ends them, and EndAgent the ones its agent's foreground commands left.
+	// view. Shutdown ends them, EndAgent the ones its agent's foreground commands left, and CloseAgent all of its agent's.
 	lingering map[int]lingerer
 	wg        sync.WaitGroup // processes being supervised
 	// watches says the memory guard can run (Options.Machine watches memory); guarding that it runs now: it is started with
@@ -131,6 +137,7 @@ func NewManager(opts ...Options) *Manager {
 		if x.BaseEnv != nil {
 			o.BaseEnv = x.BaseEnv
 		}
+		o.ExtraEnv = append(o.ExtraEnv, x.ExtraEnv...)
 		if len(x.Wrap) > 0 {
 			o.Wrap = append([]string(nil), x.Wrap...)
 		}
@@ -170,6 +177,9 @@ func NewManager(opts ...Options) *Manager {
 		if x.MemoryCheck != 0 {
 			o.MemoryCheck = x.MemoryCheck
 		}
+		if x.Children != nil {
+			o.Children = x.Children
+		}
 	}
 	m := &Manager{
 		opts:  o.withDefaults(),
@@ -190,7 +200,7 @@ var errShutDown = errors.New("the shell manager has been shut down")
 // harness's other children does not take away what PassEnv promised these ones.
 func (m *Manager) baseEnv() []string {
 	if m.opts.BaseEnv != nil {
-		return m.opts.BaseEnv
+		return append(append([]string(nil), m.opts.BaseEnv...), m.opts.ExtraEnv...)
 	}
 	env := os.Environ()
 	for _, name := range harden.Held() {
@@ -198,7 +208,7 @@ func (m *Manager) baseEnv() []string {
 			env = append(env, name+"="+harden.Secret(name))
 		}
 	}
-	return env
+	return append(env, m.opts.ExtraEnv...)
 }
 
 // begin registers a process about to be supervised; it fails after Shutdown.
@@ -257,24 +267,55 @@ type lingerer struct {
 }
 
 // EndAgent ends what agent's finished foreground commands left running: a server started with "server &" or
-// "nohup server >log 2>&1 &" inside an ordinary command, whether it still holds that command's output pipes or not. The host
-// calls it when the agent's run ends (a team worker's run, internal/swarm Config.RunEnded), so a port such a server holds is
-// free for the next command that needs it. Background jobs (run_in_background) and their processes are session-wide and are
-// left alone: bash_kill and Shutdown end them. A command of the agent's that is still running is left alone too.
-func (m *Manager) EndAgent(agent string) {
-	if agent == "" {
+// "nohup server >log 2>&1 &" inside an ordinary command, whether it still holds that command's output pipes or not. A host
+// calls it when an agent's run ends, so a port such a server holds is
+// free for the next command that needs it. Background jobs (run_in_background) and their processes outlive the run and are left
+// alone: bash_kill, CloseAgent and Shutdown end them. A command of the agent's that is still running is left alone too.
+func (m *Manager) EndAgent(agent string) { m.endAgent(agent, false) }
+
+// CloseAgent ends everything agent's commands left running: what EndAgent ends, and its background jobs (run_in_background) with
+// everything they started, the job record staying (killed) for the person to read. A host calls it when the agent is closed for
+// good, as a child agent the agent tree closes is: nobody reads that agent's jobs or stops them after that. Another agent's jobs
+// and leftovers are left alone.
+func (m *Manager) CloseAgent(agent string) {
+	if m == nil || agent == "" {
+		return
+	}
+	m.mu.Lock()
+	var ids []string
+	for _, id := range m.order {
+		if j := m.jobs[id]; j != nil && j.agent == agent {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = m.StopJob(id) // a job that outlives the wait is still ended by Shutdown
+		}()
+	}
+	wg.Wait()
+	m.endAgent(agent, true)
+}
+
+// endAgent is EndAgent, and with jobs CloseAgent's end of what the agent's finished background jobs left as well.
+func (m *Manager) endAgent(agent string, jobs bool) {
+	if m == nil || agent == "" {
 		return
 	}
 	m.mu.Lock()
 	var strays []*proc
 	for p := range m.procs {
-		if p.agent == agent && !p.job && p.leaderDone() {
+		if p.agent == agent && (jobs || !p.job) && p.leaderDone() {
 			strays = append(strays, p)
 		}
 	}
 	var groups []int
 	for g, l := range m.lingering {
-		if l.agent == agent && !l.job {
+		if l.agent == agent && (jobs || !l.job) {
 			groups = append(groups, g)
 			delete(m.lingering, g)
 		}

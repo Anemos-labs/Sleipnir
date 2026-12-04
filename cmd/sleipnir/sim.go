@@ -19,7 +19,7 @@ func init() { extraCommands["sim"] = cmdSim }
 // calibrate before quoting absolute savings.
 func cmdSim(_ context.Context, args []string) error {
 	fs := newFlagSet("sim", flag.ExitOnError)
-	agents := fs.Int("agents", 20, "concurrent workers")
+	agents := fs.Int("agents", 20, "concurrent agents")
 	provider := fs.String("provider", "anthropic", "cache model: anthropic (explicit breakpoints, 5m TTL, 1.25x writes) | marketplace (automatic prefix cache, no write premium)")
 	engines := fs.Int("engines", 3, "engines behind a marketplace provider")
 	mode := fs.String("mode", "compare", "compare | scenarios | pins | agents")
@@ -28,7 +28,7 @@ func cmdSim(_ context.Context, args []string) error {
 	fs.Usage = func() {
 		printHelp(os.Stderr, `usage: sleipnir sim [flags]
 
-Replays one synthetic swarm workload under a plain harness (whole history, and
+Replays one synthetic multi-agent workload under a plain harness (whole history, and
 with summary compaction) and under Sleipnir's layered policy, pricing every
 request against an explicit model of the provider's cache.
 
@@ -36,7 +36,7 @@ modes:
   compare    the policies and Sleipnir's ablations on one workload
   scenarios  the standard sensitivity cases (short/long tasks, cold launches, small repo, bloated pins, ...)
   pins       sweep the pin size against a fixed orientation budget: where does pinning stop paying?
-  agents     how the advantage scales with swarm size
+  agents     how the advantage scales with the number of agents
 
 flags:
 `)

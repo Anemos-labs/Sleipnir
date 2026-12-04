@@ -1,0 +1,30 @@
+--- width 60
+● main  mock-1       thinking  $0.0031 · $0.01 with children
+├─ ● auth-1  code mock-1                 delegating  $0.0042
+│    agent spawn test auth-tests: cover the refresh
+│  └─ ● auth-tests-4  test m                    running bash
+│       bash go test ./auth/...
+├─ ✓ docs-2  docs mock-1                       idle  $0.0021
+│    merged 2 files  Documented the token refresh in docs/a…
+└─ ✗ look-3  review m                        failed  $0.0009
+     provider: rate limited
+--- width 120
+● main  mock-1                                           thinking  $0.0031 · $0.01 with children
+├─ ● auth-1  code mock-1                                                     delegating  $0.0042
+│    agent spawn test auth-tests: cover the refresh
+│  └─ ● auth-tests-4  test m                                                        running bash
+│       bash go test ./auth/...
+├─ ✓ docs-2  docs mock-1                                                           idle  $0.0021
+│    merged 2 files  Documented the token refresh in docs/auth.md.
+└─ ✗ look-3  review m                                                            failed  $0.0009
+     provider: rate limited
+--- width 60 ascii
+* main  mock-1       thinking  $0.0031 - $0.01 with children
+|- * auth-1  code mock-1                 delegating  $0.0042
+|    agent spawn test auth-tests: cover the refresh
+|  `- * auth-tests-4  test m                    running bash
+|       bash go test ./auth/...
+|- + docs-2  docs mock-1                       idle  $0.0021
+|    merged 2 files  Documented the token refresh in docs/a.
+`- x look-3  review m                        failed  $0.0009
+     provider: rate limited

@@ -25,13 +25,13 @@ var ReadOnlyAllow = []string{
 // can prove to read and change nothing, what those rules allow, and no exception that the person carved for the session
 // (Edit(docs/plan.md), Bash(go test:*)). A caller that holds an agent to a policy of its own uses it to tell a request that plan mode
 // allows from one that only a rule allows; what it allows is not yet allowed by the session, whose own engine still decides. It is a
-// probe: it asks no one (no Prompter, no Delegate to the manager), records nothing in the session's audit and keeps no rule, so a
+// probe: it asks no one (no Prompter), records nothing in the session's audit and keeps no rule, so a
 // request it would ask about is refused by it alone, without a question anyone sees or a "no one" answer in the log. It returns nil when
 // the configuration cannot be built again.
 func (e *Engine) PlanOnly(allow ...string) *Engine {
 	cfg := e.cfg
 	cfg.Mode, cfg.Allow, cfg.Ask, cfg.Roles, cfg.Prompter = ModePlan, allow, nil, nil, nil
-	cfg.Delegate, cfg.Audit, cfg.Persist = nil, nil, nil
+	cfg.Audit, cfg.Persist = nil, nil
 	cfg.runOnly = true // the rules let checks run, not write the outputs they name (go test -o, pytest --junitxml)
 	p, err := NewEngine(cfg)
 	if err != nil {

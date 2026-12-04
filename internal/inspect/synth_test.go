@@ -16,14 +16,14 @@ import (
 
 // This file builds realistic session logs for tests and for developing the UI:
 // the same event types and payload shapes the producers emit (internal/agent,
-// internal/swarm, internal/session), written through the real events.Log and
+// internal/tree, internal/session), written through the real events.Log and
 // DirBlobs so the inspector is exercised on exactly what it will read.
 
 type synthCfg struct {
 	Seed      int64
-	Workers   int
-	Steps     int // main requests per worker
-	MgrSteps  int
+	Children  int // child agents the main agent starts
+	Steps     int // main requests per child
+	MainSteps int // main requests of the main agent
 	Start     time.Time
 	Anomalies bool // inject a cold restart (low_hit) and a tool-list drift
 	NoBlobs   bool // do not write blobs
@@ -39,8 +39,8 @@ func (c *synthCfg) fill() {
 	if c.Steps == 0 {
 		c.Steps = 30
 	}
-	if c.MgrSteps == 0 {
-		c.MgrSteps = 12
+	if c.MainSteps == 0 {
+		c.MainSteps = 12
 	}
 	if c.Start.IsZero() {
 		c.Start = time.Date(2026, 9, 30, 9, 0, 0, 0, time.UTC)
@@ -61,7 +61,7 @@ type synthResult struct {
 	Requests, Main, Side int
 	Commits              int
 	Drift, LowHit        int
-	Spawns, MailSent     int
+	Spawns, Merges       int
 	Usage                core.Usage
 	ReportedUSD          float64
 	PerAgentMain         map[string]int
@@ -71,6 +71,7 @@ type synthResult struct {
 
 type simAgent struct {
 	id, role  string
+	work      string // a child's kind of work
 	next      time.Time
 	steps     int
 	done      int
@@ -89,9 +90,8 @@ type simAgent struct {
 	commits   int
 	toolsVar  int
 	idleAt    int // step at which the agent idles past the TTL (0: never)
-	task      string
 	pinTok    int
-	mgr       bool
+	main      bool
 	spawnedAt time.Time
 }
 
@@ -105,7 +105,6 @@ type sim struct {
 	agents []*simAgent
 	res    synthResult
 	warm   map[string]time.Time // shared prefix key -> last request
-	tasks  int
 	sysTxt string
 }
 
@@ -182,7 +181,7 @@ func (s *sim) put(text string) string {
 }
 
 func words(seed, n int) string {
-	vocab := []string{"handler", "cache", "layer", "spine", "route", "repo", "config", "retry", "token", "prefix", "commit", "epoch", "build", "test", "lint", "module", "session", "swarm", "board", "lease"}
+	vocab := []string{"handler", "cache", "layer", "spine", "route", "repo", "config", "retry", "token", "prefix", "commit", "epoch", "build", "test", "lint", "module", "session", "tree", "child", "merge"}
 	var sb strings.Builder
 	for i := 0; i < n; i++ {
 		sb.WriteString(vocab[(seed*7+i*13+i*i)%len(vocab)])
@@ -223,19 +222,18 @@ func (s *sim) run() {
 	sys, _ := core.MarshalStable(core.Text("You are Sleipnir. " + words(3, 900)))
 	s.sysTxt = s.put(string(sys))
 	s.emit("", events.TypeSessionStart, map[string]any{
-		"version": "test", "model": cfg.Model, "provider": "heimdallm", "dialect": "openai-chat", "swarm": cfg.Workers > 0,
+		"version": "test", "model": cfg.Model, "provider": "heimdallm", "dialect": "openai-chat",
 		"root": "/work/project", "cwd": "/work/project", "renderer": "sleipnir-kv/1", "recon_tokens": 5400, "shared_hash": "aaaaaaaaaaaa",
 	})
 	s.advance(50 * time.Millisecond)
 
-	mgr := &simAgent{id: "mgr", role: "manager", steps: cfg.MgrSteps, mgr: true, next: s.now, pinTok: 0}
-	s.agents = append(s.agents, mgr)
-	s.emit("swarm", events.TypeAgentSpawn, map[string]any{"id": "mgr", "role": "manager", "model": cfg.Model})
+	root := &simAgent{id: "main", role: "worker", steps: cfg.MainSteps, main: true, next: s.now, pinTok: 0}
+	s.agents = append(s.agents, root)
 	s.emit("", events.TypeUserInput, map[string]any{"text": "Add retry with backoff to the API client and cover it with tests"})
-	roles := []string{"backend", "frontend", "reviewer", "tester"}
-	for i := 0; i < cfg.Workers; i++ {
-		r := roles[i%len(roles)]
-		a := &simAgent{id: fmt.Sprintf("%s-%d", map[string]string{"backend": "be", "frontend": "fe", "reviewer": "rv", "tester": "te"}[r], i/len(roles)+1), role: r, steps: cfg.Steps, pinTok: 1800 + 300*i}
+	kinds := []string{"code", "code", "review", "test"}
+	names := map[int]string{0: "be", 1: "fe", 2: "rv", 3: "te"}
+	for i := 0; i < cfg.Children; i++ {
+		a := &simAgent{id: fmt.Sprintf("%s-%d", names[i%len(kinds)], i/len(kinds)+1), role: "worker", work: kinds[i%len(kinds)], steps: cfg.Steps, pinTok: 1800 + 300*i}
 		if cfg.Anomalies && i == 1 {
 			a.idleAt = cfg.Steps / 2
 		}
@@ -244,27 +242,27 @@ func (s *sim) run() {
 		}
 		s.agents = append(s.agents, a)
 	}
-	// Workers are spawned by the manager at staggered times.
+	// Children are started by the main agent at staggered times.
 	spawnAt := s.now.Add(20 * time.Second)
 	for i, a := range s.agents[1:] {
 		a.next = spawnAt.Add(time.Duration(i) * 45 * time.Second)
 		a.spawnedAt = a.next
 	}
-	var spawned = map[string]bool{"mgr": true}
+	var spawned = map[string]bool{"main": true}
 	for {
 		var pick *simAgent
-		workersLeft := false
+		childrenLeft := false
 		for _, a := range s.agents[1:] {
 			if a.done < a.steps {
-				workersLeft = true
+				childrenLeft = true
 			}
 		}
 		for _, a := range s.agents {
 			if a.done >= a.steps {
 				continue
 			}
-			if a.mgr && workersLeft && a.done >= a.steps-3 {
-				continue // the manager's closing turns (accept, final answer) come after the workers finish
+			if a.main && childrenLeft && a.done >= a.steps-3 {
+				continue // the main agent's closing turns (checks, final answer) come after the children finish
 			}
 			if pick == nil || a.next.Before(pick.next) {
 				pick = a
@@ -277,35 +275,43 @@ func (s *sim) run() {
 			s.now = pick.next
 		}
 		if !spawned[pick.id] {
-			s.spawn(mgr, pick)
+			s.spawn(pick)
 			spawned[pick.id] = true
 		}
 		s.step(pick)
 	}
 	for _, a := range s.agents[1:] {
 		s.advance(400 * time.Millisecond)
-		s.emit("swarm", events.TypeAgentEnd, map[string]any{"id": a.id, "state": "idle", "evidence": "edited 3 (client.go, client_test.go, retry.go); last test \"go test ./...\" passed"})
+		if a.work != "review" {
+			s.emit(a.id, typeAgentMerge, map[string]any{"id": a.id, "into": "main", "applied": []string{"internal/client/client.go", "internal/client/retry.go"}})
+			s.res.Merges++
+		}
+		s.emit(a.id, events.TypeAgentState, map[string]any{"id": a.id, "state": "idle", "turn": 1, "report": "retry with jitter added; tests pass"})
 		s.advance(200 * time.Millisecond)
 	}
 	s.advance(time.Second)
 	s.emit("", events.TypeSessionEnd, map[string]any{"cost_usd": s.res.ReportedUSD})
 }
 
-func (s *sim) spawn(mgr, a *simAgent) {
-	s.tasks++
-	a.task = fmt.Sprintf("T%d", s.tasks)
-	title := []string{"Add retry helper", "Wire retry into client", "Review the retry change", "Write table tests"}[(s.tasks-1)%4]
-	// The manager's spawn call, as swarm/tools.go logs it.
+// spawn starts a child the way the agent tool and the tree log it: the main agent's tool call, the tree's agent.spawn and,
+// for a writer, its worktree.
+func (s *sim) spawn(a *simAgent) {
 	s.advance(300 * time.Millisecond)
-	call := fmt.Sprintf("call_spawn_%d", s.tasks)
-	s.emit("mgr", events.TypeToolCall, map[string]any{"id": call, "name": "spawn", "input": map[string]any{"role": a.role, "task": title, "brief": "acceptance: tests pass", "files": []string{"internal/client/**"}}})
-	s.emit("mgr", events.TypeBoardOp, map[string]any{"op": "create", "version": s.tasks*3 - 2})
-	s.emit("mgr", events.TypeBoardOp, map[string]any{"op": "assign", "version": s.tasks*3 - 1})
-	s.emit(a.id, events.TypeBoardOp, map[string]any{"op": "agent", "version": s.tasks * 3})
-	s.emit("swarm", events.TypeAgentSpawn, map[string]any{"id": a.id, "role": a.role, "task": a.task, "by": "mgr", "parent": "mgr", "model": s.cfg.Model})
+	call := fmt.Sprintf("call_spawn_%s", a.id)
+	name := strings.SplitN(a.id, "-", 2)[0]
+	s.emit("main", events.TypeToolCall, map[string]any{"id": call, "name": "agent", "input": map[string]any{"action": "spawn", "name": name, "work": a.work, "prompt": "Add the retry helper; tests pass"}})
+	iso := "worktree"
+	if a.work == "review" {
+		iso = "readonly"
+	}
+	s.emit(a.id, events.TypeAgentSpawn, map[string]any{"id": a.id, "parent": "main", "name": name, "work": a.work, "model": s.cfg.Model, "depth": 1, "isolation": iso})
 	s.res.Spawns++
+	if iso == "worktree" {
+		s.emit(a.id, typeAgentWorktree, map[string]any{"id": a.id, "dir": "/trees/" + a.id, "base": "abc123"})
+	}
+	s.emit(a.id, events.TypeAgentState, map[string]any{"id": a.id, "state": "running", "turn": 1})
 	s.advance(20 * time.Millisecond)
-	s.emit("mgr", events.TypeToolResult, map[string]any{"id": call, "name": "spawn", "error": false, "chars": 60, "ms": 12})
+	s.emit("main", events.TypeToolResult, map[string]any{"id": call, "name": "agent", "error": false, "chars": 60, "ms": 12})
 }
 
 // step performs one turn of an agent: boundary, request, tools.
@@ -320,7 +326,7 @@ func (s *sim) step(a *simAgent) {
 	}
 	// ---- boundary: compaction ----
 	driftStep := cfg.Anomalies && a.id == "be-1" && a.done == cfg.Steps*2/3
-	if !a.mgr && a.thread > cfg.SoftLimit && !driftStep {
+	if !a.main && a.thread > cfg.SoftLimit && !driftStep {
 		s.compact(a)
 	}
 	// ---- layers ----
@@ -347,7 +353,7 @@ func (s *sim) step(a *simAgent) {
 	g0 := toks(len(s.sysTxt)) + 2400 // system + tool schemas
 	g1, g2 := toks(len(shared)), toks(len(role))
 	g3, g4 := toks(len(notes)), toks(len(spine))
-	if a.mgr {
+	if a.main {
 		g2 = 0
 		role = ""
 	}
@@ -491,16 +497,16 @@ func (s *sim) tools_(a *simAgent) {
 	}
 	var calls []tc
 	switch {
-	case a.mgr:
+	case a.main:
 		switch {
 		case a.done > a.steps-3 && a.done < a.steps:
-			calls = append(calls, tc{"task", map[string]any{"action": "accept", "id": fmt.Sprintf("T%d", a.done-(a.steps-3)+1), "text": "verified"}, 30, 30, false})
+			calls = append(calls, tc{"bash", map[string]any{"command": "go test ./..."}, 3000, 300, false})
 		case a.done%4 == 1:
-			calls = append(calls, tc{"task", map[string]any{"action": "list"}, 40, 900, false})
+			calls = append(calls, tc{"agent", map[string]any{"action": "status"}, 40, 900, false})
 		case a.done%4 == 2:
-			calls = append(calls, tc{"wait", map[string]any{"timeout_sec": 120}, 20000 + s.rng.Intn(30000), 700, false})
+			calls = append(calls, tc{"agent", map[string]any{"action": "wait", "timeout_sec": 120}, 20000 + s.rng.Intn(30000), 700, false})
 		default:
-			calls = append(calls, tc{"mail", map[string]any{"to": "be-1", "text": "please also cover the 429 path", "kind": "request"}, 25, 40, false})
+			calls = append(calls, tc{"read", map[string]any{"path": "internal/client/client.go"}, 25, 4000, false})
 		}
 	default:
 		names := []string{"read", "grep", "edit", "bash", "read", "edit", "bash", "glob"}
@@ -514,44 +520,15 @@ func (s *sim) tools_(a *simAgent) {
 			ms = 1200 + s.rng.Intn(7000)
 		}
 		calls = append(calls, tc{n, in, ms, 400 + s.rng.Intn(5000), n == "bash" && s.rng.Intn(9) == 0})
-		if a.done%9 == 0 {
-			calls = append(calls, tc{"task", map[string]any{"action": "update", "id": a.task, "text": "retry helper written; wiring into client"}, 15, 30, false})
-		}
-		if a.done == a.steps {
-			calls = append(calls, tc{"task", map[string]any{"action": "done", "id": a.task, "text": "retry with jitter added; tests pass"}, 900, 120, false})
-		}
 	}
 	for i, c := range calls {
 		id := fmt.Sprintf("call_%s_%d_%d", a.id, a.done, i)
 		s.advance(30 * time.Millisecond)
 		s.emit(a.id, events.TypeToolCall, map[string]any{"id": id, "name": c.name, "input": c.input})
-		switch {
-		case c.name == "task" && c.input["action"] == "update":
-			s.emit(a.id, events.TypeBoardOp, map[string]any{"op": "update", "version": 100 + a.done})
-		case c.name == "task" && c.input["action"] == "done":
-			s.emit(a.id, events.TypeBoardOp, map[string]any{"op": "finish", "version": 200 + a.done})
-		case c.name == "task" && c.input["action"] == "accept":
-			s.emit("manager", events.TypeBoardOp, map[string]any{"op": "finish", "version": 300 + a.done})
-		case c.name == "mail":
-			mid := fmt.Sprintf("m%d", s.res.MailSent+1)
-			s.emit(a.id, events.TypeMailSend, map[string]any{"id": mid, "from": a.id, "to": "be-1", "kind": "request", "text": "please also cover the 429 path"})
-			s.emit("be-1", events.TypeMailDeliver, map[string]any{"id": mid, "from": a.id})
-			s.res.MailSent++
-		}
 		s.advance(time.Duration(c.ms) * time.Millisecond)
 		s.emit(a.id, events.TypeToolResult, map[string]any{"id": id, "name": c.name, "error": c.err, "chars": c.chars, "truncated": c.chars > 4000, "handle": "", "ms": c.ms, "meta": nil})
 	}
 	a.thread += 200
-	// Occasional coordination noise from the harness.
-	if a.done%11 == 0 && !a.mgr {
-		s.emit("harness", events.TypeBoardOp, map[string]any{"op": "alert", "version": 400 + a.done})
-	}
-	if a.done%5 == 0 && !a.mgr {
-		mid := fmt.Sprintf("m%d", s.res.MailSent+1)
-		s.emit(a.id, events.TypeMailSend, map[string]any{"id": mid, "from": a.id, "to": "mgr", "kind": "info", "text": "progress: " + words(a.done, 6)})
-		s.emit("mgr", events.TypeMailDeliver, map[string]any{"id": mid, "from": a.id})
-		s.res.MailSent++
-	}
 	a.next = s.now.Add(time.Duration(300+s.rng.Intn(1500)) * time.Millisecond)
 	s.emit(a.id, events.TypeTurnAppend, map[string]any{"id": a.turn*2 + 1, "role": "user", "origin": "tool", "blocks": []any{}})
 }
@@ -598,7 +575,7 @@ func (s *sim) compact(a *simAgent) {
 	s.emit(a.id, events.TypeLayerCommit, map[string]any{"scope": "agent", "spine": "abc", "spine_version": a.spineVer, "notes": "def", "notes_changed": a.commits%2 == 1})
 }
 
-// synthDir is a convenience for tests: a temp dir with a swarm session.
+// synthDir is a convenience for tests: a temp dir with a session of a main agent and its children.
 func synthDir(t testing.TB, cfg synthCfg) (string, synthResult) {
 	dir := filepath.Join(t.TempDir(), "session")
 	res := writeSynth(t, dir, cfg)
@@ -612,9 +589,8 @@ func TestWriteSynthSession(t *testing.T) {
 	if dir == "" {
 		t.Skip("set INSPECT_SYNTH_DIR to write a synthetic session")
 	}
-	workers := 4
-	res := writeSynth(t, filepath.Join(dir, "swarm"), synthCfg{Workers: workers, Steps: 40, Anomalies: true})
-	writeSynth(t, filepath.Join(dir, "solo"), synthCfg{Workers: 0, Steps: 60, MgrSteps: 1, Session: "solo-session"})
+	res := writeSynth(t, filepath.Join(dir, "tree"), synthCfg{Children: 4, Steps: 40, Anomalies: true})
+	writeSynth(t, filepath.Join(dir, "solo"), synthCfg{Children: 0, Steps: 60, MainSteps: 1, Session: "solo-session"})
 	b, _ := json.MarshalIndent(res, "", " ")
 	t.Logf("%s", b)
 }

@@ -42,7 +42,7 @@ const (
 
 const (
 	// DefaultMaxSteps is the step window of one assignment of a role that does not say (agent.Config.ExtendSteps: another
-	// window follows while the worker makes new edits, unless the session keeps fixed limits).
+	// window follows while the agent makes new edits, unless the session keeps fixed limits).
 	DefaultMaxSteps = 150
 	// MaxStepsCap is the largest step window a definition may ask for.
 	MaxStepsCap = 1000
@@ -133,31 +133,6 @@ type Def struct {
 	Path string
 	// Hash identifies the pin.
 	Hash core.Hash
-}
-
-// Role has exactly the fields of swarm.Role, in the same order, so that
-// swarm.Role(def.ToRole()) is a valid conversion without this package importing
-// the swarm.
-type Role struct {
-	Name string
-	// Short is the id prefix ("be" gives be-1, be-2, ...).
-	Short string
-	// Pin is the role-context text.
-	Pin string
-	// ReadOnly roles may not write files or run mutating commands.
-	ReadOnly bool
-	// Report marks a role whose deliverable is a report rather than a change (swarm.Role.Report). A
-	// project definition sets it through readonly, which implies it.
-	Report bool
-	// Priority orders this role's requests under contention.
-	Priority int
-	// MaxSteps bounds one assignment.
-	MaxSteps int
-}
-
-// ToRole returns the definition as a swarm role.
-func (d Def) ToRole() Role {
-	return Role{Name: d.Name, Short: d.Short, Pin: d.Pin, ReadOnly: d.ReadOnly, Priority: d.Priority, MaxSteps: d.MaxSteps}
 }
 
 // knownKeys are frontmatter fields that other harnesses define and this loader
@@ -373,7 +348,7 @@ func (l *loader) entry(src mdfile.Source, e os.DirEntry) []Warning {
 	priority := PriorityWorker
 	if hasPrio {
 		if prio < PriorityInteractive || prio > PriorityBackground {
-			adv("priority %d is not %d, %d or %d; the worker priority is used", prio, PriorityInteractive, PriorityWorker, PriorityBackground)
+			adv("priority %d is not %d, %d or %d; the default priority is used", prio, PriorityInteractive, PriorityWorker, PriorityBackground)
 		} else {
 			priority = prio
 		}

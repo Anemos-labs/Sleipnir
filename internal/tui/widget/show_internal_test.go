@@ -4,7 +4,6 @@ package widget
 // the internal tests of the text widgets that share this package.
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
 	"strings"
@@ -223,23 +222,6 @@ func TestShowTextFitting(t *testing.T) {
 	}
 }
 
-func TestShowMoney(t *testing.T) {
-	cases := map[float64]string{0: "$0.000", 0.012: "$0.012", 0.0003: "$0.0003", 0.9999: "$1.000", 1.5: "$1.50", 12.345: "$12.35", 99.99: "$99.99", 123.4: "$123", -4: "$0.000", math.NaN(): "$0.000", 1e12: "$1e9+"}
-	for f, want := range cases {
-		if got := showMoney(f); got != want {
-			t.Errorf("showMoney(%v) = %q, want %q", f, got, want)
-		}
-	}
-	cases = map[float64]string{0: "$0", 0.31: "$0.31", 20: "$20", 0.0004: "$0.0004", 12.5: "$12.50", 250.7: "$251", math.Inf(1): "$1e9+", math.NaN(): "$0"}
-	for f, want := range cases {
-		if got := dashMoney(f); got != want {
-			t.Errorf("dashMoney(%v) = %q, want %q", f, got, want)
-		}
-	}
-}
-
-// A canvas keeps a wide rune whole, joins a combining mark to its base, drops what falls off its edges and repairs a wide rune
-// that something is painted over half of.
 func TestShowCanvas(t *testing.T) {
 	c := newShowCanvas(6)
 	c.put(0, "ab", cell.Style{})
@@ -306,8 +288,9 @@ func TestShowPaletteFading(t *testing.T) {
 	if !m.noColour() || !(Palette{}).noColour() || p.noColour() || !(Palette{Mono: true}).noColour() {
 		t.Error("noColour")
 	}
-	if p.roleCol(-1) != p.RoleColors[8] || p.roleCol(9) != p.RoleColors[0] || p.layerCol(99) != p.LayerColors[6] || p.layerCol(-4) != p.LayerColors[0] {
-		t.Error("role colours wrap around, layer colours are clamped")
+	if p.WorkStyle("test").FG != p.WorkColors[WorkTest] || p.WorkStyle("nonsense").FG != p.WorkColors[WorkCode] || p.WorkStyle("main").Attr != cell.Bold ||
+		p.layerCol(99) != p.LayerColors[6] || p.layerCol(-4) != p.LayerColors[0] {
+		t.Error("an unknown kind of work is code's, layer colours are clamped")
 	}
 	if m.dimSt() != (cell.Style{Attr: cell.Dim}) || p.dimSt() != (cell.Style{FG: p.Dim}) || m.faintSt().Attr != cell.Dim {
 		t.Error("dim text is Dim without colours")
@@ -335,56 +318,6 @@ func TestShowLayerNaming(t *testing.T) {
 	}
 }
 
-func TestShowSpinAndCounts(t *testing.T) {
-	seen := map[string]bool{}
-	for i := -25; i < 25; i++ {
-		s := showSpin(i)
-		seen[s] = true
-		if cell.StringWidth(s) != 1 {
-			t.Errorf("frame %d is %d cells wide", i, cell.StringWidth(s))
-		}
-	}
-	if len(seen) != 10 || showSpin(10) != showSpin(0) || showSpin(-1) != showSpin(9) {
-		t.Errorf("the spinner has %d frames and wraps around", len(seen))
-	}
-	for n, want := range map[int]string{0: "no", 1: "one", 8: "eight", 12: "twelve", 13: "13", -1: "-1", 50: "50"} {
-		if got := dashCount(n); got != want {
-			t.Errorf("dashCount(%d) = %q, want %q", n, got, want)
-		}
-	}
-	for n, want := range map[int]string{0: "0 agents", 1: "1 agent", 2: "2 agents", 8: "8 agents", 3000: "3000 agents", -4: "0 agents"} {
-		if got := dashAgents(n); got != want {
-			t.Errorf("dashAgents(%d) = %q, want %q", n, got, want)
-		}
-	}
-}
-
-// The agents the table keeps when it cannot show them all: the stuck ones first, the others in the order given, and what is kept
-// comes out in the order given.
-func TestShowDashPick(t *testing.T) {
-	agents := make([]AgentRow, 10)
-	for i := range agents {
-		agents[i].ID = string(rune('a' + i))
-	}
-	agents[7].State, agents[9].State = StateStuck, StateStuck
-	for k, want := range map[int][]int{-1: nil, 0: nil, 1: {7}, 2: {7, 9}, 3: {0, 7, 9}, 5: {0, 1, 2, 7, 9}, 10: {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}, 99: {0, 1, 2, 3, 4, 5, 6, 7, 8, 9}} {
-		got := dashPick(agents, k)
-		if len(got) != len(want) {
-			t.Errorf("dashPick(%d) = %v, want %v", k, got, want)
-			continue
-		}
-		for i := range got {
-			if got[i] != want[i] {
-				t.Errorf("dashPick(%d) = %v, want %v", k, got, want)
-				break
-			}
-		}
-	}
-	if dashPick(nil, 3) != nil && len(dashPick(nil, 3)) != 0 {
-		t.Error("no agents")
-	}
-}
-
 func TestShowDashSplit(t *testing.T) {
 	for w := 10; w < 200; w += 7 {
 		got := dashSplit(w, []int{25, 30, 19, 26}, []int{22, 28, 20, 23})
@@ -405,75 +338,5 @@ func TestShowDashSplit(t *testing.T) {
 	}
 	if got := dashSplit(0, []int{1, 1}, []int{1, 1}); got[0] != 0 || got[1] != 0 {
 		t.Errorf("no room: %v", got)
-	}
-}
-
-func TestShowHorseGait(t *testing.T) {
-	legs := make([]Leg, 8)
-	if dashGait(10, legs) != 10*2/8 {
-		t.Error("an idle horse crawls")
-	}
-	for i := range legs {
-		legs[i].Busy = true
-	}
-	if dashGait(8, legs) != 10 {
-		t.Errorf("a loaded horse runs: %d", dashGait(8, legs))
-	}
-	// the gait repeats every 32 frames at every pace, for negative frames too, and a huge frame does not overflow
-	for busy := 0; busy <= 8; busy++ {
-		l := make([]Leg, 8)
-		for i := 0; i < busy; i++ {
-			l[i].Busy = true
-		}
-		for _, f := range []int{-100, -33, -1, 0, 5, 31, 32, 1000} {
-			if a, b := dashGait(f, l), dashGait(f+32, l); a != b {
-				t.Errorf("%d busy legs: the gait at frame %d is %d and at frame %d %d", busy, f, a, f+32, b)
-			}
-		}
-		for _, f := range []int{math.MinInt, math.MaxInt, 1 << 62} {
-			if g := dashGait(f, l); g < 0 || g > 38 {
-				t.Errorf("%d busy legs: the gait at frame %d is %d", busy, f, g)
-			}
-		}
-	}
-	got := dashLegs([]AgentRow{{RoleColor: 3, State: StateTool}, {RoleColor: 4, State: StateThinking}, {State: StateEdit}, {}, {}})
-	if !got[0].Busy || got[1].Busy || !got[2].Busy || got[3].Busy || got[0].Color != 3 || got[1].Color != 4 || got[5].Color != 5 || got[7].Color != 7 {
-		t.Errorf("legs: %+v (a thinking agent is not running a tool; a leg with no agent keeps the colour of its place)", got)
-	}
-	// more than eight workers share the legs round robin: the ninth is on leg 0, the tenth on leg 1
-	nine := make([]AgentRow, 10)
-	nine[8].State, nine[9].State = StateTool, StateDone
-	if got = dashLegs(nine); !got[0].Busy || got[1].Busy {
-		t.Errorf("the ninth agent runs a tool on leg 0 and the tenth is done on leg 1: %+v", got)
-	}
-	// a leg is a role: the manager and the mailman are no leg, nine backends are the backend leg (2), and the other legs keep their places
-	team := []AgentRow{{Role: "manager", RoleColor: 0, State: StateTool}, {Role: "mailman", RoleColor: 6, State: StateEdit}}
-	for k := 0; k < 9; k++ {
-		team = append(team, AgentRow{Role: "backend", RoleColor: 1})
-	}
-	if got = dashLegs(team); got[2].Busy || got[2].Color != 1 || got[0].Color != 0 || got[1].Color != 1 || got[7].Color != 7 {
-		t.Errorf("the manager or the mailman took a leg, or the backends took more than one: %+v", got)
-	}
-	team[10].State = StateTool
-	if got = dashLegs(team); !got[2].Busy || got[0].Busy || got[1].Busy {
-		t.Errorf("the ninth backend runs a tool on the backend leg: %+v", got)
-	}
-	// a team of 32, four of each of eight roles: one leg per role, in the team's order, busy while any of its four works
-	var crew []AgentRow
-	for r := 0; r < 8; r++ {
-		for k := 0; k < 4; k++ {
-			crew = append(crew, AgentRow{Role: fmt.Sprintf("role%d", r), RoleColor: 10 + r})
-		}
-	}
-	crew[4*5+3].State = StateEdit // the fourth worker of the sixth role
-	got = dashLegs(crew)
-	for r, l := range got {
-		if l.Color != 10+r || l.Busy != (r == 5) {
-			t.Errorf("crew leg %d = %+v, want the colour of role %d, busy only for role 5", r, l, r)
-		}
-	}
-	// the built-in roles are on their own legs whatever the order of the workers: a reviewer listed first is still on leg 7
-	if got = dashLegs([]AgentRow{{Role: "reviewer", RoleColor: 4, State: StateTool}, {Role: "architect", RoleColor: 9}}); !got[7].Busy || got[7].Color != 4 || got[0].Color != 9 || got[0].Busy {
-		t.Errorf("built-in roles on their legs: %+v", got)
 	}
 }

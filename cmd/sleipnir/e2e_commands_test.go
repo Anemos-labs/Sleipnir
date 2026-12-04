@@ -85,7 +85,6 @@ func TestCommandExitStatus(t *testing.T) {
 		{"an unknown flag of init", []string{"init", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
 		{"a malformed value of a flag", []string{"run", "--max-steps", "many", "x"}, 2, nil, []string{"invalid value", "max-steps"}},
 		{"run with no goal", []string{"run"}, 1, nil, []string{"sleipnir: run: a prompt is required"}},
-		{"swarm with a bad count", []string{"swarm", "many", "goal"}, 1, nil, []string{"the first argument is the number of workers"}},
 		{"doctor of an endpoint without a model", []string{"doctor", "--base-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--model is required with --base-url"}},
 		{"doctor without an endpoint", []string{"doctor", "--model", "m", "--provider", "custom"}, 1, nil, []string{`provider "custom" needs --base-url`}},
 		{"init --local-url without --user", []string{"init", "--local-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--local-url goes with --user"}},
@@ -125,16 +124,13 @@ func TestInit(t *testing.T) {
 		var cfg struct {
 			Models      struct{ Default string }
 			Permissions struct{ Deny []string }
-			Swarm       struct {
-				MaxWorkers int `json:"max_workers"`
-			}
 		}
 		b, err := os.ReadFile(filepath.Join(w.project, ".sleipnir", "config.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		decode(t, "config.json", string(b), &cfg)
-		if cfg.Models.Default != "heimdallm/vendor/model" || len(cfg.Permissions.Deny) != 2 || cfg.Swarm.MaxWorkers != 12 {
+		if cfg.Models.Default != "heimdallm/vendor/model" || len(cfg.Permissions.Deny) != 2 {
 			t.Errorf("config.json: %s", b)
 		}
 		if _, err := os.Stat(filepath.Join(w.project, "AGENTS.md")); err != nil {
@@ -177,6 +173,14 @@ func TestInit(t *testing.T) {
 		}
 		assertRun(t, w.run("", "init", "--user"), 1, nil, []string{"already exists"})
 	})
+	// Without a model the next step is the chat's first run, which asks for a key and a model, and not a probe of a model that has no name.
+	t.Run("the user's own, without a model", func(t *testing.T) {
+		w := newWorld(t, "")
+		if err := os.Remove(filepath.Join(w.home, ".sleipnir", "config.json")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		assertRun(t, w.run("", "init", "--user"), 0, nil, []string{"no model is set", "next: run sleipnir in your project", "!<model>", "!doctor"})
+	})
 }
 
 // config says where each value came from, prints the merged result with --json, and stops
@@ -188,7 +192,7 @@ func TestConfig(t *testing.T) {
 	r := w.run("", "config")
 	assertRun(t, r, 0, []string{"!{"}, []string{
 		"layers (lowest precedence first):", "user", "config.json (found)", "project", "(not found)",
-		"providers", "models", "configuration is valid", "swarm.isolation: none", "swarm.mailman: off",
+		"providers", "models", "configuration is valid", "agents (default): the session's model, for every kind of work",
 	})
 
 	r = w.run("", "config", "--json")
@@ -213,9 +217,8 @@ func TestConfig(t *testing.T) {
 		name, body string
 		want       []string
 	}{
-		{"a wrong type", `{"swarm": {"max_workers": "lots"}}`, []string{"config.json:1:", "swarm.max_workers", "expected an integer"}},
-		{"a syntax error", "{\n  \"swarm\": {\n    \"max_workers\": 3,,\n  }\n}\n", []string{"config.json:3:"}},
-		{"the old name of the worker ceiling", `{"swarm": {"max_agents": 9}}`, []string{"config.json:1:", "swarm.max_agents: renamed to swarm.max_workers", `"max_workers": 8`}},
+		{"a wrong type", `{"agents": {"max_depth": "lots"}}`, []string{"config.json:1:", "agents.max_depth", "expected an integer"}},
+		{"a syntax error", "{\n  \"agents\": {\n    \"max_depth\": 3,,\n  }\n}\n", []string{"config.json:3:"}},
 		// Not "allow": the keys a project may not set without trust are dropped before they are
 		// read, so a typo in one is not reported.
 		{"a rule that does not parse", `{"permissions": {"deny": ["Bash(git status"]}}`, []string{"permissions.deny[0]", "missing closing parenthesis"}},
@@ -242,7 +245,7 @@ func TestRunOutput(t *testing.T) {
 
 	t.Run("text", func(t *testing.T) {
 		r := w.run("", "run", "@hello")
-		assertRun(t, r, 0, nil, []string{"sleipnir dev · mock-1 · session ", "── ", " · 1 steps · $", " · cache hit ", " · 0 compactions · "})
+		assertRun(t, r, 0, nil, []string{"sleipnir dev · mock-1 · session ", "── ", " · 1 step · $", " · cache hit ", " · 0 compactions · "})
 		if strings.TrimSpace(r.stdout) != "hi there" {
 			t.Errorf("stdout is %q: the answer and nothing else", r.stdout)
 		}
@@ -404,11 +407,10 @@ func TestDemoAndInspect(t *testing.T) {
 		var sum struct {
 			Session struct {
 				ID, Model string
-				Swarm     bool
 			}
 		}
 		decode(t, "inspect --json", r.stdout, &sum)
-		if sum.Session.ID == "" || sum.Session.Model != "demo-model" || !sum.Session.Swarm {
+		if sum.Session.ID == "" || sum.Session.Model != "demo-model" {
 			t.Errorf("inspect --json: %s", r.stdout)
 		}
 	})
@@ -625,11 +627,11 @@ func TestSim(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"compare", []string{"--mode", "compare"}, []string{"workload: 4 workers", "naive whole-history", "sleipnir layered", "provider: explicit-cache"}},
-		{"compare, marketplace cache", []string{"--mode", "compare", "--provider", "marketplace"}, []string{"workload: 4 workers", "sleipnir layered", "provider: "}},
+		{"compare", []string{"--mode", "compare"}, []string{"workload: 4 agents", "naive whole-history", "sleipnir layered", "provider: explicit-cache"}},
+		{"compare, marketplace cache", []string{"--mode", "compare", "--provider", "marketplace"}, []string{"workload: 4 agents", "sleipnir layered", "provider: "}},
 		{"scenarios", []string{"--mode", "scenarios"}, []string{"scenario", "typical", "short tasks", "long tasks", "cold launches", "small repo", "bloated pins", "huge exploration"}},
 		{"pins", []string{"--mode", "pins"}, []string{"pins(k)", "shared/role"}},
-		{"agents", []string{"--mode", "agents"}, []string{"workers", "naive+sum"}},
+		{"agents", []string{"--mode", "agents"}, []string{"agents", "naive+sum"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := w.run("", append([]string{"sim", "--agents", "4"}, tc.args...)...)

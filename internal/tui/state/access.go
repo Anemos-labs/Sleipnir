@@ -2,7 +2,6 @@ package state
 
 import (
 	"encoding/json"
-	"sort"
 	"time"
 )
 
@@ -11,7 +10,8 @@ import (
 // each time, these cost the size of what they return.
 
 // AgentLite returns a copy of the agent with the id without its histories: Hits holds only First (the number of main requests
-// answered), and Compacts, Anomalies and Scope are empty. The prompt stack's sections and breakpoints are copied.
+// answered), and Compacts and Anomalies are empty. The prompt stack's sections and breakpoints are copied. Depth is the one its
+// agent.spawn gave (Roster and Snapshot give the depth in the tree as it is displayed).
 func (s *State) AgentLite(id string) (Agent, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -19,8 +19,8 @@ func (s *State) AgentLite(id string) (Agent, bool) {
 	if a == nil {
 		return Agent{}, false
 	}
-	v := a.Agent
-	v.Scope, v.Leases, v.Compacts, v.Anomalies = nil, nil, nil, nil
+	v := a.lite(a.Depth)
+	v.Compacts, v.Anomalies = nil, nil
 	v.Stack.Sections = copyOf(a.Stack.Sections)
 	v.Stack.Breakpoints = copyOf(a.Stack.Breakpoints)
 	v.Stack.SystemHashes = copyOf(a.Stack.SystemHashes)
@@ -53,17 +53,17 @@ func (s *State) AgentIDs() []string {
 	return out
 }
 
-// Roster returns every agent in display order as AgentLite does, with Scope filled in (the paths of the tasks it holds).
+// Roster returns the agent tree in display order (see Snapshot.Agents) without the agents' histories and prompt stacks: what a
+// tree of agents draws. Depth is the depth in that order.
 func (s *State) Roster() []Agent {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	scopes := s.scopes()
 	ags := s.sortedAgents()
+	depths := treeDepths(ags)
 	out := make([]Agent, 0, len(ags))
 	for _, a := range ags {
-		v := a.Agent
-		v.Leases, v.Compacts, v.Anomalies = nil, nil, nil
-		v.Scope = copyOf(scopes[a.ID])
+		v := a.lite(depths[a.ID])
+		v.Compacts, v.Anomalies = nil, nil
 		v.Stack.Sections, v.Stack.Breakpoints, v.Stack.SystemHashes = nil, nil, nil
 		v.Hits = Hits{First: a.hitIdx}
 		out = append(out, v)
@@ -137,57 +137,6 @@ func (s *State) LastCompaction(id string) (Compaction, bool) {
 	return *a.compacts.at(a.compacts.len() - 1), true
 }
 
-// Task returns a copy of the task with the id, with its derived column (Task.State).
-func (s *State) Task(id string) (Task, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	ts := s.tasks[id]
-	if ts == nil {
-		return Task{}, false
-	}
-	t := ts.Task
-	t.State = deriveTask(ts)
-	t.Deps, t.Files = copyOf(t.Deps), copyOf(t.Files)
-	return t, true
-}
-
-// TaskIDs lists the ids of the tasks, by number (T2 before T10).
-func (s *State) TaskIDs() []string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	out := make([]string, 0, len(s.tasks))
-	for id := range s.tasks {
-		out = append(out, id)
-	}
-	sort.Slice(out, func(i, j int) bool { return taskLess(out[i], out[j]) })
-	return out
-}
-
-// Board returns the board's version, counts and alerts without its tasks.
-func (s *State) Board() Board {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	b := Board{Version: s.board.version, Notes: len(s.board.notes), Dropped: s.board.dropped, Alerts: copyOf(s.board.alerts)}
-	for _, ts := range s.tasks {
-		switch deriveTask(ts) {
-		case TaskTodo:
-			b.Counts.Todo++
-		case TaskRunning:
-			b.Counts.Running++
-			if ts.Status == "blocked" {
-				b.Counts.Blocked++
-			}
-		case TaskVerifying:
-			b.Counts.Verifying++
-		case TaskMerged:
-			b.Counts.Merged++
-		case TaskFailed:
-			b.Counts.Failed++
-		}
-	}
-	return b
-}
-
 // GovernorAt returns the governor as of now (the requests per minute counted over the 60 seconds before now).
 func (s *State) GovernorAt(now time.Time) Governor {
 	s.mu.RLock()
@@ -244,25 +193,11 @@ func (s *State) Totals() Totals {
 	return s.totals
 }
 
-// Mail returns the mail counts and the mailman's state, without the messages.
-func (s *State) Mail() Mail {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return Mail{Counts: s.mail.counts, Mailman: s.mail.mailman}
-}
-
 // Goal returns the standing goal as the log last described it, nil when none was recorded.
 func (s *State) Goal() *Goal {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.goalSnapshot()
-}
-
-// Stalls returns the open supervision findings, oldest first.
-func (s *State) Stalls() []Stall {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.stallsSnapshot()
 }
 
 // ToolSummary says what a tool call was asked to do, in a short line, exactly as Agent.ToolSummary shows it for a call the State
@@ -275,8 +210,9 @@ func ToolSummary(name string, input json.RawMessage) string {
 	return toolSummary(name, &in)
 }
 
-// ToolStatus is the Status an agent shows while the tool runs: editing for edit, write and apply_patch, waiting for wait, else tool.
-func ToolStatus(name string) Status { return toolStatus(name) }
+// ToolStatus is the Status an agent shows while the tool runs: editing for edit, write and apply_patch, else tool. (A wait of the
+// agent tool shows waiting; that depends on its input, which this does not have: ToolStatusOf does.)
+func ToolStatus(name string) Status { return toolStatus(name, "") }
 
 // LayerSplit splits an agent's latest prompt into G0..G5 tokens as the terminal's stack bar does (G6 folded into G5); g0 is the
 // constitution estimate. The request sizes G1 to G4 (the sections shared, role, notes and spine); what it does not size, the
@@ -307,4 +243,11 @@ func LayerSplit(a Agent, g0 int) [6]int {
 		}
 	}
 	return out
+}
+
+// ToolStatusOf is ToolStatus for a call whose input is known: the agent tool's wait is waiting (for child agents).
+func ToolStatusOf(name string, input json.RawMessage) Status {
+	var in toolInput
+	_ = json.Unmarshal(input, &in) // a malformed input only loses the action
+	return toolStatus(name, in.Action)
 }

@@ -100,7 +100,7 @@ func DefaultApplyPolicy() ApplyPolicy {
 		UserInstructionKey:       "instructions",
 		UserInstructionMaxTokens: 2000,
 		TaskMaxTokens:            8000,
-		MaxAssignmentBytes:       210000, // above the swarm's bound on one claimed assignment (200000), so a contract it accepted is never cut
+		MaxAssignmentBytes:       210000, // an assignment the harness hands an agent is kept whole up to this size
 		MaxInstructionTokens:     12000,
 		MaxSpineTokens:           3000,
 		MaxNoteOps:               64,
@@ -757,7 +757,7 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 	if len(cuts) > 0 {
 		warns = append(warns, "user text kept as beginning and end only (full text: recall): "+strings.Join(cuts, "; "))
 	}
-	// A task the harness handed to the agent in a turn (a reused swarm worker's next
+	// A task the harness handed to the agent in a turn (a reused agent's next
 	// assignment) takes over the assignment section when its turn is folded; the newest
 	// folded one wins. The section is the harness's: this and the spawn are the only
 	// writers, and a task is never pinned as the user's instructions. A kickoff that

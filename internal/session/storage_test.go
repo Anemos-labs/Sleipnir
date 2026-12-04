@@ -2,16 +2,18 @@ package session_test
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/gitx"
-	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/workspace"
 )
@@ -177,74 +179,111 @@ func TestAutoCleanRunsOnceADayUnlessTurnedOffAndKeepsEverySession(t *testing.T) 
 	}
 }
 
-// The trees of a stopped team that hold nothing of their own (their work was merged) are reclaimed once the session has gone idle,
-// and the session still resumes: its next turn makes the trees it needs again and its result reaches the checkout.
-func TestIdleTeamTreesAreReclaimedAndTheSessionStillResumes(t *testing.T) {
+// The worktrees a stored session recorded (its session.isolation record) that hold nothing of their own are reclaimed once the
+// session has gone idle, and the session's history stays.
+func TestIdleRecordedTreesAreReclaimedAndTheHistoryStays(t *testing.T) {
 	t.Setenv("SLEIPNIR_HOME", "")
 	repo := isoRepo(t)
-	var sc *isoScript
-	client, model := startMock(t, func(c *mock.Call) mock.Reply { return sc.respond(c) })
-	o := isoOptions(t, repo, client, model, "s-reclaim")
-	o.Interactive = true
-	o.Dir = filepath.Join(session.SessionsDir(o.Home), o.ID) // recorded in the data directory, as a session is by default
-	sc = newIsoScript(t, repo, treesOf(o, "s-reclaim"), 1)
-	sc.turns = [][]string{{"d1.txt:Add d1.txt"}}
-	s, err := session.New(context.Background(), o)
+	home := t.TempDir()
+	dir, trees, m := forgeIsolated(t, home, repo, "20260101-000000-abcdef")
+	ctx := context.Background()
+	tr, err := m.Create(ctx, "be-1", workspace.CreateOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Run(context.Background(), "first"); err != nil {
-		t.Fatal(err)
-	}
-	dir := s.Dir
-	if err := s.Close(); err != nil {
-		t.Fatal(err)
-	}
-	trees := treesOf(o, "s-reclaim")
 	if n := session.DirSize(trees); n == 0 {
-		t.Fatal("the team left no trees to reclaim")
+		t.Fatal("no trees to reclaim")
 	}
-	ctx := context.Background()
 	now := time.Now()
 	// Not idle yet: nothing is touched.
-	if rep, err := session.CleanStorage(ctx, o.Home, session.CleanOptions{TreesIdle: time.Hour, Now: now}); err != nil || rep.Idle != 0 {
-		t.Fatalf("a session stopped a moment ago lost its trees: %+v %v", rep, err)
+	if rep, err := session.CleanStorage(ctx, home, session.CleanOptions{TreesIdle: time.Hour, Now: now}); err != nil || rep.Idle != 0 {
+		t.Fatalf("a session written a moment ago lost its trees: %+v %v", rep, err)
 	}
-	// The run's process is this one; a real stopped session's is gone.
-	ents, _ := os.ReadDir(trees)
-	for _, e := range ents {
-		crash(t, repo, filepath.Join(trees, e.Name()))
-	}
+	// The tree's owner is this process; a real stopped session's is gone.
+	crash(t, repo, tr.Path)
 	ageAll(t, dir, now.Add(-48*time.Hour))
-	rep, err := session.CleanStorage(ctx, o.Home, session.CleanOptions{TreesIdle: time.Hour, Now: now})
+	rep, err := session.CleanStorage(ctx, home, session.CleanOptions{TreesIdle: time.Hour, Now: now})
 	if err != nil || rep.Idle != 1 || rep.TreesBytes == 0 || len(rep.Errors) > 0 {
-		t.Fatalf("the idle team's trees were not reclaimed: %+v %v", rep, err)
+		t.Fatalf("the idle session's trees were not reclaimed: %+v %v", rep, err)
 	}
-	if _, err := os.Stat(filepath.Join(trees, "be-1")); !os.IsNotExist(err) {
+	if _, err := os.Stat(tr.Path); !os.IsNotExist(err) {
 		t.Fatalf("be-1's tree is still there: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "events.jsonl")); err != nil {
 		t.Fatalf("the session's history went with its trees: %v", err)
 	}
+}
 
-	sc2 := newIsoScript(t, repo, trees, 1)
-	sc2.turns = [][]string{{"d1.txt:Add d1.txt"}, {"d2.txt:Add d2.txt"}} // the manager's restored conversation holds the first turn
-	sc = sc2
-	o.Resume = dir
-	s2, err := session.New(context.Background(), o)
+// forgeIsolated records a stored session id of the project at repo, in the sessions directory of home, whose log holds the worktree
+// record (session.isolation) of trees under session.WorktreesDir(home): its directory, the trees' directory, and a manager of them.
+func forgeIsolated(t *testing.T, home, repo, id string) (dir, trees string, m *workspace.Manager) {
+	t.Helper()
+	r, err := gitx.Open(repo)
 	if err != nil {
-		t.Fatalf("the session no longer resumes: %v", err)
-	}
-	defer s2.Close()
-	if _, err := s2.Run(context.Background(), "second"); err != nil {
 		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(repo, "d2.txt")); !strings.HasPrefix(got, "made by be-") {
-		t.Fatalf("after resuming, d2.txt = %q", got)
+	base := git(t, repo, "rev-parse", "HEAD")
+	dir = filepath.Join(session.SessionsDir(home), id)
+	trees = filepath.Join(session.WorktreesDir(home), id)
+	l, err := events.Open(dir, id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := readFile(t, filepath.Join(repo, "d1.txt")); got != "made by be-1\n" {
-		t.Fatalf("the first turn's result: %q", got)
+	l.Emit("", events.TypeSessionStart, map[string]any{"root": repo, "cwd": repo})
+	l.Emit("", "session.isolation", map[string]any{"version": 1, "root": repo, "cwd": repo, "dir": trees, "prefix": "sleipnir/" + id, "base": base})
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
 	}
+	return dir, trees, &workspace.Manager{Repo: r, Dir: trees, Prefix: "sleipnir/" + id, Base: base}
+}
+
+// deadPID is the pid of a process that has exited.
+func deadPID(t *testing.T) int {
+	t.Helper()
+	c := exec.Command("sh", "-c", "exit 0")
+	if err := c.Run(); err != nil {
+		t.Fatal(err)
+	}
+	return c.Process.Pid
+}
+
+// crash makes the marker of the tree at path say its owner is gone.
+func crash(t *testing.T, repo, path string) {
+	t.Helper()
+	markers, _ := filepath.Glob(filepath.Join(repo, ".git", "worktrees", "*", "sleipnir-workspace.json"))
+	for _, mk := range markers {
+		var doc map[string]any
+		if err := json.Unmarshal([]byte(readFile(t, mk)), &doc); err != nil {
+			t.Fatal(err)
+		}
+		if mp, _ := doc["path"].(string); mp != path && !sameDir(mp, path) {
+			continue
+		}
+		doc["pid"] = deadPID(t)
+		delete(doc, "start")
+		b, _ := json.Marshal(doc)
+		if err := os.WriteFile(mk, b, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatalf("no marker for %s", path)
+}
+
+// sameDir reports whether a and b name the same directory once links are resolved (macOS's temporary directory is under a link).
+func sameDir(a, b string) bool {
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
 
 // The usage lists the areas of the data directory, scratch apart from the sessions, and the worktrees of earlier versions.

@@ -20,7 +20,7 @@ import (
 // agent's tree is a linked worktree of that repository whose files were
 // populated by a copy-on-write clone of the pristine tree instead of a checkout.
 // From there on nothing distinguishes it from worktree mode: Diff, Changed,
-// Commit, Reset, the merge queue and Finish are the same code.
+// Commit and Reset are the same code.
 
 const shadowMarkerFile = "sleipnir-shadow.json"
 
@@ -147,7 +147,7 @@ func (m *Manager) populateCopy(ctx context.Context, t *Tree) error {
 
 // Close removes every tree this manager created (refusing, like Remove, trees
 // with unmerged work unless force), and in copy mode the private snapshot
-// repository. The merge queue's tree is closed by Queue.Close.
+// repository.
 func (m *Manager) Close(ctx context.Context, force bool) error {
 	if err := m.ensure(ctx); err != nil {
 		return err

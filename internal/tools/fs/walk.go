@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
 type walkKind int
@@ -198,4 +200,20 @@ func (w *walker) dirWalk(dir string, rel []string) (stop bool) {
 		}
 	}
 	return false
+}
+
+// WalkFiles calls fn with the absolute and the slash-separated relative path of every regular file below root that the grep and
+// glob tools would search: symbolic links are not followed, .git is skipped, and the .gitignore files of root, of the directories
+// below it and of its ancestors up to the enclosing repository's root are honoured. Files come in name order, depth first. fn
+// returns false to stop. truncated reports a walk stopped by its bound on visited entries or by ctx.
+func WalkFiles(ctx context.Context, root string, fn func(path, rel string) bool) (truncated bool) {
+	k := &call{ctx: ctx, env: &tools.Env{Root: root, Cwd: root}}
+	w := k.newWalker(root, true)
+	w.run(func(e entry) walkAction {
+		if e.kind == kindFile && !fn(e.path, e.rel) {
+			return walkStop
+		}
+		return walkContinue
+	})
+	return w.truncated || w.cancelled
 }

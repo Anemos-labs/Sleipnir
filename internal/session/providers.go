@@ -763,6 +763,17 @@ func findEntry(entries []gateway.Entry, id string) (gateway.Entry, bool) {
 	return gateway.Entry{}, false
 }
 
+// keptCatalog is the copy of baseURL's catalogue kept under cacheDir, whatever its age; nil when there is none.
+func keptCatalog(cacheDir, baseURL string) []gateway.Entry {
+	sum := sha256.Sum256([]byte(baseURL))
+	b, err := os.ReadFile(filepath.Join(cacheDir, "catalog-"+hex.EncodeToString(sum[:6])+".json"))
+	var es []gateway.Entry
+	if err != nil || json.Unmarshal(b, &es) != nil {
+		return nil
+	}
+	return gateway.Vet(es)
+}
+
 // loadCatalog is the catalogue of baseURL: the copy kept under cacheDir when it is younger
 // than catalogTTL and passes gateway.Vet, else a download (six seconds at most), which is
 // then kept. nil when there is neither. A kept copy that does not list model id (non-empty)

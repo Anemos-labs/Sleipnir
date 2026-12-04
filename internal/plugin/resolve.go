@@ -35,7 +35,7 @@ type Choice struct {
 
 // Input is what Resolve composes: a profile and the explicit choices. Several
 // choices may be given for one id (a plugin row and an older setting such as
-// swarm.mailman); the one from the highest layer wins, a later one on a tie.
+// tools.builtin_skills); the one from the highest layer wins, a later one on a tie.
 type Input struct {
 	Profile  string
 	Choices  map[string][]Choice
@@ -56,7 +56,7 @@ const (
 	StateOff     = "off"
 	StatePending = "pending" // on, but a requirement is not
 	StateError   = "error"   // on, but it cannot be activated (a cycle, a failed activation)
-	StateRestart = "restart" // changed since the session started; applies when the team starts again
+	StateRestart = "restart" // changed since the session started; applies when the session starts again
 )
 
 // Status is a plugin's resolved state.
@@ -340,7 +340,7 @@ func (s *Set) Off() []string {
 // MarkRestart marks every plugin whose enabled state differs between the
 // running set and next (what the configuration now says) as waiting for a
 // restart, on a copy of next. It reports whether any did. A plugin that a
-// flag of the running session decided (--mailman, --no-web) keeps the running
+// flag of the running session decided (--no-web), or that needs one it turned off, keeps the running
 // row: a restart parses the same flags again, so the configuration files alone
 // do not say what it will be.
 func MarkRestart(running, next *Set) (*Set, bool) {
@@ -352,17 +352,17 @@ func MarkRestart(running, next *Set) (*Set, bool) {
 	for _, st := range next.list {
 		c := *st
 		r, ok := running.byID[st.ID]
-		if ok && r.Layer == LayerFlag {
+		if ok && (r.Layer == LayerFlag || st.State == StateOn && r.State == StatePending && running.heldByFlag(r, 0)) {
 			c = *r
 		} else if ok && (r.State == StateOn) != (st.State == StateOn) && !st.Live {
-			c.Reason = fmt.Sprintf("turns %s when the team starts again", map[bool]string{true: "on", false: "off"}[st.State == StateOn])
+			c.Reason = fmt.Sprintf("turns %s when the session starts again", map[bool]string{true: "on", false: "off"}[st.State == StateOn])
 			c.State = StateRestart
 			any = true
 		} else if !st.Live && st.State == StateOn && (!ok || r.External && r.Version != st.Version) {
 			// installed, or replaced by another version, since the session started: it runs what it had until then
-			c.Reason = "installed since this session started: it starts when the team starts again"
+			c.Reason = "installed since this session started: it starts when the session starts again"
 			if ok {
-				c.Reason = "updated to " + st.Version + ": the new version starts when the team starts again"
+				c.Reason = "updated to " + st.Version + ": the new version starts when the session starts again"
 			}
 			c.State = StateRestart
 			any = true
@@ -371,6 +371,20 @@ func MarkRestart(running, next *Set) (*Set, bool) {
 		out.byID[c.ID] = &c
 	}
 	return out, any
+}
+
+// heldByFlag reports whether what keeps a pending plugin from running is a requirement, direct or not, that a flag turned off.
+func (s *Set) heldByFlag(st *Status, depth int) bool {
+	if depth > len(s.byID) {
+		return false
+	}
+	for _, id := range st.Requires {
+		r := s.byID[id]
+		if r != nil && r.State != StateOn && (r.Layer == LayerFlag || s.heldByFlag(r, depth+1)) {
+			return true
+		}
+	}
+	return false
 }
 
 // closest returns the known id nearest to s by edit distance, if near enough.

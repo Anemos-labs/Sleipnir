@@ -53,7 +53,7 @@ func printFlags(fs *flag.FlagSet) {
 // gives the resume request for session.Options.Resume: "" for a new session, a
 // session id or directory, or "latest" (the newest session of this project).
 func resumeFlags(fs *flag.FlagSet) func() (string, error) {
-	spec := fs.String("resume", "", "continue an earlier session, of one agent or of a team (its manager and its board): its id, its directory, or 'latest' (this project's newest)")
+	spec := fs.String("resume", "", "continue an earlier session (the main agent's conversation, and its child agents, idle): its id, its directory, or 'latest' (this project's newest)")
 	cont := fs.Bool("continue", false, "continue this project's newest session (same as --resume latest)")
 	return func() (string, error) {
 		switch {
@@ -67,8 +67,8 @@ func resumeFlags(fs *flag.FlagSet) func() (string, error) {
 }
 
 // parseInterspersed parses args like the go flag package but lets flags follow
-// positional arguments, the way git and docker do: `sleipnir swarm 8 "goal"
-// --verify "make test"` must not swallow --verify into the goal. A lone "--"
+// positional arguments, the way git and docker do: `sleipnir run "goal"
+// --agents-max 4` must not swallow --agents-max into the goal. A lone "--"
 // ends flag parsing; everything after it is positional. It returns the
 // positional arguments in order.
 func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {

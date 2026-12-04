@@ -44,8 +44,8 @@
     const V = verOf(id), mv = +snap.metaV || 0, rv = +snap.rosterV || 0, newMeta = !S || mv >= V.meta, newRoster = !S || rv >= V.roster;
     const meta = newMeta ? metaOf(snap.meta) : {};
     if (newMeta) V.meta = Math.max(V.meta, mv); if (newRoster) V.roster = Math.max(V.roster, rv);
-    if (!S) S = ss().make({ id, name: t.name || id, sid: t.sid, gen: snap.gen || t.gen, cwd: t.cwd, headless: t.headless, pinned: t.pinned, order: t.order, meta, roster: roster(snap.roster), recorded: t.kind === 'recorded', follow: !!t.follow });
-    else { S.name = t.name || S.name; S.sid = t.sid || S.sid; S.pinned = !!t.pinned; S.gen = snap.gen || t.gen || S.gen; S.order = t.order || S.order; Object.assign(S.meta, meta); S.roster = snap.roster && newRoster ? roster(snap.roster) : S.roster; if (t.headless) S.meta.headless = true; }
+    if (!S) S = ss().make({ id, name: t.name || id, sid: t.sid, gen: snap.gen || t.gen, cwd: t.cwd, headless: t.headless, pinned: t.pinned, run: t.run, order: t.order, meta, roster: roster(snap.roster), recorded: t.kind === 'recorded', follow: !!t.follow });
+    else { S.name = t.name || S.name; S.sid = t.sid || S.sid; S.pinned = !!t.pinned; S.run = t.run || ''; S.gen = snap.gen || t.gen || S.gen; S.order = t.order || S.order; Object.assign(S.meta, meta); S.roster = snap.roster && newRoster ? roster(snap.roster) : S.roster; if (t.headless) S.meta.headless = true; }
     ss().setStart(S);
     if (meta.queued) S.ui.queued = meta.queued.map(q => ({ id: q.id, text: q.text, kind: q.kind || 'message' }));
     const log = keyframeOf(snap.keyframe).concat((Array.isArray(snap.events) ? snap.events : []).filter(e => e && typeof e === 'object').map(inbound));
@@ -92,7 +92,7 @@
   function failed(id, rec, r) {
     rec.loading = null; const wait = RETRY.steps[rec.tries] != null ? RETRY.steps[rec.tries] : RETRY.later; rec.tries++;
     let S = ss().get(id); const t = L.tabs[id];
-    if (!S && t) S = ss().make({ id, name: t.name || id, sid: t.sid, cwd: t.cwd, headless: t.headless, pinned: t.pinned, order: t.order, meta: {} });
+    if (!S && t) S = ss().make({ id, name: t.name || id, sid: t.sid, cwd: t.cwd, headless: t.headless, pinned: t.pinned, run: t.run, order: t.order, meta: {} });
     if (S) { S.loading = { why: r.message || 'the server did not answer', next: Date.now() + wait, tries: rec.tries }; S.touch(); SL.bus.emit('sessions-changed'); }
     if (rec.tries === 1 && SL.ui && SL.ui.toast) SL.ui.toast('could not load ' + ((S && S.name) || id) + ': retrying (' + (r.message || 'the server did not answer') + ')', 'warm');
     rec.timer = setTimeout(() => { if (L.pending[id] === rec) loadTab(id); }, wait);
@@ -109,11 +109,12 @@
       if (!got.ok && !(got.events || []).length) return failed(id, rec, got.r || {});
       const events = (got.events || []).filter(e => e && typeof e === 'object').map(inbound).sort((a, b) => a.t - b.t || (a.seq || 0) - (b.seq || 0));
       let S = ss().get(id);
-      if (!S) S = ss().make({ id, name: t.name || id, sid: t.sid, cwd: t.cwd, headless: t.headless, order: t.order != null ? t.order : 1000, recorded: true, follow: true, meta: { headless: !!t.headless, mailman: !!recordedRow(t.sid).mailman }, roster: rosterOf(events) });
+      if (!S) S = ss().make({ id, name: t.name || id, sid: t.sid, cwd: t.cwd, headless: t.headless, order: t.order != null ? t.order : 1000, recorded: true, follow: true, meta: { headless: !!t.headless, model: t.model || '', mode: t.mode || 'default' }, roster: rosterOf(events) });
       else S.roster = rosterOf(events);
       const last = events.length ? events[events.length - 1] : null;
       S.reset(events, events.reduce((n, e) => Math.max(n, e.seq || 0), 0), last ? last.t : 0); S.truncated = got.cut ? events.length : 0; S.loading = null;
       delete L.pending[id];
+      (rec.metas || []).forEach(f => H.meta(f));   /* what its log said of its model and mode while the history loaded */
       rec.frames.forEach(f => applyEv(S, f));
       SL.bus.emit('roster-changed', S); SL.bus.emit('sessions-changed'); if (SL.loop) SL.loop.dirty = true;
       return S;
@@ -122,8 +123,8 @@
   }
   /** A followed session's roster grows with the agents its events name (no roster frame comes with a watch tab). */
   function ensureAgents(S, ev) {
-    const id = ev.k === 'ask' ? ev.q && ev.q.agent : ev.k === 'mail' ? null : ev.id;
-    if (!id || S.roster.some(r => r.id === id) || !/^[a-z]+-\d+$/.test(id)) return;
+    const id = ev.k === 'ask' ? ev.q && ev.q.agent : ev.k === 'say' || ev.k === 'sys' || ev.k === 'steer' || ev.k === 'interrupt' ? null : ev.id;
+    if (!id || S.roster.some(r => r.id === id)) return;
     const r = rosterOf(S.log.concat([ev])).find(x => x.id === id); if (!r) return;
     S.roster = S.roster.concat([r]); SL.model.addAgent(S.wm, r); if (S.m) SL.model.addAgent(S.m, r); SL.bus.emit('roster-changed', S);
   }
@@ -165,7 +166,7 @@
       if (d.op !== 'remove') L.tabs[t.id] = t;
       if (d.op === 'remove') { if (SL.data) SL.data.forget(t.id); delete L.pending[t.id]; if (ss().get(t.id)) ss().drop(t.id); return; }
       const S = ss().get(t.id);
-      if (d.op === 'update' && S) { S.name = t.name || S.name; S.sid = t.sid || S.sid; S.pinned = !!t.pinned; S.order = t.order != null ? t.order : S.order; if (t.headless) S.meta.headless = true; else if (isWatch(t.id)) S.meta.headless = false; S.touch(); SL.bus.emit('sessions-changed'); return; }
+      if (d.op === 'update' && S) { S.name = t.name || S.name; S.sid = t.sid || S.sid; S.pinned = !!t.pinned; S.run = t.run || ''; S.order = t.order != null ? t.order : S.order; if (t.headless) S.meta.headless = true; else if (isWatch(t.id)) S.meta.headless = false; S.touch(); SL.bus.emit('sessions-changed'); return; }
       if (!S || d.op === 'add') loadTab(t.id);
     },
     reset(d) { const S = ss().get(d.tab); if (!S && !L.pending[d.tab]) return; L.gen[d.tab] = d.gen; loadTab(d.tab, { fresh: true }); },
@@ -257,16 +258,24 @@
 
   /* ---------------- recorded sessions opened read-only, or followed ---------------- */
   const PAGE = 5000, MAX_EVENTS = 400000, FOLLOW_MS = 2000;
-  /** The short name of the harness's own mailman (swarm.MailmanRole): a service of the harness, in no roster and no worker. */
-  const MAILMAN_CODE = 'mm';
-  /** The agents of a recorded log, in the order they first act: the manager first, workers on legs by that order. The mailman is no
-   *  agent of the team (a hosted tab's roster leaves it out too), though its own cache breaks name it. */
+  /** The agents of a recorded log, which carries no roster: the main agent first, then every other agent an event names, in the order they
+   *  first act. A child's start row ("started NAME (WORK, MODEL) for PARENT · …", the sys row the server writes when it starts) says its
+   *  kind of work, its model and who started it; an agent with no such row is a child of the main agent. */
+  const STARTED = /^started ([A-Za-z0-9_.-]{1,64}) \(([a-z]{1,16}), ([^)]{0,200})\)(?: for ([A-Za-z0-9_.-]{1,64}))?/;
   function rosterOf(events) {
-    const ids = ['mgr'], seen = { mgr: true }, codeRole = {}; Object.keys(SL.D.roles).forEach(r => { codeRole[SL.D.roles[r].code] = r; });
-    events.forEach(e => { const id = e.k === 'mail' ? null : e.k === 'ask' ? e.q && e.q.agent : e.id; if (!id || seen[id] || !/^[a-z]+-\d+$/.test(id) || id.split('-')[0] === MAILMAN_CODE) return; seen[id] = true; ids.push(id); });
-    return ids.map((id, i) => { const code = id === 'mgr' ? 'mgr' : id.split('-')[0], role = id === 'mgr' ? 'manager' : codeRole[code] || code, ro = !!(SL.D.roles[role] && SL.D.roles[role].ro); return { id, role, code, nth: id === 'mgr' ? 0 : +id.split('-')[1] || 1, k: i, leg: id === 'mgr' ? -1 : (i - 1) % 8, scope: id === 'mgr' ? '**' : ro ? '- (read-only)' : '', ro, model: '', spawn: 0 }; });
+    const ids = ['main'], seen = { main: true, mgr: true }, info = {};
+    events.forEach(e => {
+      if (e.k === 'sys' && typeof e.text === 'string' && e.ag) { const m = STARTED.exec(e.text); if (m && m[1] === e.ag && !info[e.ag]) info[e.ag] = { work: m[2], model: m[3], parent: m[4] || 'main' }; }
+      const id = e.k === 'ask' ? e.q && e.q.agent : e.k === 'sys' ? (info[e.ag] ? e.ag : null) : e.k === 'say' || e.k === 'steer' || e.k === 'interrupt' ? null : e.id;
+      if (!id || typeof id !== 'string' || seen[id] || id === 'turn' || !SL.u.okId(id)) return; seen[id] = true; ids.push(id);
+    });
+    const depth = id => { let d = 0; for (let p = id, n = 0; p && p !== 'main' && n < 32; p = parentOf(p), n++) d++; return d; };
+    const parentOf = id => { const p = info[id] && info[id].parent; return p && seen[p] ? p : 'main'; }, out = [], walk = p => ids.forEach(id => { if (id !== 'main' && parentOf(id) === p) { out.push(id); walk(id); } });
+    walk('main');   /* tree order: each agent after its parent, children in the order they first acted */
+    ids.forEach(id => { if (id !== 'main' && !out.includes(id)) { info[id] = Object.assign({}, info[id], { parent: 'main' }); out.push(id); } });   /* a parent that names itself, or a loop: under the main agent */
+    return SL.model.cleanRoster(['main'].concat(out).map(id => (id === 'main' ? { id, depth: 0 } : { id, parent: parentOf(id), depth: depth(id), name: id, work: (info[id] && info[id].work) || '', model: (info[id] && info[id].model) || '' })));
   }
-  /** The Sessions view's row of a recorded session ({} when the list does not have it): its model, its mailman mode and its times. */
+  /** The Sessions page's row of a recorded session ({} when the list does not have it): its model and its times. */
   const recordedRow = sid => (ss().recorded || []).find(x => x && x.id === sid) || {};
   /** Fetch a recorded session's UI events from `from` (GET /api/recorded/{sid}/events, page by page) until the server says there are
    *  no more, or MAX_EVENTS (L.maxEvents when set) were read: then cut is true (the log has more than the page holds). Resolves {ok, events, next, cut}. */
@@ -299,15 +308,27 @@
     if (have) { SL.act.switchSession(id); return { ok: true, data: { tab: { id } } }; }
     const got = await recordedEvents(sid, 0);
     if (!got.ok) { if (SL.ui && SL.ui.toast) SL.ui.toast(got.r.message, 'err'); return got.r; }
-    const rec = recordedRow(sid), events = got.events.filter(e => e && typeof e === 'object').map(inbound);
+    const rec = recordedRow(sid), events = spreadByWallClock(got.events.filter(e => e && typeof e === 'object').map(inbound));
     events.sort((a, b) => a.t - b.t || (a.seq || 0) - (b.seq || 0));
-    const S = ss().make({ id, name: rec.name || ('replay ' + sid.slice(9, 15)), sid, recorded: true, follow: !!opt.follow, order: 1e6, cwd: rec.cwd || '', meta: { model: rec.model || '', headless: !!opt.follow, mailman: !!rec.mailman, startedAt: rec.lastWritten && rec.dur ? rec.lastWritten - rec.dur * 1000 : 0 }, roster: rosterOf(events) });
+    const S = ss().make({ id, name: rec.name || ('replay ' + sid.slice(9, 15)), sid, recorded: true, follow: !!opt.follow, order: 1e6, cwd: rec.cwd || '', meta: { model: rec.model || '', headless: !!opt.follow, startedAt: rec.lastWritten && rec.dur ? rec.lastWritten - rec.dur * 1000 : 0 }, roster: rosterOf(events) });
     const last = events.length ? events[events.length - 1] : null;
     S.reset(events, last && last.seq || 0, last ? last.t : 0); S.cursor = got.next; S.truncated = got.cut ? events.length : 0;
     SL.bus.emit('sessions-changed');
-    SL.act.switchSession(id); SL.views.show('replay'); S.seek(0, !opt.follow); S.touch();
+    SL.act.switchSession(id); SL.views.show('chat');
+    /* a recording with no time in it (nothing happened after its start) is shown whole, with why, instead of a replay of 00:00 */
+    if (!(S.wt > 0) && !opt.follow) { if (SL.ui && SL.ui.toast) SL.ui.toast(events.length ? 'this recording has no time to play: it is shown whole' : 'this recording is empty: the session ended before anything happened', 'warm'); }
+    else S.seek(0, !opt.follow);
+    S.touch();
     if (opt.follow) follow(S);
     return { ok: true, data: { tab: { id } } };
+  }
+  /** The events of a recording on a time line: when every event sits at 0 (a log translated as history) but they carry their wall-clock
+   *  time (at, ms), each takes the seconds since the first one's, and one without keeps the time of the event before it. */
+  function spreadByWallClock(events) {
+    if (events.some(e => e.t > 0)) return events;
+    const first = events.find(e => e.at > 0); if (!first) return events;
+    let last = 0; events.forEach(e => { if (e.at > 0) last = Math.max(0, (e.at - first.at) / 1000); e.t = last; });
+    return events;
   }
   /** Read the events a followed log gained since the cursor, every 2 s, until the tab closes. */
   function follow(S) {
@@ -328,7 +349,7 @@
   function placeTab(t) {
     if (!t || !t.id) return null; const have = ss().get(t.id); if (have) return have;
     L.tabs[t.id] = Object.assign({}, L.tabs[t.id] || {}, t);
-    const S = ss().make({ id: t.id, name: t.name || t.id, sid: t.sid, cwd: t.cwd, headless: t.headless, pinned: t.pinned, order: t.order != null ? t.order : 1000, meta: {} });
+    const S = ss().make({ id: t.id, name: t.name || t.id, sid: t.sid, cwd: t.cwd, headless: t.headless, pinned: t.pinned, run: t.run, order: t.order != null ? t.order : 1000, meta: {} });
     SL.bus.emit('sessions-changed'); loadTab(t.id);
     return S;
   }

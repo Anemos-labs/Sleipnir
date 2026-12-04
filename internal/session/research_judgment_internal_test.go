@@ -36,13 +36,3 @@ func TestAResearchGoalIsJudgedFromItsLedger(t *testing.T) {
 		t.Fatal("a goal that drives no run was judged from a research ledger")
 	}
 }
-
-// What a verdict leaves counts its "and N more" entry as N items, so the free-capacity line asks for as many tasks as are missing.
-func TestLeftCountReadsTheMoreEntry(t *testing.T) {
-	if got := leftCount([]string{"a", "b", "and 5 more: research check lists them"}); got != 7 {
-		t.Fatalf("left count %d, want 7", got)
-	}
-	if got := leftCount(nil); got != 0 {
-		t.Fatalf("left count %d, want 0", got)
-	}
-}

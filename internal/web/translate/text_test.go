@@ -43,7 +43,7 @@ func TestNoUntrustedMarkup(t *testing.T) {
 	if askThroughBridge(t, h, perm.Request{Agent: "be-1", Tool: "bash", Command: "echo " + hostile, Summary: "echo"}) {
 		t.Error("a question holding a secret was asked")
 	}
-	h.tr.Emit(&wire.Sys{Ch: "mgr", Glyph: "◇", Text: hostile})
+	h.tr.Emit(&wire.Sys{Ch: "main", Glyph: "◇", Text: hostile})
 	raw := string(lines(h.raws()))
 	for _, bad := range []string{"\x1b", "\u001b", "‮", "​", "\x07", secret, "<script>", "<img"} {
 		if strings.Contains(raw, bad) {
@@ -77,18 +77,18 @@ func TestNoUntrustedMarkup(t *testing.T) {
 func TestTimeAndOrdering(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0.Add(10 * time.Second)})
 	b := newLog(t0)
-	h.feed(b.add(time.Second, "be-1", "agent.spawn", map[string]any{"id": "be-1"})) // before the start
+	h.feed(b.add(time.Second, "be-1", "agent.spawn", map[string]any{"id": "be-1", "parent": "main"})) // before the start
 	h.set(t0.Add(20 * time.Second))
 	h.tr.Emit(&wire.Say{Who: "you", Text: "hi"})
-	h.feed(b.add(5*time.Second, "be-1", "mail.send", map[string]any{"id": "m1", "from": "be-1", "to": "mgr", "text": "late"})) // at 16 s, after a 20 s event
-	h.feed(b.add(30*time.Second, "be-1", "mail.send", map[string]any{"id": "m2", "from": "be-1", "to": "mgr", "text": "later"}))
+	h.feed(b.add(5*time.Second, "be-1", "agent.state", map[string]any{"id": "be-1", "state": "running", "turn": 1})) // at 16 s, after a 20 s event
+	h.feed(b.add(30*time.Second, "be-1", "agent.state", map[string]any{"id": "be-1", "state": "idle", "turn": 1}))
 	evs := h.decoded()
 	if evs[0]["t"] != 0.0 {
 		t.Fatalf("an event before the start: %v", evs[0])
 	}
-	mails := ofKind(evs, "mail")
-	if mails[0]["t"] != 10.0 || mails[1]["t"] != 26.0 {
-		t.Fatalf("mail times: %v", mails)
+	agents := ofKind(evs, "agent")
+	if len(agents) != 3 || agents[1]["t"] != 10.0 || agents[2]["t"] != 26.0 {
+		t.Fatalf("agent times: %v", agents)
 	}
 	checkStream(t, h.raws())
 	if got := h.tr.Now(); got != 26 {
@@ -110,22 +110,18 @@ func TestHonestPrices(t *testing.T) {
 	}
 }
 
-// Usage a subscription plan covered bills nothing (cost 0) and is shown at the API list price: the agent's use event, and the service
-// agents' svc event, carry that figure as list and say plan; an agent on a per-token price has neither.
+// Usage a subscription plan covered bills nothing (cost 0) and is shown at the API list price: the agent's use event carries that
+// figure as list and says plan; an agent on a per-token price has neither.
 func TestPlanUsageIsShownAtTheListPrice(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	b := newLog(t0)
 	h.feed(
-		b.add(time.Second, "", "session.start", map[string]any{"model": "gpt-6-luna", "swarm": true, "mailman": true,
+		b.add(time.Second, "", "session.start", map[string]any{"model": "gpt-6-luna",
 			"models": map[string]any{"gpt-6-luna": map[string]any{"source": "table", "plan": true, "input_per_m": 0.1, "output_per_m": 0.5, "cache_read_per_m": 0.01}}}),
-		b.add(time.Second, "swarm", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "model": "gpt-6-luna", "by": "mgr", "parent": "mgr"}),
-		b.add(time.Second, "swarm", "agent.spawn", map[string]any{"id": "mm-1", "role": "mailman", "service": true, "model": "gpt-6-luna"}),
+		b.add(time.Second, "be-1", "agent.spawn", map[string]any{"id": "be-1", "work": "code", "model": "gpt-6-luna", "parent": "main"}),
 		b.add(time.Second, "be-1", "model.request", map[string]any{"req": "r1", "kind": "main", "model": "gpt-6-luna"}),
 		b.add(time.Second, "be-1", "model.response", map[string]any{"req": "r1", "model": "gpt-6-luna", "usage": map[string]any{"input_tokens": 1000, "cache_read_tokens": 9000, "output_tokens": 200},
 			"cost_usd": 0.0, "list_usd": 0.00029}),
-		b.add(time.Second, "mm-1", "model.request", map[string]any{"req": "m1", "kind": "main", "model": "gpt-6-luna"}),
-		b.add(time.Second, "mm-1", "model.response", map[string]any{"req": "m1", "model": "gpt-6-luna", "usage": map[string]any{"input_tokens": 100, "output_tokens": 20},
-			"cost_usd": 0.0, "list_usd": 0.00002}),
 	)
 	evs := h.decoded()
 	u := ofKind(evs, "use")
@@ -135,10 +131,6 @@ func TestPlanUsageIsShownAtTheListPrice(t *testing.T) {
 	last := u[len(u)-1]
 	if last["id"] != "be-1" || last["cost"] != 0.0 || last["plan"] != true || math.Abs(last["list"].(float64)-0.00029) > 1e-12 {
 		t.Fatalf("use: %v", last)
-	}
-	s := ofKind(evs, "svc")
-	if len(s) == 0 || s[len(s)-1]["plan"] != true || math.Abs(s[len(s)-1]["list"].(float64)-0.00002) > 1e-12 {
-		t.Fatalf("svc: %v", s)
 	}
 
 	// a plan's model the table does not know: list_usd 0 still marks the usage as the plan's
@@ -302,7 +294,7 @@ func TestQuestionsPassEveryRuneAsTheBridgeWroteIt(t *testing.T) {
 			t.Fatalf("the bridge writes text that the sanitizer alters: %q becomes %q", was, now)
 		}
 		n++
-		h.tr.Question(wire.Question{ID: fmt.Sprintf("q_%026d", n), Agent: "mgr", Kind: "command", Cmd: shown})
+		h.tr.Question(wire.Question{ID: fmt.Sprintf("q_%026d", n), Agent: "main", Kind: "command", Cmd: shown})
 		if got := lastAsk(t, h).Cmd; got != shown {
 			was, now := firstDifference(shown, got)
 			t.Fatalf("the question changed after the bridge: %q became %q", was, now)
@@ -339,11 +331,11 @@ func TestAnAnswerBeforeItsAskOpensNothing(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	const id = "q_aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	h.tr.Answered(wire.Answer{QID: id, Choice: 3, By: "closed"})
-	h.tr.Question(wire.Question{ID: id, Agent: "mgr", Kind: "command", Cmd: "ls"})
+	h.tr.Question(wire.Question{ID: id, Agent: "main", Kind: "command", Cmd: "ls"})
 	if evs := ofKind(h.decoded(), "ask", "answer"); len(evs) != 0 {
 		t.Errorf("an answer before its ask sent %v", evs)
 	}
-	h.tr.Question(wire.Question{ID: "q_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agent: "mgr", Kind: "command", Cmd: "ls"})
+	h.tr.Question(wire.Question{ID: "q_bbbbbbbbbbbbbbbbbbbbbbbbbb", Agent: "main", Kind: "command", Cmd: "ls"})
 	h.tr.Answered(wire.Answer{QID: "q_bbbbbbbbbbbbbbbbbbbbbbbbbb", Choice: 1, By: "you"})
 	if evs := ofKind(h.decoded(), "ask", "answer"); len(evs) != 2 {
 		t.Errorf("an ask and its answer sent %d events", len(evs))

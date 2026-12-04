@@ -71,15 +71,15 @@ func (r *Run) Episode(o Options) (*rl.Episode, error) {
 
 // agentInfo collects everything known about one agent while an episode is built.
 type agentInfo struct {
-	id, role, parent, model, task string
-	firstSeq                      uint64
-	spawned                       bool
-	reqs                          []*reqInfo  // every request, kept or not, in request order
-	steps                         []*stepInfo // kept steps in request order
-	main                          []*stepInfo // kept main-kind steps in request order
-	segs                          []rl.Segment
-	state                         string // from agent.end
-	ended                         bool
+	id, role, parent, model string
+	firstSeq                uint64
+	spawned                 bool
+	reqs                    []*reqInfo  // every request, kept or not, in request order
+	steps                   []*stepInfo // kept steps in request order
+	main                    []*stepInfo // kept main-kind steps in request order
+	segs                    []rl.Segment
+	state                   string // the latest agent.state that ended a turn
+	ended                   bool
 }
 
 // stepInfo is a kept step while it is being assembled.
@@ -255,9 +255,9 @@ func (b *builder) collectAgents() {
 	for _, sp := range b.v.spawns {
 		a, ok := b.agents[sp.id]
 		if ok {
-			continue // a repeated spawn (a reused worker) does not redefine it
+			continue // a repeated spawn does not redefine the agent
 		}
-		a = &agentInfo{id: sp.id, role: sp.role, parent: sp.parent, model: sp.model, task: sp.task, firstSeq: sp.seq, spawned: true}
+		a = &agentInfo{id: sp.id, role: sp.role, parent: sp.parent, model: sp.model, firstSeq: sp.seq, spawned: true}
 		b.agents[sp.id] = a
 		b.order = append(b.order, a)
 	}
@@ -272,8 +272,20 @@ func (b *builder) collectAgents() {
 			b.order = append(b.order, a)
 		}
 	}
-	for _, e := range b.v.ends {
-		if a, ok := b.agents[e.id]; ok {
+	// Agents in the order they appeared: the root's first request comes before the spawn of its first child.
+	sort.SliceStable(b.order, func(i, j int) bool { return b.order[i].firstSeq < b.order[j].firstSeq })
+	// The latest state of a child says how it ended: a child that was sent another turn is running again, and closing a
+	// child does not change how its work ended.
+	for _, e := range b.v.states {
+		a, ok := b.agents[e.id]
+		if !ok {
+			continue
+		}
+		switch e.state {
+		case "queued", "running":
+			a.state, a.ended = "", false
+		case "closed":
+		default:
 			a.state, a.ended = e.state, true
 		}
 	}
@@ -479,7 +491,7 @@ func (b *builder) epochAt(seq uint64) int {
 // predecessor's persistent messages (all of them, or all but the last when the
 // predecessor carried an ephemeral hot tail) and its model, tools and system
 // blocks are unchanged. Events only label the reason. Side calls (compactor,
-// mailman, recon) are forks of the agent's current prompt and belong to whatever
+// recon) are forks of the agent's current prompt and belong to whatever
 // segment is current when they are requested.
 func (b *builder) segmentize(a *agentInfo) {
 	if len(a.steps) == 0 {
@@ -608,15 +620,11 @@ func (b *builder) agentOut(a *agentInfo) rl.Agent {
 func (b *builder) status(a *agentInfo) string {
 	if a.ended {
 		switch a.state {
-		case "idle", "done", "finished", "ok":
+		case "idle":
 			return "done"
-		case "failed", "error":
+		case "failed":
 			return "error"
-		case "blocked":
-			return "blocked"
-		case "budget":
-			return "budget"
-		case "killed", "cancelled", "canceled", "stopped":
+		case "cancelled":
 			return "killed"
 		}
 	}

@@ -62,8 +62,10 @@ func (s *Session) apply(ev *events.Event, off int64) {
 		s.meta.endReason = oneLine(p.Reason, 24)
 	case events.TypeAgentSpawn:
 		s.onSpawn(ev.Data, ts)
-	case events.TypeAgentEnd:
-		s.onAgentEnd(ev.Data, ts)
+	case typeAgentWorktree:
+		s.onWorktree(ev, ts)
+	case typeAgentMerge:
+		s.onMerge(ev, ts)
 	case events.TypeAgentState:
 		s.onAgentState(ev, ts)
 	case events.TypeModelRequest:
@@ -102,27 +104,15 @@ func (s *Session) apply(ev *events.Event, off int64) {
 		s.onCompactReject(ev, ts)
 	case events.TypeCacheAnomaly:
 		s.onAnomaly(ev, ts)
-	case events.TypeBoardOp:
-		s.onBoardOp(ev, ts)
-	case events.TypeMailSend:
-		s.onMailSend(ev.Data, ev.Agent, ts)
-	case events.TypeMailDeliver:
-		s.onMailDeliver(ev.Data, ts)
-	case events.TypeLease:
-		s.onLease(ev.Data, ev.Agent, ts)
-	case events.TypeGovernor:
-		s.onGovernor(ev.Data)
 	case events.TypeOutcome:
 		s.onOutcome(ev, ts)
-	default:
-		s.onSwarmExtra(ev, ts) // worktrees and the merge queue, the mailman, the manager's hold and wake
 	}
 }
 
 // agentFor returns the agent for an id, creating it on first sight. The empty
-// id (kernel events) and "swarm" (the runtime's own events) are not agents.
+// id (kernel events) is not an agent.
 func (s *Session) agentFor(id string, ts time.Time) *agent {
-	if id == "" || id == "swarm" {
+	if id == "" {
 		return nil
 	}
 	a := s.agents[id]
@@ -162,11 +152,8 @@ func (s *Session) noteModel(m string) {
 func (s *Session) onSessionStart(raw json.RawMessage) {
 	var p struct {
 		Version, Model, Provider, Dialect, Root, Renderer string
-		Swarm                                             bool
 		ReconTokens                                       int    `json:"recon_tokens"`
 		SharedHash                                        string `json:"shared_hash"`
-		Isolation                                         string
-		Mailman                                           bool
 		Models                                            map[string]recordedWire
 	}
 	if json.Unmarshal(raw, &p) != nil {
@@ -188,74 +175,10 @@ func (s *Session) onSessionStart(raw json.RawMessage) {
 		}
 	}
 	m.version, m.provider, m.dialect, m.renderer = p.Version, p.Provider, p.Dialect, p.Renderer
-	m.root, m.swarm, m.reconTokens, m.sharedHash = p.Root, p.Swarm, p.ReconTokens, p.SharedHash
-	m.isolation, m.mailman = oneLine(p.Isolation, 24), p.Mailman
+	m.root, m.reconTokens, m.sharedHash = p.Root, p.ReconTokens, p.SharedHash
 	if p.Model != "" {
 		m.model = p.Model
 		s.noteModel(p.Model)
-	}
-}
-
-func (s *Session) onSpawn(raw json.RawMessage, ts time.Time) {
-	var p struct{ ID, Role, Model, Task, By, Parent string }
-	if json.Unmarshal(raw, &p) != nil || p.ID == "" {
-		s.badPay++
-		return
-	}
-	a := s.agentFor(p.ID, ts)
-	if a == nil {
-		return
-	}
-	a.hasSpawn, a.spawned = true, ts
-	a.role, a.model, a.task = p.Role, p.Model, p.Task
-	a.parent = firstNonEmpty(p.Parent, p.By)
-	s.noteModel(p.Model)
-	w := &s.swarm
-	w.nSpawns++
-	w.minute(ts).spawns++
-	w.spawns = append(w.spawns, SpawnView{T: ts, ID: p.ID, Role: p.Role, Parent: a.parent, Task: p.Task, Model: p.Model})
-	if len(w.spawns) > maxSpawns {
-		w.spawns = w.spawns[len(w.spawns)-maxSpawns:]
-	}
-	s.board.onSpawn(p.ID, p.Role, p.Task, a.parent, ts)
-	if p.Role != "" && p.Role != "manager" {
-		s.meta.swarm = true
-	}
-}
-
-// onAgentEnd validates an end payload, records bounded evidence, and updates task failure state
-// for the ended agent.
-func (s *Session) onAgentEnd(raw json.RawMessage, ts time.Time) {
-	var p struct{ ID, State, Evidence string }
-	if json.Unmarshal(raw, &p) != nil || p.ID == "" {
-		s.badPay++
-		return
-	}
-	a := s.agentFor(p.ID, ts)
-	if a == nil {
-		return
-	}
-	a.ended, a.endState, a.evidence, a.line = true, p.State, oneLine(p.Evidence, 240), ""
-	s.board.onAgentEnd(p.ID, p.State, ts)
-}
-
-// onAgentState updates activity text and lifecycle state from a best-effort decoded event, falling
-// back to envelope agent identity.
-func (s *Session) onAgentState(ev *events.Event, ts time.Time) {
-	var p struct{ ID, State, Line string }
-	_ = json.Unmarshal(ev.Data, &p)
-	a := s.agentFor(firstNonEmpty(p.ID, ev.Agent), ts)
-	if a == nil {
-		return
-	}
-	if p.Line != "" {
-		a.line = oneLine(p.Line, 160)
-	}
-	switch p.State {
-	case "idle", "failed", "done":
-		a.ended, a.endState = true, p.State
-	case "running", "waiting":
-		a.ended, a.endState = false, ""
 	}
 }
 
@@ -374,11 +297,11 @@ func (s *Session) onRequest(ev *events.Event, ts time.Time) {
 	s.tot.Requests++
 	s.tot.Pending++
 	a.openReq++
-	s.swarm.requests++
-	s.swarm.minute(ts).requests++
-	s.swarm.inflight++
-	if s.swarm.inflight > s.swarm.peakInflight {
-		s.swarm.peakInflight = s.swarm.inflight
+	s.tree.requests++
+	s.tree.minute(ts).requests++
+	s.tree.inflight++
+	if s.tree.inflight > s.tree.peakInflight {
+		s.tree.peakInflight = s.tree.inflight
 	}
 
 	if kind == "main" {
@@ -434,8 +357,8 @@ func (s *Session) closeRequest(r *req, why string) {
 	if r.agent.openReq > 0 {
 		r.agent.openReq--
 	}
-	if s.swarm.inflight > 0 {
-		s.swarm.inflight--
+	if s.tree.inflight > 0 {
+		s.tree.inflight--
 	}
 	r.rev = s.rev
 }
@@ -573,7 +496,7 @@ func (s *Session) onResponse(ev *events.Event, ts time.Time) {
 		s.tot.Requests++
 		s.tot.Pending++
 		a.openReq++
-		s.swarm.inflight++ // balanced by the decrement below: the request is answered in the same breath
+		s.tree.inflight++ // balanced by the decrement below: the request is answered in the same breath
 		s.byID[r.id] = r
 		s.reqs = append(s.reqs, r)
 		a.reqs = append(a.reqs, r)
@@ -585,7 +508,7 @@ func (s *Session) onResponse(ev *events.Event, ts time.Time) {
 		s.tot.Failed--
 		s.tot.Pending++
 		a.openReq++
-		s.swarm.inflight++
+		s.tree.inflight++
 	}
 	if ts.After(a.last) {
 		a.last = ts
@@ -628,8 +551,8 @@ func (s *Session) onResponse(ev *events.Event, ts time.Time) {
 	if a.openReq > 0 {
 		a.openReq--
 	}
-	if s.swarm.inflight > 0 {
-		s.swarm.inflight--
+	if s.tree.inflight > 0 {
+		s.tree.inflight--
 	}
 	a.nDone++
 
@@ -732,7 +655,7 @@ func (s *Session) onModelError(ev *events.Event, ts time.Time) {
 		s.badPay++
 		return
 	}
-	w := &s.swarm
+	w := &s.tree
 	if p.Attempt > 0 || p.DelayMs > 0 { // a retry notice: the request goes on
 		s.tot.Retries++
 		w.retries++
@@ -804,10 +727,10 @@ func (s *Session) onToolCall(ev *events.Event, ts time.Time) {
 	agg.calls++
 	a.lastTool, a.lastToolAt = p.Name, ts
 	a.line = activity(p.Name, p.Input)
-	if p.Name == "wait" {
+	wait := isWait(p.Name, p.Input)
+	if wait {
 		a.waiting = true
 	}
-	bc := parseBoardCall(p.Name, p.Input)
 	if p.ID != "" {
 		if len(a.open) >= maxOpenCalls {
 			for k := range a.open {
@@ -815,9 +738,17 @@ func (s *Session) onToolCall(ev *events.Event, ts time.Time) {
 				break
 			}
 		}
-		a.open[p.ID] = &openCall{name: p.Name, t: ts, board: bc}
+		a.open[p.ID] = &openCall{name: p.Name, t: ts, wait: wait}
 	}
-	s.board.onToolCall(a.id, p.ID, bc)
+}
+
+// isWait reports whether a tool call waits for child agents (the agent tool's wait action).
+func isWait(name string, input json.RawMessage) bool {
+	if name != "agent" || len(input) == 0 || len(input) >= 1<<16 {
+		return false
+	}
+	var in struct{ Action string }
+	return json.Unmarshal(input, &in) == nil && in.Action == "wait"
 }
 
 // tool returns a mutable tool aggregate, folding new tool names into an other bucket once the
@@ -859,6 +790,9 @@ func (s *Session) onToolResult(ev *events.Event, ts time.Time) {
 	if oc != nil {
 		delete(a.open, p.ID)
 		name = firstNonEmpty(name, oc.name)
+		if oc.wait {
+			a.waiting = false
+		}
 	} else {
 		// A result whose call we never saw still counts as a call.
 		a.toolCalls++
@@ -883,16 +817,12 @@ func (s *Session) onToolResult(ev *events.Event, ts time.Time) {
 	if p.Truncated {
 		agg.truncated++
 	}
-	if name == "wait" {
-		a.waiting = false
-	}
 	if len(a.open) == 0 && a.line != "" && a.openReq == 0 {
 		a.line = ""
 	}
-	s.board.onToolResult(a.id, p.ID)
 }
 
-// activity turns a tool call into the short status line the swarm board shows.
+// activity turns a tool call into the short status line the agents view shows.
 func activity(name string, input json.RawMessage) string {
 	var in struct {
 		Path, FilePath, Command string
@@ -919,13 +849,15 @@ func activity(name string, input json.RawMessage) string {
 		return "searching"
 	case "recall":
 		return "recalling earlier context"
-	case "wait":
-		return "waiting for the team"
 	case "web_fetch", "web_search":
 		return "browsing"
-	case "task":
-		if in.Action != "" {
-			return "task " + oneLine(in.Action, 20)
+	case "agent":
+		switch in.Action {
+		case "wait":
+			return "waiting for its children"
+		case "":
+		default:
+			return "agent " + oneLine(in.Action, 20)
 		}
 	}
 	return oneLine(name, 40)
@@ -973,30 +905,6 @@ func (s *Session) onAnomaly(ev *events.Event, ts time.Time) {
 	if len(s.anoms) > maxAnomalies {
 		s.anoms = s.anoms[len(s.anoms)-maxAnomalies:]
 	}
-}
-
-// ---- swarm ----------------------------------------------------------------------
-
-func (s *Session) onBoardOp(ev *events.Event, ts time.Time) {
-	var p struct{ Op string }
-	if json.Unmarshal(ev.Data, &p) != nil {
-		s.badPay++
-		return
-	}
-	w := &s.swarm
-	w.boardOps++
-	w.minute(ts).board++
-	op := p.Op
-	if op == "" {
-		op = "(unknown)"
-	}
-	if len(w.boardBy) < 32 || w.boardBy[op] > 0 {
-		w.boardBy[op]++
-	}
-	if op == "alert" {
-		w.alerts++
-	}
-	s.board.onBoardOp(ev.Agent, op, ev.Data, ts)
 }
 
 // ---- RL --------------------------------------------------------------------------

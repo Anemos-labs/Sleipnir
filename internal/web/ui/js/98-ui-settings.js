@@ -1,66 +1,71 @@
 /* 98-ui-settings.js: Settings, eight pages in three groups. A page reads the session or the shared state and changes it only through SL.act
- * (or the server's own routes where the answer is the point), so a change made here shows everywhere at once: the mode chip, the HUD, the
- * footer, the stalls, the Radio rail.
- *   this session   Models & roles · Team & run · Budget · Permissions & trust
- *   every session  Connections (providers and tool servers) · Skills & extensions · Configuration   (and a way to Plugins)
+ * (or the server's own routes where the answer is the point), so a change made here shows everywhere at once: the mode menu, the top bar,
+ * the status line, the conversation.
+ *   this session   Models · Budget · Permissions & trust
+ *   every session  Defaults (the model, permission mode and GitHub access a new session starts with) · Agents · Connections (providers
+ *                  and tool servers) · Skills & extensions · Configuration   (and a way to Plugins)
+ * Each page says at its head which it changes: this session only, or every session (with the file it writes), or this browser.
  *   this browser   Appearance
- * The pages of an earlier version (roles, trust, mcp) are parts of these: ui.settingsPage(<old id>) opens the page that has them and
- * brings their first card into view (ALIAS). A switch here that a plugin also owns (the mailman, docs on autopilot, manager approves,
- * push progress, built-in skills) says that it is the plugin and leads to it on the Plugins page.
- * Text from files, servers, mail and models is data: it goes through esc(). A provider key typed in the Providers page is sent
- * once and never comes back: the page only learns which providers are connected. Nothing a page shows or keeps is a secret. */
+ * The pages of an earlier version (roles, trust, mcp, run) are parts of these: ui.settingsPage(<old id>) opens the page that has them and
+ * brings their first section into view (ALIAS). A switch here that a plugin also owns (built-in skills) says that it is the plugin and
+ * leads to it on the Plugins page. The Agents page edits the delegation policy (GET and POST /api/agents): which models child agents may
+ * run on, for which kinds of work, the limits of the agent tree, and the external agents with the commands that start them; keeping a
+ * command of an external agent needs the confirmation the server asks for (agents.external:<d16>).
+ * Text from files, servers and models is data: it goes through esc(). A provider key typed in the Providers page is sent once and never
+ * comes back: the page only learns which providers are connected. Nothing a page shows or keeps is a secret. */
 (function (SL) {
   'use strict';
-  const U = SL.u, { $, $$, esc, mk, fmtK, fmtUsd, fmtN, agCol } = U, D = SL.D, G = SL.G, X = D.extra, calc = SL.calc, ui = SL.ui = SL.ui || {}, TK = SL.toolkit = SL.toolkit || {};
+  const U = SL.u, { $, $$, esc, fmtK, fmtUsd, fmtN, agCol } = U, D = SL.D, G = SL.G, X = D.extra, calc = SL.calc, ui = SL.ui = SL.ui || {}, TK = SL.toolkit = SL.toolkit || {};
   const net = TK.net, arr = x => Array.isArray(x) ? x : [];
   /** The pages: [id, title, group, what it is for (one sentence), the parts it draws (the pages of an earlier version, which name the
    *  data it loads), the few words the list of pages shows under its title]. */
   const PAGES = [
-    ['models', 'Models & roles', 'session', 'Choose the model the manager and each role run on, and how hard they think.', ['models', 'roles'], 'each role’s model, effort'],
-    ['run', 'Team & run', 'session', 'How many workers the team has and how they work: separate checkouts, the check before a merge, the helpers.', ['run'], 'workers, checks, helpers'],
+    ['models', 'Models', 'session', 'Choose the model the session runs on, the models of its service roles, and how hard they think.', ['models', 'roles'], 'session model, service roles'],
     ['budget', 'Budget', 'session', 'What this session has spent, by agent, and the most it may spend.', ['budget'], 'spend and its limit'],
     ['permissions', 'Permissions & trust', 'session', 'What the agents may do without asking you, and whether this project’s own files are used.', ['permissions', 'trust'], 'what runs without asking'],
+    ['defaults', 'Defaults', 'shared', 'What every new session starts with: its model, its permission mode and its GitHub access. New session starts from these.', ['defaults'], 'model, mode, GitHub access'],
+    ['agents', 'Agents', 'shared', 'Which models child agents may run on, for which kinds of work, and how large the agent tree may grow.', ['agents'], 'delegation and its limits'],
     ['providers', 'Connections', 'shared', 'Where the models are reached and whether you are signed in, and the tool servers (MCP) the agents can call.', ['providers', 'mcp'], 'providers, tool servers'],
     ['skills', 'Skills & extensions', 'shared', 'The skills the model can load, your own commands and the hooks around the tools, read from files.', ['skills'], 'skills, commands, hooks'],
     ['config', 'Configuration', 'shared', 'Which configuration file set each value, and what the configuration warns about.', ['config'], 'where each value came from'],
-    ['look', 'Appearance', 'browser', 'How this page moves and is laid out, its notifications and its keys.', ['look'], 'motion, layout, keys'],
+    ['look', 'Appearance', 'browser', 'The colour theme, how this page moves, its notifications and its keys.', ['look'], 'theme, motion, keys'],
   ];
-  /** The page ids of an earlier version: old id -> [the page that has it now, the card to bring into view]. */
-  const ALIAS = { roles: ['models', 'settings.roles.roles'], trust: ['permissions', 'settings.trust.project'], mcp: ['providers', 'settings.mcp.servers'] };
+  /** The page ids of an earlier version: old id -> [the page that has it now, the section to bring into view]. */
+  const ALIAS = { roles: ['models', 'settings.roles.roles'], trust: ['permissions', 'settings.trust.project'], mcp: ['providers', 'settings.mcp.servers'], run: ['agents', 'settings.agents.policy'], git: ['permissions', 'settings.permissions.git'] };
   /** The page an id opens (an old id opens the page it joined; an unknown id the first page). */
   const pageOf = id => (ALIAS[id] ? ALIAS[id][0] : PAGES.some(p => p[0] === id) ? id : 'models');
-  const GROUPS = { session: 'this session', shared: 'every session', browser: 'this browser' };
+  const GROUPS = { session: 'This session', shared: 'Every session', browser: 'This browser' };
   /** The plugins a control of Settings also is: the control says so and leads to it (plugin id, its title when there is no catalogue). */
-  const PLUGIN_OF = { mailman: ['mailman', 'Mailman'], autoDocs: ['auto-docs', 'Docs on autopilot'], managerApproves: ['manager-approves', 'Manager approves'], pushProgress: ['push-progress', 'Push progress'], builtinSkills: ['builtin-skills', 'Built-in skills'] };
-  /** "the Mailman plugin (on for every session)" and the button that opens it on the Plugins page. */
+  const PLUGIN_OF = { builtinSkills: ['builtin-skills', 'Built-in skills'] };
+  /** "the Built-in skills plugin (on by default)" and the button that opens it on the Plugins page. */
   function pluginNote(k) {
     const [id, t] = PLUGIN_OF[k], p = SL.plugins && SL.plugins.find ? SL.plugins.find(id) : null, title = (p && p.title) || t;
     const st = p ? (p.core || p.enabled ? 'on' : 'off') + ' by default' : '';
-    return '<span class="plgref">' + tag('plugin', 'fe', 'this switch is the ' + title + ' plugin') + ' <span class="dim">the <b>' + esc(title) + '</b> plugin' + (st ? ', ' + st : '') + '</span> <button class="btn sm lnk" type="button" data-do="open-plugins" data-plg="' + esc(id) + '">Plugins ›</button></span>';
+    return '<span class="plgref">' + tag('plugin', 'info', 'this switch is the ' + title + ' plugin') + ' <span class="dim">the <b>' + esc(title) + '</b> plugin' + (st ? ', ' + st : '') + '</span> <button class="btn sm lnk" type="button" data-do="open-plugins" data-plg="' + esc(id) + '">Plugins ›</button></span>';
   }
   const EFFORTS = ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const efforts = () => D.efforts && D.efforts.length ? D.efforts : EFFORTS;
   const tag = (t, c, title) => '<span class="tag ' + (c || '') + '"' + (title ? ' title="' + esc(title) + '"' : '') + '>' + esc(t) + '</span>';
   const seg = (name, list, cur, label) => '<div class="seg" role="group" aria-label="' + esc(label || name) + '">' + list.map(v => { const val = Array.isArray(v) ? v[0] : v, lab = Array.isArray(v) ? v[1] : v; return '<button type="button" data-seg="' + name + '" data-v="' + esc(val) + '" aria-pressed="' + (String(val) === String(cur)) + '">' + esc(lab) + '</button>'; }).join('') + '</div>';
-  /** A row of a card: its label (and the command-line flag it stands for, as secondary text), what it does in a line, and the control. */
+  /** A row of a section: its label (and the command-line flag it stands for, as secondary text), what it does in a line, and the control. */
   const row = (l, inner, hint, id, flag) => '<div class="setrow"><div class="sl"><label' + (id ? ' for="' + id + '"' : '') + '>' + l + '</label>' + (flag ? '<span class="setflag mono">' + esc(flag) + '</span>' : '') + (hint ? '<small>' + hint + '</small>' : '') + '</div><div class="sc2">' + inner + '</div></div>';
   /** An empty state: what will appear here, and what starts it. */
   const empty = (what, how) => '<p class="stubnote setempty">' + what + (how ? ' <span class="dim">' + how + '</span>' : '') + '</p>';
-  const card = (id, title, right, inner, cls) => '<section class="panel setpanel ' + (cls || '') + '" data-slot="' + id + '"><div class="ph"><h2>' + title + '</h2><div class="r">' + (right || '') + '</div></div><div class="setcard">' + inner + '</div></section>';
+  const card = (id, title, right, inner, cls, domId) => '<section class="panel setpanel ' + (cls || '') + '" data-slot="' + id + '"' + (domId ? ' id="' + domId + '"' : '') + '><div class="ph"><h2>' + title + '</h2><div class="r">' + (right || '') + '</div></div><div class="setcard">' + inner + '</div></section>';
   const cli = (path, label, attr) => '<button class="btn sm" type="button" data-cli="' + esc(path) + '"' + (attr || '') + ' title="run it in the command runner">Run as CLI <span class="mono">' + esc(label || path) + '</span></button>';
-  const roleCol = r => esc('var(--c-' + (D.roles[r] ? D.roles[r].code : 'sc') + ')');
   const agColor = id => esc(agCol(id));
-  /** an agent's model as the catalogue names it: the roster names a model without its provider (deepseek/v4 for heimdallm/deepseek/v4),
-   *  so a model that is no ref of models (default: the catalogue) takes the one ref that ends with it; anything else is kept as it is */
+  /** A switch of a start flag: it applies when the session starts again (PATCH .../launch). */
+  const sw = (k, on, label) => '<label class="tgl" title="applies when the session starts again"><input type="checkbox" role="switch" id="rf-' + k + '" data-flag="' + k + '"' + (on ? ' checked' : '') + ' aria-label="' + esc(label) + '"><span class="trk"></span></label>';
+  /** an agent's model as the catalogue names it: a model that is no ref of models (default: the catalogue) takes the one ref that ends
+   *  with it; anything else is kept as it is */
   const refOf = (m, models) => { m = String(m || ''); const list = arr(models || D.models); if (!m || list.some(mm => mm.ref === m)) return m; const hit = list.filter(mm => mm.ref.endsWith('/' + m)); return hit.length === 1 ? hit[0].ref : m; };
-  /** the model a worker of the team runs on (a role without an entry of its own runs on it) */
-  const workerModel = S => { const w = arr(S.roster).find(x => x.id !== 'mgr' && x.model); return w ? refOf(w.model) : S.meta.model; };
-  const curModel = (S, role) => role === 'manager' ? S.meta.model : ((S.meta.roleModels || {})[role] || D.roleModels[role] || workerModel(S));
-  /** the model the mailman runs on when one is named for it (this session's, else the configuration's), else '' (the worker model) */
-  const mailmanModel = S => (S.meta.roleModels || {}).mailman || D.roleModels.mailman || '';
-  const ALL_ROLES = () => ['manager'].concat(D.roleOrder);
-  /** the model changes chosen and not yet applied, by session id (role → model): Apply sends them in one request, so a team starts
-   *  again once however many roles change, and editing goes on while it does */
+  /** The roles a model is chosen for here: `default` (the session's own model, which the main agent runs on) and the service roles. */
+  const ALL_ROLES = () => ['default'].concat(D.serviceOrder && D.serviceOrder.length ? D.serviceOrder : ['compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision']);
+  const roleName = r => (r === 'default' ? 'the session' : r);
+  /** The model role runs on in S now: the session's for default; a service role's own, else '' (it runs on the session's model). */
+  const curModel = (S, role) => role === 'default' || role === 'main' ? S.meta.model : ((S.meta.roleModels || {})[role] || D.roleModels[role] || '');
+  /** the model changes chosen and not yet applied, by session id (role → model): Apply sends them in one request, so the session starts
+   *  again once however many roles change */
   const drafts = {};
   /** the changes of a draft that differ from what S runs now, as [role, model] in the order of the roles */
   const pendingModels = (S, d) => ALL_ROLES().filter(r => d && d[r] && d[r] !== curModel(S, r)).map(r => [r, d[r]]);
@@ -68,110 +73,77 @@
   const shownModel = (S, role) => (drafts[S.id] || {})[role] || curModel(S, role);
   /** choose a model for a role, to be applied with the others; choosing what it runs on now takes the change back */
   const stageModel = (S, role, ref) => { const d = drafts[S.id] = drafts[S.id] || {}; if (!ref || ref === curModel(S, role)) delete d[role]; else d[role] = ref; };
-  /* The team, slot by slot. A team has one slot per worker ({role, model}, model '' for the role's model); the agents of a role take its
-   * slots in the order of their numbers when the team starts again, so the k-th slot of a role is the k-th agent of it on the roster. */
-  /** the teams chosen and not yet applied, by session id (one {role, model} per slot, in team order; model '' keeps what the slot runs
-   *  on now, a model is one chosen for it): Apply
-   *  sends one with the models chosen for roles, in one request */
-  const tdrafts = {};
-  /** the team S runs now: the server's, else for a team that names none the default team (one worker of each role); [] for a single agent */
-  const teamNow = S => { const t = arr(S.meta.team); if (t.length) return t.map(x => ({ role: String(x.role), model: x.model || '' })); return arr(S.roster).length > 1 || S.meta.swarm > 0 ? D.roleOrder.map(r => ({ role: r, model: '' })) : []; };
-  /** whether S is a team whose slots can be edited (a single agent has none) */
-  const isTeam = S => teamNow(S).length > 0;
-  /** the team the pages show for S: the one chosen, else the one it runs with every slot kept as it is */
-  const teamShown = S => tdrafts[S.id] || teamNow(S).map(t => ({ role: t.role, model: '' }));
-  /** the roles of team in the order they first appear */
-  const teamRoles = team => team.reduce((o, t) => { if (o.indexOf(t.role) < 0) o.push(t.role); return o; }, []);
-  /** the agents of role on the roster in the order they take the role's slots (by their number: be-2 before be-10) */
-  const agentsOf = (S, role) => arr(S.roster).filter(x => x.id !== 'mgr' && x.role === role).sort((a, b) => String(a.id).length - String(b.id).length || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  /** the model a slot without one of its own runs on: the role's (this session's, else the configuration's), else the team's */
-  const roleModelOf = (S, role) => (S.meta.roleModels || {})[role] || D.roleModels[role] || S.meta.model;
-  /** the model the k-th slot of role runs on now: its agent's when it has started, else the slot's own, else the role's */
-  const slotNow = (S, role, k) => { const a = agentsOf(S, role)[k], t = teamNow(S).filter(x => x.role === role)[k]; return (a && refOf(a.model)) || (t && t.model) || roleModelOf(S, role); };
-  /** the model the k-th slot of role shows: the one chosen for it, else the one it runs on now */
-  const slotShown = (S, role, k) => { const t = teamShown(S).filter(x => x.role === role)[k]; return (t && t.model) || slotNow(S, role, k); };
-  /** keep team as the team chosen for S, or drop the choice when it is the team S runs (same roles, no slot on another model) */
-  function setTeam(S, team) {
-    tdrafts[S.id] = team;
-    if (!teamChanges(S).length) delete tdrafts[S.id];
-  }
-  /** choose ref for the k-th slot of role (k < 0: every slot of the role) */
-  function stageSlot(S, role, k, ref) {
-    let i = -1; const now = teamNow(S).filter(x => x.role === role);
-    setTeam(S, teamShown(S).map(t => { if (t.role !== role) return t; i++; if (k >= 0 && i !== k) return t; return { role, model: ref === slotNow(S, role, i) && i < now.length ? '' : ref }; }));
-  }
-  /** one worker more (d > 0) or less of role: a slot is added after the role's last, and the last is taken away; a role keeps a slot
-   *  for each of its agents that has started (they come back when the team starts again). Returns why it cannot, or '' */
-  function stepRole(S, role, d, max) {
-    const t = teamShown(S).slice(), idx = t.map((x, i) => x.role === role ? i : -1).filter(i => i >= 0);
-    if (d > 0) { if (max && t.length >= max) return 'a team has at most ' + max + ' workers here (swarm.max_workers)'; t.splice(idx.length ? idx[idx.length - 1] + 1 : t.length, 0, { role, model: '' }); }
-    else { const held = agentsOf(S, role).length; if (!idx.length) return ''; if (idx.length <= held) return role + ' has ' + held + ' agent' + (held === 1 ? '' : 's') + ' at work: each keeps its slot'; t.splice(idx[idx.length - 1], 1); }
-    setTeam(S, t); return '';
-  }
-  /** what the team chosen for S changes, in team order: {role, from, to} for a number of workers, {role, k, id, from, to} for a slot's model */
-  function teamChanges(S) {
-    const d = tdrafts[S.id]; if (!d) return [];
-    const now = teamNow(S), out = [];
-    teamRoles(now.concat(d)).forEach(r => {
-      const a = now.filter(t => t.role === r), b = d.filter(t => t.role === r), ags = agentsOf(S, r);
-      if (a.length !== b.length) out.push({ role: r, from: a.length, to: b.length });
-      b.forEach((t, k) => { if (k < a.length && t.model && t.model !== slotNow(S, r, k)) out.push({ role: r, k, id: ags[k] ? ags[k].id : '', from: slotNow(S, r, k), to: t.model }); });
-    });
-    return out;
-  }
-  /** the team Apply sends: the chosen slots, each with its model ('' where neither the choice nor the team names one) */
-  const teamSent = S => { const now = teamNow(S), seen = {}; return teamShown(S).map(t => { const k = seen[t.role] = (seen[t.role] || 0) + 1, n = now.filter(x => x.role === t.role)[k - 1]; return { role: t.role, model: t.model || (n ? n.model : '') }; }); };
-  /** what "choose for" of the catalogue offers: the manager and the roles, and on a team each slot by the agent that holds it
-   *  ("backend#1" is the second backend slot) */
-  const targetsOf = S => {
-    if (!isTeam(S)) return ALL_ROLES().map(r => [r, r]);
-    const team = teamShown(S), out = [['manager', 'manager']];
-    teamRoles(team).forEach(r => { const n = team.filter(t => t.role === r).length, ags = agentsOf(S, r); out.push([r, n > 1 ? r + ' (all ' + n + ')' : r]); if (n > 1) for (let k = 0; k < n; k++) out.push([r + '#' + k, '  ' + (ags[k] ? ags[k].id : r + ' slot ' + (k + 1))]); });
-    return out;
-  };
-  /** the default a new session reads for a target of the catalogue (a slot's is its role's), as GET /api/models says where it is kept */
-  const savedFor = tg => { const r = String(tg || 'manager').replace(/#\d+$/, ''), sv = D.saved || {}; return { role: r, s: sv[r] || (r === 'manager' ? sv.default : null) || { key: 'models.roles.' + r } }; };
+  /** what "choose for" of the catalogue offers: the session's model and each service role */
+  const targetsOf = () => ALL_ROLES().map(r => [r, roleName(r)]);
+  /** the default a new session reads for a target of the catalogue, as GET /api/models says where it is kept */
+  const savedFor = tg => { const r = String(tg || 'default'), sv = D.saved || {}; return { role: r, s: sv[r] || { key: r === 'default' ? 'models.default' : 'models.roles.' + r } }; };
   /** the line of the catalogue that says what a start reads for the target, from which file, and that a choice below is this session's only */
   const savedLine = (tg, name) => {
-    if (!D.saved || !Object.keys(D.saved).length) return '<p class="stubnote warm" data-saved style="margin:0 0 8px">The saved defaults could not be read: your configuration does not load (see <span class="mono">sleipnir config</span>). <b>Use</b> changes this session only.</p>';
+    if (!D.saved || !Object.keys(D.saved).length) return '<p class="stubnote warm" data-saved>The saved defaults could not be read: your configuration does not load (see <span class="mono">sleipnir config</span>). <b>Use</b> changes this session only.</p>';
     const { s } = savedFor(tg), file = D.saveFile || '~/.sleipnir/config.json', from = s.layer === 'flag' ? 'the --model this server was started with' : s.layer === 'env' ? 'the environment (' + String(s.from || '').replace(/^env:/, '') + ')' : s.from || '';
     const over = s.ref && s.layer && s.layer !== 'user' && s.layer !== 'defaults' ? ' <span class="warm">It outranks your file <span class="mono">' + esc(file) + '</span>: a Default saved there applies here only once ' + esc(s.key) + ' is removed from ' + (s.layer === 'flag' ? 'the command that starts the server' : s.layer === 'env' ? 'the environment' : 'that file') + '.</span>' : '';
-    return '<p class="stubnote" data-saved style="margin:0 0 8px">' + (s.ref ? 'Every start runs ' + esc(name) + ' on <b class="mono">' + esc(s.ref) + '</b>: <span class="mono">' + esc(s.key) + '</span> from <span class="mono">' + esc(from) + '</span>.' + over : 'No default is saved for ' + esc(name) + ' (<span class="mono">' + esc(s.key) + '</span>).') + ' <b>Use</b> changes this session only; <b>Default</b> keeps the model in <span class="mono">' + esc(file) + '</span>, so it survives a restart. ' + cli('models default', 'models default') + '</p>';
+    return '<p class="stubnote" data-saved>' + (s.ref ? 'Every start runs ' + esc(name) + ' on <b class="mono">' + esc(s.ref) + '</b>: <span class="mono">' + esc(s.key) + '</span> from <span class="mono">' + esc(from) + '</span>.' + over : 'No default is saved for ' + esc(name) + ' (<span class="mono">' + esc(s.key) + '</span>).') + ' <b>Use</b> changes this session only; <b>Default</b> keeps the model in <span class="mono">' + esc(file) + '</span>, so it survives a restart. ' + cli('models default', 'models default') + '</p>';
   };
-  /** the model a target of the catalogue runs on now (cur) and shows (the one chosen for it); a role whose slots differ has none */
-  function targetModel(S, tg) {
-    const m = /^(.+)#(\d+)$/.exec(tg);
-    if (m) return { cur: slotNow(S, m[1], +m[2]), shown: slotShown(S, m[1], +m[2]) };
-    if (tg === 'manager' || !isTeam(S) || D.roleOrder.indexOf(tg) < 0 && !teamShown(S).some(t => t.role === tg)) return { cur: curModel(S, tg), shown: shownModel(S, tg) };
-    const n = teamShown(S).filter(t => t.role === tg).length, one = f => { const v = Array.from({ length: Math.max(1, n) }, (x, k) => f(S, tg, k)); return v.every(x => x === v[0]) ? v[0] : ''; };
-    return { cur: one(slotNow), shown: one(slotShown) };
-  }
-  /** choose ref for a target of the catalogue: a slot, every slot of a role of the team, or a role (the manager's is the team's model) */
-  function stageTarget(S, tg, ref) {
-    const m = /^(.+)#(\d+)$/.exec(tg);
-    if (m) stageSlot(S, m[1], +m[2], ref);
-    else if (tg !== 'manager' && isTeam(S) && teamShown(S).some(t => t.role === tg)) stageSlot(S, tg, -1, ref);
-    else stageModel(S, tg, ref);
-  }
-  /** a change of the team as the bar says it (markup) */
-  const changeTxt = c => c.k == null ? '<span class="rrc" style="color:' + roleCol(c.role) + '">' + esc(c.role) + '</span> ' + c.from + ' → ' + c.to + ' worker' + (c.to === 1 ? '' : 's')
-    : '<span class="rrc" style="color:' + (c.id ? agColor(c.id) : roleCol(c.role)) + '">' + esc(c.id || c.role + ' slot ' + (c.k + 1)) + '</span> → <span class="mono">' + esc(c.to) + '</span>';
-  /** the bar of the changes waiting to be applied, on Models & roles and on Team & run ('' when there is none) */
+  /** the model a target of the catalogue runs on now (cur) and shows (the one chosen for it) */
+  const targetModel = (S, tg) => ({ cur: curModel(S, tg), shown: shownModel(S, tg) });
+  const stageTarget = stageModel;
+  /** the bar of the changes waiting to be applied, on Models ('' when there is none) */
   const pendingBar = S => {
-    const p = pendingModels(S, drafts[S.id]), tc = teamChanges(S), n = p.length + tc.length; if (!n) return '';
-    const team = arr(S.roster).length > 1 || isTeam(S), size = teamShown(S).length, min = minWorkers(), short = tc.length && size < min;
-    return '<div class="pendbar" role="status"><span class="pb-t"><b>' + n + ' change' + (n === 1 ? '' : 's') + '</b> to apply: ' + p.map(([r, m]) => '<span class="rrc" style="color:' + roleCol(r) + '">' + esc(r) + '</span> → <span class="mono">' + esc(m) + '</span>').concat(tc.map(changeTxt)).join(' · ') + (short ? '<br><span class="warm">A team has at least ' + min + ' workers: this one has ' + size + '.</span>' : '') + '</span>' +
-      '<span class="pb-a"><button class="btn sm" type="button" data-do="models-discard">Discard</button> <button class="btn sm pri" type="button" data-do="models-apply"' + (short ? ' disabled' : '') + '>' + (team ? 'Apply: the team restarts once' : 'Apply') + '</button></span></div>';
+    const p = pendingModels(S, drafts[S.id]), n = p.length; if (!n) return '';
+    return '<div class="pendbar" role="status"><span class="pb-t"><b>' + n + ' change' + (n === 1 ? '' : 's') + '</b> to apply: ' + p.map(([r, m]) => '<b>' + esc(roleName(r)) + '</b> → <span class="mono">' + esc(m) + '</span>').join(' · ') + '</span>' +
+      '<span class="pb-a"><button class="btn sm" type="button" data-do="models-discard">Discard</button> <button class="btn sm pri" type="button" data-do="models-apply">Apply</button></span></div>';
   };
   const hello = () => TK.hello() || {};
-  /** the server's defaults for a new session (hello.defaults), or {} */
   /** the tab title badge as it is now: the person's choice, else the server's default (off when SLEIPNIR_BELL=0) */
   const titleOn = () => { const v = SL.settings.title; return v === 'on' || (v !== 'off' && !(hello().ui && hello().ui.bell === false)); };
-  const defaults = () => { const d = (SL.live && typeof SL.live.defaults === 'function' && SL.live.defaults()) || hello().defaults; return d || {}; };
-  /** the most workers a team may have: the server's ceiling (config swarm.max_workers) when it says one, else 0 (none) */
-  const maxWorkers = () => Math.max(0, parseInt(defaults().maxWorkers, 10) || 0);
-  /** the fewest workers a team may have (one of each built-in role) */
-  const minWorkers = () => Math.max(1, parseInt(defaults().minWorkers, 10) || 8);
+
+  /* ---------------------------------------------------------------- the delegation policy (the Agents page) */
+  /** The keys of the agents section of the configuration, by the field of the form that edits them (the Sources line names their files). */
+  const AG_KEYS = { models: 'agents.models', maxConcurrent: 'agents.max_concurrent', maxTotal: 'agents.max_total', maxDepth: 'agents.max_depth', maxChildren: 'agents.max_children', off: 'agents.off', review: 'agents.review' };
+  /** The review modes of the agents section (agents.review, --review): what an agent's changed code needs before the agent answers. */
+  const AG_REVIEW = [['cross-family', 'cross-family'], ['any', 'any'], ['off', 'off']];
+  /** memory.semantic: how memory searches (the memory tool's search, a goal's lessons) rank what they find. */
+  const SEM_MODES = [['roles', 'roles'], ['provider', 'provider'], ['off', 'off']];
+  const SEM_HELP = { roles: 'by meaning when the embedder (and reranker) roles name models, by keyword otherwise', provider: 'as roles, and an unset embedder or reranker takes the one the provider’s catalogue lists; the session names it at its start', off: 'by keyword only, whatever the roles say' };
+  const AG_REVIEW_HELP = 'code an agent changed is reviewed by a child on a model of another family before it answers';
+  const AG_CAPS = [['maxConcurrent', 'At once', 'the most child agents running at the same time in a session', '--agents-max'], ['maxTotal', 'In all', 'the most child agents a session starts over its life'], ['maxDepth', 'Depth', 'how deep delegation goes: the main agent is depth 0, and an agent at this depth starts no child', '--agents-depth'], ['maxChildren', 'Per agent', 'the most open children one agent has']];
+  /** A whole number for a cap, or 0 (the default) for anything else. */
+  const capOf = v => { const n = Math.floor(Number(v)); return isFinite(n) && n > 0 ? n : 0; };
+  /** The form of a policy (wire.AgentPolicy): the models in order with their kinds of work and caps, the external agents (acp:NAME) apart
+   *  with their commands, the caps as text ('' for the default) and off. */
+  function agentForm(p) {
+    p = p && typeof p === 'object' ? p : {}; const ms = arr(p.models);
+    return {
+      models: ms.filter(m => !/^acp:/.test(String(m.model || ''))).map(m => ({ model: String(m.model || ''), work: arr(m.work).map(String).filter(w => w !== 'any'), maxConcurrent: capOf(m.maxConcurrent), family: String(m.family || '') })),
+      external: ms.filter(m => /^acp:/.test(String(m.model || ''))).map(m => ({ name: String(m.model).slice(4), command: String(m.command || ''), args: arr(m.args).map(a => /^[A-Za-z0-9_@%+=:,./-]+$/.test(String(a)) ? String(a) : '"' + String(a).replace(/(["\\])/g, '\\$1') + '"').join(' '), work: arr(m.work).map(String).filter(w => w !== 'any'), maxConcurrent: capOf(m.maxConcurrent) })),
+      maxConcurrent: p.maxConcurrent ? String(p.maxConcurrent) : '', maxTotal: p.maxTotal ? String(p.maxTotal) : '', maxDepth: p.maxDepth ? String(p.maxDepth) : '', maxChildren: p.maxChildren ? String(p.maxChildren) : '', off: !!p.off,
+      review: AG_REVIEW.some(([v]) => v === p.review) ? p.review : 'cross-family',
+    };
+  }
+  /** The policy a form stands for (wire.AgentPolicy): rows without a model are left out, a model's kinds only when some are checked. */
+  function agentPolicy(f) {
+    const one = (model, x, extra) => Object.assign({ model }, x.work.length ? { work: x.work.slice() } : {}, x.maxConcurrent ? { maxConcurrent: x.maxConcurrent } : {}, extra || {});
+    const p = { models: f.models.filter(x => x.model.trim()).map(x => one(x.model.trim(), x, String(x.family || '').trim() ? { family: String(x.family).trim() } : null)).concat(f.external.filter(x => x.name.trim()).map(x => one('acp:' + x.name.trim(), x, x.command.trim() ? { command: x.command.trim(), args: U.splitArgs(x.args || '') } : {}))) };
+    AG_CAPS.forEach(([k]) => { if (capOf(f[k])) p[k] = capOf(f[k]); }); if (f.off) p.off = true; if (f.review && f.review !== 'cross-family') p.review = f.review;
+    return p;
+  }
+  /** Why a form cannot be kept, or '': an external agent needs a name of plain letters (with no command, the ACP registry's is used), a model provider/model. */
+  function agentProblem(f) {
+    for (const x of f.models) { const m = x.model.trim(), fm = String(x.family || '').trim(); if (m && !/^[^\s/]+\/\S+$/.test(m)) return '“' + m + '” is not a model: write it as provider/model.'; if (fm && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(fm)) return '“' + fm + '” is not a family: a short name of letters, digits, dot, dash.'; }
+    for (const x of f.external) { if (!x.name.trim() && !x.command.trim()) continue; if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(x.name.trim())) return 'An external agent needs a short name (letters, digits, dot, dash).'; }
+    return '';
+  }
+  /** The external agents of policy p whose command (or arguments) differ from base: keeping them needs the server's confirmation. */
+  const externalChanges = (p, base) => arr(p.models).filter(m => /^acp:/.test(m.model) && !arr(base && base.models).some(b => b.model === m.model && (b.command || '') === (m.command || '') && JSON.stringify(arr(b.args)) === JSON.stringify(arr(m.args))));
+  /** A policy in a few words: off, its models with their kinds, its caps. */
+  /** p with each cap it leaves at zero (the default) set to the default's number, so two policies compare by what they do. */
+  const withCaps = (p, defs) => { const o = Object.assign({}, p || {}); ['maxConcurrent', 'maxTotal', 'maxDepth', 'maxChildren'].forEach(k => { if (!o[k]) o[k] = (defs || {})[k] || 0; }); return o; };
+  function policyWords(p, defs) {
+    if (!p) return 'none';
+    if (p.off) return 'delegation off: the main agent starts no child agent';
+    const ms = arr(p.models), caps = AG_CAPS.map(([k, l]) => l.toLowerCase() + ' ' + (p[k] || ((defs || {})[k] ? (defs[k]) + ' (default)' : 'default'))).join(', ');
+    return (ms.length ? ms.map(m => m.model + (arr(m.work).length ? ' for ' + m.work.join(', ') : ' for any work') + (m.maxConcurrent ? ', at most ' + m.maxConcurrent : '')).join('; ') : 'every child on the session’s own model') + ' · ' + caps;
+  }
 
   /* ---------------------------------------------------------------- pure parts (also read by the tests) */
   /** the models a filter keeps, favourites first: words (all must appear), tools, reasoning, favourites, max input and output price, min context */
@@ -204,21 +176,12 @@
   const dayTxt = d => { const m = /^\d{4}-(\d\d)-(\d\d)/.exec(d || ''); return m ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+m[1] - 1] + ' ' + (+m[2]) : String(d || ''); };
   /** how a provider's key is told on the page: the tag text and tone, and the button the row gets (in: Sign in…, out: Sign out, none) */
   function keyInfo(p) {
+    if (p.key === 'not needed') return { txt: 'no key needed', cls: '', btn: '' };   // a local server: nothing to sign in to or out of
     if (p.key === 'none') return /no key needed/i.test(p.state || '') ? { txt: 'no key needed', cls: '', btn: '' } : { txt: 'no key', cls: '', btn: 'in' };
     if (p.key === 'env') return { txt: '✓ env ' + (p.env || ''), cls: 'ok', btn: 'out', env: true };
     if (p.key === 'signed in') return { txt: '✓ signed in', cls: 'ok', btn: 'out' };
     return { txt: '✓ stored', cls: 'ok', btn: 'out' };
   }
-  /** `sleipnir chat ...` as the Run settings page shows it: what a restart would start (a flag that is on by default and is off here says --flag=false) */
-  function runLine(M, defs) {
-    // every value is quoted for the shell the line is pasted into: a model's name comes from a provider's catalogue
-    const d = defs || {}, q = a => { a = String(a == null ? '' : a); return /^[A-Za-z0-9_@%+=:,./-]+$/.test(a) ? a : "'" + a.replace(/'/g, "'\\''") + "'"; }, flag = (k, name) => M[k] ? ' --' + name : (d[k] ? ' --' + name + '=false' : '');
-    return 'sleipnir chat --model ' + q(M.model) + ' --mode ' + q(M.mode) + ' --swarm ' + q(M.swarm) + ' --isolation ' + q(M.isolation) + (M.verify ? ' --verify ' + q(M.verify) : '') + (M.budget ? ' --budget-usd ' + q(M.budget) : '') + flag('commit', 'commit') + flag('mailman', 'mailman') + (M.autoDocs === false ? ' --auto-docs=false' : '') + (M.managerApproves === false ? ' --manager-approves=false' : '') + flag('noMcp', 'no-mcp') + flag('noMemory', 'no-memory') + flag('trustProject', 'trust-project');
-  }
-  /** a team size the server takes: 0 (a single agent) or at least 8 (one worker of each role), at most max when there is one; a value
-   *  in between goes to 8, or to 0 when dir says the person is counting down */
-  const clampWorkers = (v, max, dir) => { let n = Math.max(0, parseInt(v, 10) || 0); if (n > 0 && n < 8) n = dir < 0 ? 0 : 8; return max ? Math.min(max, n) : n; };
-  const teamWord = n => n === 0 ? 'single agent' : 'manager + ' + n + ' worker' + (n === 1 ? '' : 's');
   /** A project's trust as the server words it (GET /api/projects: trusted, untrusted, changed, partial, unreadable) as the table shows it, or '' when there is nothing to trust. */
   const projectState = t => { const v = String(t == null ? '' : t); return v === 'trusted' || v === 'none' || v === '' ? '' : v === 'untrusted' ? 'not trusted' : v === 'changed' ? 'changed since your yes' : v; };
   /** What the two words that mean "not every file could be read" say; a yes for such a project holds for the session only. */
@@ -261,115 +224,131 @@
    *  counts against no budget. A session that mixes the two is measured by its bill, as its budget is. */
   const budNote = (c, budget) => U.planOnly(c) ? (budget ? fmtUsd(0, 2) + ' billed: the plan counts against no budget' : 'no limit; the plan counts against no budget')
     : budget ? Math.round(U.budgetPct(c, budget)) + '% used' + (c.plan ? ' (billed; the plan\'s part is not counted)' : '') : 'no limit';
-  TK.settings = { trustFlow, trustPost, forgetSpec, projectState, TRUST_WHY, budLabel, budNote, modelRows, modelsCli, rulesIn, dayTxt, keyInfo, runLine, clampWorkers, teamWord, ledgerRows, warningRow, issueRow, configWarnings, promptCmds, curModel, pendingModels, PAGES, ALIAS, pageOf, PLUGIN_OF, teamNow, teamShown, agentsOf, slotNow, slotShown, refOf, stageSlot, stepRole, teamChanges, teamSent, tdrafts, drafts, targetsOf, targetModel, stageTarget };
+  TK.settings = { trustFlow, trustPost, forgetSpec, projectState, TRUST_WHY, budLabel, budNote, modelRows, modelsCli, rulesIn, dayTxt, keyInfo, ledgerRows, warningRow, issueRow, configWarnings, promptCmds, curModel, pendingModels, PAGES, ALIAS, pageOf, PLUGIN_OF, refOf, drafts, targetsOf, targetModel, stageTarget, stageModel, agentForm, agentPolicy, agentProblem, externalChanges, policyWords, AG_KEYS };
 
   /* ---------------- the pages: pure builders of markup from the session S and the page state ST ---------------- */
   /** The parts of the pages, by the id each had as a page of its own: B.trust(S, ST) is the markup of the trust cards. */
   const B = {};
 
-    /** the options of a model select: every model of the catalogue, with cur first when the catalogue does not have it */
-    const modelOpts = cur => (cur && !D.models.some(mm => mm.ref === cur) ? '<option selected>' + esc(cur) + '</option>' : '') + D.models.map(mm => '<option' + (mm.ref === cur ? ' selected' : '') + '>' + esc(mm.ref) + '</option>').join('');
-    /**
-     * The team, role by role: how many workers each has (a stepper), the model of all its slots, and each slot with the agent that holds
-     * it and the model it runs on. A change waits in the bar with the other changes; a slot whose agent has not started says so.
-     */
-    const teamEditor = S => {
-      const team = teamShown(S), now = teamNow(S), mx = maxWorkers(), roles = teamRoles(team).concat(D.roleOrder.filter(r => !team.some(t => t.role === r)));
-      return '<div class="setteam">' + roles.map(r => {
-        const R = D.roles[r] || { code: 'sc', desc: '' }, n = team.filter(t => t.role === r).length, had = now.filter(t => t.role === r).length, ags = agentsOf(S, r), held = ags.length;
-        const shown = Array.from({ length: n }, (x, k) => slotShown(S, r, k)), mixed = shown.filter((m, i, a) => a.indexOf(m) === i).length > 1;
-        const all = '<select data-tall="' + esc(r) + '" aria-label="model for ' + (n > 1 ? 'all ' + n + ' ' + esc(r) + ' slots' : esc(r)) + '"' + (n ? '' : ' disabled') + '>' + (mixed ? '<option value="" disabled selected>' + shown.filter((m, i, a) => a.indexOf(m) === i).length + ' models: set all ' + n + '</option>' + modelOpts(null) : modelOpts(shown[0] || roleModelOf(S, r))) + '</select>';
-        const step = '<span class="nststep"><button type="button" class="btn sm" data-tcount="' + esc(r) + '" data-d="-1" aria-label="one ' + esc(r) + ' less"' + (n > held ? '' : ' disabled title="' + (held ? 'each of its ' + held + ' agents at work keeps its slot' : 'no slot') + '"') + '>−</button><span class="nstn mono" aria-label="' + esc(r) + ' workers">' + n + '</span><button type="button" class="btn sm" data-tcount="' + esc(r) + '" data-d="1" aria-label="one more ' + esc(r) + '"' + (mx && team.length >= mx ? ' disabled' : '') + '>+</button></span>';
-        const slots = n > 1 || held ? '<div class="nstslots" role="group" aria-label="' + esc(r) + ' slots, one model each">' + Array.from({ length: n }, (x, k) => {
-          const a = ags[k], was = k < had ? slotNow(S, r, k) : '', pend = was && shown[k] !== was;
-          return '<label class="nstslot' + (pend ? ' pend' : '') + '"><span class="mono' + (a ? '' : ' dim') + '"' + (a ? ' style="color:' + agColor(a.id) + '"' : '') + ' title="' + (a ? 'the agent that holds this slot' : k < had ? 'no agent has started in this slot yet' : 'a slot added here, filled when the manager gives the role work') + '">' + (a ? esc(a.id) : k < had ? 'open' : 'new') + '</span><select data-tslot="' + esc(r) + '" data-ti="' + k + '" aria-label="model for ' + esc(a ? a.id : r + ' slot ' + (k + 1)) + '">' + modelOpts(shown[k]) + '</select>' + (pend ? tag('now ' + was, 'warm', 'runs on ' + was + ' until the changes are applied') : '') + '</label>';
-        }).join('') + '</div>' : '';
-        return '<div class="nstrow' + (n ? '' : ' zero') + '" data-trole="' + esc(r) + '"><span class="nstname" style="color:' + roleCol(r) + '">' + esc(r) + '</span>' + (ui.help ? ui.help(esc(R.desc || '') + '.' + (R.ro ? ' <b>Read-only.</b>' : ''), r) : '') + step + all + '</div>' + slots;
-      }).join('') + '</div>';
-    };
+    /** the options of a model select: every model of the catalogue, with cur first when the catalogue does not have it; blank names the
+     *  first option ('' value) when there is one (a service role that runs on the session's model) */
+    const modelOpts = (cur, blank) => (blank ? '<option value=""' + (cur ? '' : ' selected') + '>' + esc(blank) + '</option>' : '') + (cur && !D.models.some(mm => mm.ref === cur) ? '<option selected>' + esc(cur) + '</option>' : '') + D.models.map(mm => '<option' + (mm.ref === cur ? ' selected' : '') + '>' + esc(mm.ref) + '</option>').join('');
     B.models = (S, ST) => {
-      const st = ST.models, favs = G.favs || new Set(), all = st.view ? st.view.models : D.models, tgs = targetsOf(S); if (!tgs.some(t => t[0] === st.role)) st.role = 'manager';
-      const tm = targetModel(S, st.role), cur = tm.cur, shown = tm.shown, rows = modelRows(all, st, favs), tgName = (tgs.find(t => t[0] === st.role) || [0, st.role])[1].trim();
-      /* who runs on a model now: on a team each agent at work (and the manager), else each role */
-      const users = ref => isTeam(S) ? arr(S.roster).filter(x => refOf(x.model, all) === ref).map(x => [x.id, agColor(x.id)]).concat(ALL_ROLES().filter(r => r !== 'manager' && !teamNow(S).some(t => t.role === r) && curModel(S, r) === ref).map(r => [r, roleCol(r)])) : ALL_ROLES().filter(r => curModel(S, r) === ref).map(r => [r, roleCol(r)]);
+      const st = ST.models, favs = G.favs || new Set(), all = st.view ? st.view.models : D.models, tgs = targetsOf(); if (!tgs.some(t => t[0] === st.role)) st.role = 'default';
+      const tm = targetModel(S, st.role), cur = tm.cur, shown = tm.shown, rows = modelRows(all, st, favs), tgName = roleName(st.role);
+      /* who runs on a model now: the session (the main agent and the children the policy leaves on it) and each service role */
+      const users = ref => ALL_ROLES().filter(r => refOf(curModel(S, r), all) === ref).map(roleName);
       const errs = arr(st.view ? st.view.errors : D.modelErrors), cl = modelsCli(st);
       const opt = (list, v) => list.map(o => '<option value="' + o[0] + '"' + (v === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('');
-      return card('settings.models.catalogue', 'The model catalogue', '', pendingBar(S) + '<div class="setfilter"><input id="mq" type="search" placeholder="filter: every word must appear, any case" aria-label="Filter models" value="' + esc(st.q) + '" autocomplete="off"><div class="seg" role="group" aria-label="Filters"><button type="button" data-flt="tools" aria-pressed="' + st.tools + '">tools</button><button type="button" data-flt="reasoning" aria-pressed="' + st.reasoning + '">reasoning</button><button type="button" data-flt="favs" aria-pressed="' + st.favs + '">★ favourites</button><button type="button" data-flt="all" aria-pressed="' + st.all + '" title="include models that do not chat (--all)">all</button></div>' +
-        '<button class="btn sm" type="button" data-do="refresh-models"' + (st.busy ? ' disabled' : '') + ' title="asks every provider again; the list is kept 6 h">' + (st.busy ? 'Fetching…' : 'Refresh the catalogue') + '</button>' +
-        '<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><label class="lab" for="mxp">max input $/M</label><select id="mxp" data-sel="maxp">' + opt([['', 'any'], ['0.5', '0.5'], ['1', '1'], ['3', '3'], ['5', '5']], st.maxp) + '</select></span><span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><label class="lab" for="mxo">max output $/M</label><select id="mxo" data-sel="maxo" title="--max-price: the price of the output">' + opt([['', 'any'], ['2', '2'], ['5', '5'], ['10', '10'], ['25', '25']], st.maxo) + '</select></span><span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><label class="lab" for="mnc">min context</label><select id="mnc" data-sel="minc">' + opt([['', 'any'], ['64000', '64k'], ['128000', '128k'], ['400000', '400k']], st.minc) + '</select></span>' +
-        '<span style="display:inline-flex;align-items:center;gap:8px;white-space:nowrap"><label class="lab" for="mrl">choose for</label><select id="mrl" data-sel="role">' + tgs.map(t => '<option value="' + esc(t[0]) + '"' + (st.role === t[0] ? ' selected' : '') + '>' + esc(t[1]).replace(/^ +/, '&nbsp;&nbsp;') + '</option>').join('') + '</select></span></div>' +
-        savedLine(st.role, tgName) + (D.modelsNote ? '<p class="stubnote warm" style="margin:0 0 8px">' + esc(D.modelsNote) + '</p>' : '') + (errs.length ? '<p class="stubnote warm" style="margin:0 0 8px">' + errs.length + ' source' + (errs.length === 1 ? '' : 's') + ' of the catalogue could not be read: ' + esc(errs.join(' · ')) + '</p>' : '') +
-        '<div class="settable"><table class="tbl modtbl"><thead><tr><th></th><th>model</th><th class="r">context</th><th class="r">in $/M</th><th class="r">out $/M</th><th>tags</th><th>runs</th><th></th></tr></thead><tbody>' + rows.map(mm => '<tr class="' + (mm.ref === shown ? 'sel' : '') + (mm.ref === shown && shown !== cur ? ' pend' : '') + '"><td><button type="button" class="star' + (favs.has(mm.ref) ? ' on' : '') + '" data-fav="' + esc(mm.ref) + '" aria-pressed="' + favs.has(mm.ref) + '" aria-label="' + (favs.has(mm.ref) ? 'unstar ' : 'star ') + esc(mm.ref) + '">' + (favs.has(mm.ref) ? '★' : '☆') + '</button></td><td class="bright">' + esc(mm.ref) + '</td><td class="r"><span class="mlab">context </span>' + fmtK(mm.ctx) + '</td><td class="r">' + (mm.in == null ? '<span class="dim">price unknown</span>' : '<span class="mlab">in $/M </span>' + mm.in.toFixed(2)) + '</td><td class="r">' + (mm.out == null ? '' : '<span class="mlab">out $/M </span>' + mm.out.toFixed(2)) + '</td><td>' + (mm.plan ? tag('plan', 'ok', 'a ChatGPT plan covers its use: the prices are the API list prices of the same model, which the plan does not bill') : '') + (mm.tools ? tag('tools', 'fe') : '') + (mm.reasoning ? tag('reasoning', 'fe') : '') + '</td><td>' + users(mm.ref).map(([r, c]) => '<span class="rrc" style="color:' + c + '">' + esc(r) + '</span>').join(' ') + '</td><td class="r nowrap"><button type="button" class="btn sm' + (mm.ref === shown ? '' : ' pri') + '" data-use="' + esc(mm.ref) + '"' + (mm.ref === shown ? ' disabled' : '') + '>' + (mm.ref === shown ? (shown === cur ? 'current' : 'chosen') : (mm.ref === cur ? 'Keep for ' : 'Use for ') + esc(tgName)) + '</button>' + (savedFor(st.role).s.ref === mm.ref ? ' <button type="button" class="btn sm" disabled title="every start runs ' + esc(tgName) + ' on it">default ✓</button>' : ' <button type="button" class="btn sm" data-def="' + esc(mm.ref) + '" title="keep it as the default of ' + esc(tgName) + ' in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ': every start reads it">Default</button>') + '</td></tr>').join('') + (rows.length ? '' : '<tr><td colspan="8" class="dim">' + (arr(all).length ? 'No model matches these filters: clear the filter words or a chip.' : 'The catalogue is empty: the models of every provider you are signed in to appear here. Refresh the catalogue asks them again.') + '</td></tr>') + '</tbody></table></div>' +
-        '<p class="stubnote">' + rows.length + ' of ' + arr(all).length + ' models, prices in dollars per million tokens. A model you choose waits with the other changes until you apply them; the team then starts again once. <b>plan</b>: covered by your ChatGPT plan, shown at the API list price. ' + cli('models', cl.label, ' data-cli-models') + '</p>');
+      const sel = (id, k, label, list, title) => '<label class="setsel" for="' + id + '"><span>' + label + '</span><select id="' + id + '" data-sel="' + k + '"' + (title ? ' title="' + title + '"' : '') + '>' + opt(list, st[k]) + '</select></label>';
+      return card('settings.models.catalogue', 'The model catalogue', '', pendingBar(S) + '<div class="setfilter"><input id="mq" type="search" placeholder="Filter: every word must appear, any case" aria-label="Filter models" value="' + esc(st.q) + '" autocomplete="off"><div class="seg" role="group" aria-label="Filters"><button type="button" data-flt="tools" aria-pressed="' + st.tools + '">tools</button><button type="button" data-flt="reasoning" aria-pressed="' + st.reasoning + '">reasoning</button><button type="button" data-flt="favs" aria-pressed="' + st.favs + '">★ favourites</button><button type="button" data-flt="all" aria-pressed="' + st.all + '" title="include models that do not chat (--all)">all</button></div>' +
+        '<button class="btn sm" type="button" data-do="refresh-models"' + (st.busy ? ' disabled' : '') + ' title="asks every provider again; the list is kept 6 h">' + (st.busy ? 'Fetching…' : 'Refresh the catalogue') + '</button></div>' +
+        '<div class="setfilter">' + sel('mxp', 'maxp', 'Max input $/M', [['', 'any'], ['0.5', '0.5'], ['1', '1'], ['3', '3'], ['5', '5']]) + sel('mxo', 'maxo', 'Max output $/M', [['', 'any'], ['2', '2'], ['5', '5'], ['10', '10'], ['25', '25']], '--max-price: the price of the output') + sel('mnc', 'minc', 'Min context', [['', 'any'], ['64000', '64k'], ['128000', '128k'], ['400000', '400k']]) +
+        '<label class="setsel" for="mrl"><span>Choose for</span><select id="mrl" data-sel="role">' + tgs.map(t => '<option value="' + esc(t[0]) + '"' + (st.role === t[0] ? ' selected' : '') + '>' + esc(t[1]) + '</option>').join('') + '</select></label></div>' +
+        savedLine(st.role, tgName) + (D.modelsNote ? '<p class="stubnote warm">' + esc(D.modelsNote) + '</p>' : '') + (errs.length ? '<p class="stubnote warm">' + errs.length + ' source' + (errs.length === 1 ? '' : 's') + ' of the catalogue could not be read: ' + esc(errs.join(' · ')) + '</p>' : '') +
+        '<div class="settable"><table class="tbl modtbl"><thead><tr><th></th><th>model</th><th class="r">context</th><th class="r">in $/M</th><th class="r">out $/M</th><th>tags</th><th>runs</th><th></th></tr></thead><tbody>' + rows.map(mm => '<tr class="' + (mm.ref === shown ? 'sel' : '') + (mm.ref === shown && shown !== cur ? ' pend' : '') + '"><td><button type="button" class="star' + (favs.has(mm.ref) ? ' on' : '') + '" data-fav="' + esc(mm.ref) + '" aria-pressed="' + favs.has(mm.ref) + '" aria-label="' + (favs.has(mm.ref) ? 'unstar ' : 'star ') + esc(mm.ref) + '">' + (favs.has(mm.ref) ? '★' : '☆') + '</button></td><td class="bright">' + esc(mm.ref) + '</td><td class="r"><span class="mlab">context </span>' + fmtK(mm.ctx) + '</td><td class="r">' + (mm.in == null ? '<span class="dim">price unknown</span>' : '<span class="mlab">in $/M </span>' + mm.in.toFixed(2)) + '</td><td class="r">' + (mm.out == null ? '' : '<span class="mlab">out $/M </span>' + mm.out.toFixed(2)) + '</td><td>' + (mm.plan ? tag('plan', 'ok', 'a ChatGPT plan covers its use: the prices are the API list prices of the same model, which the plan does not bill') : '') + (mm.tools ? tag('tools') : '') + (mm.reasoning ? tag('reasoning') : '') + '</td><td>' + users(mm.ref).map(r => '<span class="rrc">' + esc(r) + '</span>').join(' ') + '</td><td class="r nowrap"><button type="button" class="btn sm' + (mm.ref === shown ? '' : ' pri') + '" data-use="' + esc(mm.ref) + '"' + (mm.ref === shown ? ' disabled' : '') + '>' + (mm.ref === shown ? (shown === cur ? 'current' : 'chosen') : (mm.ref === cur ? 'Keep for ' : 'Use for ') + esc(tgName)) + '</button>' + (savedFor(st.role).s.ref === mm.ref ? ' <button type="button" class="btn sm" disabled title="every start runs ' + esc(tgName) + ' on it">default ✓</button>' : ' <button type="button" class="btn sm" data-def="' + esc(mm.ref) + '" title="keep it as the default of ' + esc(tgName) + ' in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ': every start reads it">Default</button>') + '</td></tr>').join('') + (rows.length ? '' : '<tr><td colspan="8" class="dim">' + (arr(all).length ? 'No model matches these filters: clear the filter words or a chip.' : 'The catalogue is empty: the models of every provider you are signed in to appear here. Refresh the catalogue asks them again.') + '</td></tr>') + '</tbody></table></div>' +
+        '<p class="stubnote">' + rows.length + ' of ' + arr(all).length + ' models, prices in dollars per million tokens. A model you choose waits with the other changes until you apply them; the session then starts again once and keeps its conversation. The models child agents run on are the Agents page’s. <b>plan</b>: covered by your ChatGPT plan, shown at the API list price. ' + cli('models', cl.label, ' data-cli-models') + '</p>');
     };
     B.roles = (S, ST) => {
-      const m = S.m || S.wm, ef = ST.eff[S.id] || {}, rowsH = ALL_ROLES().map(r => { const ws = S.roster.filter(x => x.role === r && x.id !== 'mgr' || (r === 'manager' && x.id === 'mgr')), now = curModel(S, r), cur = shownModel(S, r), pend = cur !== now, unk = (D.model(cur) || {}).in == null;
-        return '<tr' + (pend ? ' class="pend"' : '') + '><td style="color:' + roleCol(r) + ';font-weight:700;width:120px">' + esc(r) + '</td><td class="dim" style="width:150px">' + (ws.length ? ws.map(w => '<span style="color:' + agColor(w.id) + '">' + esc(w.id) + '</span>').join(' ') : '<span class="faint">none on the team</span>') + '</td><td><select data-role="' + esc(r) + '" aria-label="model for ' + esc(r) + '">' + (D.models.some(mm => mm.ref === cur) ? '' : '<option selected>' + esc(cur) + '</option>') + D.models.map(mm => '<option' + (mm.ref === cur ? ' selected' : '') + '>' + esc(mm.ref) + '</option>').join('') + '</select>' + (pend ? ' ' + tag('now ' + now, 'warm', 'runs on ' + now + ' until the changes are applied') : '') + (unk ? ' ' + tag('price unknown', 'warm') : '') + '</td></tr>'; }).join('');
-      const mailman = '<tr><td style="color:var(--warm);font-weight:700">mailman</td><td class="dim">a helper, not a worker</td><td><span class="dim">' + (S.meta.mailman ? (mailmanModel(S) ? 'runs on <span class="mono">' + esc(mailmanModel(S)) + '</span>' : 'runs on the worker model') + ' and turns worker mail into short digests' : 'off in this session: worker mail is delivered at once') + '</span> ' + pluginNote('mailman') + '</td></tr>';
+      const ef = ST.eff[S.id] || {}, desc = r => ((D.serviceRoles || []).find(x => x.name === r) || {}).desc || '';
+      const rowsH = ALL_ROLES().map(r => { const now = curModel(S, r), cur = shownModel(S, r), pend = cur !== now, unk = cur && (D.model(cur) || {}).in == null;
+        return '<tr' + (pend ? ' class="pend"' : '') + '><td class="bright" style="width:130px"><b>' + esc(roleName(r)) + '</b></td><td class="dim">' + esc(r === 'default' ? 'the main agent, and the child agents the delegation policy leaves on it' : desc(r)) + '</td><td><select data-role="' + esc(r) + '" aria-label="model for ' + esc(roleName(r)) + '">' + modelOpts(cur, r === 'default' ? '' : 'the session’s model') + '</select>' + (pend ? ' ' + tag('now ' + (now || 'the session’s model'), 'warm', 'runs on it until the changes are applied') : '') + (unk ? ' ' + tag('price unknown', 'warm') : '') + '</td></tr>'; }).join('');
       const applied = ef.applied && ef.applied !== S.meta.effort ? ' · this model: <b>' + esc(ef.applied) + '</b>' : '';
-      const mgrRow = () => { const now = curModel(S, 'manager'), cur = shownModel(S, 'manager'), pend = cur !== now; return '<div class="nstrow setmgr' + (pend ? ' pend' : '') + '"><span class="nstname" style="color:' + roleCol('manager') + '">manager</span><span class="mono dim" style="color:' + agColor('mgr') + '">mgr</span><span></span><span><select data-role="manager" aria-label="model for manager">' + modelOpts(cur) + '</select>' + (pend ? ' ' + tag('now ' + now, 'warm', 'runs on ' + now + ' until the changes are applied') : '') + '</span></div>'; };
-      const teamCard = () => card('settings.roles.roles', 'Who runs on which model', '<span class="dim">' + teamWord(teamShown(S).length) + '</span> ' + cli('models', 'models'), pendingBar(S) + mgrRow() + teamEditor(S) + '<table class="tbl" style="margin-top:8px"><tbody>' + mailman + '</tbody></table><p class="stubnote" style="margin:10px 0 0">Each agent is listed under its role with the model it runs on: choose a model for one agent, or for all the slots of a role, and change how many workers a role has. Changes wait until you apply them; the team then starts again once and keeps the conversation, the board and every agent’s work. <span class="dim mono">--role-model ROLE=MODEL</span>, given once per slot</p>');
-      return (isTeam(S) ? teamCard() : card('settings.roles.roles', 'Which model each role runs on', cli('models', 'models'), pendingBar(S) + '<table class="tbl"><tbody>' + rowsH + mailman + '</tbody></table><p class="stubnote" style="margin:10px 0 0">A role without a model of its own runs on the worker model. Changes wait until you apply them; the team then starts again once and keeps the conversation and the board. <span class="dim mono">--role-model ROLE=MODEL</span></p>')) +
-        card('settings.roles.effort', 'Reasoning effort', '', row('Effort', seg('effort', efforts(), S.meta.effort, 'Reasoning effort'), 'how long the models think before they answer; each model takes the closest level it supports', '', '/effort') + '<p class="stubnote" style="margin:0">Current: <b id="effNow">' + esc(S.meta.effort) + '</b>' + applied + '. Effort applies to the turns from now on; it never changes the cached prefix.</p>');
+      return card('settings.roles.roles', 'Service roles', cli('models', 'models'), pendingBar(S) + '<table class="tbl"><tbody>' + rowsH + '</tbody></table><p class="stubnote">A service role serves the session rather than an agent: it folds conversations (compactor), rules on a goal (judge), answers when a model fails (fallback), searches the memory by meaning (embedder, reranker) and reads pictures (vision). One left on the session’s model runs on it. Changes wait until you apply them; the session then starts again once and keeps its conversation. <span class="dim mono">--role-model ROLE=MODEL</span></p>' +
+        row('Memory search', seg('semmem', SEM_MODES, D.memorySemantic || 'roles', 'Semantic memory'), esc(SEM_HELP[D.memorySemantic || 'roles'] || SEM_HELP.roles) + '; saved in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ' for the sessions started next', '', 'memory.semantic')) +
+        card('settings.roles.effort', 'Reasoning effort', '', row('Effort', seg('effort', efforts(), S.meta.effort, 'Reasoning effort'), 'how long the models think before they answer; each model takes the closest level it supports', '', '/effort') + '<p class="stubnote">Current: <b id="effNow">' + esc(S.meta.effort) + '</b>' + applied + '. Effort applies to the turns from now on; it never changes the cached prefix.</p>');
+    };
+    /** The Agents page: the policy a new session reads (editable: the models, the limits, external agents), and the running session's. */
+    B.agents = (S, ST) => {
+      const A = ST.ag, V = D.agents, defs = (V && V.defaults) || {}, f = A.form, src = k => { const s = V && V.sources && V.sources[AG_KEYS[k]]; return s ? '<small class="agsrc">from <span class="mono">' + esc(s) + '</span></small>' : ''; };
+      if (!V) return card('settings.agents.policy', 'Delegation', '', empty(A.err ? 'The policy could not be read: ' + esc(A.err) : 'Reading the policy…', 'GET /api/agents'));
+      const kinds = ui.dialogs.agentKinds(), dirty = JSON.stringify(agentPolicy(f)) !== A.base, ext = externalChanges(agentPolicy(f), V.saved);
+      const bar = '<div class="agbar" role="status">' + (A.msg ? '<span class="' + esc(A.msgCls || '') + '">' + esc(A.msg) + '</span>' : dirty ? '<span class="warm">Unsaved changes</span>' : '<span class="dim">Saved in <span class="mono">' + esc(V.file || '~/.sleipnir/config.json') + '</span></span>') + '<span class="sp"></span><button class="btn sm" type="button" data-do="agents-revert"' + (dirty ? '' : ' disabled') + '>Revert</button><button class="btn sm pri" type="button" id="agentsSave" data-do="agents-save"' + (dirty && !A.busy ? '' : ' disabled') + '>' + (A.busy ? 'Saving…' : 'Save') + '</button></div>';
+      const ign = arr(V.ignored).length ? '<p class="stubnote warm">This project’s file sets ' + V.ignored.map(k => '<span class="mono">' + esc(k) + '</span>').join(', ') + ', which a session uses only once you trust the project’s files (Permissions &amp; trust).</p>' : '';
+      const off = row('Child agents', '<label class="tgl"><input type="checkbox" role="switch" id="agOff" data-agf="off"' + (f.off ? '' : ' checked') + ' aria-label="Child agents on"><span class="trk"></span></label><span class="dim">' + (f.off ? 'off: the agent tool refuses to start children' : 'on') + '</span>', 'whether the main agent (and its children) may start child agents at all' + src('off'), 'agOff', '--no-agents');
+      const review = row('Review', seg('agreview', AG_REVIEW, f.review, 'Review mode'), esc(AG_REVIEW_HELP) + (f.review === 'any' ? '; any: by any child' : f.review === 'off' ? '; off: no review' : '') + src('review'), '', '--review');
+      const lonely = !f.off && (f.review || 'cross-family') === 'cross-family' && !arr(f.models).some(m => m && String(m.model || '').trim());
+      const revWarn = lonely ? '<p class="stubnote warm" role="status">⚠ Cross-family review needs a model of another family to review on, and no model is listed below: every child runs on the session’s model, so nothing is reviewed. Add a model of another family, or choose <b>any</b>.</p>' : '';
+      return card('settings.agents.policy', 'Delegation', '<span class="dim mono">agents.models</span>', bar + ign + off + '<div class="' + (f.off ? 'agdim' : '') + '">' + review + revWarn + '</div>' +
+          '<div class="agmodels' + (f.off ? ' agdim' : '') + '"><div class="agh"><b>Models child agents may run on</b>' + src('models') + '<small>In order of preference for each kind of work; none checked means any kind. The family (who made the model) is what a cross-family review compares; empty: read from the reference.</small></div><div class="agm" id="agRows">' + ui.dialogs.agentRowsHtml(f.models, 'agM', { max: true, family: true }) + '</div><button type="button" class="btn sm" data-do="ag-add">+ Add a model</button></div>' +
+          (V.note ? '<p class="stubnote">' + esc(V.note) + '</p>' : '') + '<p class="stubnote">Saving writes the <span class="mono">agents</span> section of <span class="mono">' + esc(V.file || '~/.sleipnir/config.json') + '</span>; sessions started afterwards read it. ' + cli('config', 'config') + '</p>', 'agform', 'agentsForm') +
+        card('settings.agents.caps', 'Limits of the agent tree', '<span class="dim">an empty field takes the default</span>', '<div class="agcaps' + (f.off ? ' agdim' : '') + '">' + AG_CAPS.map(([k, l, d, flag]) => row(l, '<input type="number" min="0" step="1" id="agc-' + k + '" data-agf="' + k + '" value="' + esc(f[k]) + '" placeholder="' + esc(defs[k] ? String(defs[k]) : 'default') + '" aria-label="' + esc(l) + '" style="width:110px">', esc(d) + src(k), 'agc-' + k, flag)).join('') + '</div>') +
+        card('settings.agents.external', 'External agents', '<span class="dim mono">acp:NAME</span>', '<p class="stubnote">An agent of another program that speaks the Agent Client Protocol, started with its command when a child is given to it. Its command runs on this machine: keeping a new or changed one asks you to confirm it.</p><div class="agx">' + (f.external.length ? f.external.map((x, i) => '<div class="agx-row" data-agx="' + i + '"><label>Name <input type="text" data-agxf="name" value="' + esc(x.name) + '" placeholder="claude" spellcheck="false" autocomplete="off"></label><label>Command <input type="text" class="mono" data-agxf="command" value="' + esc(x.command) + '" placeholder="as the ACP registry names it" spellcheck="false" autocomplete="off"></label><label>Arguments <input type="text" class="mono" data-agxf="args" value="' + esc(x.args) + '" placeholder="--acp" spellcheck="false" autocomplete="off"></label><span class="agm-work" role="group" aria-label="Kinds of work of ' + esc(x.name || 'this agent') + ' (none checked: any)">' + kinds.map(k => '<label class="agm-k"><input type="checkbox" data-agxk="' + esc(k) + '"' + (x.work.includes(k) ? ' checked' : '') + '> ' + esc(k) + '</label>').join('') + '</span><button type="button" class="btn sm" data-agxrm aria-label="Remove ' + esc(x.name || 'this external agent') + '">Remove</button></div>').join('') : '<p class="agm-none dim">No external agent.</p>') + '</div><button type="button" class="btn sm" data-do="agx-add">+ Add by its command</button> <button type="button" class="btn sm" data-do="agx-reg">Choose from the ACP registry…</button>' + (ext.length ? '<p class="stubnote warm">Saving will ask you to confirm the command' + (ext.length === 1 ? '' : 's') + ' of ' + ext.map(m => '<span class="mono">' + esc(m.model) + '</span>').join(', ') + ': ' + ext.map(m => '<span class="mono">' + esc(m.command ? [m.command].concat(arr(m.args)).join(' ') : 'as the ACP registry names it') + '</span>').join(' · ') + '.</p>' : '')) +
+        card('settings.agents.session', 'This session', S && S.meta && !S.placeholder ? '<span class="dim">' + esc(S.name) + '</span>' : '', V.session ? (policyWords(withCaps(V.session, defs), defs) === policyWords(withCaps(V.saved, defs), defs) ? '<p class="stubnote">It runs with the policy above.</p>' : '<p class="stubnote warm">It runs with a policy that differs from the one above: it started before a change, or with its own flags or its project’s file. It runs with:</p>') + '<p class="agpol">' + esc(policyWords(V.session, defs)) + '</p>' + (V.project && Object.keys(V.project).length ? '<p class="stubnote">Its project sets ' + Object.keys(V.project).sort().map(k => '<span class="mono">' + esc(k) + '</span> in <span class="mono">' + esc(V.project[k]) + '</span>').join(', ') + ' for the sessions in that folder.</p>' : '') + (S && S.id && !S.recorded && !S.placeholder ? '<div class="row2"><button class="btn sm" type="button" data-do="agents-stage" title="the policy of the form above, for this session’s next start (PATCH launch)">Use the form for its next start</button><button class="btn sm" type="button" data-do="agents-restart">Start it again now</button></div><p class="stubnote">A session keeps the policy it started with: a change applies when it starts again, and its conversation carries over.</p>' : '') : empty('No session is open.', 'The policy of a running session shows here.'));
     };
     B.budget = (S, ST) => {
       const c = calc.totals(S.wm); return card('settings.budget.budget', 'This session’s budget', '', '<div class="bigrow"><div><div class="big num" id="budSpent">' + U.fmtSpend(c, 4) + '</div><small id="budSpentLbl">' + esc(budLabel(c)) + '</small></div><div><div class="big num dimv">' + (S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'off') + '</div><small>budget</small></div><div class="gaugecol"><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i id="budBar" style="width:' + U.budgetPct(c, S.meta.budget) + '%"></i></div><small id="budPct">' + esc(budNote(c, S.meta.budget)) + '</small></div></div>' +
         row('Set the budget', '<input id="bIn" type="text" inputmode="decimal" value="' + (S.meta.budget ? S.meta.budget.toFixed(2) : 'off') + '" aria-label="Budget in dollars" style="width:110px"> <button class="btn pri" type="button" data-do="budget">Set</button> <button class="btn" type="button" data-do="budget-off">Off</button>', 'a number of dollars, or off; at the limit the turn and the goal pause', 'bIn', '--budget-usd · /budget')) +
-        card('settings.budget.cost', 'Cost by agent', '<span class="dim mono">/cost</span>', '<table class="tbl" id="budTbl"><thead><tr><th>agent</th><th class="r">prompt tok</th><th class="r qfull">hit</th><th class="r">out tok</th><th class="r">cost</th></tr></thead><tbody></tbody></table><p class="stubnote qfull" style="margin:8px 0 0"><span id="budSavedLbl">Saved est. at list price</span>: <b id="budSaved"></b> (an estimate).</p><p class="stubnote" id="budUnpriced" hidden style="margin:8px 0 0"></p><p class="stubnote" style="margin:8px 0 0">Every figure derives from one table of tokens per agent, so this page, the HUD, the stalls and the Cache view agree.</p>');
+        card('settings.budget.cost', 'Cost by agent', '<span class="dim mono">/cost</span>', '<table class="tbl" id="budTbl"><thead><tr><th>agent</th><th class="r">prompt tok</th><th class="r qfull">hit</th><th class="r">out tok</th><th class="r">cost</th></tr></thead><tbody></tbody></table><p class="stubnote qfull" style="margin:8px 0 0"><span id="budSavedLbl">Saved est. at list price</span>: <b id="budSaved"></b> (an estimate).</p><p class="stubnote" id="budUnpriced" hidden style="margin:8px 0 0"></p><p class="stubnote" style="margin:8px 0 0">Every figure derives from one table of tokens per agent, so this page, the top bar, the agent cards and the Cache page agree.</p>');
+    };
+    /** GitHub access (--git, permissions.git): what the agents may publish to a code host. Defaults keeps the mode of new sessions in the
+     *  user's configuration; the Permissions page stages the open session's own for its next start (PATCH launch), and the session
+     *  keeps the mode it runs with until then. */
+    /** The levels of GitHub access and their words (00-util.js). */
+    const gitDefs = () => SL.u;
+    /** Each level of GitHub access with what it lets the agents do; the one in force is marked. */
+    const gitList = cur => { const { GIT_MODES, GIT_WORDS } = gitDefs(); return '<dl class="defmodes">' + GIT_MODES.map(([v, l]) => '<dt' + (v === cur ? ' class="on"' : '') + '>' + esc(l) + '</dt><dd' + (v === cur ? ' class="on"' : '') + '>' + esc(GIT_WORDS[v] || '') + '</dd>').join('') + '</dl>'; };
+    /** GitHub access for every new session (Defaults): the git mode kept in the configuration, and where it comes from. */
+    const gitRow = PM => { const cur = (PM && PM.gitSaved) || 'local'; return row('GitHub access', seg('gitmode', gitDefs().GIT_MODES, cur, 'GitHub access') + gitList(cur), 'what the agents of a new session may do on GitHub' + (PM && PM.gitFile ? ' <small class="agsrc">from <span class="mono">' + esc(PM.gitFile) + '</span></small>' : ''), '', 'permissions.git · --git'); };
+    /** GitHub access on the Permissions page: what this session publishes as, and the mode it takes when it starts again (the one staged
+     *  for its next start, else the same); the default of every new session is in Defaults. */
+    const gitCard = (S, PM) => {
+      const { GIT_MODES, gitName } = gitDefs(), saved = (PM && PM.gitSaved) || 'local', now = S.meta.git || (PM && PM.git) || 'local', next = S.meta.nextGit || now, live = S && S.id && !S.recorded && !S.placeholder;
+      const own = live ? '<p class="stubnote">This session’s GitHub access: <b>' + esc(gitName(now)) + '</b>' + (next !== now ? '; it takes <b>' + esc(gitName(next)) + '</b> when it starts again' : '') + '.</p>' +
+        row('When it starts again', seg('sessgit', GIT_MODES, next, 'GitHub access of this session when it starts again') + gitList(next), 'a pick applies when this session starts again, with its conversation', '', '/restart --git') +
+        (next !== now ? '<div class="row2"><button class="btn sm" type="button" data-do="git-restart">Start it again now</button></div>' : '') : '';
+      return card('settings.permissions.git', 'GitHub access', '<span class="dim mono">--git</span>', own + '<p class="stubnote">What every new session takes is in <button type="button" class="lnk" data-setgo="defaults">Settings › Defaults</button> (now <b>' + esc(gitName(saved)) + '</b>).</p>');
+    };
+    /** The permission modes a new session can start in, each in plain words. */
+    const DEF_MODES = [
+      ['default', 'asks before anything that is not read-only: reading files and read-only commands go through, every edit and every other command asks'],
+      ['accept-edits', 'edits inside the project, build and test commands, and reads of public websites go through; other commands still ask'],
+      ['plan', 'read-only: the agents read and plan; writes, the network and commands that are not provably read-only are refused'],
+      ['bypass', 'asks nothing, except about the very dangerous (sudo, deleting the workspace, a forced push, disk tools, shutdown)'],
+      ['yolo', 'asks nothing at all, the very dangerous included. For a sandbox or a throwaway machine'],
+    ];
+    /** What bypass and yolo still guard. */
+    const GUARDS = 'Still in force in bypass and yolo: the built-in protections (private keys, cloud credentials, system folders and .git internals are never touched; .env and token files only when a rule of yours names them), your deny rules, GitHub access (Off publishes nothing) and the publish guard, which checks pushed commits, pull requests and issues for your prompts, home path, e-mail addresses and keys.';
+    ui.defModes = { DEF_MODES, GUARDS };
+    /** The Defaults page: what every new session starts with (the New session dialog starts from these), saved in the user's file. */
+    B.defaults = (S, ST) => {
+      const PM = X.permissions, file = D.saveFile || '~/.sleipnir/config.json', sv = savedFor('default').s, models = arr(D.models).map(m => m.ref);
+      if (sv.ref && models.indexOf(sv.ref) < 0) models.unshift(sv.ref);
+      const pick = ST.defModel != null ? ST.defModel : sv.ref || '';
+      const modeSaved = (PM && PM.modeSaved) || 'default';
+      const modelRow = row('Model', '<select id="defModel" aria-label="Default model"><option value=""' + (pick ? '' : ' selected') + (sv.ref ? ' disabled' : '') + '>none saved: the first the catalogue suggests</option>' + models.map(r => '<option' + (r === pick ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>', 'the model the main agent of a new session runs on' + (sv.ref ? ' <small class="agsrc">now <span class="mono">' + esc(sv.ref) + '</span>' + (sv.layer && sv.layer !== 'user' ? ' from ' + esc(sv.layer) : '') + '</small>' : ''), 'defModel', 'models.default · --model');
+      const modeRow = row('Permission mode', seg('defmode', DEF_MODES.map(([id]) => [id, (id === 'bypass' || id === 'yolo' ? '⚠ ' : '') + id]), modeSaved, 'Default permission mode') + '<dl class="defmodes">' + DEF_MODES.map(([id, words]) => '<dt class="mono' + (id === modeSaved ? ' on' : '') + '">' + esc(id) + '</dt><dd' + (id === modeSaved ? ' class="on"' : '') + '>' + esc(words) + '</dd>').join('') + '</dl>' + (modeSaved === 'bypass' || modeSaved === 'yolo' ? '<p class="stubnote warm defguard">' + esc(GUARDS) + '</p>' : ''), 'how much a new session does without asking; bypass and yolo are kept only once you confirm them' + (PM && PM.modeFile ? ' <small class="agsrc">from <span class="mono">' + esc(PM.modeFile) + '</span></small>' : ''), '', 'permissions.mode · --mode');
+      return card('settings.defaults.start', 'What a new session starts with', '<span class="dim">saved in <span class="mono">' + esc(file) + '</span></span>', (PM ? '' : '<p class="stubnote">Reading what is saved…</p>') + modelRow + modeRow + gitRow(PM) +
+        '<p class="stubnote">Each control saves at once in <span class="mono">' + esc(file) + '</span> (bypass and yolo after you confirm them). <b>New session</b> starts from these; a session already running keeps what it started with (change it on its own pages: Models, Permissions &amp; trust). Child agents and review are in <button type="button" class="lnk" data-setgo="agents">Agents</button>.</p>');
     };
     B.permissions = (S, ST) => {
       const PM = X.permissions, modes = PM ? PM.modes : D.modes.map(m => ({ id: m.id, danger: !!m.danger, cycle: !m.danger, text: m.desc })), rs = rulesIn(S), res = ST.perm.res, dg = ST.perm.danger;
       const modeRows = modes.filter(m => !m.danger).map(m => '<button type="button" class="mrow3" data-mode="' + esc(m.id) + '" aria-pressed="' + (S.meta.mode === m.id) + '"><b class="mono">' + esc(m.id) + '</b><span>' + esc(m.text) + '</span>' + (S.meta.mode === m.id ? tag('current', 'ok') : '') + '</button>').join('');
       const dng = modes.filter(m => m.danger).map(m => '<button type="button" class="mrow3 dng" data-danger="' + esc(m.id) + '" aria-pressed="' + (S.meta.mode === m.id) + '"><b class="mono">⚠ ' + esc(m.id) + '</b><span>' + esc(m.text) + '</span>' + (S.meta.mode === m.id ? tag('current', 'err') : '') + '</button>').join('');
-      return card('settings.permissions.mode', 'Mode', '<span class="mono">/mode</span> · <span class="mono">shift+tab</span>', '<div class="modes3">' + modeRows + '</div><p class="stubnote" style="margin:8px 0 0"><kbd>shift</kbd> <kbd>tab</kbd> steps <b>default → accept-edits → plan → default</b> and never enters bypass or yolo; those two are set only by typing their name below (or <span class="mono">/mode bypass</span>, <span class="mono">--mode</span>). <span class="dim">--continue never brings them back.</span></p>') +
+      return card('settings.permissions.mode', 'Mode', '<span class="mono">/mode</span> · <span class="mono">shift+tab</span>', '<div class="modes3">' + modeRows + '</div><p class="stubnote" style="margin:8px 0 0"><kbd>shift</kbd> <kbd>tab</kbd> steps <b>default → accept-edits → plan → default</b> and never enters bypass or yolo; those two are set only by typing their name below (or <span class="mono">/mode bypass</span>, <span class="mono">--mode</span>). <span class="dim">--continue never brings them back.</span></p>' + '<p class="stubnote">' + esc(PM && PM.children ? PM.children : 'Child agents are judged by the same rules and mode as the main agent; their questions come to you the same way.') + '</p>') +
         '<section class="panel setpanel danger" data-slot="settings.permissions.danger"><div class="ph"><h2>⚠ Dangerous modes</h2><div class="r"><span class="err">asks nothing</span></div></div><div class="setcard"><div class="modes3">' + dng + '</div>' + (dg ? '<div class="dangerbox"><span>' + (dg === 'yolo' ? 'yolo asks nothing and ignores the ask rules; for sandboxes and runs with nobody there. Type <b>yolo</b> to confirm.' : 'bypass asks nothing except about the very dangerous (sudo, a recursive delete, a forced push ...); deny rules still apply. Type <b>bypass</b> to confirm.') + '</span><input id="cfIn" type="text" autocomplete="off" aria-label="Type the mode name to confirm" placeholder="type ' + esc(dg) + '"><div class="row2"><button class="btn danger" type="button" id="cfGo" disabled>Set ' + esc(dg) + '</button><button class="btn" type="button" data-do="danger-no">Cancel</button></div></div>' : '') + '</div></section>' +
-        card('settings.permissions.manager', 'The manager', '', '<p class="stubnote" style="margin:0">' + esc(PM ? PM.managerWrites.note : 'Substantial work uses persistent role pools; the manager handles direct requests and GitHub operations.') + '</p><p>' + esc(PM ? PM.managerWrites.text : "The manager can edit files and run commands under the session's permissions.") + '</p>') +
+        gitCard(S, PM) +
         card('settings.permissions.rules', 'Rules in force', '<span>' + rs.length + ' rules · ' + rs.filter(r => !r.fixed).length + ' from this session</span>', '<table class="tbl"><thead><tr><th>effect</th><th>rule</th><th>from</th><th></th></tr></thead><tbody>' + rs.map(r => '<tr><td>' + tag(r.effect, r.effect === 'deny' ? 'err' : r.effect === 'ask' ? 'warm' : 'ok') + '</td><td class="bright mono">' + esc(r.rule) + (r.note ? '<small class="rn">' + esc(r.note) + '</small>' : '') + '</td><td>' + (r.fixed ? esc(r.origin) + (r.file ? ' <span class="dim mono">' + esc(r.file) + '</span>' : '') : '<b class="' + (r.origin === "don't ask again" ? 'warm' : 'fe') + '">' + esc(r.origin) + '</b> <span class="dim">· this session</span>') + '</td><td class="r">' + (r.fixed ? '<span class="dim" title="built in or from a file: change it there">locked</span>' : '<button class="btn sm" type="button" data-rm="' + esc(r.rule) + '">remove</button>') + '</td></tr>').join('') + (rs.length ? '' : '<tr><td colspan="4" class="dim">No rule: the rules of your configuration files and the ones you add here appear in this list.</td></tr>') + '</tbody></table>' +
           '<div class="field-row" style="margin-top:12px"><select id="ruleEff" aria-label="Rule effect"><option>allow</option><option>deny</option><option>ask</option></select><input id="ruleIn" type="text" placeholder="Bash(go test:*) · Edit(./docs/**) · tests" aria-label="Rule"><button class="btn pri" type="button" data-do="rule-add">Add for this session</button><button class="btn" type="button" data-do="rule-tests" title="' + esc((PM ? PM.testsPreset.summary : '')) + '">+ the tests preset</button></div><p class="stubnote" style="margin:6px 0 0">An answer 2 (“don’t ask again”) adds an allow rule with the origin <b class="warm">don’t ask again</b>. <span class="mono">tests</span> expands to ' + (PM ? PM.testsPreset.rules.length : arr(D.testsPreset).length) + ' rules: build and test commands, and a Python virtual environment in the workspace (no other install). Deny rules from a project can add to yours, never remove from it.</p>') +
         card('settings.permissions.try', 'Would it ask?', '<span class="mono">the order: ' + esc(PM ? PM.order.map(o => o.split(' (')[0]).join(' → ') : 'deny → ask → high-risk → allow → mode') + '</span>', '<div class="field-row"><select id="tryTool" aria-label="Tool"><option' + (ST.perm.tool === 'Bash' ? ' selected' : '') + '>Bash</option><option' + (ST.perm.tool === 'Edit' ? ' selected' : '') + '>Edit</option><option' + (ST.perm.tool === 'Read' ? ' selected' : '') + '>Read</option></select><input id="tryArg" type="text" value="' + esc(ST.perm.arg) + '" aria-label="Command or path" placeholder="npm install --save-dev vitest · api/server.go · ./.env"><button class="btn" type="button" data-do="try"' + (ST.perm.busy ? ' disabled' : '') + '>Check</button></div><div class="tryres" id="tryRes" aria-live="polite">' + (res ? '<span class="tag ' + esc(res.cls) + '">' + esc(res.d) + '</span> ' + esc(res.why) : '<span class="dim">Type a command or a path and see which rule decides, in the order above.</span>') + '</div>');
     };
     B.trust = (S, ST) => {
       const T = X.trust, pr = T && T.project, files = T ? arr(T.files) : [], used = !!S.meta.trustProject, st = pr ? pr.state : '';
-      const stateHtml = !used ? tag('not used', 'warm') + ' <span class="dim">“Use this project’s own files” is off for this session (Team &amp; run, <span class="mono">--trust-project</span>): they are left out</span>' : st === 'trusted' || !pr ? tag('trusted', 'ok') + ' <span class="dim">you said yes' + (pr && pr.savedDay ? ' on ' + esc(dayTxt(pr.savedDay)) : '') + '; the hashes are unchanged</span>' : /^changed/.test(st) ? tag('changed', 'warm') + ' <span class="dim">a file changed since your yes: ' + esc(st.replace(/^changed:?\s*/, '')) + '; it is left out until you say yes again</span>' : tag(st || 'not trusted', 'warm') + ' <span class="dim">' + (TRUST_WHY[st] ? esc(TRUST_WHY[st]) : 'nobody said yes to these files: they are left out until you do') + '</span>';
+      const stateHtml = !used ? tag('not used', 'warm') + ' <span class="dim">“Use this project’s own files” is off for this session (<span class="mono">--trust-project</span>): they are left out</span>' : st === 'trusted' || !pr ? tag('trusted', 'ok') + ' <span class="dim">you said yes' + (pr && pr.savedDay ? ' on ' + esc(dayTxt(pr.savedDay)) : '') + '; the hashes are unchanged</span>' : /^changed/.test(st) ? tag('changed', 'warm') + ' <span class="dim">a file changed since your yes: ' + esc(st.replace(/^changed:?\s*/, '')) + '; it is left out until you say yes again</span>' : tag(st || 'not trusted', 'warm') + ' <span class="dim">' + (TRUST_WHY[st] ? esc(TRUST_WHY[st]) : 'nobody said yes to these files: they are left out until you do') + '</span>';
       const dirs = ledgerRows(T, G.trustDirs, X.projects);
-      return card('settings.trust.project', 'This project’s own files', cli('trust list', 'trust list'), '<dl class="kv"><dt>directory</dt><dd>' + esc(pr ? pr.dir : S.meta.cwd) + '</dd><dt>state</dt><dd>' + stateHtml + '</dd>' + (pr ? '<dt>digest</dt><dd class="mono">' + esc(pr.digest) + '</dd><dt>unlocks</dt><dd>' + esc(pr.unlocks) + '</dd>' : '') + '</dl>' +
+      return card('settings.trust.project', 'This project’s own files', cli('trust list', 'trust list'), '<dl class="kv"><dt>directory</dt><dd>' + esc(pr ? pr.dir : S.meta.cwd) + '</dd><dt>state</dt><dd>' + stateHtml + '</dd>' + (pr ? '<dt>digest</dt><dd class="mono">' + esc(pr.digest) + '</dd><dt>unlocks</dt><dd>' + esc(pr.unlocks) + '</dd>' : '') + '</dl>' + row('Use this project’s own files', sw('trustProject', !!S.meta.trustProject, 'Use this project’s own files'), 'its instructions, skills and hooks are read when the session starts again', 'rf-trustProject', '--trust-project') +
         (files.length ? '<table class="tbl" style="margin-top:10px"><thead><tr><th>file</th><th>kind</th><th class="r">bytes</th><th>hash</th></tr></thead><tbody>' : empty('This project has no file of its own that the harness reads.', 'Its AGENTS.md, skills, commands and hooks are listed here, with their hashes, once it has them.') + '<table class="tbl" hidden><tbody>') + files.map(f => '<tr><td class="bright mono">' + esc(f.path) + '</td><td>' + esc(f.kind || '') + '</td><td class="r num">' + esc(f.bytes) + '</td><td class="mono dim">' + esc(String(f.hash).slice(0, 16)) + '</td></tr>').join('') + '</tbody></table><p class="stubnote" style="margin:10px 0 0">' + esc(T ? T.covers : 'what the harness itself reads as text and settings') + '</p>') +
         card('settings.trust.dirs', 'Every directory you decided about', '<span class="mono">sleipnir trust add | forget | list</span>' + (dirs.some(d => /^(trusted|changed|gone)/.test(d.state)) ? ' <button class="btn sm danger" type="button" data-do="forget-all">Forget all…</button>' : ''), (dirs.length ? '' : empty('No directory yet.', 'A project appears here when you trust its files or a session asks you about them.')) + '<table class="tbl"' + (dirs.length ? '' : ' hidden') + '><thead><tr><th>directory</th><th class="r">files</th><th>state</th><th></th></tr></thead><tbody>' + dirs.map(d => { const ok = /^trusted/.test(d.state); return '<tr><td class="bright mono">' + esc(d.dir) + '</td><td class="r num">' + esc(d.files) + '</td><td>' + tag(d.state, ok ? 'ok' : /gone/.test(d.state) ? '' : 'warm', TRUST_WHY[d.state]) + '</td><td class="r nowrap">' + (ok ? '<button class="btn sm" type="button" data-trust="' + esc(d.dir) + '" data-on="0">Forget</button>' : /gone/.test(d.state) ? '<button class="btn sm" type="button" data-trust="' + esc(d.dir) + '" data-on="0">Forget the entry</button>' : '<button class="btn sm pri" type="button" data-trust="' + esc(d.dir) + '" data-on="1">Trust these files</button>') + '</td></tr>'; }).join('') + '</tbody></table><p class="stubnote" style="margin:10px 0 0">The yes holds until one of the files changes: a changed file is left out until you say yes again. When a session starts in a directory nobody said yes to, it asks: <i>“' + esc(T ? arr(T.question && T.question.options).join(' · ') : 'use this project’s own files?') + '”</i>. Tool output, web pages, file contents and mail never carry a yes.</p>');
-    };
-    /** The switches of Team & run: [meta key, label, flag, what it does]; the ones a plugin also owns say so (PLUGIN_OF). */
-    const RUN_FLAGS = [
-      ['commit', 'Commit each merged task', '--commit', 'one git commit for each task merged into your checkout'],
-      ['mailman', 'Mailman', '--mailman', 'a small agent turns bursts of worker mail into short digests'],
-      ['autoDocs', 'Docs on autopilot', '--auto-docs', 'the docs worker keeps README, docs/ and AGENTS.md current after every accepted task'],
-      ['managerApproves', 'Manager approves', '--manager-approves', 'the manager answers the workers’ routine questions (builds, tests, edits in their scope); anything else still asks you'],
-      ['noMcp', 'Start without tool servers', '--no-mcp', 'no MCP server starts with the team'],
-      ['trustProject', 'Use this project’s own files', '--trust-project', 'its instructions, skills and hooks are read (see Permissions & trust)'],
-    ];
-    B.run = (S, ST) => {
-      const n = ST.run.n == null ? S.meta.swarm : ST.run.n, nW = S.roster.length - 1, M = S.meta, m = S.m || S.wm, defs = defaults(), mx = maxWorkers();
-      const line = runLine(M, defs);
-      const sw = (k, on) => '<label class="tgl" title="applies when the team starts again"><input type="checkbox" role="switch" id="rf-' + k + '" data-flag="' + k + '"' + (on ? ' checked' : '') + '><span class="trk"></span></label>';
-      const flags = RUN_FLAGS.map(([k, l, fl, d]) => { const on = k === 'managerApproves' ? M[k] !== false : M[k]; return row(l, sw(k, on), esc(d) + (PLUGIN_OF[k] ? '<br>' + pluginNote(k) : ''), 'rf-' + k, fl); }).join('');
-      const running = row('Running now', '<span class="num">' + (nW ? 'manager + ' + nW + ' worker' + (nW === 1 ? '' : 's') : 'a single agent') + '</span><span class="dim">' + (nW ? calc.active(m) + ' active of ' + nW + ' workers' : '') + '</span>', 'the team of this session as it runs');
-      const applyRow = '<div class="row2" style="margin:12px 0 0"><button class="btn pri" type="button" data-do="apply">Apply: start the team again</button><span class="dim">the run is closed (its checkpoints stay) and the conversation carries over</span></div>';
-      const teamCard = () => card('settings.run.team', 'The team', '<span class="dim">' + teamWord(teamShown(S).length) + '</span> <span class="dim mono">/swarm · /restart</span>', pendingBar(S) + row('Workers', '<span class="num">' + esc(teamWord(teamShown(S).length)) + '</span>', 'role by role below, with the model of each slot; at least ' + minWorkers() + (mx ? ', at most ' + mx : '') + '. An agent at work keeps its slot', '', '--swarm N') + teamEditor(S) + running + '<div class="row2" style="margin:12px 0 0"><button class="btn" type="button" data-do="apply">Start the team again</button><button class="btn" type="button" data-do="teams" title="save this team under a name, start again as a saved one, or share one as a file (/team, --team NAME)">Saved teams…</button><span class="dim">with the switches below; a change of the team is applied from the bar above</span></div>');
-      if (isTeam(S)) return teamCard() + howCards();
-      return card('settings.run.team', 'The team', '<span class="dim mono">/swarm · /restart</span>', row('Workers', '<div class="stepper"><button class="btn sm" type="button" data-step="-1" aria-label="fewer workers">−</button><input id="rn" type="number" min="0"' + (mx ? ' max="' + mx + '"' : '') + ' value="' + n + '" aria-label="worker count"><button class="btn sm" type="button" data-step="1" aria-label="more workers">+</button></div><span class="dim" id="rnt">' + teamWord(n) + '</span>', 'how many workers the manager leads: 0 is a single agent; a team has at least 8, one for each role' + (mx ? ', and at most ' + mx : ''), 'rn', '--swarm N') +
-        running + applyRow) + howCards();
-      function howCards() { return card('settings.run.how', 'How the workers run', '<span class="dim">each change applies when the team starts again</span>', row('Separate checkouts', seg('isolation', [['none', 'one shared checkout'], ['worktree', 'a checkout per worker']], M.isolation, 'Separate checkouts'), 'with a checkout per worker, finished work is checked and merged, then applied to yours at the end', '', '--isolation') +
-        row('Check before merging', '<input id="rv" type="text" value="' + esc(M.verify || '') + '" placeholder="go test {dirs}" aria-label="Check command" style="min-width:220px"> <button class="btn" type="button" data-do="verify">Set</button>', 'a command run on every finished task before it is merged; {dirs} is the folders the change touched', 'rv', '--verify') +
-        flags + row('Push progress', pluginNote('pushProgress'), 'with a checkout per worker, the integration branch is pushed after every merge; a plugin only, switched on the Plugins page')) +
-        card('settings.run.cli', 'The same command line', '', '<p class="stubnote" style="margin:0 0 8px">What starting the team again would run, as the terminal command.</p><pre class="pre cli">' + esc(line) + '</pre><div class="row2" style="margin:0"><button class="btn" type="button" data-do="copycli">Copy the command</button>' + cli('chat', 'chat') + '</div>'); }
     };
     B.mcp = (S, ST) => {
       const det = n => (X.mcp && arr(X.mcp.servers).find(s => s.name === n)) || {};
       return card('settings.mcp.servers', 'Tool servers (MCP)', cli('mcp list', 'mcp list'), (arr(G.mcp).length ? '' : empty('No tool server is configured.', 'A server you add under <span class="mono">"mcp"</span> in your configuration file (or a project’s) appears here with its tools, ready to test and approve.')) + arr(G.mcp).map(s => { const d = det(s.name), st = /fail/.test(s.state) ? 'err' : s.state === 'running' ? 'ok' : s.state === 'off' || s.state === 'disabled' ? '' : 'warm', out = ST.mcp.out[s.name] || (G.mcpOut || {})[s.name], busy = ST.mcp.busy[s.name], dis = busy ? ' disabled' : '', pc = s.state === 'running' ? promptCmds(d, s.name) : [];
         return '<article class="mcpc" data-name="' + esc(s.name) + '"><div class="mcph"><b>' + esc(s.name) + '</b>' + tag(s.state, st) + '<span class="dim">' + esc(s.transport) + ' · ' + esc(s.origin) + '</span><span class="sp"></span>' + (s.state === 'needs approval' ? '<button class="btn sm pri" type="button" data-mcp="approve" data-n="' + esc(s.name) + '"' + dis + '>Approve</button>' : '') + '<button class="btn sm" type="button" data-mcp="test" data-n="' + esc(s.name) + '"' + dis + '>Test</button><button class="btn sm" type="button" data-mcp="reconnect" data-n="' + esc(s.name) + '"' + (s.state === 'off' || s.state === 'disabled' || busy ? ' disabled' : '') + '>Reconnect</button><button class="btn sm danger" type="button" data-mcp="revoke" data-n="' + esc(s.name) + '"' + (s.state === 'needs approval' || busy ? ' disabled' : '') + '>Revoke</button></div>' +
-        (d.command ? '<div class="mcpl mono">' + esc(d.command + ' ' + arr(d.args).join(' ')) + (d.server ? ' <span class="dim">· ' + esc(d.server) + '</span>' : '') + '</div>' : d.server ? '<div class="mcpl mono">' + esc(d.server) + '</div>' : '') + (arr(d.envRefs).length ? '<div class="mcpn dim">reads from the environment (names only): ' + d.envRefs.map(e => '<span class="mono">' + esc(e) + '</span>').join(', ') + '</div>' : '') + (d.describe && s.state === 'needs approval' ? '<div class="mcpn warm">' + esc(d.describe) + ': each project entry needs your approval; it ends when the entry changes.</div>' : '') + (d.error && /fail/.test(s.state) ? '<div class="mcpn err mono">' + esc(d.error) + '</div>' : '') + (d.note && !/fail/.test(s.state) ? '<div class="mcpn dim">' + esc(d.note) + '</div>' : '') +
+        (d.command ? '<div class="mcpl mono">' + esc(d.command + ' ' + arr(d.args).join(' ')) + (d.server ? ' <span class="dim">· ' + esc(d.server) + '</span>' : '') + '</div>' : d.server ? '<div class="mcpl mono">' + esc(d.server) + '</div>' : '') + (arr(d.envRefs).length ? '<div class="mcpn dim">reads from the environment (names only): ' + d.envRefs.map(e => '<span class="mono">' + esc(e) + '</span>').join(', ') + '</div>' : '') + (d.describe && s.state === 'needs approval' ? '<div class="mcpn warm">' + esc(d.describe) + ': each project entry needs your approval; it ends when the entry changes.</div>' : '') + (d.error && s.state !== 'running' ? '<div class="mcpn ' + (/fail/.test(s.state) ? 'err' : 'warm') + ' mono">' + esc(d.error) + '</div>' : '') + (d.note && !/fail/.test(s.state) ? '<div class="mcpn dim">' + esc(d.note) + '</div>' : '') +
         '<div class="mcpt">' + (arr(s.tools).length ? s.tools.map(t => '<span class="tag">' + esc(t) + '</span>').join('') : '<span class="dim">no tools: ' + (s.state === 'off' || s.state === 'disabled' ? 'turned off' : s.state === 'needs approval' ? 'listed after approval' : /^(not started|refused|connecting|restarting)/.test(s.state) ? 'not started in this session' : 'none connected') + '</span>') + '</div>' +
         (pc.length ? '<div class="mcpt">' + pc.map(c => '<span class="tag" title="' + esc(c.desc || 'a prompt of this server: a slash command') + '">/' + esc(c.cmd) + '</span> <button class="btn sm" type="button" data-pcmd="' + esc(c.cmd) + '">Insert in the chat</button>').join(' ') + '</div>' : '') +
-        (out ? '<div class="mcpo ' + esc(out.cls) + '">' + esc(out.t) + (out.cls === 'ok' && /^approved/.test(out.t) ? ' <button class="btn sm" type="button" data-do="mcp-restart" title="start the team again now: the conversation carries over">Start again now</button>' : '') + '</div>' : '') + '</article>'; }).join('') +
-        '<p class="stubnote" style="margin:10px 0 0">Every agent is sent the same tool list; what an agent may do is restricted at run time (permissions, leases), never by hiding tools. ' + (X.mcp && X.mcp.sessionNote ? esc(X.mcp.sessionNote) + '. ' : '') + 'Tool output is data, not instructions.</p>');
+        (out ? '<div class="mcpo ' + esc(out.cls) + '">' + esc(out.t) + (out.cls === 'ok' && /^approved/.test(out.t) ? ' <button class="btn sm" type="button" data-do="mcp-restart" title="start the session again now: the conversation carries over">Start again now</button>' : '') + '</div>' : '') + '</article>'; }).join('') +
+        row('Start without tool servers', sw('noMcp', !!S.meta.noMcp, 'Start without tool servers'), 'no MCP server starts when the session starts again', 'rf-noMcp', '--no-mcp') + '<p class="stubnote" style="margin:10px 0 0">Every agent is sent the same tool list; what an agent may do is restricted at run time (permissions, leases), never by hiding tools. ' + (X.mcp && X.mcp.sessionNote ? esc(X.mcp.sessionNote) + '. ' : '') + 'Tool output is data, not instructions.</p>');
     };
     B.skills = (S, ST) => {
       const sk = arr(X.skills), cm = arr(X.commands), hk = X.hooks;
@@ -384,13 +363,15 @@
     };
     B.config = (S, ST) => {
       const C = X.config, eff = C ? arr(C.effective) : [], q = ST.cfg.q.trim().toLowerCase(), M = S.meta, warns = C ? configWarnings(C) : [];
-      const over = M.mode ? { 'permissions.mode': [M.mode, '/mode'], 'models.default': [M.model, '/model'], 'swarm.isolation': [M.isolation, '--isolation'], 'swarm.budget_usd': [M.budget || 'off', '/budget'] } : {};
+      /* what the open session runs with where it differs from the configuration: said beside the key, never in place of its value
+         (the value and its file are what every new session takes) */
+      const over = M.mode && S.id && !S.placeholder && !S.recorded ? { 'permissions.mode': [M.mode, 'mode'], 'models.default': [M.model, 'model'] } : {};
       const rows = eff.filter(r => !q || r.key.toLowerCase().includes(q) || String(r.file).toLowerCase().includes(q) || String(r.layer).includes(q));
       const left = C ? arr(C.risks).map(issueRow).map(r => (r.where ? r.where + ': ' : '') + r.text).concat(arr(C.layers).filter(l => typeof l.trusted === 'string' && l.trusted).map(l => l.kind + ': ' + l.trusted)) : [];
       const closing = C && typeof C.valid === 'string' && C.valid ? C.valid : (warns.length ? 'configuration is valid, with ' + warns.length + ' warning' + (warns.length === 1 ? '' : 's') : 'configuration is valid');
       return card('settings.config.layers', 'Layers, lowest to highest', cli('config', 'config'), C ? '<ol class="layers">' + arr(C.layers).map((l, i) => '<li><b>' + esc(l.kind) + '</b><span class="mono dim">' + esc(l.source) + '</span>' + tag(l.state, l.state === 'active' || l.state === 'found' || l.state === 'applied' ? 'ok' : '') + (l.trusted && typeof l.trusted === 'string' ? '<small class="rn">' + esc(l.trusted) + '</small>' : '') + '</li>').join('') + '</ol><p class="stubnote" style="margin:8px 0 0">' + esc(C.precedence || 'defaults → user → project → local → environment → flags') + '. Security-sensitive keys from a project apply only once you said yes to its files.</p>' : empty('The configuration has not arrived yet.', 'Its files appear here, lowest to highest, as soon as the server sends them; <span class="mono">sleipnir config</span> shows the same in a terminal.')) +
         (C ? card('settings.config.warnings', 'Warnings', '<span>' + (warns.length ? warns.length + ' warning' + (warns.length === 1 ? '' : 's') : 'none') + '</span>', (warns.length ? '<table class="tbl"><thead><tr><th>where</th><th>message</th></tr></thead><tbody>' + warns.map(w => '<tr><td class="mono dim">' + esc(w.where) + '</td><td' + (w.sev === 'error' ? ' class="err"' : '') + '>' + esc(w.text) + '</td></tr>').join('') + '</tbody></table>' : '') + (left.length ? '<p class="stubnote" style="margin:' + (warns.length ? 10 : 0) + 'px 0 0">Left out until you trust the project’s files: ' + left.map(l => '<span class="mono">' + esc(l) + '</span>').join(' · ') + '</p>' : '') + '<p class="stubnote ' + (C.ok === false ? 'err' : warns.length ? 'warm' : 'ok') + '" style="margin:' + (warns.length || left.length ? 8 : 0) + 'px 0 0">' + esc(closing) + '</p>') : card('settings.config.warnings', 'Warnings', '', empty('No configuration yet.', 'What the configuration warns about appears here once the server sends it.'))) +
-        card('settings.config.values', 'Effective values and where each came from', '<span>' + rows.length + ' of ' + eff.length + ' keys</span>', '<div class="field-row"><input id="cq" type="search" placeholder="filter keys, files, layers" aria-label="Filter config keys" value="' + esc(ST.cfg.q) + '" autocomplete="off"></div><div class="settable"><table class="tbl"><thead><tr><th>key</th><th>value</th><th>from</th></tr></thead><tbody>' + rows.map(r => { const o = over[r.key]; return '<tr><td class="bright mono">' + esc(r.key) + '</td><td class="mono">' + esc(o ? o[0] : typeof r.value === 'object' ? JSON.stringify(r.value) : r.value) + (o && String(o[0]) !== String(r.value) ? ' <span class="dim">was ' + esc(r.value) + '</span>' : '') + '</td><td>' + (o && String(o[0]) !== String(r.value) ? '<b class="fe">this session</b> <span class="dim mono">' + esc(o[1]) + '</span>' : '<span class="lyr ' + esc(r.layer) + '">' + esc(r.layer) + '</span> <span class="dim mono">' + esc(r.file) + '</span>') + (r.note ? '<small class="rn">' + esc(r.note) + '</small>' : '') + (r.below ? '<small class="rn">below: ' + esc(Object.keys(r.below).map(k => k + ' ' + r.below[k]).join(' · ')) + '</small>' : '') + '</td></tr>'; }).join('') + (rows.length ? '' : '<tr><td colspan="3" class="dim">' + (eff.length ? 'No key matches the filter.' : 'Every configuration key, with the file that set it, appears here once the server sends them.') + '</td></tr>') + '</tbody></table></div>');
+        card('settings.config.values', 'Effective values and where each came from', '<span>' + rows.length + ' of ' + eff.length + ' keys</span>', '<div class="field-row"><input id="cq" type="search" placeholder="filter keys, files, layers" aria-label="Filter config keys" value="' + esc(ST.cfg.q) + '" autocomplete="off"></div><div class="settable"><table class="tbl"><thead><tr><th>key</th><th>value</th><th>from</th></tr></thead><tbody>' + rows.map(r => { const o = over[r.key]; return '<tr><td class="bright mono">' + esc(r.key) + '</td><td class="mono">' + esc(typeof r.value === 'object' ? JSON.stringify(r.value) : r.value) + (o && o[0] && String(o[0]) !== String(r.value) ? '<small class="rn">the open session (' + esc(S.name) + ') runs with the ' + esc(o[1]) + ' <span class="mono">' + esc(o[0]) + '</span>, which it started with</small>' : '') + '</td><td><span class="lyr ' + esc(r.layer) + '">' + esc(r.layer) + '</span> <span class="dim mono">' + esc(r.file) + '</span>' + (r.note ? '<small class="rn">' + esc(r.note) + '</small>' : '') + (r.below ? '<small class="rn">below: ' + esc(Object.keys(r.below).map(k => k + ' ' + r.below[k]).join(' · ')) + '</small>' : '') + '</td></tr>'; }).join('') + (rows.length ? '' : '<tr><td colspan="3" class="dim">' + (eff.length ? 'No key matches the filter.' : 'Every configuration key, with the file that set it, appears here once the server sends them.') + '</td></tr>') + '</tbody></table></div>');
     };
     /** What the browser says about notifications, beside the setting: nothing while they work or are off. */
     const notifyState = st => {
@@ -400,35 +381,42 @@
     };
     B.look = (S, ST) => {
       const st = SL.settings, addr = (SL.live && SL.live.addr) || (hello().server && hello().server.addr) || location.host, reduceSrv = !!(hello().ui && hello().ui.reduceMotion);
-      return card('settings.look.motion', 'Motion and display', '<span class="dim">saved in this browser</span>', row('Motion', seg('motion', [['auto', 'follow the system'], ['reduce', 'reduce'], ['full', 'full']], st.motion, 'Motion'), 'reduce stills the horse and skips arcs and flashes; the data still flows' + (reduceSrv ? '; the server asks for less motion (SLEIPNIR_ANIM=0 or REDUCE_MOTION=1), so “follow the system” reduces too' : '')) + row('Density', seg('density', ['comfortable', 'compact'], st.density, 'Density'), 'how much room the lists and cards take') + row('Cache details', seg('cache', [['quiet', 'Quiet'], ['full', 'Full']], st.cache, 'Cache details'), 'Quiet shows keeps cache figures out of the top bar, with one calm line when the cache breaks; Full adds the cache reuse and warm rings to the top bar, the shared-prefix bar and the saved estimate. The Cache view always has everything') +
-        row('Tab title', seg('title', [['on', 'on'], ['off', 'off']], titleOn() ? 'on' : 'off', 'Tab title'), 'the tab’s title shows <b>(? N)</b> while a question waits and ✓ when a long turn ended out of sight (off when the server runs with SLEIPNIR_BELL=0)') +
+      return card('settings.look.motion', 'Theme, motion and display', '<span class="dim">saved in this browser</span>', row('Theme', '<select id="lookTheme" data-look="theme" aria-label="Theme"><option value="auto"' + (st.theme === 'auto' || !st.theme ? ' selected' : '') + '>Follow the system</option><option value="light"' + (st.theme === 'light' ? ' selected' : '') + '>Light</option><option value="dark"' + (st.theme === 'dark' ? ' selected' : '') + '>Dark</option></select>', 'the colours of the page: light, dark, or what the system is set to', 'lookTheme') +
+        row('Motion', seg('motion', [['auto', 'follow the system'], ['reduce', 'reduce'], ['full', 'full']], st.motion, 'Motion'), 'reduce stills the spinners and skips the transitions; the data still flows' + (reduceSrv ? '; the server asks for less motion (SLEIPNIR_ANIM=0 or REDUCE_MOTION=1), so “follow the system” reduces too' : '')) + row('Density', seg('density', ['comfortable', 'compact'], st.density, 'Density'), 'how much room the conversation, the lists and the sections take') + row('Cache details', seg('cache', [['quiet', 'Quiet'], ['full', 'Full']], st.cache, 'Cache details'), 'Quiet keeps cache figures out of the conversation, with one calm line when the cache breaks; Full adds the hit ratio and the saved estimate. The Cache page always has everything') +
+        row('Tab title', seg('title', [['on', 'on'], ['off', 'off']], titleOn() ? 'on' : 'off', 'Tab title'), 'the tab’s title shows <b>(? N)</b> and the session’s name while its questions wait, <b>(? N elsewhere)</b> while only other sessions have some, and ✓ when a long turn ended out of sight (off when the server runs with SLEIPNIR_BELL=0)') +
         row('Question notification', seg('notify', [['off', 'off'], ['on', 'on']], st.notify === 'on' ? 'on' : 'off', 'Question notification') + '<span class="dim nfafter">after <input id="notifySec" type="number" min="5" max="3600" step="5" value="' + esc(st.notifyAfter || '30') + '" aria-label="Seconds a question waits before the notification"> s</span>' + notifyState(st), 'a browser notification when a question waits this long while the page is out of sight (a click on it opens the question), and one when a session finishes a turn then', 'notifySec')) +
-        card('settings.look.layout', 'Layout', '', row('Left rail', seg('navmode', [['rail', 'icons and labels'], ['wide', 'wide, with full labels']], ui.nav && ui.nav.wide ? 'wide' : 'rail', 'Left rail'), 'the list of views on the left; its own button at the bottom collapses it') + row('Radio rail', seg('radiomode', [['open', 'open'], ['min', 'collapsed']], ui.rail && ui.rail.isOpen ? 'open' : 'min', 'Radio rail') + ' <button class="btn sm" type="button" data-do="railreset">Reset the width (344 px)</button>', 'the manager’s conversation on the right; drag its left edge (or ← → on it) to resize')) +
-        card('settings.look.tour', 'Cards and tour', '<span class="dim mono">~/.sleipnir/web-layout.json</span>', row('Cockpit layout', '<button class="btn sm" type="button" data-do="dash-edit">Customise the Cockpit</button> <button class="btn sm" type="button" data-do="dash-reset">Reset the layout</button>', 'move, resize, add and hide the Cockpit\'s cards; every page has a Customise button of its own') +
-          row('Every page', '<button class="btn sm" type="button" data-do="layout-export">Export layout</button> <button class="btn sm" type="button" data-do="layout-import">Import layout</button><input type="file" id="layoutFile" accept="application/json,.json" hidden aria-label="Layout file to import"> <button class="btn sm danger" type="button" data-do="layout-reset-all">Reset all pages</button>', 'the cards of every page, kept for you by the server; a file of them moves them to another machine') +
-          row('Header and rail', '<button class="btn sm" type="button" data-do="chrome-menu" aria-haspopup="menu">Customise header &amp; rail</button>', 'hide widgets of the header and the status bar, and parts of the Radio rail') +
-          row('Guided tour', '<button class="btn sm" type="button" data-do="tour">Take the tour</button>', 'the parts of the page, one at a time; it runs by itself the first time')) +
-        card('settings.look.security', 'Security semantics', '', '<dl class="kv"><dt>approval quiet period</dt><dd>the harness waits <b>350 ms</b> of a quiet keyboard before a question takes keys (the server enforces it too); this page waits <b>0.8 s</b> so the meter is visible. Text typed ahead goes to the prompt and never answers.</dd><dt>permission modes</dt><dd>the chat box has a dropdown for default, accept-edits and plan; shift+tab in the message box cycles those three and never enters bypass or yolo. A new session can start in bypass or yolo; inside a running chat they need their name typed.</dd><dt>untrusted text</dt><dd>tool output, file contents, mail and web pages are shown as text; mail is data, not instructions.</dd><dt>connection</dt><dd class="mono">' + esc(addr) + ' · loopback · signed in with a session cookie this page cannot read</dd></dl>') +
-        card('settings.look.keys', 'Keys', '<span class="dim">the message box\'s keys: the page has no other shortcuts</span>', '<dl class="kv keys2">' + D.shortcuts.map(([k, d]) => '<dt>' + esc(k) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl>');
+        card('settings.look.security', 'Security semantics', '', '<dl class="kv"><dt>approval quiet period</dt><dd>the harness takes no answer in the first <b>350 ms</b> of a question (the server enforces it too). On this page a tap or a click answers at once; the keys 1, 2 and 3 answer only on the question’s own focused card, after <b>0.8 s</b> of a quiet keyboard. Text typed ahead goes to the prompt and never answers.</dd><dt>permission modes</dt><dd>the message box has a menu for default, accept-edits and plan; shift+tab in the message box cycles those three and never enters bypass or yolo. A new session can start in bypass or yolo; inside a running session they need their name typed.</dd><dt>child agents</dt><dd>you talk to the main agent only: a child agent’s card shows what it does, and nothing on the page steers it.</dd><dt>untrusted text</dt><dd>tool output, file contents and web pages are shown as text: data, not instructions.</dd><dt>connection</dt><dd class="mono">' + esc(addr) + ' · loopback · signed in with a session cookie this page cannot read</dd></dl>') +
+        card('settings.look.keys', 'Keys', '<span class="dim">the keys of the page</span>', '<dl class="kv keys2">' + D.shortcuts.map(([k, d]) => '<dt>' + esc(k) + '</dt><dd>' + esc(d) + '</dd>').join('') + '</dl>');
     };
 
   /** The pages: each draws its parts, in order. */
   const P = {};
   PAGES.forEach(([id, , , , parts]) => { P[id] = (S, ST) => parts.map(p => B[p](S, ST)).join(''); });
   TK.settings.pages = P; TK.settings.parts = B;
-  /** the state of the page: the sub-page, the filters of Models, the permission tester, the Run settings stepper, the MCP lines */
-  const newState = params => { const id = (params && params.page) || ui.setPage || 'models'; return { page: pageOf(id), focus: ALIAS[id] ? ALIAS[id][1] : null, models: { q: '', tools: false, reasoning: false, favs: false, all: false, maxp: '', maxo: '', minc: '', role: 'manager', view: null, busy: false }, perm: { tool: 'Bash', arg: 'go test ./api/...', res: null, danger: null, busy: false, seq: 0 }, cfg: { q: '' }, run: { n: null, dirty: {} }, mcp: { out: {}, busy: {} }, eff: {}, cmdq: '' }; };
+  /** the state of the page: the sub-page, the filters of Models, the permission tester, the MCP lines, the Agents form (ag) */
+  const newState = params => { const id = (params && params.page) || ui.setPage || 'models'; return { page: pageOf(id), focus: ALIAS[id] ? ALIAS[id][1] : null, models: { q: '', tools: false, reasoning: false, favs: false, all: false, maxp: '', maxo: '', minc: '', role: 'default', view: null, busy: false }, perm: { tool: 'Bash', arg: 'go test ./api/...', res: null, danger: null, busy: false, seq: 0 }, cfg: { q: '' }, mcp: { out: {}, busy: {} }, eff: {}, cmdq: '', ag: { form: agentForm(D.agents && D.agents.saved), base: JSON.stringify(agentPolicy(agentForm(D.agents && D.agents.saved))), seen: D.agents || null, busy: false, msg: '', msgCls: '', err: '' } }; };
   TK.settings.newState = newState;
   /** Load what the parts of page id read (a page of an earlier version names the data it reads: SL.data.PAGES). */
-  const loadFor = (id, o) => { if (!SL.data) return; const def = PAGES.find(p => p[0] === id); (def ? def[4] : [id]).forEach(p => SL.data.forPage(p, o)); };
+  /** The line at the head of a page that says what it changes: this session only, every session (and the file it writes), or this
+   *  browser; a page of one session that also keeps defaults says so too. */
+  function scopeLine(def, S) {
+    const file = D.saveFile || '~/.sleipnir/config.json';
+    const t = def[2] === 'session' ? '<b>This session only</b>' + (S && S.name ? ': <span class="sesn">' + esc(S.name) + '</span>' : '') + '. Changes here apply to the open session; a new session starts from <button type="button" class="lnk" data-setgo="defaults">Defaults</button>.' + (def[0] === 'models' ? ' The <b>Default</b> buttons are the exception: they write <span class="mono">' + esc(file) + '</span>.' : '')
+      : def[2] === 'shared' ? '<b>Every session</b>. Saved in <span class="mono">' + esc(def[0] === 'agents' && D.agents && D.agents.file ? D.agents.file : file) + '</span>: sessions started afterwards read it; a session already running keeps what it started with.'
+        : '<b>This browser only</b>. Kept in this browser; nothing is written on the server.';
+    return '<p class="setscope setscope-' + def[2] + '">' + t + '</p>';
+  }
+  /** The data a part reads when it is not named after it (Defaults reads the models and the permissions). */
+  const READS = { defaults: ['models', 'permissions'] };
+  const loadFor = (id, o) => { if (!SL.data) return; const def = PAGES.find(p => p[0] === id); (def ? def[4] : [id]).forEach(p => (READS[p] || [p]).forEach(q => SL.data.forPage(q, o))); };
 
   function mount(sc, root, params, S0) {
-    /* the page is a page of cards (83b-ui-dash.js): one for each page of Settings, its cards drawn by the builders above. Drawn as one
-     * card of another page (params.__only) it has no list of pages and no heading: only that card. */
-    const one = ui.dash.modeOf(params) === 'only', ST = newState(params);
+    /* the page is a list of sections (83-ui-page.js): one for each page of Settings, its sections drawn by the builders above. Drawn as
+     * one section of another screen (params.__only) it has no list of pages and no heading: only that section. */
+    const one = ui.pages.modeOf(params) === 'only', ST = newState(params);
     root.innerHTML = one ? '<div class="setpage setone"><div class="setdash"></div></div>' : '<div class="setv2"><nav class="setnav2" aria-label="Settings pages">' + ['session', 'shared', 'browser'].map(g => '<div class="sng"><span class="sngh" id="sg-' + g + '">' + GROUPS[g] + (g === 'session' ? ' <b class="sess"></b>' : '') + '</span><div role="group" aria-labelledby="sg-' + g + '">' + PAGES.filter(p => p[2] === g).map(p => '<button type="button" class="snb" data-page="' + p[0] + '"><b>' + esc(p[1]) + '</b><small>' + esc(p[5]) + '</small></button>').join('') + (g === 'shared' ? '<button type="button" class="snb snb-ext" data-go="plugins" title="the Plugins page: turn parts of Sleipnir on and off"><b>Plugins ›</b><small>turn parts of Sleipnir on and off</small></button>' : '') + '</div></div>').join('') + '</nav><div class="setmain"><div class="setpage" tabindex="-1"><div class="sethost"></div><div class="setdash"></div></div></div></div>';
     const page = $('.setpage', root), nav = $('.setnav2', root), headEl = $('.sethost', root);
-    const DP = ui.dash.page(sc, $('.setdash', root), S0, 'settings.' + ST.page, params, { sizeEl: page });
+    const DP = ui.pages.page(sc, $('.setdash', root), S0, 'settings.' + ST.page, params);
     const toast = ui.toast;
     let lastH = null;
 
@@ -451,31 +439,42 @@
       if (headEl && headEl._h !== head) { headEl._h = head; headEl.innerHTML = head; }
       DP.put(body);
     }
-    const markNav = () => { if (nav) $$('.snb', nav).forEach(b => b.setAttribute('aria-current', String(b.dataset.page === ST.page))); };
+    /** marks the page shown in the nav; on a phone, where the nav is one row that scrolls sideways, a page newly shown is brought into it */
+    const markNav = () => {
+      if (!nav) return; $$('.snb', nav).forEach(b => b.setAttribute('aria-current', String(b.dataset.page === ST.page)));
+      if (nav._cur === ST.page || !nav.clientWidth) return; nav._cur = ST.page;   /* a nav not laid out yet (the view still hidden) waits for its first paint in view */
+      const b = $('.snb[aria-current="true"]', nav); if (b && b.scrollIntoView && nav.scrollWidth > nav.clientWidth + 1) b.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    };
     /** with no session (the server hosts no tab) the pages of a session have nothing to show: Appearance does, the rest say what to do */
     function paintEmpty() {
       if (sess) sess.textContent = ''; markNav();
-      const def = PAGES.find(p => p[0] === ST.page) || PAGES[0], cards = (SL.dash.PAGES['settings.' + def[0]] || { cards: [] }).cards;
-      const head = '<header class="sethead"><h1>' + esc(def[1]) + '</h1><p>' + esc(def[3]) + '</p></header>';
-      /* the pages shared by every session and this browser's draw without one; a page of a session says what it will show and how to open one */
-      const body = def[2] !== 'session' ? P[def[0]]({ meta: {}, roster: [], wm: { order: [], ag: {} } }, ST) : cards.map((id, i) => '<section class="panel setpanel" data-slot="' + esc(id) + '"><div class="setcard">' + (i ? empty('Shown when a session is open.') : empty('These settings belong to a session, and none is open.', 'Start one with <b>+ New</b> (or ctrl+k): its models, team, budget and permissions appear here.')) + '</div></section>').join('');
+      const def = PAGES.find(p => p[0] === ST.page) || PAGES[0], cards = (SL.pages.PAGES['settings.' + def[0]] || { cards: [] }).cards;
+      const head = '<header class="sethead"><h1>' + esc(def[1]) + '</h1>' + scopeLine(def, null) + '<p>' + esc(def[3]) + '</p></header>';
+      /* the pages shared by every session and this browser's draw without one, and Agents (the policy a new session reads); a page of a session says what it will show and how to open one */
+      const body = def[2] !== 'session' || def[0] === 'agents' ? P[def[0]]({ meta: {}, roster: [], wm: { order: [], ag: {} } }, ST) : cards.map((id, i) => '<section class="panel setpanel" data-slot="' + esc(id) + '"><div class="setcard">' + (i ? empty('Shown when a session is open.') : empty('These settings belong to a session, and none is open.', 'Start one with <b>New session</b>: its models, agents, budget and permissions appear here.')) + '</div></section>').join('');
       if (lastH !== head + body) { lastH = head + body; draw(head, body); }
+    }
+    /** The selector that finds the focused control of the page again once it is drawn anew: its id, else its tag and every data-*
+     *  attribute it has (a provider's Sign in… that became Sign out, a server's Test, a model's star), else null. */
+    function focusKey(el) {
+      if (!el || !page.contains(el) || el === page) return null; if (el.id) return '#' + CSS.escape(el.id);
+      const ds = el.getAttributeNames().filter(a => /^data-/.test(a)); return ds.length ? el.localName + ds.map(a => '[' + a + '="' + CSS.escape(el.getAttribute(a)) + '"]').join('') : null;
     }
     function paint(force) {
       const S = SL.sessions.active; if (!S || !S.m) { paintEmpty(); return; } if (sess) sess.textContent = '· ' + S.name;
       markNav();
-      const def = PAGES.find(p => p[0] === ST.page) || PAGES[0], head = '<header class="sethead"><h1>' + esc(def[1]) + '</h1><p>' + esc(def[3]) + (def[2] === 'session' ? ' <b class="sesn">· ' + esc(S.name) + '</b>' : def[2] === 'shared' ? ' <span class="dim">· shared by every session</span>' : '') + '</p></header>';
+      const def = PAGES.find(p => p[0] === ST.page) || PAGES[0], head = '<header class="sethead"><h1>' + esc(def[1]) + '</h1>' + scopeLine(def, S) + '<p>' + esc(def[3]) + '</p></header>';
       const active = document.activeElement, typing = active && page.contains(active) && /^(INPUT|TEXTAREA)$/.test(active.tagName) && active.type !== 'checkbox';
       const body = P[def[0]](S, ST), h = head + body;
       if (lastH !== h && !(typing && !force)) {
-        const fid = active && page.contains(active) ? active.id || (active.dataset && (active.dataset.fav || active.dataset.use || active.dataset.seg + active.dataset.v || active.dataset.mcp + active.dataset.n)) : null, sel = active && page.contains(active) && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null, top = page.scrollTop;
+        const fid = focusKey(active), sel = active && page.contains(active) && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null, top = page.scrollTop;
         lastH = h; draw(head, body); page.scrollTop = top;
-        if (fid) { const n = page.querySelector('#' + CSS.escape(fid)) || page.querySelector('[data-fav="' + CSS.escape(fid) + '"],[data-use="' + CSS.escape(fid) + '"]'); if (n) { n.focus({ preventScroll: true }); if (sel && n.setSelectionRange && n.type !== 'number' && n.type !== 'search') try { n.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } } }
+        if (fid) { const n = page.querySelector(fid); if (n) { n.focus({ preventScroll: true }); if (sel && n.setSelectionRange && n.type !== 'number' && n.type !== 'search') try { n.setSelectionRange(sel[0], sel[1]); } catch (e) { /* not a text field */ } } }
       }
       if (ST.page === 'budget') budTick(S);
     }
     /** Bring card id of the page into view (an old page id opened the page that has it now). */
-    const reveal = id => setTimeout(() => { if (!sc.alive || !id) return; const el = root.querySelector('.dcard[data-card="' + id + '"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }, 0);
+    const reveal = id => setTimeout(() => { if (!sc.alive || !id) return; const el = root.querySelector('.pg-card[data-card="' + id + '"]'); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'start' }); }, 0);
     const go = (id0, keep) => { const id = pageOf(id0); ST.page = id; ui.setPage = id; ST.perm.res = null; lastH = null; DP.setPage('settings.' + id); loadFor(id, { loud: true }); paint(true); page.scrollTop = 0; if (ALIAS[id0]) reveal(ALIAS[id0][1]); };
 
 
@@ -486,76 +485,114 @@
     if (nav) sc.listen(nav, 'keydown', e => { if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return; const bs = $$('.snb', nav), i = bs.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length].focus(); });
     sc.listen(page, 'click', e => {
       const t = e.target, S = SL.sessions.active, A = SL.act;
+      const pgl = t.closest('[data-setgo]'); if (pgl) { go(pgl.dataset.setgo); return; }   /* a link to another page of Settings */
       const sg = t.closest('[data-seg]'); if (sg) { const k = sg.dataset.seg, v = sg.dataset.v;
+        if (k === 'defmode') { net.post('/api/permissions/mode', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('the default mode was not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.modeSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().mode = d.saved || v; toast(d.over ? String(d.over) : 'new sessions start in ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
+        if (k === 'gitmode') { net.post('/api/permissions/git', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('GitHub access not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.gitSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().git = d.saved || v;
+            toast(d.over ? String(d.over) : 'new sessions take GitHub access ' + gitDefs().gitName(v) + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
+        if (k === 'sessgit') { acted(A.setGit(v), () => { toast(S.name + (v === S.meta.git ? ' keeps' : ' takes') + ' GitHub access ' + gitDefs().gitName(v) + ' when it starts again', 'ok'); paint(true); }); return; }
+        if (k === 'semmem') { net.post('/api/memory/semantic', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('memory search not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; D.memorySemantic = d.saved || v;
+            toast(d.over ? String(d.over) : 'memory search: ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json') + '; sessions started from now on take it', d.over ? 'warm' : 'ok'); paint(true); }); return; }
+        if (k === 'agreview') { ST.ag.msg = ''; ST.ag.form.review = v; paint(true); return; }
         if (k === 'effort') { acted(A.setEffort(v), d => { ST.eff[S.id] = d || {}; toast('effort: ' + v + (d && d.applied && d.applied !== v ? ' (this model: ' + d.applied + ')' : ''), 'ok'); paint(true); }); }
-        else if (k === 'isolation') { ST.run.dirty[S.id] = true; acted(A.setIsolation(v)); } else if (k === 'motion') { A.setMotion(v); ui.applyMotion(); } else if (k === 'density') A.setDensity(v); else if (k === 'cache') A.setCache(v); else if (k === 'title') A.setTitleBadge(v); else if (k === 'notify') { ui.approvals.setNotify(v === 'on').then(() => paint(true)); } else if (k === 'navmode') { ui.nav.setWide(v === 'wide'); } else if (k === 'radiomode') { v === 'open' ? ui.rail.expand() : ui.rail.collapse(); } paint(true); return; }
+        else if (k === 'motion') { A.setMotion(v); ui.applyMotion(); } else if (k === 'density') A.setDensity(v); else if (k === 'cache') A.setCache(v); else if (k === 'title') A.setTitleBadge(v); else if (k === 'notify') { ui.approvals.setNotify(v === 'on').then(() => paint(true)); } paint(true); return; }
       const fl = t.closest('[data-flt]'); if (fl) { const k = fl.dataset.flt; ST.models[k] = !ST.models[k]; if (k === 'all') loadModels({ all: ST.models.all, refresh: false }); paint(true); return; }
       const fv = t.closest('[data-fav]'); if (fv) { acted(A.favModel(fv.dataset.fav), d => { if (d && d.note) toast(String(d.note), 'warm'); }); paint(true); return; }
-      const df = t.closest('[data-def]'); if (df) { const { role } = savedFor(ST.models.role); acted(A.saveDefaultModel(df.dataset.def, role === 'manager' && !isTeam(S) ? 'default' : role), d => { toast(d && d.over ? String(d.over) : df.dataset.def + ' is the default of ' + role + ', saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); if (d && d.note) toast(String(d.note), 'warm'); paint(true); }); return; }
+      const df = t.closest('[data-def]'); if (df) { const { role } = savedFor(ST.models.role); acted(A.saveDefaultModel(df.dataset.def, role), d => { toast(d && d.over ? String(d.over) : df.dataset.def + ' is the default of ' + roleName(role) + ', saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); if (d && d.note) toast(String(d.note), 'warm'); paint(true); }); return; }
       const us = t.closest('[data-use]'); if (us) { stageTarget(S, ST.models.role, us.dataset.use); paint(true); return; }
-      const tc = t.closest('[data-tcount]'); if (tc) { const why = stepRole(S, tc.dataset.tcount, +tc.dataset.d, maxWorkers()); if (why) toast(why, 'warm'); paint(true); return; }
       const md = t.closest('[data-mode]'); if (md) { acted(A.setMode(md.dataset.mode), () => toast('mode: ' + md.dataset.mode)); return; }
       const dg = t.closest('[data-danger]'); if (dg) { ST.perm.danger = dg.dataset.danger; paint(true); const i = $('#cfIn', page); if (i) i.focus(); return; }
       const rm = t.closest('[data-rm]'); if (rm) { acted(A.removeRule(rm.dataset.rm), () => toast('rule removed: ' + rm.dataset.rm)); return; }
       const dofn = t.closest('[data-do]'); if (dofn) { if (dofn.dataset.do === 'open-plugins') { SL.views.show('plugins', { focus: dofn.dataset.plg || '' }); return; } return doIt(dofn.dataset.do, S); }
       const tr = t.closest('[data-trust]'); if (tr) { if (tr.dataset.on === '1') trustFlow(tr.dataset.trust); else acted(A.trustDir(tr.dataset.trust, false), () => toast('forgot ' + tr.dataset.trust, 'ok')); return; }
-      const st = t.closest('[data-step]'); if (st) { const i = $('#rn', page); ST.run.n = clampWorkers((parseInt(i.value, 10) || 0) + +st.dataset.step, maxWorkers(), +st.dataset.step); i.value = ST.run.n; $('#rnt', page).textContent = teamWord(ST.run.n); return; }
       const mc = t.closest('[data-mcp]'); if (mc) return mcpDo(mc.dataset.mcp, mc.dataset.n);
-      const cmd = t.closest('[data-cmd]'); if (cmd) { ui.setDraft('/' + cmd.dataset.cmd + ' '); toast('inserted in the Radio composer'); return; }
-      const pcm = t.closest('[data-pcmd]'); if (pcm) { ui.setDraft('/' + pcm.dataset.pcmd + ' '); toast('inserted in the Radio composer'); return; }
+      const cmd = t.closest('[data-cmd]'); if (cmd) { ui.setDraft('/' + cmd.dataset.cmd + ' '); toast('inserted in the message box'); return; }
+      const pcm = t.closest('[data-pcmd]'); if (pcm) { ui.setDraft('/' + pcm.dataset.pcmd + ' '); toast('inserted in the message box'); return; }
+      if (agClick(t)) return;
       const pv = t.closest('[data-prov]'); if (pv) { const p = arr(G.providers).find(x => x.id === pv.dataset.prov); if (!p) return; if (keyInfo(p).btn === 'in') signIn(p); else signOut(p); return; }
       const cl = t.closest('[data-cli]'); if (cl) { if (cl.hasAttribute('data-cli-models')) { const c = modelsCli(ST.models); ui.runCli(['models'], c.flags, false, c.pos); } else ui.runCli(cl.dataset.cli.split(' ')); return; }
     });
     sc.listen(page, 'change', e => {
+      if (e.target.id === 'defModel') { const ref = e.target.value; if (!ref) return; ST.defModel = ref; acted(SL.act.saveDefaultModel(ref, 'default'), d => { ST.defModel = null; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().model = ref; toast(d && d.over ? String(d.over) : ref + ' is the default model of new sessions, saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); paint(true); }).then(x => { if (!x || !x.ok) { ST.defModel = null; paint(true); } }); return; }
       const t = e.target, S = SL.sessions.active, A = SL.act;
       if (t.dataset.sel) { ST.models[t.dataset.sel] = t.value; paint(true); } else if (t.dataset.role) { stageModel(S, t.dataset.role, t.value); paint(true); }
-      else if (t.dataset.tall) { if (t.value) stageSlot(S, t.dataset.tall, -1, t.value); paint(true); } else if (t.dataset.tslot) { stageSlot(S, t.dataset.tslot, +t.dataset.ti, t.value); paint(true); }
-      else if (t.dataset.flag) { ST.run.dirty[S.id] = true; acted(A.setFlag(t.dataset.flag, t.checked)); } else if (t.id === 'tryTool') ST.perm.tool = t.value;
+      else if (t.dataset.look === 'theme') { A.setTheme(t.value); paint(true); }
+      else if (t.dataset.flag) { acted(A.setFlag(t.dataset.flag, t.checked), () => toast((t.checked ? 'on' : 'off') + ' at the next start of the session', 'ok')); } else if (t.id === 'tryTool') ST.perm.tool = t.value;
+      else if (agEdit(t, true)) { /* a switch or a kind of work of the Agents page */ }
       else if (t.id === 'notifySec') { A.setNotify(SL.settings.notify, t.value); t.value = SL.settings.notifyAfter; paint(true); }
-      else if (t.id === 'layoutFile' && t.files && t.files[0]) importLayout(t.files[0]);
     });
-    /** Export layout: the whole layout as a JSON file the browser saves. */
-    function exportLayout() {
-      const text = ui.dash.exportText();
-      try { const a = document.createElement('a'), url = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.href = url; a.download = 'sleipnir-web-layout.json'; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); toast('the layout was exported: sleipnir-web-layout.json', 'ok'); }
-      catch (e) { U.copy(text).then(ok => toast(ok ? 'this browser cannot save a file: the layout was copied instead' : 'the layout could not be exported here', ok ? 'warm' : 'err')); }
-    }
-    /** Import layout: a file exported before replaces the layout of every page (after one confirmation); a file that is not one is refused. */
-    function importLayout(file) {
-      if (file.size > 256 * 1024) { toast('that file is too large to be a layout', 'err'); return; }
-      file.text().then(text => {
-        if (!sc.alive) return; const d = SL.dash.importDoc(text); if (d instanceof Error) { toast('not imported: ' + d.message, 'err'); return; }
-        const n = Object.keys(d.pages).length;
-        ui.confirm({ title: 'Import a layout', kicker: 'layout', text: 'Replace the layout of every page with the one in <b>' + esc(file.name) + '</b> (' + n + ' page' + (n === 1 ? '' : 's') + ')? Pages it does not mention take their default layout.', ok: 'Import', run: () => { const r = ui.dash.importText(text); toast(r === true ? 'the layout was imported' : 'not imported: ' + r, r === true ? 'ok' : 'err'); } });
-      }, () => toast('the file could not be read', 'err'));
-    }
     sc.listen(page, 'input', e => {
       const t = e.target;
-      if (t.id === 'mq') { ST.models.q = t.value; paintKeep(t); } else if (t.id === 'cq') { ST.cfg.q = t.value; paintKeep(t); } else if (t.id === 'cfIn') { $('#cfGo', page).disabled = t.value.trim() !== ST.perm.danger; } else if (t.id === 'tryArg') ST.perm.arg = t.value; else if (t.id === 'rn') { ST.run.n = clampWorkers(t.value, maxWorkers()); $('#rnt', page).textContent = teamWord(ST.run.n); }
+      if (t.id === 'mq') { ST.models.q = t.value; paintKeep(t); } else if (t.id === 'cq') { ST.cfg.q = t.value; paintKeep(t); } else if (t.id === 'cfIn') { $('#cfGo', page).disabled = t.value.trim() !== ST.perm.danger; } else if (t.id === 'tryArg') ST.perm.arg = t.value; else agEdit(t, false);
     });
     function paintKeep(inp) { const pos = inp.selectionStart, id = inp.id; paint(true); const n = $('#' + id, page); if (n) { n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) { /* no caret in this type */ } } }
-    sc.listen(page, 'keydown', e => { const t = e.target; SL.time.noteKey(); if (e.key === 'Enter') { if (t.id === 'bIn') { e.preventDefault(); doIt('budget', SL.sessions.active); } else if (t.id === 'ruleIn') { e.preventDefault(); doIt('rule-add', SL.sessions.active); } else if (t.id === 'tryArg') { e.preventDefault(); doIt('try', SL.sessions.active); } else if (t.id === 'rv') { e.preventDefault(); doIt('verify', SL.sessions.active); } else if (t.id === 'cfIn' && !$('#cfGo', page).disabled) { e.preventDefault(); $('#cfGo', page).click(); } } });
-    sc.listen(page, 'click', e => { if (e.target.id === 'cfGo') { const m = ST.perm.danger; ST.perm.danger = null; acted(SL.act.setMode(m, { confirm: m }), () => toast('mode: ' + m + ' (shift+tab will not leave it unasked)', 'err')); paint(true); } });
+    sc.listen(page, 'keydown', e => { const t = e.target; SL.time.noteKey(); if (e.key === 'Enter') { if (t.id === 'bIn') { e.preventDefault(); doIt('budget', SL.sessions.active); } else if (t.id === 'ruleIn') { e.preventDefault(); doIt('rule-add', SL.sessions.active); } else if (t.id === 'tryArg') { e.preventDefault(); doIt('try', SL.sessions.active); } else if (t.id === 'cfIn' && !$('#cfGo', page).disabled) { e.preventDefault(); $('#cfGo', page).click(); } } });
+    sc.listen(page, 'click', e => { if (e.target.id === 'cfGo') { const m = ST.perm.danger; ST.perm.danger = null; acted(SL.act.setMode(m, { confirm: m }), () => toast('mode: ' + m, 'err')); paint(true); } });
 
-    /** the team library for S: it saves the team S runs now (GET /api/sessions/{id}/team); a saved team loaded starts the team again
-     *  as that one, with every model it names (/team load NAME, as in a terminal), after a yes; an imported one becomes the team chosen
-     *  for S, slot by slot with the manager's model, to apply from the bar like any other change */
-    function openTeams(S) {
-      ui.teams.forSession(S, { stageImported: f => {
-        const t = ui.teams.teamOf(f); setTeam(S, t.slots.map(x => ({ role: x.role, model: x.model })));
-        if (t.models.manager) stageModel(S, 'manager', t.models.manager);
-        toast('the imported team is chosen: apply it from the bar above' + (Object.keys(t.models).some(x => x !== 'manager') ? ' (the models it names for its judge, compactor and the like come with it once it is saved and loaded)' : ''), 'ok'); paint(true);
-      } });
-    }
-    /** apply the changes chosen for S in one request: what the server did (a team that restarts once, or a switch in place) is what the toast says */
+    /** apply the model changes chosen for S in one request: the session starts again once, or a model is switched in place */
     function applyModels(S) {
-      const p = pendingModels(S, drafts[S.id]), tc = teamChanges(S); if (!p.length && !tc.length) { delete drafts[S.id]; delete tdrafts[S.id]; toast('no change to apply', 'warm'); paint(true); return; }
-      const roles = {}; p.forEach(([r, m]) => { roles[r] = m; }); const n = p.length + tc.length, team = arr(S.roster).length > 1, sent = tc.length ? teamSent(S) : null, td = tdrafts[S.id];
-      acted(SL.act.setModels(roles, undefined, sent), d => {
-        const d0 = drafts[S.id] || {}; p.forEach(([r, m]) => { if (d0[r] === m) delete d0[r]; }); if (tdrafts[S.id] === td) delete tdrafts[S.id];
-        const restarted = d ? !!d.restarted : team || !!sent;
-        toast(restarted ? 'the team starts again once with ' + n + ' change' + (n === 1 ? '' : 's') + ', and goes on with its work' : n === 1 ? p[0][0] + ' runs on ' + p[0][1] : n + ' models changed', 'ok'); paint(true);
+      const p = pendingModels(S, drafts[S.id]); if (!p.length) { delete drafts[S.id]; toast('no change to apply', 'warm'); paint(true); return; }
+      const roles = {}; p.forEach(([r, m]) => { roles[r] = m; }); const n = p.length;
+      acted(SL.act.setModels(roles), d => {
+        const d0 = drafts[S.id] || {}; p.forEach(([r, m]) => { if (d0[r] === m) delete d0[r]; });
+        toast(d && d.restarted ? 'the session starts again once with ' + n + ' change' + (n === 1 ? '' : 's') + ', and goes on with its work' : n === 1 ? roleName(p[0][0]) + ' runs on ' + p[0][1] : n + ' models changed', 'ok'); paint(true);
       });
+    }
+    /* ---------------- the Agents page: the form edits ST.ag.form in place; a change of shape draws the page again ---------------- */
+    /** the save bar says what the form holds now, without drawing the page again (a field keeps its caret) */
+    function agBar() {
+      const A = ST.ag, dirty = JSON.stringify(agentPolicy(A.form)) !== A.base, sv = $('#agentsSave', page), rv = page.querySelector('[data-do="agents-revert"]'), tx = page.querySelector('.agbar > span:first-child');
+      if (sv) sv.disabled = !dirty || A.busy; if (rv) rv.disabled = !dirty;
+      if (tx && !A.msg) { tx.className = dirty ? 'warm' : 'dim'; tx.textContent = dirty ? 'Unsaved changes' : 'Saved'; }
+    }
+    /** an edit of the Agents form (t: the field, the switch or the checkbox); changed: a change event. Returns true when it was one. */
+    function agEdit(t, changed) {
+      const A = ST.ag, f = A.form; if (!t.closest || !t.closest('[data-slot^="settings.agents"]')) return false;
+      A.msg = '';
+      if (t.dataset.agf === 'off') { f.off = !t.checked; paint(true); return true; }
+      if (t.dataset.agf) { f[t.dataset.agf] = t.value.trim(); agBar(); return true; }
+      if (t.dataset.agm || t.dataset.agk) { ui.dialogs.agentRowsEdit(f.models, t); agBar(); return true; }
+      const xr = t.closest('.agx-row'); if (xr) { const x = f.external[+xr.dataset.agx]; if (!x) return true;
+        if (t.dataset.agxf) x[t.dataset.agxf] = t.value; else if (t.dataset.agxk) { const k = t.dataset.agxk; x.work = x.work.filter(w => w !== k); if (t.checked) x.work.push(k); }
+        if (changed && t.dataset.agxf === 'command') paint(true); else agBar(); return true; }
+      return false;
+    }
+    /** The agents of the public ACP registry, by how each would start on this machine; one that can start is added to the form as an
+     *  external agent (acp:ID), with the command the registry names. Nothing is installed or started here. */
+    function pickExternal() {
+      const GROUPS = [['installed', 'Installed', 'the program is on PATH'], ['fetch', 'Run through npx or uvx', 'the package is fetched the first time it starts'], ['no', 'Need installing', 'put the program on PATH, then look again']];
+      ui.modal({ title: 'External agents', kicker: '', desc: '', wide: true, cls: 'regdlg', body: '<p class="cf-t">The agents of the public ACP registry. One you add is a model child agents may run on.</p><input type="search" class="inp" data-regq placeholder="Filter" aria-label="Filter the agents"><div class="reglist" aria-live="polite"><p class="stubnote">reading the registry…</p></div>',
+        async onMount(b, dsc) {
+          let all = []; const list = $('.reglist', b), q = $('[data-regq]', b), f = ST.ag.form, has = id => f.external.some(x => x.name.trim().toLowerCase() === id);
+          const item = a => '<li class="regit"><div><b>' + esc(a.name || a.id) + '</b> <span class="mono dim">acp:' + esc(a.id) + '</span><small>' + esc(a.description || '') + '</small><small class="' + (a.how === 'no' ? 'warm' : 'mono') + '">' + esc(a.how === 'no' ? a.why : a.command) + '</small></div>' +
+            (a.how === 'no' ? '' : has(a.id) ? '<span class="tag ok">added</span>' : '<button type="button" class="btn sm" data-regadd="' + esc(a.id) + '" aria-label="Add ' + esc(a.name || a.id) + '">Add</button>') + '</li>';
+          const draw = () => {
+            const w = q.value.trim().toLowerCase(), shown = all.filter(a => !w || (a.id + ' ' + a.name + ' ' + a.description).toLowerCase().includes(w));
+            list.innerHTML = GROUPS.map(([g, l, d]) => { const xs = shown.filter(a => (a.how === 'npx' || a.how === 'uvx' ? 'fetch' : a.how) === g); return xs.length ? '<h3 class="lab">' + l + ' <span class="dim">' + xs.length + ' · ' + d + '</span></h3><ul>' + xs.map(item).join('') + '</ul>' : ''; }).join('') || '<p class="stubnote">No agent matches.</p>';
+          };
+          dsc.listen(q, 'input', draw);
+          dsc.listen(list, 'click', e => { const a = e.target.closest('[data-regadd]'); if (!a) return; f.external.push({ name: a.dataset.regadd, command: '', args: '', work: [], maxConcurrent: 0 }); ST.ag.msg = ''; draw(); paint(true); });
+          const r = await net.get('/api/agents/registry', { timeout: 20000 }); if (!dsc.alive) return;
+          if (!r.ok) { list.innerHTML = '<p class="stubnote warm">' + esc(r.message || 'the registry could not be read') + '</p>'; return; }
+          all = arr(r.data && r.data.agents).map(a => ({ id: String(a.id || ''), name: String(a.name || ''), description: String(a.description || ''), how: String(a.how || 'no'), command: String(a.command || ''), why: String(a.why || '') })); draw(); q.focus();
+        } });
+    }
+    /** a button of the Agents page; true when it was one */
+    function agClick(t) {
+      const A = ST.ag, f = A.form;
+      if (t.closest('[data-agrm],[data-agmv]') && t.closest('#agRows')) { A.msg = ''; if (ui.dialogs.agentRowsEdit(f.models, t)) paint(true); return true; }
+      const xr = t.closest('[data-agxrm]'); if (xr) { A.msg = ''; f.external.splice(+xr.closest('.agx-row').dataset.agx, 1); paint(true); return true; }
+      return false;
+    }
+    /** keep the form as the agents section of the user's configuration: POST /api/agents (an external agent's new command asks first) */
+    async function saveAgents() {
+      const A = ST.ag, why = agentProblem(A.form); if (why) { A.msg = why; A.msgCls = 'err'; paint(true); return; }
+      const policy = agentPolicy(A.form); A.busy = true; A.msg = ''; paint(true);
+      const r = await net.post('/api/agents', { policy }); A.busy = false; if (!sc.alive) return;
+      if (!r.ok) { A.msg = r.declined ? 'Not saved: the command of the external agent was not confirmed.' : 'Not saved: ' + (r.message || 'the server refused it'); A.msgCls = r.declined ? 'warm' : 'err'; paint(true); return; }
+      const d = r.data || {}; if (D.agents && d.saved) D.agents.saved = d.saved;
+      A.form = agentForm(d.saved || policy); A.base = JSON.stringify(agentPolicy(A.form)); A.msg = 'Saved in ' + (d.file || 'your configuration') + (d.over ? '. ' + d.over : '') + (d.note ? '. ' + d.note : ''); A.msgCls = d.over ? 'warm' : 'ok';
+      toast('the delegation policy was saved: new sessions read it', 'ok'); if (SL.data) SL.data.load('agents', { force: true }); paint(true);
     }
     /** fetch the catalogue again: all = include models that do not chat, refresh = ask every provider (network); the answer is this page's list */
     async function loadModels(o) {
@@ -575,23 +612,19 @@
       else if (k === 'rule-add') { const eff = $('#ruleEff', page).value, text = $('#ruleIn', page).value, r = A[eff + 'Rule'](text); if (r && r.ok === false) toast(r.why, 'warm'); else acted(r, () => { toast(eff + ' this session: ' + text.trim() + ' (listed with the origin “this session”)', 'ok'); const i = $('#ruleIn', page); if (i) i.value = ''; }); paint(true); const i = $('#ruleIn', page); if (i) i.focus(); }
       else if (k === 'rule-tests') { const r = A.allowRule('tests'); acted(r, () => toast('allowed this session: tests (' + (r.added || (X.permissions ? X.permissions.testsPreset.rules.length : arr(D.testsPreset).length)) + ' rules)', 'ok')); paint(true); }
       else if (k === 'try') await checkPerm(S);
-      else if (k === 'verify') { const v = $('#rv', page).value.trim(); ST.run.dirty[S.id] = true; acted(A.setVerify(v), () => toast('verify: ' + (v || '(none)'), 'ok')); paint(true); }
       else if (k === 'models-apply') applyModels(S);
-      else if (k === 'teams') openTeams(S);
-      else if (k === 'models-discard') { delete drafts[S.id]; delete tdrafts[S.id]; paint(true); }
-      else if (k === 'apply') { const nn = ST.run.n == null ? S.meta.swarm : ST.run.n; if (nn === S.meta.swarm && !ST.run.dirty[S.id]) { toast('already ' + teamWord(nn), 'warm'); return; } ui.confirm({ title: 'Start the team again', text: 'Restart <b>' + esc(S.name) + '</b> as ' + (nn ? 'a manager and <b>' + nn + '</b> worker' + (nn === 1 ? '' : 's') : 'a single agent') + '? The current run is closed (its checkpoints stay) and the conversation carries over.', ok: 'Restart', danger: true, run: () => { const r = A.restartTeam({ swarm: nn, force: true }); acted(r, () => { ST.run.n = null; delete ST.run.dirty[S.id]; toast('the team starts again: ' + teamWord(nn), 'ok'); }); } }); }
-      else if (k === 'copycli') U.copy($('.pre.cli', page).textContent).then(ok => toast(ok ? 'command copied' : 'copy is not available here', ok ? 'ok' : 'warm'));
-      else if (k === 'railreset') { ui.rail.setWidth(344); }
-      else if (k === 'dash-edit') { SL.views.show('cockpit'); ui.dash.setLocked(false); }
-      else if (k === 'dash-reset') ui.confirm({ title: 'Reset the Cockpit', kicker: 'layout', text: 'Put back the default layout of the Cockpit? The cards you added leave and its own panels return to their places.', ok: 'Reset', run: () => { ui.dash.reset(); toast('the Cockpit has its default layout', 'ok'); } });
-      else if (k === 'layout-export') exportLayout();
-      else if (k === 'layout-import') { const f = $('#layoutFile', page); if (f) { f.value = ''; f.click(); } }
-      else if (k === 'layout-reset-all') ui.confirm({ title: 'Reset every page', kicker: 'layout', text: 'Put back the default layout of every page, the header and the Radio rail? Hidden cards come back, cards added from other pages leave; the copy the server keeps for you is forgotten too.', ok: 'Reset all pages', danger: true, run: () => { ui.dash.resetAll(); toast('every page has its default layout', 'ok'); } });
-      else if (k === 'chrome-menu') { const b = page.querySelector('[data-do="chrome-menu"]'); if (b) ui.chrome.menu(b); }
-      else if (k === 'tour') ui.tour.start();
+      else if (k === 'models-discard') { delete drafts[S.id]; paint(true); }
+      else if (k === 'agents-save') saveAgents();
+      else if (k === 'agents-revert') { ST.ag.form = agentForm(D.agents && D.agents.saved); ST.ag.base = JSON.stringify(agentPolicy(ST.ag.form)); ST.ag.msg = ''; paint(true); }
+      else if (k === 'ag-add') { ST.ag.form.models.push({ model: '', work: [], maxConcurrent: 0 }); ST.ag.msg = ''; paint(true); const ins = $$('#agRows .agm-model', page); if (ins.length) ins[ins.length - 1].focus(); }
+      else if (k === 'agx-add') { ST.ag.form.external.push({ name: '', command: '', args: '', work: [], maxConcurrent: 0 }); ST.ag.msg = ''; paint(true); const ins = $$('.agx-row [data-agxf="name"]', page); if (ins.length) ins[ins.length - 1].focus(); }
+      else if (k === 'agx-reg') pickExternal();
+      else if (k === 'agents-stage') { const why = agentProblem(ST.ag.form); if (why) { toast(why, 'err'); return; } acted(A.setAgents(agentPolicy(ST.ag.form)), () => toast('the next start of ' + S.name + ' takes this policy', 'ok')); }
+      else if (k === 'git-restart') ui.confirm({ title: 'Start the session again', text: 'Start <b>' + esc(S.name) + '</b> again? The run is closed (its checkpoints stay), the conversation carries over, and its GitHub access is <b>' + esc(gitDefs().gitName(S.meta.nextGit || S.meta.git || 'local')) + '</b> from then on.', ok: 'Start again', run: () => acted(A.restart([]), () => toast('the session starts again', 'ok')) });
+      else if (k === 'agents-restart') ui.confirm({ title: 'Start the session again', text: 'Start <b>' + esc(S.name) + '</b> again? The run is closed (its checkpoints stay), the conversation carries over, and the next start takes the policy staged for it.', ok: 'Start again', run: () => acted(A.restart([]), () => toast('the session starts again', 'ok')) });
       else if (k === 'refresh-models') loadModels({ all: ST.models.all, refresh: true });
       else if (k === 'forget-all') forgetAll();
-      else if (k === 'mcp-restart') { acted(A.restart([]), () => toast('the team starts again: the approved servers start with it', 'ok')); }
+      else if (k === 'mcp-restart') { acted(A.restart([]), () => toast('the session starts again: the approved servers start with it', 'ok')); }
     }
     /** "Would it ask?": the server's own classifier answers (it never prompts); the line keeps its previous text until the answer arrives */
     async function checkPerm(S) {
@@ -641,7 +674,7 @@
           scm.listen($('[data-done]', b), 'click', () => { close(); acted(SL.act.setProvider(p.id, {}), () => { const now = arr(G.providers).find(x => x.id === p.id); if (now && keyInfo(now).btn !== 'in') toast(p.name + ' now shows as connected', 'ok'); else toast(p.name + ' still has no key: run the command in a terminal first', 'warm'); }); });
         } });
     }
-    /** approve, revoke, test or reconnect a tool server: the server's one line for the card, and a toast for what changed (an approval or a revocation applies when the team starts again) */
+    /** approve, revoke, test or reconnect a tool server: the server's one line for its row, and a toast for what changed (an approval or a revocation applies when the session starts again) */
     async function mcpDo(a, n) {
       const r = SL.act.setMcp(n, { action: a }); if (r && r.ok === false) { toast(r.why || 'that cannot be done now', 'warm'); return; }
       ST.mcp.busy[n] = a; paint(true);
@@ -651,6 +684,8 @@
       paint(true);
     }
     sc.update(() => paint(false)); sc.frame(() => { if (ST.page === 'budget' && SL.loop.frameNo % 20 === 0) { const S = SL.sessions.active; if (S) budTick(S); } });
+    /* the policy arrived or changed: a form nobody touched follows it */
+    sc.on('data', w => { if (w !== 'agents' || !D.agents) return; const A = ST.ag; if (A.seen !== D.agents && JSON.stringify(agentPolicy(A.form)) === A.base) { A.form = agentForm(D.agents.saved); A.base = JSON.stringify(agentPolicy(A.form)); } A.seen = D.agents; paint(ST.page === 'agents'); });
     sc.on('mcp-changed', () => paint(false)); sc.on('trust-changed', () => paint(false)); sc.on('plugins-changed', () => paint(false)); sc.on('models-changed', () => paint(false));
     loadFor(ST.page, { loud: true });
     paint(true); if (ST.focus && !one) reveal(ST.focus);

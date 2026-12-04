@@ -4,7 +4,7 @@
 // recordings are run through both interfaces and the same facts must come out. internal/parity/facts_test.go folds each recording with
 // the State of internal/tui/state, which every terminal view reads, and writes the facts to internal/parity/testdata/facts-<recording>.json.
 // This test loads the page stream the translator makes of the same recording (internal/web/translate/testdata/*.ui.jsonl, and
-// internal/parity/testdata/team.ui.jsonl and plan.ui.jsonl for the hand-built logs), reduces it with the page's reducer exactly as model.test.mjs does,
+// internal/parity/testdata/tree.ui.jsonl and plan.ui.jsonl for the hand-built logs), reduces it with the page's reducer exactly as model.test.mjs does,
 // computes the same facts (their definitions are in the header of facts_test.go) and compares. A fact on which the interfaces differ is
 // listed in internal/parity/contract/facts.json as "<recording>/<fact>" with its reason: a listed fact that no longer differs, and a
 // difference that is not listed, both fail.
@@ -18,14 +18,14 @@ import { context, load } from './harness.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TRANSLATE = path.resolve(HERE, '../../translate/testdata');
 const PARITY = path.resolve(HERE, '../../../parity');
-const MODS = ['00-namespace.js', '00-util.js', 'api.js', '11-data-live.js', '20-clock.js', '30-model.js'];
+const MODS = ['00-namespace.js', '00-util.js', 'api.js', '11-data-live.js', '20-clock.js', '30-model.js', '50-sessions.js', '60-actions.js', 'live.js'];
 
 /** The recordings and the page streams made of them. hosted: the stream is a hosted tab's, whose tool rows and refusals come from the
  *  agent's sink, which the golden test has no sink for; the other streams are a followed or replayed log's, which read every row from the log. */
 const RECORDINGS = [
   { name: 'handbook', streams: [{ file: path.join(TRANSLATE, 'demo-handbook.ui.jsonl'), hosted: true }, { file: path.join(TRANSLATE, 'demo-handbook-watch.ui.jsonl'), hosted: false }] },
   { name: 'shop', streams: [{ file: path.join(TRANSLATE, 'demo-shop.ui.jsonl'), hosted: true }, { file: path.join(TRANSLATE, 'demo-shop-watch.ui.jsonl'), hosted: false }] },
-  { name: 'team', streams: [{ file: path.join(PARITY, 'testdata', 'team.ui.jsonl'), hosted: false }] },
+  { name: 'tree', streams: [{ file: path.join(PARITY, 'testdata', 'tree.ui.jsonl'), hosted: false }] },
   { name: 'plan', streams: [{ file: path.join(PARITY, 'testdata', 'plan.ui.jsonl'), hosted: false }] },
 ];
 /** The facts that a hosted tab's stream does not carry because they come from the sink. */
@@ -34,24 +34,16 @@ const TOLERANCE = 1.5e-6;
 
 const readJSON = f => JSON.parse(fs.readFileSync(f, 'utf8'));
 const readStream = f => fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
-const num = id => { const m = /^T(\d+)$/.exec(id); return m ? +m[1] : Infinity; };
-const taskLess = (a, b) => num(a) - num(b) || (a < b ? -1 : a > b ? 1 : 0);
 
 /** The state words of the facts: the page's states, with think, tool and edit one. */
 const CLASS = { think: 'working', tool: 'working', edit: 'working', wait: 'waiting', ask: 'asking', idle: 'idle', done: 'done', stuck: 'stuck' };
 
-/** The agents a stream talks about, as a roster, the manager first (the stream carries no roster frame; the server sends one). */
-function rosterOf(events) {
-  const ids = ['mgr'];
-  events.forEach(e => { const id = e.k === 'ask' ? e.q.agent : e.id; if (id && /^[a-z]+-\d+$/.test(id) && !ids.includes(id)) ids.push(id); });
-  return ids.map((id, i) => ({ id, role: id === 'mgr' ? 'manager' : 'worker', code: id.split('-')[0], nth: 1, k: i, leg: i - 1, scope: '', ro: false, model: 'm', spawn: 0 }));
-}
-
-/** Reduce a stream into a model with the page's reducer (the view model: with the chat rows). */
+/** Reduce a stream into a model with the page's reducer (the view model: with the chat rows). The stream carries no roster frame (the
+ *  server sends one): the roster is the one the page makes of a recorded log (live.js rosterOf), from the agents' start rows. */
 function reduceStream(events) {
   const SL = load(context({}), MODS).SL;
-  const m = SL.model.newModel({ id: 't', meta: { goalText: '' }, roster: rosterOf(events) }, {});
-  events.forEach(e => SL.model.reduce(m, e));
+  const m = SL.model.newModel({ id: 't', meta: { goalText: '' }, roster: SL.live.rosterOf(events) }, {});
+  events.forEach(e => SL.model.reduce(m, SL.model.clean(JSON.parse(JSON.stringify(e)))));
   return { SL, m };
 }
 
@@ -59,23 +51,20 @@ function reduceStream(events) {
 export function webFacts(events) {
   const { SL, m } = reduceStream(events);
   const T = SL.calc.totals(m);
-  const workers = m.order.filter(id => id !== 'mgr');
-  const byState = {};
-  workers.forEach(id => { const c = CLASS[m.ag[id].state] || 'working'; byState[c] = (byState[c] || 0) + 1; });
-  const status = { todo: 0, running: 0, verify: 0, merged: 0, failed: 0 };
-  m.torder.forEach(id => { const t = m.tasks[id]; status[t.failed ? 'failed' : t.st] = (status[t.failed ? 'failed' : t.st] || 0) + 1; });
+  const kids = m.order.filter(id => id !== 'main');
+  const byState = {}, byWork = {};
+  kids.forEach(id => { const A = m.ag[id], c = CLASS[A.state] || 'working'; byState[c] = (byState[c] || 0) + 1; if (A.work) byWork[A.work] = (byWork[A.work] || 0) + 1; });
   const rows = Object.values(m.chan).flat().filter(e => e.k === 'tool');
-  const ms = m.mailstat || {};
+  const merge = id => m.ag[id].life && m.ag[id].life.merge;
   const g = m.goal || {};
   return {
     agents: m.order.length,
-    manager_state: m.ag.mgr ? CLASS[m.ag.mgr.state] || 'working' : 'none',
-    workers_by_state: byState,
-    tasks: m.torder.length,
-    tasks_by_status: status,
-    merged_tasks: m.merged.slice().sort(taskLess),
-    merge_conflicts: m.conflicts,
-    merge_bounced: m.bounced,
+    main_state: m.ag.main ? CLASS[m.ag.main.state] || 'working' : 'none',
+    children_by_state: byState,
+    children_by_work: byWork,
+    max_depth: kids.reduce((d, id) => Math.max(d, m.ag[id].depth || 0), 0),
+    merges: kids.filter(id => { const g2 = merge(id); return g2 && !g2.error && !g2.conflicted && g2.files > 0; }).length,
+    merge_conflicts: kids.filter(id => { const g2 = merge(id); return g2 && g2.conflicted > 0; }).length,
     tokens_prompt: T.prompt,
     tokens_cache_read: T.read,
     tokens_cache_write: T.wr,
@@ -92,15 +81,9 @@ export function webFacts(events) {
     questions_asked: m.qs.length,
     checkpoints: m.ckpts.length,
     checkpoint_files: m.ckpts.reduce((n, c) => n + (c.files || 0), 0),
-    mail_sent: ms.sent || 0,
-    mail_delivered: ms.delivered || 0,
-    mail_dropped: ms.dropped || 0,
     goal_state: g.state,
     goal_turns: g.turns || 0,
     goal_verdict: m.verdictKind || '',
-    stalls_open: Object.keys(m.stalls).length,
-    handovers: m.handovers.length,
-    alerts_open: Object.keys(m.alerts).length,
     compactions: SL.calc.counts(m).compactions,   /* counted, never the length of the bounded list a screen draws */
     cache_breaks: SL.calc.counts(m).anomalies,
     retries: m.retries,
@@ -195,24 +178,26 @@ test('the gaps are reported on every run', t => {
 
 // ---- the guard guards ---------------------------------------------------------------------------------------------------------------
 
-test('a stream that the page reads differently is found: without its use events or its merged task events the facts move', () => {
-  const r = results.find(x => x.recording === 'shop' && !x.hosted);
-  const moved = events => differences('shop', r.want, webFacts(events), r.stream, false).map(x => x.item.split('/')[1]);
-  assert.ok(!allDiffs.some(x => x.item === 'shop/tokens_output' || x.item === 'shop/tasks_by_status'), 'the real stream agrees on tokens and task columns');
+test('a stream that the page reads differently is found: without its use events or its agent events the facts move', () => {
+  const r = results.find(x => x.recording === 'tree');
+  const moved = events => differences('tree', r.want, webFacts(events), r.stream, false).map(x => x.item.split('/')[1]);
+  assert.ok(!allDiffs.some(x => x.item === 'tree/tokens_output' || x.item === 'tree/merges'), 'the real stream agrees on tokens and merges');
   const noUse = moved(r.events.filter(e => e.k !== 'use'));
-  for (const f of ['tokens_prompt', 'tokens_output', 'tokens_cache_read', 'cost_usd', 'savings_usd', 'cache_hit_ratio']) assert.ok(noUse.includes(f), 'without use events ' + f + ' moves: ' + noUse.join(', '));
-  const noMerged = moved(r.events.filter(e => !(e.k === 'task' && e.s === 'merged') && e.k !== 'merge'));
-  for (const f of ['tasks_by_status', 'merged_tasks']) assert.ok(noMerged.includes(f), 'without the merged tasks ' + f + ' moves: ' + noMerged.join(', '));
+  for (const f of ['tokens_cache_write', 'cost_usd', 'savings_usd']) assert.ok(noUse.includes(f), 'without use events ' + f + ' moves: ' + noUse.join(', '));   /* the request events alone carry the prompt sizes */
+  const noAgent = moved(r.events.filter(e => e.k !== 'agent'));
+  for (const f of ['merges', 'merge_conflicts']) assert.ok(noAgent.includes(f), 'without the agent events ' + f + ' moves: ' + noAgent.join(', '));
+  const noStart = moved(r.events.filter(e => !(e.k === 'sys' && /^started /.test(e.text))));
+  for (const f of ['max_depth', 'children_by_work']) assert.ok(noStart.includes(f), 'without the start rows ' + f + ' moves: ' + noStart.join(', '));
 });
 
 test('a changed number of the terminal is found, and named with the fact, the recording and both values', () => {
   const r = results.find(x => x.recording === 'shop' && !x.hosted);
-  const changed = { ...r.want, tokens_output: r.want.tokens_output + 1, tasks_by_status: { ...r.want.tasks_by_status, merged: 7 } };
+  const changed = { ...r.want, tokens_output: r.want.tokens_output + 1, children_by_work: { ...r.want.children_by_work, code: 99 } };
   const diffs = differences('shop', changed, r.facts, r.stream, false);
   const problems = judge({}, diffs, allItems);
   const text = problems.join('\n');
-  assert.match(text, /recording "shop", fact "tokens_output", stream demo-shop-watch\.ui\.jsonl: the terminal's State computes 3941 .*the page's reducer computes 3940/);
-  assert.match(text, /fact "tasks_by_status".*"merged":7.*"merged":8/);
+  assert.match(text, new RegExp('recording "shop", fact "tokens_output", stream demo-shop-watch\\.ui\\.jsonl: the terminal\'s State computes ' + (r.want.tokens_output + 1) + ' .*the page\'s reducer computes ' + r.want.tokens_output));
+  assert.match(text, /fact "children_by_work".*"code":99/);
 });
 
 test('a listed difference passes, and one that has closed, one without a reason and a web_only entry fail', () => {
@@ -221,8 +206,8 @@ test('a listed difference passes, and one that has closed, one without a reason 
   const diffs = differences('shop', changed, r.facts, r.stream, false);
   assert.deepEqual(judge({ gaps: [{ item: 'shop/tool_calls', reason: 'the page lacks five rows of the shop recording' }] }, diffs, allItems), []);
   assert.deepEqual(judge({ terminal_only: [{ item: 'shop/tool_calls', reason: 'the page has no such row, on purpose' }] }, diffs, allItems), []);
-  const stale = judge({ gaps: [{ item: 'shop/tasks', reason: 'this difference was closed some time ago' }] }, [], allItems).join('\n');
-  assert.match(stale, /"shop\/tasks" under gaps is stale/);
+  const stale = judge({ gaps: [{ item: 'shop/agents', reason: 'this difference was closed some time ago' }] }, [], allItems).join('\n');
+  assert.match(stale, /"shop\/agents" under gaps is stale/);
   assert.match(judge({ gaps: [{ item: 'shop/tool_calls', reason: 'short' }] }, diffs, allItems).join('\n'), /needs a reason/);
   assert.match(judge({ web_only: [{ item: 'shop/tool_calls', reason: 'meaningless for a fact in every way' }] }, diffs, allItems).join('\n'), /web_only means nothing/);
   assert.match(judge({ gaps: [{ item: 'shop/nope', reason: 'this fact does not exist at all' }] }, [], allItems).join('\n'), /names no fact of a recording/);

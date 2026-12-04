@@ -68,7 +68,7 @@ func TestHistoryOfResumedSession(t *testing.T) {
 		t.Fatalf("the resumed row is not last (%d of %d)", resumedRow, len(evs))
 	}
 	says := ofKind(evs, "say")
-	if says[0]["who"] != "you" || says[0]["at"] == nil || says[1]["who"] != "mgr" || says[1]["stream"] != false {
+	if says[0]["who"] != "you" || says[0]["at"] == nil || says[1]["who"] != "main" || says[1]["stream"] != false {
 		t.Fatalf("the history's first rows: %v", says[:2])
 	}
 	if rows := ofKind(evs, "tool"); len(rows) < 20 || rows[0]["at"] == nil || rows[0]["out"] == "" {
@@ -98,14 +98,11 @@ func TestHistoryOfResumedSession(t *testing.T) {
 			t.Fatalf("%s: use %v, %d ratios; the fold says %+v, %d", a.ID, u, reqs[uiID(a.ID)], a.Tokens, len(a.Hits.Ratios))
 		}
 	}
-	if n := len(ofKind(evs, "task")); n != 7 {
-		t.Fatalf("%d task events for the 7 tasks", n)
-	}
 	// the new run
 	h.set(resumedAt.Add(5 * time.Second))
-	log.Emit("mgr", events.TypeModelRequest, request("r100"))
+	log.Emit("main", events.TypeModelRequest, request("r100"))
 	h.set(resumedAt.Add(6 * time.Second))
-	log.Emit("mgr", events.TypeModelResponse, response("r100", 3000))
+	log.Emit("main", events.TypeModelResponse, response("r100", 3000))
 	for i := 0; i < 2; i++ {
 		e := <-sub.ch
 		h.tr.mu.Lock()
@@ -194,7 +191,7 @@ func TestAttachFollowsTheLog(t *testing.T) {
 	if tr.StartedAt().IsZero() || tr.Now() < 0 {
 		t.Fatal("no start after Attach")
 	}
-	if r := tr.Roster(); len(r) != 1 || r[0].ID != "mgr" {
+	if r := tr.Roster(); len(r) != 1 || r[0].ID != "main" {
 		t.Fatalf("roster: %+v", r)
 	}
 	detach()
@@ -236,7 +233,7 @@ func TestFollowAWatchedLog(t *testing.T) {
 	stop()
 	_, evs, _, _ := tr.Journal()
 	checkStream(t, evs)
-	if !containsRaw(evs, `"who":"you"`) || !containsRaw(evs, `"who":"mgr"`) {
+	if !containsRaw(evs, `"who":"you"`) || !containsRaw(evs, `"who":"main"`) {
 		t.Fatal("a followed log shows no conversation")
 	}
 }

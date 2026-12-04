@@ -72,10 +72,10 @@ func ms(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 // newB is a builder with the session already started on a model with a price the State can use.
 func newB() *statetest.Builder { return statetest.NewBuilder() }
 
-// startPayload is a session.start for a swarm on "m" priced at 4/0.4 dollars per million input/cache read, with a five minute TTL.
+// startPayload is a session.start on "m" priced at 4/0.4 dollars per million input/cache read, with a five minute TTL.
 func startPayload(extra map[string]any) map[string]any {
 	m := map[string]any{
-		"version": "1.2.3", "model": "m", "provider": "prov", "dialect": "openai-chat", "swarm": true,
+		"version": "1.2.3", "model": "m", "provider": "prov", "dialect": "openai-chat",
 		"root": "/work/proj", "cwd": "/work/proj/sub", "renderer": "sleipnir-kv/2", "recon_tokens": 25, "shared_hash": "0123456789abcdef0123",
 		"models": map[string]any{"m": map[string]any{"source": "given", "context": 1000000, "input_per_m": 4.0, "output_per_m": 20.0,
 			"cache_read_per_m": 0.4, "cache_write_5m_per_m": 5.0, "cache_write_1h_per_m": 8.0, "ttl_s": 300}},
@@ -93,37 +93,6 @@ func secRole() statetest.Sec { return statetest.Sec{Name: "role", Tokens: 50} }
 // statetestSide is the payload of a compactor's model.request.
 func statetestSide(agent, req string) map[string]any {
 	return map[string]any{"req": req, "agent": agent, "role": "compactor", "kind": "compactor", "model": "m", "provider": "test"}
-}
-
-// taskOp is the payload of a board.op that carries the whole state of a task, as internal/swarm/board.go writes it.
-func taskOp(op, id, status, owner string, rev uint64, extra map[string]any) map[string]any {
-	m := map[string]any{"op": op, "version": rev, "task": id, "status": status, "owner": owner, "line": "", "result": "", "evidence": "",
-		"attempts": 0, "rev": rev, "files": []string(nil)}
-	for k, v := range extra {
-		m[k] = v
-	}
-	return m
-}
-
-func rowOf(t testing.TB, sn *Snapshot, id string) ActivityRow {
-	t.Helper()
-	for _, r := range sn.Activity.Rows {
-		if r.Agent == id {
-			return r
-		}
-	}
-	t.Fatalf("no activity row for %q", id)
-	return ActivityRow{}
-}
-
-// anyMark reports whether any cell of the lane carries the marker bit.
-func anyMark(r ActivityRow, bit uint8) bool {
-	for _, m := range r.Marks {
-		if m&bit != 0 {
-			return true
-		}
-	}
-	return false
 }
 
 // feedHas reports whether the feed has a line of the kind, for the agent, whose text or detail contains frag.

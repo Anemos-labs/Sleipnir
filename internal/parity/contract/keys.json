@@ -62,13 +62,18 @@
     },
     {
       "side": "web_only",
+      "items": ["4"],
+      "reason": "4 answers only a question that offers builds and tests (it is No there); the terminal's question dialog takes 4 for the same answer, but the terminal's key sweep (keys-terminal.json) asks no such question, so the key is not seen there"
+    },
+    {
+      "side": "web_only",
       "items": ["f2"],
       "reason": "renames the focused session tab; the terminal has no tabs, and its session is renamed with a command"
     },
     {
       "side": "terminal_only",
-      "items": ["+", "-", "1", "2", "3", "4", "=", "?", "b", "c", "ctrl+c", "ctrl+d", "ctrl+g", "ctrl+k", "ctrl+o", "ctrl+t", "f", "m", "o"],
-      "reason": "the page has no keyboard shortcuts: in a browser a key typed without the focus in the message box must not change the view, answer a question, interrupt a turn or close the session (text typed before clicking the message box did all of these); the page's views, questions and commands are buttons, and the message box keeps its own keys (Enter, Up, shift+tab, / and @)"
+      "items": ["+", "-", "=", "?", "c", "ctrl+c", "ctrl+d", "ctrl+k", "ctrl+o", "ctrl+t", "f", "g"],
+      "reason": "the page has no keyboard shortcuts: in a browser a key typed without the focus in the message box must not change the view, answer a question, interrupt a turn or close the session (text typed before clicking the message box did all of these); the page's views, questions and commands are buttons, and the message box keeps its own keys (Enter, Up, shift+tab, / and @); 1, 2, 3 and 4 answer a question only while its card has the focus"
     }
   ],
   "equivalent": [],

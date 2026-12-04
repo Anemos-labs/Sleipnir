@@ -1,8 +1,8 @@
 /* 98f-ui-scan.js: the Deep scan view. It lists the project's deep scans (GET /api/sessions/ID/scan), shows one in full
  * (GET .../scan/SLUG: its findings with their traces, verdicts and reproductions, its attack surface and the shards' maps),
  * starts a scan of the project (POST .../scan {action: start}) or of a repository it clones first (POST /api/scan/clone, then the
- * New session dialog, filled in, starts a sandboxed team there), and acts on a finding when the person asks: an issue written up
- * for them to read and edit before it is opened, or a goal that has the team fix it. A scan can be rerun (POST .../scan {action:
+ * New session dialog, filled in, starts a sandboxed session there), and acts on a finding when the person asks: an issue written up
+ * for them to read and edit before it is opened, or a goal that has the agents fix it. A scan can be rerun (POST .../scan {action:
  * rerun}: the same code at HEAD, optionally pulled first), and the selected scan is compared with an earlier one (GET
  * .../scan/SLUG/compare?since=): its findings as new, fixed and unchanged.
  *
@@ -89,10 +89,10 @@
         (p.f > 0 && p.f < 1 ? ' <b class="sc-pct">' + pct + '%</b>' : '') + '</span></li>';
     }).join('');
   }
-  /** The team of a scan: the one this session runs it with, and what the scan asks for when that differs. */
+  /** The child agents of a scan: how many this session runs it with, and how many the scan asks for when that differs. */
   function teamText(r) {
-    if (!r.workers) return 'asks for a team of ' + r.team;
-    return 'team of ' + r.workers + (r.workers !== r.team ? ' (the scan asks for ' + r.team + ')' : '');
+    if (!r.workers) return 'asks for ' + plural(r.team, 'agent') + ' at a time';
+    return plural(r.workers, 'agent') + ' running' + (r.workers !== r.team ? ' (the scan asks for ' + r.team + ')' : '');
   }
 
   function runHtml(r, sel) {
@@ -186,7 +186,7 @@
     const probs = arr(d.problems);
     const needs = d.phase === 'done' ? '' : '<details class="sc-needs"><summary>What the scan still needs <span class="dim">' + (probs.length + (d.moreProblems || 0)) + '</span>' + intakeText(d) + '</summary><ul>' +
       probs.map(p => '<li><span class="chip">' + esc(p.phase) + '</span> ' + esc(p.text) + '</li>').join('') + (d.moreProblems ? '<li class="dim">and ' + d.moreProblems + ' more</li>' : '') + '</ul></details>';
-    if (!fs.length) return [['head', head], ['needs', needs], ['cmp', null], ['rows', '<p class="stubnote">No lead yet: the team maps the shards first, then hunts them. Findings appear here as soon as reviewers confirm them.</p>']];
+    if (!fs.length) return [['head', head], ['needs', needs], ['cmp', null], ['rows', '<p class="stubnote">No lead yet: the agents map the shards first, then hunts them. Findings appear here as soon as reviewers confirm them.</p>']];
     const list = filtered(fs, F), more = list.length - F.limit;
     const rows = list.length ? '<div class="sc-rows" role="list">' + list.slice(0, F.limit).map(findingRow).join('') + '</div>' + (more > 0 ? '<button type="button" class="btn sm sc-more2" data-sc-more>Show ' + Math.min(more, 100) + ' more of ' + more + '</button>' : '')
       : '<p class="stubnote">No lead matches the filter.</p>';
@@ -245,7 +245,7 @@
       '<b>' + esc(d.title || d.id) + '</b><span>' + esc(d.about) + '</span><small class="mono">shards ≤ ' + d.shardFuncs + ' fn / ' + d.shardLines + ' lines · ' + plural(d.verifiers, 'verifier') + (d.defender ? ' + defender' : '') + (d.proveFrom ? ' · proof ≥ ' + esc(d.proveFrom) : '') + '</small></label>';
   }
 
-  /** The finding in full, with what the person can do with it: open an issue (written up, edited, then opened) or have the team fix it. */
+  /** The finding in full, with what the person can do with it: open an issue (written up, edited, then opened) or have the agents fix it. */
   function openFinding(S, d, f, reload, from) {
     const v = arr(f.verdicts), p = arr(f.proofs), actionable = !from && (f.status === 'confirmed' || f.status === 'unproven');
     const trace = arr(f.trace).map((s, i) => '<li><div class="sc-step"><span class="mono">' + (i + 1) + '. ' + esc(s.file) + ':' + (s.line | 0) + '</span> ' + esc(s.note) + '</div><pre class="pre sc-q">' + esc(s.quote) + '</pre></li>').join('');
@@ -288,7 +288,7 @@
         }
         if (t.closest('[data-sc-fix]')) {
           panel.hidden = false;
-          panel.innerHTML = '<p>The team gets a goal: fix the cause on the trace, add a regression test that fails without the fix, and run the reproducer again to show it no longer reproduces.</p>' +
+          panel.innerHTML = '<p>The agents get a goal: fix the cause on the trace, add a regression test that fails without the fix, and run the reproducer again to show it no longer reproduces.</p>' +
             '<label class="chk"><input type="checkbox" data-sc-pr> open a pull request for it, and fix its CI and reviews (needs push access from the session)</label><label class="chk"><input type="checkbox" data-sc-merge> merge it once it is green</label>' +
             '<div class="row2"><button class="btn pri" type="button" data-sc-go>Start the fix</button></div>';
           return;
@@ -298,14 +298,14 @@
           const r = await net.post(net.tab(S, '/scan'), { action: 'fix', slug: d.slug, lead: f.id, autoFix: !!$('[data-sc-pr]', panel).checked, autoMerge: !!$('[data-sc-merge]', panel).checked }); if (!sc.alive) return;
           b.disabled = false;
           if (!r.ok) { net.fail(r, 'the fix did not start'); return; }
-          ui.toast(r.data && r.data.queued ? 'the fix is queued after the current goal' : 'the fix is the team’s goal now', 'ok'); ui.closeModal(); reload();
+          ui.toast(r.data && r.data.queued ? 'the fix is queued after the current goal' : 'the fix is the goal now', 'ok'); ui.closeModal(); reload();
         }
       });
     } });
   }
 
   SL.views.register({ name: 'scan', title: 'Deep scan', mount(sc, root, params, S0) {
-    const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'scan', params, { title: 'Deep scan', purpose: 'A team reads a whole repository at one commit: it maps every shard, records the attack surface and how the parts connect, follows the input to the sinks, and reports only what agents that did not file a lead confirmed and, from the depth’s bar up, a script reproduced in the sandbox.', action: { label: '+ New scan', title: 'scan this project, or a repository cloned for it' }, onAction: () => { const u = $('#scUrl', root); if (u) u.focus(); } });
+    const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'scan', params, { ofSession: true, title: 'Deep scan', purpose: 'The agents read a whole repository at one commit: it maps every shard, records the attack surface and how the parts connect, follows the input to the sinks, and reports only what agents that did not file a lead confirmed and, from the depth’s bar up, a script reproduced in the sandbox.', action: { label: '+ New scan', title: 'scan this project, or a repository cloned for it' }, onAction: () => { const u = $('#scUrl', root); if (u) u.focus(); } });
     P.fill({ 'scan.runs': '<section class="panel"><div class="ph"><h2>Scans</h2><div class="r"><span class="sc-count dim"></span></div></div><div class="sc-list"></div></section>',
       'scan.findings': '<section class="panel"><div class="ph"><h2>Report</h2><div class="r"><span class="sc-phase"></span></div></div><div class="sc-detail"></div></section>',
       'scan.surface': '<section class="panel"><div class="ph"><h2>Attack surface and map</h2></div><div class="sc-surface"></div></section>',
@@ -355,7 +355,7 @@
     function rerunDialog(d) {
       const cloned = /[\\/]sleipnir-scans[\\/]/.test(String(d.reportDir || ''));
       ui.modal({ title: 'Rerun ' + d.slug, kicker: 'deep scan', body: '<div class="sc-dlg"><p>A new scan of the same code' + (d.focus ? ' (<span class="mono">' + esc(d.focus) + '</span>)' : '') + ' at ' + esc(d.depth) + ' depth, taken at the repository’s HEAD now' + (d.base ? ', reviewing the change from the same base' : '') + '. ' +
-        'Its brief lists what this scan found so that the team checks each finding again, and the two are compared: new, fixed and unchanged findings.</p>' +
+        'Its brief lists what this scan found so that the agents check each finding again, and the two are compared: new, fixed and unchanged findings.</p>' +
         '<label class="chk"><input type="checkbox" data-sc-pull' + (cloned ? ' checked' : '') + '> update the repository from its remote first (<span class="mono">git pull --ff-only</span>)</label>' +
         '<div class="row2"><button class="btn pri" type="button" data-sc-rergo>Rerun the scan</button><span class="dim" data-sc-rersaid></span></div></div>',
       onMount(body, msc) {
@@ -365,7 +365,7 @@
           const r = await net.post(net.tab(S(), '/scan'), { action: 'rerun', slug: d.slug, pull: !!$('[data-sc-pull]', body).checked }, { timeout: 15 * 60 * 1000 }); if (!msc.alive) return;
           b.disabled = false;
           if (!r.ok) { said.textContent = r.message || 'the scan was not rerun'; return; }
-          ui.toast(r.data && r.data.queued ? 'the rerun is queued after the current goal' : 'the rerun started: the team checks the earlier findings again', 'ok'); ui.closeModal();
+          ui.toast(r.data && r.data.queued ? 'the rerun is queued after the current goal' : 'the rerun started: the agents check the earlier findings again', 'ok'); ui.closeModal();
           st.sel = (r.data && r.data.slug) || ''; st.since = ''; st.sig = ''; load();
         });
       } });
@@ -385,7 +385,7 @@
       if (!st.sel || !st.runs.some(x => x.slug === st.sel)) { const a = st.runs.find(x => x.active) || st.runs[0]; st.sel = a ? a.slug : ''; }
       paint(); loadDetail();
     }
-    /* whether this machine can give the scan's session its sandbox: said before the clone, not after the team is chosen */
+    /* whether this machine can give the scan's session its sandbox: said before the clone, not after the session starts */
     async function loadBox() {
       const r = await net.get('/api/sandbox'); if (!sc.alive || !r.ok || !r.data) return;
       st.box = r.data; const w = $('[data-sc-nobox]', root); if (!w) return;
@@ -426,12 +426,12 @@
           if (!sc.alive) return;
           if (!r.ok || !r.data) { net.fail(r, 'the repository was not cloned'); return; }
           const name = String(r.data.dir || '').split(/[\\/]/).pop();
-          ui.dialogs.newSession({ name: 'scan ' + name, cwd: r.data.dir, sandbox: 'docker', swarm: r.data.team, goalText: r.data.goal });
+          ui.dialogs.newSession({ name: 'scan ' + name, cwd: r.data.dir, sandbox: 'docker', goalText: r.data.goal });
           return;
         }
         const r = await net.post(net.tab(S(), '/scan'), { action: 'start', depth: st.depth, focus: $('#scFocus', root).value.trim() }); if (!sc.alive) return;
         if (!r.ok) { net.fail(r, 'the scan did not start'); return; }
-        ui.toast(r.data && r.data.queued ? 'the scan is queued after the current goal' : 'the scan started: the team maps the shards now', 'ok'); st.sel = ''; load();
+        ui.toast(r.data && r.data.queued ? 'the scan is queued after the current goal' : 'the scan started: the agents map the shards now', 'ok'); st.sel = ''; load();
       } finally { b.disabled = false; }
     }
     sc.listen(root, 'click', e => {

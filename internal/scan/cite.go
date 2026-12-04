@@ -101,14 +101,14 @@ func CheckCite(ctx context.Context, code Code, c Cite) (Cite, string, error) {
 	if len(want) > maxQuoteLines || utf8.RuneCountInString(quote) > maxQuoteRunes {
 		return Cite{}, "", fmt.Errorf("%s:%d: the quote is too long; quote the %d lines that matter at most", file, c.Line, maxQuoteLines)
 	}
-	if utf8.RuneCountInString(strings.Join(want, "")) < minQuoteRunes {
-		return Cite{}, "", fmt.Errorf("%s:%d: the quote is too short to place; quote the whole line", file, c.Line)
-	}
 	data, err := code.Read(ctx, file)
 	if err != nil {
 		return Cite{}, "", err
 	}
 	lines := strings.Split(string(data), "\n")
+	if utf8.RuneCountInString(strings.Join(want, "")) < minQuoteRunes && !isLine(lines, c.Line, want) {
+		return Cite{}, "", fmt.Errorf("%s:%d: the quote is too short to place; quote the whole line", file, c.Line)
+	}
 	if c.Line < 1 || c.Line > len(lines) {
 		if at := findQuote(lines, want, 0, len(lines)); at >= 0 {
 			return Cite{File: file, Line: at + 1, Quote: quote}, fmt.Sprintf("(%s: the quote is at line %d)", file, at+1), nil
@@ -151,6 +151,11 @@ func normLines(text string) []string {
 		}
 	}
 	return out
+}
+
+// isLine reports whether the quote is all of the line named: however short, it is placed then.
+func isLine(lines []string, n int, want []string) bool {
+	return len(want) == 1 && n >= 1 && n <= len(lines) && strings.Join(strings.Fields(lines[n-1]), " ") == want[0]
 }
 
 // findQuote is the index of the first line from lo to hi (clamped) where the quote starts: its lines, white space aside, are

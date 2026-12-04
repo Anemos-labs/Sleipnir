@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
-	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/web"
 )
@@ -29,12 +27,8 @@ type webDefaults struct {
 	Model string
 	// Mode is --mode, validated; "" leaves the configuration in charge, as in the chat.
 	Mode string
-	// Workers is the team size of a new session: a manager and this many workers, 0 for a single
-	// agent. Without --swarm it is the chat's default on a terminal, 8 workers, kept under
-	// config swarm.max_workers.
-	Workers int
-	// WorkersGiven reports whether --swarm was on the command line.
-	WorkersGiven bool
+	// Agents are the delegation limits of new sessions (--agents-max, --agents-depth, --agent-model, --no-agents).
+	Agents session.AgentLimits
 	// TrustProject is --trust-project: apply the project's security-sensitive configuration.
 	TrustProject bool
 	// BudgetUSD is --budget-usd; 0 leaves the configuration in charge.
@@ -48,22 +42,8 @@ type webDefaults struct {
 	NoMemory bool
 	// TrainingLogs is --training-logs.
 	TrainingLogs bool
-	// Verify is --verify.
-	Verify string
-	// Isolation is --isolation, "none", "worktree" or "" (the configuration decides).
-	Isolation string
-	// Commit is --commit.
-	Commit bool
-	// Mailman is --mailman: nil when the flag was not given.
-	Mailman *bool
-	// RoleModels is the --role-model overrides.
+	// RoleModels is the --role-model overrides of the service roles.
 	RoleModels map[string]string
-	// Team is the team --role-model names (nil: the default team).
-	Team []session.TeamSlot
-	// AutoDocs is --auto-docs: nil when the flag was not given.
-	AutoDocs *bool
-	// ManagerApproves is --manager-approves: nil when the flag was not given.
-	ManagerApproves *bool
 	// Allow is the --allow rules with the named sets (tests) expanded.
 	Allow []string
 	// Resume is --resume or --continue as session.Options.Resume takes it: "", an id, a directory
@@ -74,10 +54,6 @@ type webDefaults struct {
 	// AskGrace is --ask-grace: open questions are refused when no page has had the stream open for
 	// this long (zero or negative: never).
 	AskGrace time.Duration
-	// ManagerAnswersAfter and ManagerAnswersUpTo are --manager-answers-after and --manager-answers-up-to, for the sessions that do
-	// not give their own.
-	ManagerAnswersAfter time.Duration
-	ManagerAnswersUpTo  perm.Danger
 	// Projects are the --project directories a new session may also start in.
 	Projects []string
 	// Fixture is the hidden --fixture: deterministic sessions on the mock provider, for tests.
@@ -116,7 +92,7 @@ func takeFixture(args []string) (rest []string, name string, err error) {
 		switch {
 		case a == "--fixture" || a == "-fixture":
 			if i+1 >= len(args) {
-				return nil, "", errors.New("--fixture needs a name: shop, orders, docs, crew or all")
+				return nil, "", errors.New("--fixture needs a name: shop, orders, docs, fanout, outage, browser or all")
 			}
 			name = args[i+1]
 			i++
@@ -150,26 +126,19 @@ func cmdWeb(ctx context.Context, args []string) error {
 	cwd := fs.String("cwd", "", "working directory of the sessions started in the page (default: the current directory)")
 	model := fs.String("model", "", "default model of new sessions: provider/model or a bare id for the default provider")
 	mode := fs.String("mode", "", "default permissions of new sessions: default | accept-edits | plan | bypass | yolo")
-	swarmN := fs.Int("swarm", 0, "new sessions are a team of a manager and N workers (config swarm.max_workers is the ceiling); the default is "+strconv.Itoa(defaultWorkers)+" workers (a --team brings its own), --swarm 0 is a single agent")
 	trust := fs.Bool("trust-project", false, trustProjectHelp)
 	budget := fs.Float64("budget-usd", 0, "default spending limit of new sessions, in US dollars")
 	compactAt := fs.Int("compact-at", 0, "default compaction share of new sessions: an agent's conversation is compacted when it fills this percentage of its model's context window, from 10 to 90 (default: config cache.compact_at_percent, else 25)")
 	noMCP := fs.Bool("no-mcp", false, "start no MCP tool servers in new sessions")
 	trainingLogs := fs.Bool("training-logs", false, "new sessions keep training logs: "+trainingLogsHelp)
 	noMemory := fs.Bool("no-memory", false, "new sessions start without the global memory: the notes in ~/.sleipnir/MEMORY.md are neither shown to the agents nor saved")
-	verify := fs.String("verify", "", "swarm: command the harness runs before a worker's task may leave 'doing' (see sleipnir chat -h); {dirs} stands for the directories the task may touch")
-	isolation, commit := isolationFlags(fs)
-	mailman := mailmanFlag(fs)
-	autoDocs := autoDocsFlag(fs)
-	managerApproves := managerApprovesFlag(fs)
+	agents := registerAgentFlags(fs)
 	roleFlag := &roleModelFlag{}
 	fs.Var(roleFlag, "role-model", "for new sessions: "+roleModelHelp)
-	fs.Var(&teamFlag{roles: roleFlag, cwd: cwd}, "team", "for new sessions: "+teamHelp)
 	resume := resumeFlags(fs)
 	allow := allowFlags(fs)
 	askTimeout := fs.Duration("ask-timeout", 0, "refuse a question that nobody answered in this long, as a run with nobody to ask would (0 waits for an answer)")
 	askGrace := fs.Duration("ask-grace", 0, "refuse the open questions when no page has had the interface open for this long (0, the default, never refuses for that: a question waits for its answer)")
-	managerAfter, managerUpTo := managerAnswersFlags(fs)
 	var projects projectsFlag
 	fs.Var(&projects, "project", "a directory a new session may also start in, repeatable (the page offers --cwd, the open sessions' and the recorded ones')")
 	fs.Usage = func() {
@@ -179,8 +148,9 @@ func cmdWeb(ctx context.Context, args []string) error {
 		}
 		printHelp(os.Stderr, `usage: sleipnir web [flags]
 
-Serves the interface in a browser, on this machine: chat sessions with a
-manager and workers, approvals, the workspace and the settings. The first line
+Serves the interface in a browser, on this machine: chat sessions with the
+main agent and the child agents it starts, approvals, the workspace and the
+settings. The first line
 printed on standard output is the address to open. It carries a token that is
 valid for this run only; the page exchanges it for a session cookie and
 removes it from the address bar.
@@ -207,36 +177,19 @@ flags:
 			return usageError(fs, "web: "+err.Error())
 		}
 	}
-	if *isolation != "" {
-		if err := oneOf("isolation", *isolation, "none", "worktree"); err != nil {
-			return usageError(fs, "web: "+err.Error())
-		}
-	}
 	if *budget < 0 {
 		return usageError(fs, "web: --budget-usd must not be negative")
 	}
 	if err := session.CheckCompactAt(*compactAt); err != nil {
 		return usageError(fs, "web: "+err.Error())
 	}
-	if *swarmN < 0 {
-		return usageError(fs, "web: --swarm must not be negative")
-	}
-	roleModels, teamSlots, err := roleFlag.split()
+	limits, err := agents.limits()
 	if err != nil {
 		return usageError(fs, "web: "+err.Error())
 	}
-	swarmGiven := false
-	fs.Visit(func(f *flag.Flag) { swarmGiven = swarmGiven || f.Name == "swarm" })
-	if *swarmN, err = teamWorkers(teamSlots, *swarmN, swarmGiven); err != nil {
-		return usageError(fs, "web: "+err.Error())
+	if *askTimeout < 0 || *askGrace < 0 {
+		return usageError(fs, "web: --ask-timeout and --ask-grace must not be negative")
 	}
-	if err := checkTeamSize(*swarmN); err != nil {
-		return usageError(fs, "web: "+err.Error())
-	}
-	if *askTimeout < 0 || *askGrace < 0 || *managerAfter < 0 {
-		return usageError(fs, "web: --ask-timeout, --ask-grace and --manager-answers-after must not be negative")
-	}
-	*managerAfter = managerAnswersGiven(fs, *managerAfter)
 	if fixture != "" {
 		if err := fixtureAllowed(fixture, *addr); err != nil {
 			return usageError(fs, "web: "+err.Error())
@@ -251,17 +204,11 @@ flags:
 		return err
 	}
 	d := webDefaults{
-		Cwd: dir, Model: *model, Mode: *mode, Workers: defaultTeam(), TrustProject: *trust, BudgetUSD: *budget, CompactAtPercent: *compactAt,
-		NoMCP: *noMCP, NoMemory: *noMemory, TrainingLogs: *trainingLogs, Verify: *verify, Isolation: *isolation, Commit: *commit, Mailman: mailman(),
-		RoleModels: roleModels, Team: teamSlots, AutoDocs: autoDocs(), ManagerApproves: managerApproves(), Allow: expandAllow(*allow),
+		Cwd: dir, Model: *model, Mode: *mode, Agents: limits, TrustProject: *trust, BudgetUSD: *budget, CompactAtPercent: *compactAt,
+		NoMCP: *noMCP, NoMemory: *noMemory, TrainingLogs: *trainingLogs,
+		RoleModels: roleFlag.values(), Allow: expandAllow(*allow),
 		Resume:     resumeSpec,
-		AskTimeout: *askTimeout, AskGrace: *askGrace, Projects: projects, Fixture: fixture, ManagerAnswersAfter: *managerAfter,
-	}
-	if d.ManagerAnswersUpTo, err = perm.ParseDanger(*managerUpTo); err != nil {
-		return usageError(fs, "web: --manager-answers-up-to: "+err.Error())
-	}
-	if swarmGiven || len(teamSlots) > 0 {
-		d.Workers, d.WorkersGiven = *swarmN, true
+		AskTimeout: *askTimeout, AskGrace: *askGrace, Projects: projects, Fixture: fixture,
 	}
 
 	// The address is bound first: a run that cannot listen (the port is taken) starts no session, runs no first-run setup and leaves

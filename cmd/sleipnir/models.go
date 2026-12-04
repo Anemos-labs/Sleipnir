@@ -422,7 +422,7 @@ func cmdFavorites(w io.Writer, args []string) error {
 func cmdDefaultModel(w, ew io.Writer, args []string) error {
 	fs := newFlagSet("models default", flag.ContinueOnError)
 	fs.SetOutput(ew)
-	role := fs.String("role", "", "the role whose default to show or keep (manager, backend, judge...); without it, models.default")
+	role := fs.String("role", "", "the role whose default to show or keep (judge, compactor, fallback...); without it, models.default")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

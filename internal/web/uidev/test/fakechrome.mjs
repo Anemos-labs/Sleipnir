@@ -1,4 +1,4 @@
-// fakechrome.mjs: a stand-in for Chromium, for the tests of how scripts/web-parity.mjs's Browser.launch and cdp.mjs's open start a browser
+// fakechrome.mjs: a stand-in for Chromium, for the tests of how cdp.mjs's open starts a browser
 // (cdp-watchdog.test.mjs).
 // Run as `node fakechrome.mjs MODE PIDFILE [the flags of Chromium]`: it appends a line to PIDFILE with its pid and the directory of its
 // --user-data-dir flag (separated by a tab), writes a file in that directory as a browser does, then

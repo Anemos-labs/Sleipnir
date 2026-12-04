@@ -40,9 +40,17 @@ type ChatHost interface {
 	SetMode(mode string) string
 }
 
+// ChatInboxHost is a ChatHost whose main agent can be woken by its child agents (ChatLink.Wake). Inbox runs a turn on what waits
+// in the main agent's inbox, as Turn runs one on a goal; with nothing waiting it returns at once with a zero result.
+type ChatInboxHost interface {
+	ChatHost
+	Inbox(ctx context.Context) TurnResult
+}
+
 // TurnResult is how a turn ended.
 type TurnResult struct {
-	Steps    int
+	Steps int
+	// CostUSD is what the session has spent when the turn ends, child agents included.
 	CostUSD  float64
 	HitRatio float64
 	// ListUSD is what a subscription plan covered, at the API list price, and Plan says the session runs on one: the record of the
@@ -68,7 +76,7 @@ type CommandResult struct {
 	Model string
 	// Verbose and Anim are "on" or "off" to change what the program shows (/verbose, /anim); "" leaves it.
 	Verbose, Anim string
-	// Restart, when not nil, ends the program as ChatRestart: the arguments the caller starts the chat again with (/restart, /swarm).
+	// Restart, when not nil, ends the program as ChatRestart: the arguments the caller starts the chat again with (/restart).
 	Restart []string
 }
 
@@ -83,15 +91,11 @@ type ChatInfo struct {
 	Resumed string
 	// Recap says where a resumed conversation was (the last thing asked, the start of the answer), one line each; none for a new session.
 	Recap []string
-	Swarm bool
 	// Update is one line that says a newer release is out (and how to get it), or "": the banner shows it, dim, and nothing waits for it.
 	Update string
 	// Stale is one line that says another installed copy of the program is newer than the running one (where each is), or "": the
 	// banner shows it as a warning.
 	Stale string
-	// Workers is the number of workers of the team, the manager not counted, when the session is one (0 for a single agent): the
-	// banner says it.
-	Workers int
 }
 
 // ChatAttach is the session, once it is made: the host, what to say about it, the log to follow and the commands to complete. A
@@ -108,8 +112,8 @@ type ChatAttach struct {
 	// Models is what `/model ` completes to (the catalogues of the providers, favorites first); it answers from memory and may be empty
 	// while the catalogues are still being fetched. Nil offers nothing.
 	Models func() []input.Choice
-	// State is what the session had done before this run of the chat, for a session that is resumed (state.FoldInto of its log): the agents,
-	// the board and the bill of the pages that show them. Nil starts them empty, which is right for a session that has no past.
+	// State is what the session had done before this run of the chat, for a session that is resumed (state.FoldInto of its log): the agents
+	// and the bill of the pages that show them. Nil starts them empty, which is right for a session that has no past.
 	State *state.State
 	// Roles is what `/roles ` completes to: each role that can run on a model of its own, with the model it runs on now as the detail;
 	// after the "=" of one, the models are Models. Nil offers nothing.
@@ -117,6 +121,10 @@ type ChatAttach struct {
 	// Sessions is what `/resume ` completes to: the earlier sessions of this project that can be continued, with when, what they cost and
 	// what was asked as the detail. It answers from memory and may be empty while they are being read. Nil offers nothing.
 	Sessions func() []input.Choice
+	// Points is what `/rewind ` completes to: the person's messages (by number) and the checkpoints, and RewindTo what can go back to before
+	// one of them. Nil offers nothing.
+	Points   func() []input.Choice
+	RewindTo func(point string) []input.Choice
 	Err      error
 }
 
@@ -150,6 +158,8 @@ type ChatConfig struct {
 	AnimAllowed bool
 	// History is where the prompts are remembered (nil: in memory only).
 	History *input.History
+	// Draft is what the prompt holds when the program starts: the message a rewind of the conversation put back, to change and send again.
+	Draft string
 	// CancelStart cancels the making of the session, for Ctrl-C and Esc while it is being made.
 	CancelStart func()
 	// QuitWindow is how soon after a first Ctrl-C at an empty prompt a second one quits (default two seconds). AnswerAfter is how
@@ -168,9 +178,9 @@ type ChatEnd string
 
 // The ways a chat ends.
 const (
-	// ChatQuit: the person left (/exit, Ctrl-D, the keys ended).
+	// ChatQuit: the person left (/exit, Ctrl-D).
 	ChatQuit ChatEnd = "exit"
-	// ChatInterrupted: a second Ctrl-C at the prompt, or the process was told to stop.
+	// ChatInterrupted: a second Ctrl-C at the prompt, the process was told to stop, or the terminal went away (closed, hung up).
 	ChatInterrupted ChatEnd = "interrupted"
 	// ChatRestart: a command asked for the chat to start again with other flags; ChatConfig.RestartTo holds them.
 	ChatRestart ChatEnd = "restart"

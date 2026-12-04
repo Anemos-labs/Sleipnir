@@ -27,10 +27,8 @@ type Tree struct {
 	// Mode says how the tree was made.
 	Mode Mode
 
-	m           *Manager
-	repo        *gitx.Repo
-	integration bool
-	ref         string
+	m    *Manager
+	repo *gitx.Repo
 
 	mu      sync.Mutex // serializes operations on this tree
 	removed atomic.Bool
@@ -50,9 +48,9 @@ func (t *Tree) check() error {
 	return nil
 }
 
-// onOwnBranchLocked refuses to act (what: "commit", "update") while the tree's HEAD names another branch than its own (any branch, for a
+// onOwnBranchLocked refuses to act (what: "commit") while the tree's HEAD names another branch than its own (any branch, for a
 // detached tree). A commit
-// or a merge moves whatever branch HEAD names, and HEAD is the agent's to rewrite (git symbolic-ref HEAD refs/heads/main).
+// moves whatever branch HEAD names, and HEAD is the agent's to rewrite (git symbolic-ref HEAD refs/heads/main).
 func (t *Tree) onOwnBranchLocked(ctx context.Context, what string) error {
 	cur, err := t.repo.Branch(ctx)
 	if err != nil {
@@ -167,7 +165,7 @@ func (e *TooLargeError) Is(target error) bool { return target == ErrTooLarge }
 // commit is attributed to the agent, is unsigned, and runs no hooks. Files larger
 // than Manager.MaxFileBytes are refused (TooLargeError), and so are directories
 // that are git repositories of their own (NestedRepoError) and unresolved conflict
-// markers left by Update.
+// markers.
 func (t *Tree) Commit(ctx context.Context, msg string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -236,71 +234,4 @@ func (t *Tree) Dirty(ctx context.Context) (bool, error) {
 	}
 	ok, err := t.repo.IsClean(ctx)
 	return !ok, err
-}
-
-// Update brings newer work into the tree by merging ref (typically the merge
-// queue's tip) into the tree's branch. On a clean merge it returns (nil, nil).
-// When the two sides conflict the tree is left in the merged, conflicted state:
-// the markers are in the files for the agent to resolve with its ordinary tools,
-// and the returned Conflict says which files and hunks. Finish with Commit, or
-// abandon with AbortUpdate. This is the "rebase task" of the queue's conflict
-// path: the agent that finished later resolves against what already landed.
-func (t *Tree) Update(ctx context.Context, ref string) (*Conflict, error) {
-	return t.UpdateRecording(ctx, ref, "")
-}
-
-// UpdateRecording is Update with the message of the commit that records uncommitted work before the merge. That commit
-// stays in the project's history when the task's own commit finds nothing left to record, so the caller names the work
-// it belongs to; an empty wip gives Commit's default.
-func (t *Tree) UpdateRecording(ctx context.Context, ref, wip string) (*Conflict, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if err := t.check(); err != nil {
-		return nil, err
-	}
-	// the merge moves whatever branch HEAD names: only the tree's own, clean or not
-	if err := t.onOwnBranchLocked(ctx, "update"); err != nil {
-		return nil, err
-	}
-	// git refuses to merge over uncommitted changes, and the agent's work must not
-	// be lost to a conflict: record it first.
-	clean, err := t.repo.IsClean(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if !clean {
-		if _, err := t.commitLocked(ctx, wip); err != nil {
-			return nil, err
-		}
-	}
-	res, err := t.repo.Merge(ctx, gitx.MergeOptions{Ref: ref, Message: t.m.withAgentTrailer("Merge the work integrated so far ("+shortRef(ref)+")", t.Agent), Author: t.author()})
-	if err != nil {
-		return nil, err
-	}
-	if !res.Conflicted {
-		return nil, nil
-	}
-	return buildConflict(ctx, t.repo, conflictOpts{agent: t.Agent, theirs: ref})
-}
-
-// AbortUpdate abandons an Update that ended in conflicts.
-func (t *Tree) AbortUpdate(ctx context.Context) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if err := t.check(); err != nil {
-		return err
-	}
-	if t.repo.InProgress() == "" {
-		return nil
-	}
-	return t.repo.Abort(ctx)
-}
-
-// shortRef abbreviates long slash-free references to eight bytes while preserving branch-like
-// references.
-func shortRef(ref string) string {
-	if len(ref) >= 40 && !strings.ContainsAny(ref, "/") {
-		return ref[:8]
-	}
-	return ref
 }

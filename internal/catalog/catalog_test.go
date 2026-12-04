@@ -365,3 +365,24 @@ func TestCheckKeyWithAnUnknownModelSendsNothing(t *testing.T) {
 		t.Errorf("an unknown provider: %+v", kc)
 	}
 }
+
+// KeyOrigin names where a provider's key comes from: a stored key is not reported as the environment variable's, which is not set.
+func TestKeyOriginSaysWhereTheKeyIs(t *testing.T) {
+	const env = "CATTEST_ORIGIN_API_KEY"
+	t.Setenv(env, "")
+	t.Cleanup(func() { harden.Provide(env, "") })
+	if got := KeyOrigin(""); got != "no key" {
+		t.Errorf("a provider without a key variable: %q", got)
+	}
+	if got := KeyOrigin(env); !strings.Contains(got, "not set") {
+		t.Errorf("no key anywhere: %q", got)
+	}
+	harden.Provide(env, "stored-origin-value")
+	if got := KeyOrigin(env); got != "key stored by sleipnir login as "+env || strings.Contains(got, "stored-origin-value") {
+		t.Errorf("a stored key: %q", got)
+	}
+	t.Setenv(env, "env-origin-value")
+	if got := KeyOrigin(env); got != "key from $"+env {
+		t.Errorf("the environment wins: %q", got)
+	}
+}

@@ -101,21 +101,32 @@ func displayName(name string) string {
 	return strings.ToUpper(name[:1]) + name[1:]
 }
 
-// usedBy says, per provider, which roles of the tab's session run on it: "the manager (ref)", "<role> (ref)".
+// usedBy says, per provider, which roles of the tab's session run on it: "the main agent (ref)", "<role> (ref)", and "child agents
+// (ref)" for a model its delegation policy allows.
 func usedBy(tc *tabCtx) map[string]string {
 	out := map[string]string{}
 	if tc == nil || tc.sess == nil {
 		return out
 	}
-	for _, rm := range tc.sess.RoleModels() {
+	roles := tc.sess.RoleModels()
+	if tc.sess.Tree != nil {
+		for _, m := range tc.sess.Tree.Policy().Models {
+			if !m.External() {
+				roles = append(roles, session.RoleModel{Role: "child", Model: m.Ref})
+			}
+		}
+	}
+	for _, rm := range roles {
 		prov, _, ok := config.SplitModelRef(rm.Model)
 		if !ok {
 			continue
 		}
 		who := rm.Role
 		switch rm.Role {
-		case "default", "manager":
-			who = "the manager"
+		case "default":
+			who = "the main agent"
+		case "child":
+			who = "child agents"
 		case session.CompactorRole:
 			who = "the compactor"
 		case session.JudgeRole:

@@ -27,8 +27,8 @@ const (
 	// ModeCopy gives each agent a copy-on-write copy of a directory snapshot
 	// (reflink where the filesystem supports it, a plain copy otherwise). It is the
 	// fallback for directories that are not git repositories. A private repository
-	// tracks the copies so that Diff, Commit, Reset and the merge queue behave
-	// exactly as for worktrees.
+	// tracks the copies so that Diff, Commit and Reset behave exactly as for
+	// worktrees.
 	ModeCopy
 )
 
@@ -65,25 +65,23 @@ type Manager struct {
 	// Mode selects worktrees or copies (see the constants).
 	Mode Mode
 	// Owner, when its name and email are set, is the identity every commit of the
-	// trees and the queue is authored under: the person the work is done for, so
-	// the history they publish is theirs. The agent that made a commit is then named
-	// by its Sleipnir-Agent trailer. Without it each agent authors its own commits
-	// as <agent>@sleipnir.invalid and the queue its merges.
+	// trees is authored under: the person the work is done for, so the history
+	// they publish is theirs. The agent that made a commit is then named by its
+	// Sleipnir-Agent trailer. Without it each agent authors its own commits as
+	// <agent>@sleipnir.invalid.
 	Owner gitx.Author
 	// Source is the directory ModeCopy snapshots (default: Repo's work tree).
 	Source string
 	// Snapshot makes the base include the user's uncommitted changes (tracked
 	// edits and untracked, non-ignored files) instead of the committed HEAD alone:
-	// agents then start from what the user sees, and Queue.Finish returns only what
-	// the agents added, which applies cleanly on top of the user's edits.
+	// agents then start from what the user sees.
 	Snapshot bool
 	// Excludes are extra names or slash paths (relative to Source) ModeCopy leaves
 	// out, on top of the defaults (VCS directories, node_modules, caches).
 	Excludes []string
-	// MaxFileBytes makes Tree.Commit refuse files larger than this, and Queue.Submit
-	// reject commits the agent made itself that contain them, so a stray build
-	// artifact or core dump does not become permanent repository history (default
-	// 64 MiB; negative disables the check).
+	// MaxFileBytes makes Tree.Commit refuse files larger than this, so a stray
+	// build artifact or core dump does not become permanent repository history
+	// (default 64 MiB; negative disables the check).
 	MaxFileBytes int64
 	// MaxDiffBytes bounds Tree.Diff (default 64 MiB).
 	MaxDiffBytes int
@@ -131,7 +129,7 @@ var livePaths sync.Map // tree path -> *Manager
 // repoLocks serialize the metadata-changing steps (worktree add/remove, branch
 // create/delete) per repository across every Manager in the process: git's own
 // lock files make concurrent runs fail rather than corrupt, but "fail" would turn
-// a swarm start-up into a retry storm.
+// many child agents starting at once into a retry storm.
 var repoLocks sync.Map // common dir -> *sync.Mutex
 
 // lockFor returns the process-wide mutex associated with a common Git directory, creating it once.
@@ -361,8 +359,8 @@ func setBranch(ctx context.Context, r *gitx.Repo, name, sha string) error {
 
 // CreateOptions tunes Create.
 type CreateOptions struct {
-	// Base overrides the manager's base revision for this tree (typically the merge
-	// queue's current tip, so late starters begin from fresh code).
+	// Base overrides the manager's base revision for this tree (the parent's
+	// current files, for a child agent of the agent tree).
 	Base string
 	// Detach checks out the base without creating a branch.
 	Detach bool
@@ -383,22 +381,17 @@ type CreateOptions struct {
 // Create makes an isolated tree for agentID.
 //
 // The metadata step (worktree registration, branch creation) runs under a lock
-// shared by every manager of the repository; populating the files does not, so a
-// swarm start-up checks out its trees in parallel.
+// shared by every manager of the repository; populating the files does not, so
+// child agents started at once check out their trees in parallel.
 func (m *Manager) Create(ctx context.Context, agentID string, opts CreateOptions) (*Tree, error) {
 	if err := ValidateAgentID(agentID); err != nil {
 		return nil, err
 	}
-	return m.create(ctx, agentID, opts, treeSpec{})
+	return m.create(ctx, agentID, opts)
 }
 
-// treeSpec carries what only the manager's own trees need.
-type treeSpec struct {
-	integration bool
-	ref         string
-}
-
-func (m *Manager) create(ctx context.Context, agent string, opts CreateOptions, spec treeSpec) (*Tree, error) {
+// create makes the tree of a validated agent id: Create's work.
+func (m *Manager) create(ctx context.Context, agent string, opts CreateOptions) (*Tree, error) {
 	if err := m.ensure(ctx); err != nil {
 		return nil, err
 	}
@@ -418,11 +411,11 @@ func (m *Manager) create(ctx context.Context, agent string, opts CreateOptions, 
 		base = sha
 	}
 	branch := ""
-	if !opts.Detach && !spec.integration {
+	if !opts.Detach {
 		branch = m.st.prefix + "/" + agent
 	}
 
-	t, fresh, err := m.register(ctx, agent, dest, branch, base, opts, spec)
+	t, fresh, err := m.register(ctx, agent, dest, branch, base, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -452,14 +445,14 @@ func (m *Manager) create(ctx context.Context, agent string, opts CreateOptions, 
 // register runs the metadata step under the repository lock: it refuses to
 // overwrite anything, clears our own stale leftovers, registers the worktree
 // without checking files out, and writes the ownership marker.
-func (m *Manager) register(ctx context.Context, agent, dest, branch, base string, opts CreateOptions, spec treeSpec) (t *Tree, fresh bool, err error) {
+func (m *Manager) register(ctx context.Context, agent, dest, branch, base string, opts CreateOptions) (t *Tree, fresh bool, err error) {
 	m.st.lock.Lock()
 	defer m.st.lock.Unlock()
 
 	m.mu.Lock()
 	if old, ok := m.trees[agent]; ok && !old.isRemoved() {
 		m.mu.Unlock()
-		if opts.Reuse && !spec.integration {
+		if opts.Reuse {
 			return old, false, nil
 		}
 		return nil, false, fmt.Errorf("%w: agent %s already has a tree at %s", ErrExists, agent, old.Path)
@@ -506,7 +499,6 @@ func (m *Manager) register(ctx context.Context, agent, dest, branch, base string
 	}
 	mk := marker{
 		Prefix: m.st.prefix, Agent: agent, Path: dest, Branch: branch, Base: base, Mode: m.st.mode.String(),
-		Integration: spec.integration, Ref: spec.ref,
 		PID: m.st.self.pid, Start: m.st.self.start, BootID: m.st.self.bootID, PIDNS: m.st.self.pidns, Created: m.now().UTC(),
 	}
 	if err := writeMarker(repo.GitDir(), mk); err != nil {
@@ -517,7 +509,7 @@ func (m *Manager) register(ctx context.Context, agent, dest, branch, base string
 		return nil, false, fmt.Errorf("workspace: cannot write marker: %w", err)
 	}
 	holdOwnerLock(repo.GitDir())
-	return &Tree{Path: dest, Branch: branch, Base: base, Agent: agent, Mode: m.st.mode, m: m, repo: repo, integration: spec.integration, ref: spec.ref}, true, nil
+	return &Tree{Path: dest, Branch: branch, Base: base, Agent: agent, Mode: m.st.mode, m: m, repo: repo}, true, nil
 }
 
 // reclaimStale clears what a crashed earlier run of ours left behind under the
@@ -665,21 +657,19 @@ func (m *Manager) Get(agent string) (*Tree, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t, ok := m.trees[agent]
-	if !ok || t.isRemoved() || t.integration {
+	if !ok || t.isRemoved() {
 		return nil, false
 	}
 	return t, true
 }
 
 // Trees returns the live agent trees created by this manager, sorted by agent.
-// The merge queue's own integration tree is not among them.
 func (m *Manager) Trees() []*Tree {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []*Tree
 	for _, t := range m.trees {
-		// the merge queue's integration tree belongs to the queue (Queue.Close)
-		if !t.isRemoved() && !t.integration {
+		if !t.isRemoved() {
 			out = append(out, t)
 		}
 	}
@@ -694,7 +684,7 @@ type Info struct {
 	Branch string
 	Base   string
 	Head   string
-	// Integration marks the merge queue's tree.
+	// Integration marks the integration tree of an older release's merge queue.
 	Integration bool
 	// Owner is "alive", "dead" or "unknown" (recorded on another boot or machine).
 	Owner string

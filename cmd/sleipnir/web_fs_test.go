@@ -106,9 +106,8 @@ func TestASessionStartsInAnyFolderAfterAConfirmation(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	elsewhere := mkdirs(t, filepath.Dir(project), "elsewhere")
-	req := wire.NewSessionRequest{Cwd: elsewhere, Swarm: &zero}
+	req := wire.NewSessionRequest{Cwd: elsewhere}
 
 	code, body := r.do("POST", "/api/sessions", req)
 	if rs := reasonsOf(t, body); code != 428 || len(rs) != 1 || !strings.Contains(rs[0], elsewhere) || !strings.Contains(rs[0], "not one of this server's projects") {
@@ -124,7 +123,7 @@ func TestASessionStartsInAnyFolderAfterAConfirmation(t *testing.T) {
 
 	// the confirmation is for this folder: another one needs its own
 	other := mkdirs(t, filepath.Dir(project), "another")
-	if code, _ := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, Swarm: &zero}, web.ConfirmHeader, r.confirmFor(scope)); code != 403 {
+	if code, _ := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other}, web.ConfirmHeader, r.confirmFor(scope)); code != 403 {
 		t.Errorf("a confirmation for another folder = %d", code)
 	}
 }
@@ -136,19 +135,18 @@ func TestASessionMakesTheFolderAndTheRepositoryWhenAskedAndConfirmed(t *testing.
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	parent := filepath.Dir(project)
 	fresh := filepath.Join(parent, "fresh")
 
-	if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: fresh, Swarm: &zero}); code != 404 || !strings.Contains(string(body), "no_dir") {
+	if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: fresh}); code != 404 || !strings.Contains(string(body), "no_dir") {
 		t.Errorf("a folder that does not exist, not asked to be made = %d %s", code, body)
 	}
-	if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: filepath.Join(fresh, "deeper"), CreateDir: true, Swarm: &zero}); code != 404 || !strings.Contains(string(body), "no_dir") {
+	if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: filepath.Join(fresh, "deeper"), CreateDir: true}); code != 404 || !strings.Contains(string(body), "no_dir") {
 		t.Errorf("a folder whose parent does not exist = %d %s", code, body)
 	}
 
 	// trusting the project's files of a folder to make asks for nothing more: it has none
-	req := wire.NewSessionRequest{Cwd: fresh, CreateDir: true, GitInit: true, TrustProject: true, Swarm: &zero}
+	req := wire.NewSessionRequest{Cwd: fresh, CreateDir: true, GitInit: true, TrustProject: true}
 	code, body := r.do("POST", "/api/sessions", req)
 	rs := reasonsOf(t, body)
 	if code != 428 || len(rs) != 2 || !strings.Contains(rs[0], "make the folder "+fresh) || !strings.Contains(rs[1], "git repository") {
@@ -175,12 +173,27 @@ func TestASessionMakesTheFolderAndTheRepositoryWhenAskedAndConfirmed(t *testing.
 
 	// an empty folder that exists becomes a repository too; a repository already needs nothing more
 	empty := mkdirs(t, parent, "empty")
-	e := wire.NewSessionRequest{Cwd: empty, GitInit: true, Swarm: &zero}
+	e := wire.NewSessionRequest{Cwd: empty, GitInit: true}
 	r.json("POST", "/api/sessions", e, 201, nil, web.ConfirmHeader, r.confirmFor(r.needsConfirm("POST", "/api/sessions", e)))
 	if _, err := gitx.Open(empty); err != nil {
 		t.Errorf("the empty folder is not a repository: %v", err)
 	}
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: fresh, GitInit: true, Swarm: &zero}, 201, nil)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: fresh, GitInit: true}, 201, nil)
+
+	// a folder whose parents do not exist is made with them when the request asks for that, and the confirmation says so
+	deep := filepath.Join(parent, "a", "b", "c")
+	d := wire.NewSessionRequest{Cwd: deep, CreateDir: true, CreateParents: true}
+	code, body = r.do("POST", "/api/sessions", d)
+	if rs := reasonsOf(t, body); code != 428 || len(rs) == 0 || !strings.Contains(rs[0], "with the folders above it") {
+		t.Fatalf("parents to make, without a confirmation = %d %s", code, body)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "a")); err == nil {
+		t.Fatal("a parent was made before the request was confirmed")
+	}
+	r.json("POST", "/api/sessions", d, 201, nil, web.ConfirmHeader, r.confirmFor(r.needsConfirm("POST", "/api/sessions", d)))
+	if fi, err := os.Stat(deep); err != nil || !fi.IsDir() {
+		t.Errorf("the folder and its parents were not made: %v", err)
+	}
 }
 
 // What cannot be started is refused before anything is made: a path that is a file, is not absolute or names a folder with a control
@@ -190,7 +203,6 @@ func TestAFolderThatCannotHoldTheSessionIsRefusedBeforeAnythingIsMade(t *testing
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	parent := filepath.Dir(project)
 	full := mkdirs(t, parent, "full")
 	if err := os.WriteFile(filepath.Join(full, "a.txt"), []byte("x"), 0o644); err != nil {
@@ -213,7 +225,6 @@ func TestAFolderThatCannotHoldTheSessionIsRefusedBeforeAnythingIsMade(t *testing
 		"a new folder in a repo":   {wire.NewSessionRequest{Cwd: filepath.Join(parent, "repo", "new"), CreateDir: true, GitInit: true}, 409, "git_init"},
 		"a control character made": {wire.NewSessionRequest{Cwd: filepath.Join(parent, "bad\nname"), CreateDir: true}, 400, "bad_path"},
 	} {
-		c.req.Swarm = &zero
 		if code, body := r.do("POST", "/api/sessions", c.req); code != c.code || !strings.Contains(string(body), c.word) {
 			t.Errorf("%s = %d %s, want %d %s", name, code, body, c.code, c.word)
 		}
@@ -244,7 +255,7 @@ func TestAFolderThatAppearedAfterTheConfirmationIsNotUsedAndWhatCannotBeLookedAt
 	if err := os.Symlink("loop", loop); err != nil {
 		t.Skipf("no links here: %v", err)
 	}
-	if _, err := planDir(loop, true, true, true); err == nil {
+	if _, err := planDir(loop, true, true, false, true); err == nil {
 		t.Error("a path that cannot be looked at was planned")
 	} else if we, ok := err.(*wire.Error); !ok || we.Status != 403 || we.Code != "unreadable" {
 		t.Errorf("planDir of a link that loops = %v", err)

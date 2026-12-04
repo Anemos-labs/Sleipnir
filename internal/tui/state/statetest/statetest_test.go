@@ -60,7 +60,7 @@ func TestParseRejectsWhatIsNotAnEventAndNamesTheLine(t *testing.T) {
 
 func TestBuilderMakesConsecutiveEventsWhoseTimeOnlyMovesWhenToldTo(t *testing.T) {
 	b := NewBuilder()
-	b.Spawn("a", "backend", "T1", "mgr")
+	b.Spawn("a", "main", "code")
 	b.Request("a", "a.1", "m", "pk", Sec{Name: "shared", Tokens: 10}, Sec{Name: "role", Tokens: 5, BP: true})
 	b.Advance(2*time.Second).Response("a", "a.1", "m", 1, 2, 3, 4, 0.5)
 	b.Call("a", "c1", "bash", map[string]any{"command": "ls"})

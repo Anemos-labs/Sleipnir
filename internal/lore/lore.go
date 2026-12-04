@@ -1,11 +1,12 @@
-// Package lore is a project's memory by role: what agents of one role learned while working in one project, kept for the
-// agents of that role in later sessions of the same project.
+// Package lore is a project's memory by role: what agents of one role learned while working in one project. An earlier version
+// saved it and put it in that role's prompt in later sessions; sessions no longer read or save it, and the Memory page shows the
+// files that remain. Key and TypedKey, the per-project folder names, are also how other per-project state is kept.
 //
 // Knowledge climbs a ladder of maturity, and the stage says how far to trust an item:
 //
-//   - a field note is a fact an agent records on the live board (the note tool, scope role) during a session; it is not kept;
-//   - an insight is a field note whose author's task the manager accepted: the harness saves it to the role's file, and an
-//     insight saved again in a later session counts one more confirmation;
+//   - a field note is a fact an agent recorded during a session (the note tool, scope role); it is not kept;
+//   - an insight is a field note whose author's task was accepted: it was saved to the role's file, and an insight saved again in
+//     a later session counts one more confirmation;
 //   - canon is an insight a person marked as such in the file. Only a person promotes to canon; the harness never does.
 //
 // The file is Markdown under the state directory, one per project and role, so a person can read, edit, reorder, delete or
@@ -69,18 +70,36 @@ type Store struct {
 }
 
 // ProjectDir is where the lore of the project at root lives under state (such as ~/.sleipnir): lore/<name>-<hash>, the
-// project folder's name for a person to find it, and a hash of its absolute path so two projects of the same name differ.
+// project folder's name for a person to find it, and a hash of its resolved path so two projects of the same name differ (Key).
 func ProjectDir(state, root string) string {
 	return filepath.Join(state, "lore", Key(root))
 }
 
 // Key names the project at root for the harness's memories: the folder's name, for a person to recognise it, and the first
-// 12 hex digits of the SHA-256 of its absolute path, so that two projects of the same name differ.
+// 12 hex digits of the SHA-256 of its absolute path with its symbolic links resolved, so that two projects of the same name differ
+// and one project opened through a link is the same project. A path that cannot be resolved (it is not there) is taken as it is.
 func Key(root string) string {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		abs = root
+	abs := absPath(root)
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = real
 	}
+	return pathKey(abs)
+}
+
+// TypedKey is the key earlier versions gave the project at root: of its absolute path as typed, its links not resolved. It is
+// Key(root) when no link is on the path; state kept under the other key is found by it, to be moved.
+func TypedKey(root string) string { return pathKey(absPath(root)) }
+
+// absPath is root made absolute, or root itself when it cannot be.
+func absPath(root string) string {
+	if abs, err := filepath.Abs(root); err == nil {
+		return abs
+	}
+	return root
+}
+
+// pathKey is the name of Key for the absolute path abs.
+func pathKey(abs string) string {
 	sum := sha256.Sum256([]byte(abs))
 	name := safeName(filepath.Base(abs))
 	if name == "" {

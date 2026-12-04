@@ -68,15 +68,16 @@ func TestEveryViewFillsTheScreenExactlyAtEverySize(t *testing.T) {
 }
 
 func TestViewNamesParse(t *testing.T) {
-	for in, want := range map[string]View{"": ViewCockpit, "cockpit": ViewCockpit, "o": ViewCockpit, "overview": ViewCockpit, "cache": ViewCache, "c": ViewCache,
-		"Mail": ViewMail, " m ": ViewMail, "board": ViewBoard, "b": ViewBoard} {
+	for in, want := range map[string]View{"": ViewAgents, "agents": ViewAgents, " G ": ViewAgents, "Agents": ViewAgents, "cache": ViewCache, "c": ViewCache} {
 		got, err := ParseView(in)
 		if err != nil || got != want {
 			t.Errorf("ParseView(%q) = %v, %v; want %v", in, got, err, want)
 		}
 	}
-	if _, err := ParseView("graph"); err == nil || !strings.Contains(err.Error(), "cockpit, cache, mail, board") {
-		t.Errorf("an unknown view names the ones there are: %v", err)
+	for _, gone := range []string{"cockpit", "mail", "board", "graph"} {
+		if _, err := ParseView(gone); err == nil || !strings.Contains(err.Error(), "agents, cache") {
+			t.Errorf("an unknown view names the ones there are: %q %v", gone, err)
+		}
 	}
 	for v := View(0); v < numViews; v++ {
 		if back, err := ParseView(v.String()); err != nil || back != v {
@@ -85,13 +86,13 @@ func TestViewNamesParse(t *testing.T) {
 	}
 }
 
-// The cache view of the story says what happened to the manager's cache in the words and glyphs a person looks for.
+// The cache view of the story says what happened to the main agent's cache in the words and glyphs a person looks for.
 func TestTheCacheViewTellsTheStoryOfAnAgent(t *testing.T) {
 	sn := storySnapshot(t)
 	text := plainText(Draw(sceneOf(sn, "mgr", ViewCache, 110, 44)))
 	for _, want := range []string{
 		"cache · mgr", "Build the shop", // whose cache, in which session
-		"mgr manager", "9 requests", // the headline
+		"mgr main", "9 requests", // the headline
 		"G0", "G1", "G2", "G3", "G4", "G5", // the layers of the prompt
 		"▏", "cached", "paid", "breakpoint", // the legend
 		"warm",                                                   // the clock
@@ -115,19 +116,20 @@ func TestTheCacheViewTellsTheStoryOfAnAgent(t *testing.T) {
 	}
 }
 
-func TestTheMailAndTheBoardShowTheirSessions(t *testing.T) {
+// The agents view of the story is its tree: the main agent and its two children, how each stands, what the merged one did and what
+// the one at work runs; the chosen agent is kept on the screen at any height.
+func TestTheAgentsViewShowsTheTree(t *testing.T) {
 	sn := storySnapshot(t)
-	mail := plainText(Draw(scene(sn, ViewMail, 100, 30)))
-	for _, want := range []string{"mail · Build the shop", "2 sent", "w1 ➜ w2", "schema is ready", "w2 ➜ mgr", "need the price", "who writes to whom", "×1"} {
-		if !strings.Contains(mail, want) {
-			t.Errorf("the mail view lacks %q:\n%s", want, mail)
+	text := plainText(Draw(scene(sn, ViewAgents, 100, 30)))
+	for _, want := range []string{"agents · Build the shop", "2 child agents", "1 working", "1 idle", "the tree of agents", "mgr", "├─ ✓ w1", "└─ ● w2",
+		"code", "test", "merged 2 files", "The catalogue api", "bash go test ./shop/..."} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the agents view lacks %q:\n%s", want, text)
 		}
 	}
-	board := plainText(Draw(scene(sn, ViewBoard, 100, 30)))
-	for _, want := range []string{"board ·", "3 tasks", "1 todo", "1 running", "1 merged", "task board", "T1", "T2", "T3", "the catalogue api", "w1", "merge queue"} {
-		if !strings.Contains(board, want) {
-			t.Errorf("the board view lacks %q:\n%s", want, board)
-		}
+	small := plainText(Draw(sceneOf(sn, "w2", ViewAgents, 60, 16)))
+	if !strings.Contains(small, "w2") {
+		t.Errorf("the chosen agent is kept on a small screen:\n%s", small)
 	}
 }
 
@@ -177,16 +179,18 @@ func TestTheCacheViewAnimatesWhatArrives(t *testing.T) {
 	}
 }
 
-// Text that came from the session is data: an agent, a task, a message and a goal made of escape sequences and controls reach
+// Text that came from the session is data: an agent, a child's name, report and merge, and a goal made of escape sequences and controls reach
 // the screen as text and never as anything a terminal would act on.
 func TestHostileTextNeverReachesTheScreenAsControl(t *testing.T) {
 	evil := "\x1b[2J\x1b]52;c;ZXZpbA==\x07evil\x00\u202e\u0085\r\n"
 	b := statetest.NewBuilder()
 	b.Emit("", events.TypeSessionStart, startPayload())
 	b.Emit("a"+evil, events.TypeUserInput, map[string]any{"text": "goal " + evil, "origin": "user"})
-	b.Spawn("w"+evil, "role"+evil, "task"+evil, "")
-	b.Emit("w"+evil, events.TypeBoardOp, taskOp("create", "T"+evil, "doing", "w"+evil, 1, "title"+evil))
-	b.Emit("w", events.TypeMailSend, map[string]any{"id": "m", "from": "w" + evil, "to": "x" + evil, "kind": "info", "text": "text " + evil})
+	b.Spawn("w"+evil, "main", "code")
+	b.Emit("w"+evil, events.TypeAgentSpawn, map[string]any{"id": "c" + evil, "parent": "w" + evil, "name": "n" + evil, "work": "code" + evil,
+		"model": "m" + evil, "brief": "b" + evil, "prompt": "p" + evil})
+	b.Emit("c"+evil, events.TypeAgentState, map[string]any{"id": "c" + evil, "state": "failed", "report": "r" + evil, "error": "e" + evil})
+	b.Emit("c"+evil, "agent.merge", map[string]any{"id": "c" + evil, "applied": []string{"f" + evil}, "conflicts": []string{"g" + evil}, "into": "w" + evil})
 	b.Request("w"+evil, "r1", "m"+evil, "pk", statetest.Sec{Name: "shared" + evil, Tokens: 100})
 	b.Response("w"+evil, "r1", "m"+evil, 100, 0, 0, 10, 0.01)
 	b.Emit("w"+evil, events.TypeCacheAnomaly, map[string]any{"kind": "drift" + evil, "diverged": "notes" + evil})
@@ -233,7 +237,7 @@ func TestTheTitleBarSaysWhatTheScreenIsDoing(t *testing.T) {
 		"replay1": {Mode{Replay: true, Speed: 1}, "▶ replay"},
 		"final":   {Mode{Final: true}, "■ stopped"},
 	} {
-		for _, v := range []View{ViewCockpit, ViewCache} {
+		for _, v := range []View{ViewAgents, ViewCache} {
 			s := scene(sn, v, 120, 40)
 			s.Mode = want.m
 			if first, _, _ := strings.Cut(plainText(Draw(s)), "\n"); !strings.Contains(first, want.text) {
@@ -337,14 +341,14 @@ func TestFitCutsWithAnEllipsis(t *testing.T) {
 // up here as a diff to read (go test ./internal/tui/app -update).
 func TestGoldenViews(t *testing.T) {
 	sn := demoSnapshot(t)
-	for _, v := range []View{ViewCache, ViewMail, ViewBoard} {
+	for _, v := range []View{ViewAgents, ViewCache} {
 		for _, sz := range [][2]int{{100, 36}, {80, 24}} {
 			s := scene(sn, v, sz[0], sz[1])
 			golden(t, fmt.Sprintf("view-%s-%d.txt", v, sz[0]), plainText(Draw(s)))
 		}
 	}
 	st := storySnapshot(t)
-	for _, v := range []View{ViewCache, ViewMail, ViewBoard} {
+	for _, v := range []View{ViewAgents, ViewCache} {
 		golden(t, fmt.Sprintf("story-%s-110.txt", v), plainText(Draw(sceneOf(st, "mgr", v, 110, 44))))
 	}
 }

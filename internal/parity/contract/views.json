@@ -1,8 +1,8 @@
 {
   "web_only": [
     {
-      "item": "radio",
-      "reason": "the Radio rail is the page's chat column beside every view; in the terminal the chat is the program itself, so there is nothing to open"
+      "item": "chat",
+      "reason": "the page's conversation view beside every other view; in the terminal the chat is the program itself, so there is nothing to open"
     },
     {
       "item": "sessions",
@@ -26,7 +26,7 @@
     },
     {
       "item": "memory",
-      "reason": "lists the agents' notes, every place an instruction file is read from with whether a session reads it, and the lessons, and edits them in place; the terminal reads and edits the same files in an editor (~/.sleipnir/MEMORY.md, ~/.sleipnir/SLEIPNIR.md, the project's AGENTS.md, CLAUDE.md and SLEIPNIR.md), and the agents change their notes with the memory tool, each change put to the person"
+      "reason": "lists the agents' notes by scope (user, project, session), every place an instruction file is read from with whether a session reads it, and the lessons, and edits them in place; the terminal lists, adds, removes and searches the same notes with /memory (which the page's composer runs too) and edits the files in an editor (~/.sleipnir/MEMORY.md, the project's notes at <state>/projects/<name>-<hash>/MEMORY.md, a session's MEMORY.md in its directory, ~/.sleipnir/SLEIPNIR.md, the project's AGENTS.md, CLAUDE.md and SLEIPNIR.md), the prompt shows each scope's notes under its own heading, and the agents change their notes with the memory tool, each change announced to the person"
     },
     {
       "item": "tools",
@@ -46,7 +46,7 @@
     },
     {
       "item": "workspace",
-      "reason": "the tracker of files, changes, checkpoints and the merge queue of the session; the terminal has /rewind and /diff, which write their answer into the chat"
+      "reason": "the tracker of files, changes and checkpoints of the session; the terminal has /rewind and /diff, which write their answer into the chat"
     },
     {
       "item": "workspace/files",
@@ -54,19 +54,29 @@
     },
     {
       "item": "workspace/changes",
-      "reason": "the changes by task or agent with a diff and a per-line gutter; the terminal has /diff, which prints one checkpoint's diff"
+      "reason": "the changes by task or agent with a diff and a per-line gutter; the terminal has /diff, which prints one checkpoint's diff with the agents that wrote each file"
+    },
+    {
+      "item": "workspace/browser",
+      "reason": "the session's browser live: a picture of the page refreshed as the agents act, its address, its tabs and which agent drives each, the person's own address bar, and pointing by a click or a drag on the picture; a terminal cannot show the live picture or take a click on it, so the terminal has /browser, which prints the same tabs, addresses and agents, saves the newest screenshot (and /browser shot a fresh one) to a file that can be opened, opens an address (/browser open URL) and points by coordinates (/browser point X Y [W H] NOTE), sending the agent the same message with the same crop"
     },
     {
       "item": "workspace/checkpoints",
-      "reason": "the checkpoints with restore and its preview; the terminal has /rewind, which lists them and restores one"
-    },
-    {
-      "item": "workspace/merge",
-      "reason": "the merge queue, the verification of each task and the worktrees of an isolated team; the terminal shows the queue counts on the Board view and prints the integration at the end"
+      "reason": "the checkpoints with restore and its preview; the terminal has /rewind, which lists them, shows what restoring one changes, restores it (/rewind yes) and undoes that (/rewind undo). Going back to before a message of the person (code, conversation or both) is a button under the message here and /rewind N there; a fork is a second session beside this one here, and there, where one session runs at a time, the rewind of the conversation, which keeps the session it leaves"
     },
     {
       "item": "pentest",
       "reason": "lists the project's penetration tests with their phase and numbers, shows a run's findings, assets, scope and recorded traffic, and starts, reports on and closes a run; the terminal has /pentest and `sleipnir pentest`, which list, report on, start and close the same runs as text, and the report files are written beside the ledger"
+    }
+  ],
+  "terminal_only": [
+    {
+      "item": "chat:agents",
+      "reason": "the terminal's chat opens the agent tree as a page over the conversation; the page shows the same tree in the Agents tab of its side panel, beside the conversation, on the same key (ctrl+g)"
+    },
+    {
+      "item": "replay",
+      "reason": "sleipnir replay is a program of its own; the page replays a recorded session in its conversation, under a bar with the same controls and keys"
     }
   ]
 }

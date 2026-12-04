@@ -14,7 +14,7 @@ type CLISpec struct {
 // CLICommand is one command path with its usage, summary, positionals and flags; Mode says how the web runs it (run, net, priv,
 // server, tty_only) and Why, for a command that is refused or depends on its flags, says so in one sentence. When lists the flags
 // that change the mode (inspect --json runs, sessions prune --yes needs a confirmation). Parent names the command a subcommand belongs
-// to, AliasOf the command line it stands for (swarm is run --swarm N), and Index marks a group that only lists its subcommands.
+// to, AliasOf the command line it stands for when the command is an alias of another, and Index marks a group that only lists its subcommands.
 type CLICommand struct {
 	Path       []string        `json:"path"`
 	Usage      string          `json:"usage"`

@@ -1,9 +1,10 @@
 // Package wsvc serves the Workspace routes of `sleipnir web`: the project's files
 // and their history as the session's checkpoint store records it, diffs between any two
 // points with per-line authorship, a hunk's revert and its undo, a checkpoint's restore
-// (preview, apply with an undo capture, undo), reviewed marks, the isolated team's
-// worktrees, merge queue, verification output and the manual application of its
-// verified work, `@` path completion, and the permission tester ("would it ask?").
+// (preview, apply with an undo capture, undo), reviewed marks, `@` path completion, and
+// the permission tester ("would it ask?"). A child agent's change is the child's own
+// write once it is merged into its parent's directory: the tree writes through the
+// checkpoint store, so the history and the authorship name the child.
 //
 // Every file is read through the checkpoint store's path rules: project-relative paths
 // only, resolved under the session's root with the symlinks of their directory part
@@ -12,7 +13,7 @@
 // session's state directory and every path the permission engine refuses an agent to
 // read are never served. Mutations take the tab exclusively (no turn may run), write
 // atomically through the store (which also records them, so /rewind sees them) and are
-// confirmed with a scope that names what they change (restore, a hunk's revert, applying verified work; docs/WEB-API.md).
+// confirmed with a scope that names what they change (restore, a hunk's revert; docs/WEB-API.md).
 package wsvc
 
 import (
@@ -49,13 +50,10 @@ func Register(srv *web.Server, h seam.Host) {
 	srv.HandleFunc("POST /api/sessions/{id}/ws/restore", s.handleRestore, long)
 	srv.HandleFunc("POST /api/sessions/{id}/ws/restore/undo", s.handleRestoreUndo, web.RouteOpts{NoBody: true, WriteTimeout: 60 * time.Second})
 	srv.HandleFunc("PUT /api/sessions/{id}/ws/reviewed", s.handleReviewed, web.RouteOpts{})
-	srv.HandleFunc("GET /api/sessions/{id}/ws/worktrees", s.handleWorktrees, long)
-	srv.HandleFunc("GET /api/sessions/{id}/ws/queue", s.handleQueue, web.RouteOpts{})
-	srv.HandleFunc("GET /api/sessions/{id}/ws/verify/{task}", s.handleVerify, web.RouteOpts{})
-	srv.HandleFunc("POST /api/sessions/{id}/ws/accept", s.handleAccept, web.RouteOpts{WriteTimeout: 5 * time.Minute})
 	srv.HandleFunc("GET /api/sessions/{id}/complete", s.handleComplete, web.RouteOpts{})
 	srv.HandleFunc("POST /api/sessions/{id}/permissions/check", s.handleCheck, web.RouteOpts{})
 	s.registerImages(srv)
+	s.registerBrowser(srv)
 }
 
 // service is the state of the Workspace routes: what lives only in this process (the
@@ -72,7 +70,6 @@ type service struct {
 	mu       sync.Mutex
 	reverts  map[string]*revertRec  // revert id -> record
 	restores map[string]*restoreRec // session dir -> the latest restore while it can be undone
-	logs     map[string]*logCache   // session dir -> what the log says
 	classes  map[string]*classCache // session dir -> permission classes of paths
 	kinds    map[kindKey]string     // a file's version -> what the tree shows it as
 }
@@ -81,16 +78,15 @@ type service struct {
 func newService(srv *web.Server, h seam.Host) *service {
 	return &service{
 		srv: srv, h: h, now: time.Now, heavy: make(chan struct{}, 4),
-		reverts: map[string]*revertRec{}, restores: map[string]*restoreRec{}, logs: map[string]*logCache{},
+		reverts: map[string]*revertRec{}, restores: map[string]*restoreRec{},
 		classes: map[string]*classCache{}, kinds: map[kindKey]string{},
 	}
 }
 
-// The shapes of the path parameters: a tab, a revert (the ids this package makes) and a task.
+// The shapes of the path parameters: a tab and a revert (the ids this package makes).
 var (
-	tabIDRE  = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
-	revIDRE  = regexp.MustCompile(`^v_[a-z2-7]{16}$`)
-	taskIDRE = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
+	tabIDRE = regexp.MustCompile(`^[a-z0-9-]{1,40}$`)
+	revIDRE = regexp.MustCompile(`^v_[a-z2-7]{16}$`)
 )
 
 // werr builds the error of a route (the error body of docs/WEB-API.md).

@@ -32,19 +32,19 @@ prompt, tool call and output verbatim.
 **Adversaries.**
 
 1. *Prompt injection*: text the model reads that tells it what to do: repository files, READMEs, issues, web pages, command
-   output, mail from other agents, MCP results, another model's summary. It needs no exploit, only a model that sometimes
+   output, another agent's report or messages, mail from another session, MCP results, another model's summary. It needs no exploit, only a model that sometimes
    complies. Assume it will.
 2. *A hostile repository*: symlinked instruction files, `.gitignore` tricks, project config, hooks, MCP servers, test suites
    and build scripts that run code, invisible Unicode.
 3. *A hostile or compromised endpoint*: a model gateway or a network on the path (redirects, huge streams, hostile headers).
-4. *Another agent* in a swarm that was injected.
+4. *Another agent* of the session (a child agent, or an external ACP agent run as one) that was injected.
 5. *A same-user process*, above all the commands the model itself runs: they start as children of the harness with your rights.
 6. *The model itself.* Open weights, a fine-tuned adapter or a GGUF chat template can carry a backdoor: the model behaves until a
    trigger (a phrase, a date, a file name) appears, then acts against the person running it and hides it in a helpful answer. Assume
    any model may, and judge what it does, never what it says (below, "A model that works against you").
 
 **Trusted:** you, your own config under `~/.sleipnir`, the operating system, the provider you chose (it sees everything
-you send it). **Not trusted:** model output, repository content, web content, tool output, mail, project-level config and
+you send it). **Not trusted:** model output, repository content, web content, tool output, other agents' reports and messages, mail from other sessions, project-level config and
 instruction files until you say `--trust-project`, or say yes to exactly those files (`sleipnir trust`; see "Trusting a
 project" below).
 
@@ -58,8 +58,9 @@ project" below).
   defines with `readonly: true`) is denied them by name. A question in `chat` takes only a line typed after it was shown (`cmd/sleipnir/chat_input.go`): text
   pasted or typed while a turn runs waits for the next prompt, so a `y` that arrived earlier cannot approve an action it was
   not typed for, and a question that Ctrl-C cancels takes nothing.
-* *Tool output is data.* It arrives as `role:tool`, never as an instruction. Pins and notes are user-role context, mail is typed,
-  capped and never authority (`docs/SWARM-PROTOCOL.md`). This is defence in depth for a probabilistic reader, not a guarantee.
+* *Tool output is data.* It arrives as `role:tool`, never as an instruction. Pins and notes are user-role context; a child's
+  report and streamed messages reach its parent as tool results (`docs/AGENT-TREE.md`), and mail from another session is
+  marked and capped, never authority. This is defence in depth for a probabilistic reader, not a guarantee.
 * *Trust is an answer about files, not about a place.* `--trust-project` is the answer for one run. What a person can keep is a yes
   to the files they were shown, as a hash of them (below), so that a pull that changes any of them is a new question.
 * *Repository text is confined.* Instruction files are read through `os.Root`: links out of the project, hidden directories,
@@ -69,8 +70,8 @@ project" below).
 * *The shell tool* (`internal/tools/shell`): commands start in a session of their own and are killed as a group; the
   environment they get is scrubbed (below); output is sanitised (ANSI/OSC, C1, NUL, invisible Unicode) and bounded;
   the working directory cannot wander out of the project; default timeout 2 minutes, maximum 10; at most 64 background jobs.
-* *File tools* resolve every path once (symlinks included) and give that one spelling to permissions, leases, snapshots and
-  the staleness check; writes go through a lease guard, a content-hash staleness check and a checkpoint; reads and searches
+* *File tools* resolve every path once (symlinks included) and give that one spelling to permissions, snapshots and
+  the staleness check; writes go through a content-hash staleness check and a checkpoint; reads and searches
   never wait on a FIFO (a `.gitignore` that is one, or a path swapped for one, cannot stall a tool).
 * *Web tools* refuse loopback, private, link-local and cloud-metadata addresses and connect to the address they vetted
   (no DNS rebinding); behind a proxy the guard is weaker and the proxy's egress policy decides. Fetched text has invisible
@@ -92,9 +93,21 @@ project" below).
   goes silent is timed out (first byte 120 s, idle 60 s); usage counters and gateway-reported costs are clamped or priced
   from tokens instead; a catalogue entry with an impossible price or window is dropped; error text from the wire is
   sanitised and capped before it reaches a terminal or a log.
-* *Spending is bounded.* A swarm has a built-in budget (US$50, `swarm.budget_usd`) that only you can raise or remove (a
-  repository's file cannot); a cost that is not a number counts as spent, a budget that is not a positive number is refused, and peer
-  mail can wake one worker only 40 times per task, so agents answering each other cannot run for as long as the budget lasts. Text
+* *What leaves the machine is a mode of its own* (`permissions.git`, `--git`; GitHub access in the web page): `local` (the default)
+  publishes nothing, `fork` pushes branches to the person's own fork only, `github` leaves publishing to the permission mode. It is
+  judged before anything else, for every agent and in every mode, `bypass` and `yolo` included, and held a second time below the
+  permission check for what the check cannot see, a script that pushes or an external ACP agent (`internal/session/gitenv.go`,
+  `internal/gitguard`): every push of a session's git goes through a pre-push hook that asks the session, `local` also rewrites push
+  addresses to a scheme git cannot reach, and outside `github` the session's `gh` changes nothing on a host. Everything published
+  passes the publish guard, which refuses text that carries the person's messages, home path, login or session ids
+  ([Configuration](CONFIGURATION.md), section 8). In a container session (`--sandbox`) the hook is not installed; the permission
+  check still holds.
+* *Spending is bounded where you bound it.* `--budget-usd` caps the whole session, child agents included: once it is spent, no
+  request is admitted and no child starts. There is no cap by default. A cost that is not a number counts as spent, and a budget
+  that is not a positive number is refused. The delegation policy bounds the children (`agents.max_concurrent`, `max_total`,
+  `max_depth`, `max_children`), and the settings that decide what children spend or which programs they start (`agents.models`,
+  `max_concurrent`, `max_total`) are read from a project's file only when the project is trusted. A session writes to another
+  session at most 25 times between two messages of its person, so sessions answering each other cannot run without end. Text
   that another agent or a file contributes is defused by the one definition the prompt layers use (`kv.EscapeMarkup`): harness
   markers such as `[mail`, `[stop hook]` and the label of a hook's context, and structural tags, cannot be forged.
 * *The harness process is hardened* (section 2), and a PID-namespace or container wrapper can hide it entirely (section 3).
@@ -150,11 +163,19 @@ make a project's tool servers start without asking: each entry of a `.mcp.json` 
   asked about (next section).
 * **The environment scrub is a heuristic** (names and value shapes), not a boundary; a credential with an unremarkable name
   and shape reaches commands.
-* **Worktree isolation is not a boundary either.** With `swarm.isolation: worktree` each writer edits a git worktree of its own and its work
-  reaches your checkout through a verifying merge queue; the permission engine hard-denies an isolated agent's access to the rest of the
-  workspace (the shared checkout, other agents' trees), in every mode, on resolved paths, for shell commands as well as file tools. That
-  keeps cooperating agents apart and every merge accounted for. A path a shell computes at run time cannot be resolved before it runs
-  and is left to the mode, as everywhere else, so a worker that is hostile and in `bypass` mode is not stopped by it: use a container.
+* **Worktree isolation is not a boundary either.** A child agent that writes edits a git worktree of its own, and its changes reach its
+  parent's directory through a three-way merge (`docs/AGENT-TREE.md`); the permission engine hard-denies a worktree child's access to the
+  rest of the workspace (the person's checkout, other agents' trees), in every mode, on resolved paths, for shell commands as well as file
+  tools. That keeps cooperating agents apart and every merge accounted for. A path a shell computes at run time cannot be resolved
+  before it runs and is left to the mode, as everywhere else, so a child that is hostile and in `bypass` mode is not stopped by it: use a
+  container.
+* **An external ACP agent runs its own tools.** A model of the form `acp:<name>` in `agents.models` starts a program as a child agent,
+  in the child's directory, with the session's environment minus the provider keys. Sleipnir sees only what that program asks through
+  the protocol: its permission requests are put to the session's permission engine as the nearest Sleipnir tool call (a command as
+  `bash`, an edit as `write`, a read as `read`, a fetch as `web_fetch`; a read-only child's under the read-only role), and its file
+  requests (`fs/read_text_file`, `fs/write_text_file`) are served only inside its own directory, writes refused for a read-only child.
+  What it runs by itself without asking is outside the engine's view, as any program you start is. `agents.models` is read from a
+  project's file only when the project is trusted.
 
 ### A model that works against you
 
@@ -183,7 +204,7 @@ What holds whatever the model is, bypass mode included:
   `credential.helper`, `url.*.insteadOf`, filters, ...). Reading those files is not affected. An Allow rule that names the file or the
   exact command lets it through, a workspace chosen inside one of those places (`~/.config/nvim` as the project) is the project, and
   yolo mode does not look. A coding task rarely touches any of them, so this costs an ordinary session nothing.
-* *Reach.* Read-only roles are read-only in the engine; an isolated writer cannot leave its tree; `.git` internals and system
+* *Reach.* Read-only children are held to plan mode by the engine; a worktree child cannot leave its tree; `.git` internals and system
   directories cannot be written; recursive deletes of broad paths, `sudo` and forced pushes to shared branches are high risk.
 * *No clock in the prompt.* The prompt never carries the date (`AGENTS.md`: no timestamps in prompt text), so a trigger keyed to the year does not
   see it unless the model runs `date`.
@@ -196,10 +217,8 @@ What it does not stop, and what to do about it:
 * *Exfiltration of what it may read.* The shell's network is not filtered. A backdoor can send the source code of the workspace, or
   anything outside the hard-denied and guarded places, to a host of its choosing.
 * *Malice in the code it writes* (a script tag, a dependency, a weakened check). Review is the defence: a reviewer on another model,
-  from another publisher, is unlikely to share the trigger. Give a team's reviewer slots a model other than the writers', or two
-  models: a merge is then covered only once reviewers on two different models have each reviewed it (`docs/SWARM-PROTOCOL.md`).
-  This is a suggestion, not a default: a team whose reviewers share the writers' model while another model is on the team gets a
-  one-line tip when it starts, and a team on one model is never told anything.
+  from another publisher, is unlikely to share the trigger. Give `review` work a model other than the one `code` work runs on in
+  the delegation policy (`--agent-model`, `agents.models`). This is a suggestion, not a default.
 * *Weights and templates you download.* Take them from their publisher; a chat template is code that runs on every request.
 
 ### Reading public websites in accept-edits mode
@@ -230,9 +249,14 @@ put what it has read, a file of the workspace or a key, into the path or query o
 nobody is asked first. Where that matters, use `default` or `plan` mode, or a `deny` rule (`WebFetch` for every fetch,
 `WebFetch(domain:...)` for the hosts to keep out).
 
+The browser tool is judged the same way (a `WebFetch` rule covers it), with one addition: in this mode it also opens a page of this
+machine (`127.0.0.1`, `localhost`, `[::1]`), a dev server of the project. A page carries data out more easily than a fetch (its scripts
+send what they like, a form posts), so every new origin a page reaches at the top level is asked about again, a page from the internet
+may not reach this machine or the local network, and metadata services are never reached; [Browser](BROWSER.md) has the rest.
+
 ### "Don't ask again" for a runner command, and for edits in the project
 
-A yes for the rest of the session is an exact rule (`Bash(mytool build ./x)`), except for edits inside the project and for a short table of runner commands (`internal/perm/runner.go`: `go test|build|vet`, `npm test|run`, `pytest`, `cargo test|build|check`, `make`, `git add|commit|status`), where it is the prefix (`Bash(go test:*)`): a person doing test-driven work is not asked again for every package. An edit is never repeated exactly, so a yes to an edit inside the project (`Edit(<root>/**)`) is a yes to edits inside it, as accept-edits mode would give; an edit outside the project stays exact, and what the project keeps asked about (`ask` rules, the protected configuration directories) or denied (`.git`, credentials) stays so, whatever was allowed. The dialog names what it remembers ("don't ask again for "go test" commands", "...for edits in this project"), the engine tells it (`Request.Remembers`). What this adds: any arguments, among them flags such as `go test -exec`, which run a program of the model's choosing. A test run already executes whatever tests the repository has (a model that can write a test file can run anything through `go test`), so the prefix gives up little that the exact rule did not. What it does not cover stays asked about: another subcommand (`go run`), a chain (`go test ./a && rm -rf x`), a command with an environment assignment that steers what runs or wrappers (`sudo`, `timeout`). The rule never names the directory the command ran in, so a yes for `cd <tree> && ./bin/app` covers `./bin/app` in every worker's tree. It is never offered for shells, interpreters, `rm`, `sudo`, `curl` or anything not in the table; a no stays exact, nothing beyond the session is widened, and an unattended session has nobody to give the yes.
+A yes for the rest of the session is an exact rule (`Bash(mytool build ./x)`), except for edits inside the project and for a short table of runner commands (`internal/perm/runner.go`: `go test|build|vet`, `npm test|run`, `pytest`, `cargo test|build|check`, `make`, `git add|commit|status`), where it is the prefix (`Bash(go test:*)`): a person doing test-driven work is not asked again for every package. An edit is never repeated exactly, so a yes to an edit inside the project or inside a child agent's tree (`Edit(./**)`, which holds in the checkout and in every agent's tree, as the project's relative rules do) is a yes to edits inside it, as accept-edits mode would give; an edit outside the project stays exact, and what the project keeps asked about (`ask` rules, the protected configuration directories) or denied (`.git`, credentials) stays so, whatever was allowed. The dialog names what it remembers ("don't ask again for "go test" commands", "...for edits in this project"), the engine tells it (`Request.Remembers`). What this adds: any arguments, among them flags such as `go test -exec`, which run a program of the model's choosing. A test run already executes whatever tests the repository has (a model that can write a test file can run anything through `go test`), so the prefix gives up little that the exact rule did not. What it does not cover stays asked about: another subcommand (`go run`), a chain (`go test ./a && rm -rf x`), a command with an environment assignment that steers what runs or wrappers (`sudo`, `timeout`). The rule never names the directory the command ran in, so a yes for `cd <tree> && ./bin/app` covers `./bin/app` in every child's tree. It is never offered for shells, interpreters, `rm`, `sudo`, `curl` or anything not in the table; a no stays exact, nothing beyond the session is widened, and an unattended session has nobody to give the yes.
 
 The answer is offered only when the rules it adds would let the same request through (`internal/perm/ask.go`): a rule is a command's words,
 so one with a variable in it (`rm -f "$F"`) would allow whatever the variable holds next time, and one for a program that reads its code
@@ -248,29 +272,7 @@ not put to the person again in the same session: a repeat is refused at once wit
 soulver.io needs approval`) is the same question for every URL of that host; any other question is the same when its request is, as
 coalesced questions are. A yes is not recorded this way: a yes for the session becomes a rule, and a yes for once is asked for again.
 Changing the mode, or adding or removing a rule (`/allow`, the web interface's rules), forgets the recorded refusals, so those
-questions are asked again. In a team, the scout's role prompt tells it to plan its web research and, after a refused fetch, to go on
-from what it knows rather than try another host or tool for the same purpose.
-
-### The manager's answers
-
-In a team, a worker's question that the engine marks routine is put to the manager before the person (`permissions.manager_approves`,
-`docs/SWARM-PROTOCOL.md` section 2). The class is the engine's: an action whose files all resolve inside the workspace, that reaches no
-network but this machine, that no `ask` rule, built-in protection or high-risk marker covers, and that is not a package install, a
-download, a signal to another process or a container, service or scheduler command. The one install that is routine is the one the tests
-preset allows, into a virtual environment of the workspace from the package index (below); the manager is told that it reaches the index.
-A program is judged by its name wherever it is run from: `.venv/bin/pip install --index-url ...` and `/usr/bin/pip install` are installs,
-and never reach the manager. The manager is a model reading the worker's
-command as data; what it approves runs with the mode's rights, inside those bounds. An unlisted program it approves (`./bin/app`,
-`python3 tools/gen.py`) can do whatever the program does, as it could after a person's yes; the bound is the class, not the
-program. Its answers are never remembered as rules, and `--manager-approves=false` puts every question to the person.
-
-A question the person leaves unanswered can go to the manager too, when the person chose so: `permissions.manager_answers_after`
-(`--manager-answers-after`) is how long it waits for the person first, and `permissions.manager_answers_up_to` the most dangerous kind the
-manager may then answer (`low`, routine only; `medium`, the default, also the network, files outside the workspace and commands that
-cannot be checked beforehand; `high`, also the high-risk class, guarded paths and the person's `ask` rules). Both are off unless set,
-and both are security-sensitive: a project file sets them only when the project is trusted. The manager is told the question is not
-routine and that a no is the safe answer when in doubt; its answer withdraws the person's question, which says who answered, and is
-never remembered as a rule.
+questions are asked again.
 
 ### Environment assignments, formatters and git
 
@@ -294,6 +296,20 @@ few more) read their operands: `git add .` and `git fetch .` are not writes into
 yes can be remembered. Every other git subcommand that is not read-only (`checkout`, `reset`, `merge`, `stash`, `clean`) keeps the analysis
 of an unlisted command, whose operands may be written.
 
+A read-only git command asks in a repository whose configuration names a program git would run for it (`core.fsmonitor`, a filter, a
+diff driver, a gpg program, an include). The listing forms that read only refs, names and configuration (`worktree list`, `branch` and
+`tag` without `--format`, `remote -v`, `config --get`, `rev-parse`, `show-ref`, `ls-tree`) start none of these and are judged without
+it. `git SUB --help` opens the manual in the configured viewer and asks; `git --help` prints the common commands. The usage text of a
+known program (`node --help`, `go help test`, `python3 -m venv --help`) is read-only; `python -m venv --help` asks in a directory that
+holds a `venv.py` or `venv/`, which python would import first, and programs that may run the project's code or fetch a pinned version
+before they parse `--help` (`yarn`, `npx`, `cargo`, `make`, `pytest`) are not on the list. A command substitution that runs `seq` on
+literal numbers (`for i in $(seq 1 40); do ...; done`) prints numbers only, so a polling loop of read-only commands is read-only; its
+loop variable is still unknown where a file name uses it.
+
+`mkdir`, `touch` and `rmdir` change only the path they name: `mkdir -p /tmp/run` with the home directory below `/tmp/run` is a write
+outside the workspace (whose question says that scratch files go in `$TMPDIR`), not a write into `~/.ssh`. `rm` reaches below its
+operand.
+
 A test runner given paths to find tests in (`pytest .`, `python -m pytest tests`, `python -m unittest discover -s tests`, `node --test .`)
 reads them: `node --test .` is not a write into every directory of the project, so the `Edit(./.sleipnir/**)` ask rule does not stop it.
 Only the runner's options that name no file to write are recognised (patterns, counts, reporters by name, a start directory); any other
@@ -309,17 +325,16 @@ file a `file:` URL names, which an upload also writes. What it cannot name keeps
 not on its list, a config file (`-K`, whose options are not read), a file name the server picks (`-J`), a URL whose scheme or `file:`
 path is only known when the command runs, and an output name filled from a URL glob (`#1`).
 
-A writer confined to its own tree shares the repository's refs with the person's checkout, so moving a branch is not a file access the
-tree check sees. Git commands that would move the checkout's branch or a branch of the run (`sleipnir/...`: the integration branch and
-the agents' trees) are refused with an `isolation:` reason: `git update-ref` (and `--stdin`), `git symbolic-ref`, `git branch -f`, `-C`,
-`-d`/`-D` and `-m`/`-M`, `git push .` and a `git fetch` refspec whose destination is a local branch. Only the merge queue moves those;
-a branch moved without its files makes merged work look undone. The agent's own branch may still be moved (not renamed or deleted),
+A child confined to its own tree shares the repository's refs with the person's checkout, so moving a branch is not a file access the
+tree check sees. Git commands that would move the checkout's branch or a branch of the session's trees (`sleipnir/...`) are refused with
+an `isolation:` reason: `git update-ref` (and `--stdin`), `git symbolic-ref`, `git branch -f`, `-C`, `-d`/`-D` and `-m`/`-M`, `git push .`
+and a `git fetch` refspec whose destination is a local branch. A branch moved without its files makes merged work look undone. The agent's own branch may still be moved (not renamed or deleted),
 and branches outside the run are the ordinary rules' business.
 
 The session's scratch directory (`$TMPDIR`) is every agent's: a writer confined to its own tree writes there, and an `ask` rule about the
 state directory (where the scratch directory lives) does not ask about it; `deny` rules and the built-in protections still apply. A name
 in it whose rest is only known when the command runs (`"$TMPDIR/$X"`) could leave it with a `../`, so the rule asks, and the question says
-that the variable is the cause; it is never routine.
+that the variable is the cause.
 
 `bypass` asks only about the very dangerous: the high-risk class, and a write into a directory whose contents steer later sessions
 (`.sleipnir/`, `.claude/`, `.agents/skills/`, git hooks and config). A file whose name is only known when the command runs (`cat "$F"`, `echo x > "$OUT"`)
@@ -399,8 +414,8 @@ The tests preset (`--allow tests`, the fourth answer of a question about a build
 Python virtual environment of the workspace (`Bash(python:venv)`, `internal/perm/venv.go`): creating one (`python -m venv DIR`,
 `virtualenv DIR`, `uv venv [DIR]`), installing packages into it with its own pip (`DIR/bin/pip install`, `DIR/bin/python -m pip install`,
 `uv pip install --python DIR/bin/python`), and running the tests with it (`DIR/bin/python -m pytest`, `DIR/bin/pytest`). In `default` mode
-these are routine questions, which the manager of a team may answer. It is the one place where an allowed or routine command reaches
-beyond this machine: the package index pip or uv is configured with. Read-only roles (those a project defines with `readonly: true`) hold only the run
+these are questions, and an install's question says that it reaches the package index. It is the one place where an allowed command
+reaches beyond this machine: the package index pip or uv is configured with. Read-only children hold only the run
 part (`Bash(python:venv-tests)`): they run the tests and checks with an environment the writers made, and never create one or install into it.
 
 What an install does is run code from the internet with the user's rights: a source distribution's build code runs during the install,
@@ -422,7 +437,7 @@ The preset does not make that safer than it is; it keeps the install where the t
   where packages come from (`-i`, `--index-url`, `--extra-index-url`, `-f`, `--trusted-host`, `--no-index`, uv's `--index` and
   `--config-file`) or where they go (`--target`, `--prefix`, `--root`, `--user`, `--src`, `--break-system-packages`, uv's `--system`), a
   URL or a repository (`git+https://...`, `name @ https://...`), a file outside the workspace, and `uv pip install` without `--python`
-  (uv would pick an environment by itself) ask, and are not routine. So do `pip install` of the system or the user's Python, `python -m
+  (uv would pick an environment by itself) ask. So do `pip install` of the system or the user's Python, `python -m
   pip install`, and every other installer, as before.
 * What the project's own files say is the project's: a requirement file can name an index or a URL, `pyproject.toml` can name direct
   references and a build backend, `setup.py` runs, a `pip.conf` inside the environment and `[tool.uv]` settings apply. A model that can
@@ -432,8 +447,7 @@ The preset does not make that safer than it is; it keeps the install where the t
 * The checks are made when the command is judged: a link swapped into the environment between the check and the install is not seen.
 
 To keep installs to a person, do not give the session the tests preset (`default` mode, no `--allow tests`), answer the question about a
-build command without its fourth answer, or add `"deny": ["Bash(python:venv)"]` (or `"ask"`); `--manager-approves=false` keeps them from
-the manager.
+build command without its fourth answer, or add `"deny": ["Bash(python:venv)"]` (or `"ask"`).
 
 ### A loop over files that are written out
 
@@ -458,8 +472,8 @@ Call `harden.Process()` first thing in `main` (`cmd/sleipnir` does). It never fa
 | ChatGPT sign-in | `sleipnir login chatgpt` keeps the sign-in (access, refresh and ID tokens, the client id OpenAI issued, a host id) in `~/.sleipnir/chatgpt.json` (mode 0600, written atomically). Only `internal/chatgptauth` reads it: the tools and child processes of a session never see a token, and the file is guarded like the other token files of the home directory (a model's read or write of it asks). The sign-in is sent to the provider's own address only: no environment variable and no project file can name another. The redirect is a loopback port that answers one request with the right state; an ID token is checked for issuer, audience, nonce and expiry (not its signature: it came straight from the token endpoint over TLS, which OpenID Connect allows to stand in for it). `sleipnir logout chatgpt` revokes the refresh token. The plan's model list is kept under the state directory's `cache/` with slugs, names and context windows only; a session asks for it only with an access token that needs no renewal, so a deadline never cuts a renewal off midway and loses the rotated refresh token | same | same |
 | Stored keys | `sleipnir login` keeps a key in `~/.sleipnir/auth.json` (mode 0600, written atomically, never in `config.json`, which people share), keyed by the provider's key variable. At start `config.LoadStoredKeys` hands them to `harden.Provide`: they live in the process's memory like a moved key, an environment variable of the same name wins (including one that `harden.MoveKeys` has already taken out of the environment: a stored key never replaces it, and `harden.SourceOf` says whether the environment or the file supplies the key in use), and no tool or child process sees them. The file is under `~/.sleipnir`, so a model's write to it asks in every mode. It is as safe as the user's home directory: another program running as the same user can read it, as it can read `~/.ssh` | same | same |
 | Keys out of the harness's own environment | `cmd/sleipnir` calls `harden.Process(harden.MoveKeys())`: provider API keys (every variable ending in `API_KEY`, and any credential the configuration names, such as a provider's `api_key_env`) move into memory and are unset, so no child that inherits the environment (git, hooks, verifiers, MCP servers) receives them. Every reader goes through `harden.Secret` (a source-level test, `TestReadersOfCredentialsUseSecret`, fails on a new `os.Getenv` of a credential; `TestKeysLeaveTheEnvironmentButStillReachTheirReaders` runs the real code paths in a child that did what `main` does). MCP `${NAME}` references still resolve against the same set of variables as before, held keys included, and approving a project entry still lists the variables it asks for. On macOS and Windows this keeps keys out of children, not out of `ps eww` for the harness itself: the key was in the environment when the process started | same | same |
-| Scratch files of commands | `TMPDIR` is `<state>/sessions/<id>/tmp` (0700) for every command of a session (not for a rollout, which brings its own environment). The permission engine treats that directory as part of the workspace of every agent (an isolated writer included) and knows `$TMPDIR`, so `echo x > "$TMPDIR/out-$$.json"` and `go build -o $TMPDIR/x` need no question in `accept-edits` mode; the runtime context tells the model that scratch files go there and that `/tmp` asks, and a refusal of any other place names the directory. A program that ignores `TMPDIR` and writes `/tmp` is still asked about | same | same |
-| Process tree cleanup | Own session and process group, SIGTERM then SIGKILL of the group; strays are reaped at shutdown, including background processes a finished command left running with its output sent elsewhere (`nohup server >log 2>&1 &`); a team worker's are reaped when its run ends (background jobs stay until `bash_kill` or shutdown) | same | Windows task and integration verifiers use Job Objects to terminate descendants on cancellation, timeout, and exit. Other command runners use `taskkill /T`, best effort |
+| Scratch files of commands | `TMPDIR` is `<state>/sessions/<id>/tmp` (0700) for every command of a session (not for a rollout, which brings its own environment). The permission engine treats that directory as part of the workspace of every agent (a worktree child included) and knows `$TMPDIR`, so `echo x > "$TMPDIR/out-$$.json"` and `go build -o $TMPDIR/x` need no question in `accept-edits` mode; the runtime context tells the model that scratch files go there and that `/tmp` asks, and a refusal of any other place names the directory. A program that ignores `TMPDIR` and writes `/tmp` is still asked about | same | same |
+| Process tree cleanup | Own session and process group, SIGTERM then SIGKILL of the group; strays are reaped at shutdown, including background processes a finished command left running with its output sent elsewhere (`nohup server >log 2>&1 &`) (background jobs stay until `bash_kill`, the close of the child agent that started them, or shutdown; what a child's foreground commands left ends with its turn) | same | Command runners end a command's tree with `taskkill /T`, best effort |
 | Self-protection | A guard against the common ways an agent ends processes by name, not a sandbox: the bash tool does not run a command that signals processes picked by a pattern the harness's own command line or name also matches (`pkill -f`, `ps \| grep x \| xargs kill`, `kill $(pgrep -f x)`, also under `sudo` or run by `xargs`), or by the harness's pid, in every mode; ending the harness ends every agent of the session, and the model is told to end what it started by pid. A pid computed when the command runs, a script, or a program other than kill, pkill and killall is not seen | same | the same forms in a POSIX shell; `taskkill` and `Stop-Process` are not checked |
 | Shell used | `bash`, else `sh`; the working directory persists between calls | same | `pwsh`, `powershell` or `cmd`; no working-directory persistence, no cwd guard |
 | Terminal safety of tool output | `tools.SanitizeForTerminal` strips escape sequences, C0/C1 controls, bidi and other invisible characters and CRs; the shell tool already cleans its own output as it reads it. The UI must call the helper for file, web and listing text before printing | same | same |
@@ -484,7 +498,7 @@ services use for untrusted repositories: the agent loop outside, commands stream
 
 | | |
 |---|---|
-| Files | the project root (and the team's worktrees directory) mounted read-write at their own paths; nothing else of the host. `/tmp` and `HOME` are an in-memory filesystem. A directory that is your home or holds it, the root, or a link to either, is refused |
+| Files | the project root (and the session's worktrees directory) mounted read-write at their own paths; nothing else of the host. `/tmp` and `HOME` are an in-memory filesystem. A directory that is your home or holds it, the root, or a link to either, is refused |
 | Git | the repository's `.git/config`, `config.worktree`, `hooks` and `info` are mounted read-only over the project, and `.git` itself is a mount point of its own, so that it cannot be renamed away and replaced by a copy; a linked worktree's `.git` file is read-only. A command therefore cannot set `core.fsmonitor`, `core.hooksPath` or a hook that your own `git` on the host would then run (the harness's own git calls turn hooks and fsmonitor off in any case). The rest of `.git` (refs, objects, the index) stays writable for commits made inside; after running code you do not trust, treat the clone as you would the code, or scan a fresh clone |
 | Network | none (`--network none`, or disconnected after the Go module fetch above) unless `--sandbox-network`, which a session needs only to install dependencies |
 | Privileges | the host user's uid and gid, every capability dropped, `no-new-privileges`, an init that reaps orphans |
@@ -498,7 +512,7 @@ A command stopped by the harness (a timeout, an interrupt) is stopped inside the
 what it started running. Each command runs with a variable naming its run, which every process it starts inherits; the stop
 finds them by it, so nothing is written inside the container to track a command. Files the agents' tools write and files commands write are the same files, owned by you. What the
 container cannot protect is what you mount: a command can change anything in the project, as it can on the host, and
-checkpoints and the merge queue still review that. Exercised by `internal/sandbox` (`TestSandboxRunsCommandsInside`,
+checkpoints still record that. Exercised by `internal/sandbox` (`TestSandboxRunsCommandsInside`,
 `TestSandboxStopReachesInside`) against a real engine.
 
 ### The wrapper underneath
@@ -550,7 +564,7 @@ do not inspect dependencies or sandbox an approved test.
 * **Windows.** No hardening of the harness process at all. The shell is PowerShell or `cmd`, and the permission engine's shell
   analysis is written for POSIX syntax, so its verdicts on those command lines are not reliable. File-tool permissions normalize
   native separators, preserve drive and UNC roots, follow symlinks and junctions, and enforce workspace boundaries, credential
-  protections, and worker confinement. Required Windows tests exercise local paths and real file tools; UNC root handling is
+  protections, and worktree confinement. Required Windows tests exercise local paths and real file tools; UNC root handling is
   checked without a network share. Permission-rule patterns use forward slashes (`Read(C:/project/src/**)`); backslashes escape
   glob characters. Device namespaces, alternate streams, drive-relative paths, and names ending in dots or spaces are refused.
   Windows system-directory protection and shell analysis remain incomplete. Session recordings (the journal and its blobs)
@@ -590,7 +604,7 @@ around who may make one. The code is `internal/web` (`doc.go` states the rules; 
 | Injected markup | The Content-Security-Policy allows scripts, styles, fonts, images and connections from the server's own origin only (inline style attributes and `data:` images excepted), and forbids framing, forms and `<base>`; `nosniff`, frame denial, no referrer, same-origin opener and resource policies and `no-store` are on every response, errors and streams included. JSON is HTML-escaped. The page is built from files in the binary, which a test reads for inline script, inline handlers and remote references. |
 | Privilege escalation through the page | What raises privilege (bypass or yolo mode, trusting a project, an allow rule the session did not have, removing a deny or ask rule, a verify command, approving a tool server, adding a schedule, updating the binary, restoring files, and a command started from the page whose flags widen its own privileges) requires a second step: a confirmation id that is single use, valid for a minute, bound to the session that asked and to one scope. The decision is taken where the effect happens, on the final settings (typed flags over staged launch settings, the parsed value of every flag as Go's flag package reads it), so a slash line, a staged setting or a restart cannot get around it: the server answers 428 with the scope and the reasons, and the page asks the person. |
 | What a question shows | A permission question shows the whole command (up to the shell tool's own limit) and the whole change of an edit (up to 256 KiB), with control and bidirectional characters made visible. A command or change that is longer than the page can show is refused without asking, with the reason sent to the model; a value shaped like a secret is never sent to the page. A question waits for its answer; it is refused only after `--ask-timeout` or when no page has had the interface open for `--ask-grace`, when either is set. |
-| Provider keys in commands the page starts | A command that needs the provider keys (the doctor, `models`, `run`, `swarm`, `rl`, scheduled jobs) receives them on an inherited pipe that it reads first thing in `main`, never in its environment, so they are not in `/proc/<pid>/environ` for the life of the command. A run that names its own endpoint (`--base-url`, `--api-key-env`, `--policy-host`) gets no keys. In the moment between the child starting and reading the pipe, a process of the same user could still open `/proc/<child>/fd/N`; that window is much narrower than the whole run. |
+| Provider keys in commands the page starts | A command that needs the provider keys (the doctor, `models`, `run`, `rl`, scheduled jobs) receives them on an inherited pipe that it reads first thing in `main`, never in its environment, so they are not in `/proc/<pid>/environ` for the life of the command. A run that names its own endpoint (`--base-url`, `--api-key-env`, `--policy-host`) gets no keys. In the moment between the child starting and reading the pipe, a process of the same user could still open `/proc/<child>/fd/N`; that window is much narrower than the whole run. |
 | Leaks through logs and errors | Logs never carry bodies, query strings, the token, cookie values, confirmation ids or held provider keys (they are masked wherever they appear); a request cannot forge log lines; a panic is a generic 500 and a masked log line; error bodies are short, uncacheable JSON with no paths, no credentials and no body content (a rejected field is named, bounded and escaped). |
 
 **What the token protects.** Whoever holds it can do everything the page can do: read sessions, start agents, answer

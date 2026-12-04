@@ -5,7 +5,7 @@
 //
 //   - A path is canonicalised exactly once (cleaned, made absolute against
 //     Env.Cwd, symlinks resolved) and that one spelling is what permissions, the
-//     swarm Guard, snapshots and FileState all see. Two agents that reach the same
+//     write Guard, snapshots and FileState all see. Two agents that reach the same
 //     file through different names must collide, never race.
 //   - Anything that mutates a file holds a per-path lock across
 //     "read current content, check it is fresh, write", because FileState can only

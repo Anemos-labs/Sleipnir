@@ -168,8 +168,8 @@ func (s *Server) routes() {
 	m.HandleFunc("/api/anomalies", s.withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
 		s.writeJSON(w, http.StatusOK, sess.Anomalies())
 	}))
-	m.HandleFunc("/api/swarm", s.withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
-		s.writeJSON(w, http.StatusOK, sess.Swarm())
+	m.HandleFunc("/api/tree", s.withSession(func(w http.ResponseWriter, r *http.Request, sess *Session) {
+		s.writeJSON(w, http.StatusOK, sess.Tree())
 	}))
 	m.HandleFunc("/api/layers", s.withSession(s.handleLayers))
 	m.HandleFunc("/api/events", s.withSession(s.handleEvents))

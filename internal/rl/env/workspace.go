@@ -257,8 +257,8 @@ func (m *Workspaces) IsolationPrefix(task rl.Task) []string {
 	return m.local.netIso.wrap(m.local.shell, nil)
 }
 
-// CommandPrefix is the argv prefix the agent's own commands (its shell, the
-// swarm's done check) run under in ws: the confinement sandbox when commands
+// CommandPrefix is the argv prefix the agents' own commands (their shells) run
+// under in ws: the confinement sandbox when commands
 // are confined (the workspace's tree, HOME and TMPDIR writable, its snapshot's
 // objects readable, network only for tasks that need it), otherwise the
 // network-only prefix of IsolationPrefix. The prefix ends in "--" or is empty.

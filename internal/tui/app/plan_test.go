@@ -23,9 +23,9 @@ func planEvents(b *statetest.Builder) []events.Event {
 		return b.Emit("w-1", events.TypeModelResponse, p)
 	}
 	return []events.Event{
-		b.Emit("", events.TypeSessionStart, map[string]any{"model": "gpt-6-luna", "provider": "chatgpt", "swarm": true,
+		b.Emit("", events.TypeSessionStart, map[string]any{"model": "gpt-6-luna", "provider": "chatgpt",
 			"models": map[string]any{"gpt-6-luna": map[string]any{"source": "table", "plan": true, "input_per_m": 0.1, "output_per_m": 0.5, "cache_read_per_m": 0.01, "ttl_s": 300}}}),
-		b.Spawn("w-1", "backend", "T1", "mgr"),
+		b.Spawn("w-1", "main", "code"),
 		b.Request("w-1", "w-1.1", "gpt-6-luna", "pk", statetest.Sec{Name: "shared", Tokens: 100}),
 		resp("w-1.1"),
 		b.Request("w-1", "w-1.2", "gpt-6-luna", "pk", statetest.Sec{Name: "shared", Tokens: 100}),
@@ -33,8 +33,8 @@ func planEvents(b *statetest.Builder) []events.Event {
 	}
 }
 
-// A plan's session shows its usage at the API list price, marked "≈ … plan", in the header, the cockpit's title bar, its governor
-// panel (with no budget meter filling for it) and the agent table, and the stats page says what the mark means. Nothing of it is a bill.
+// A plan's session shows its usage at the API list price, marked "≈ … plan", in the header and on the agents page, and the stats page
+// says what the mark means. Nothing of it is a bill.
 func TestAPlansSessionShowsTheListPriceMarked(t *testing.T) {
 	st := state.New()
 	st.ApplyAll(planEvents(statetest.NewBuilder()))
@@ -54,35 +54,16 @@ func TestAPlansSessionShowsTheListPriceMarked(t *testing.T) {
 	if !strings.Contains(head, "≈$0.0076 plan") {
 		t.Errorf("the header: %s", head)
 	}
-	d := CockpitData(sn, CockpitOptions{})
-	if !d.Plan || d.Billed != 0 || math.Abs(d.Spend-0.0076) > 1e-12 || len(d.Agents) != 1 || !d.Agents[0].Plan {
-		t.Fatalf("the cockpit's data: plan %v billed %v spend %v agents %+v", d.Plan, d.Billed, d.Spend, d.Agents)
+	tree, _ := agentTree(sn, 120, widget.MonoPalette(), false, "")
+	if screen := plainText(tree); !strings.Contains(screen, "≈$0.0076 plan") {
+		t.Errorf("the agents page does not show the plan's figure:\n%s", screen)
 	}
-	screen := plainText(Cockpit(sn, 140, 40, 0, widget.MonoPalette(), CockpitOptions{NoAnim: true}))
-	if !strings.Contains(screen, "≈$0.0076 plan") || !strings.Contains(screen, "≈$0.008") {
-		t.Errorf("the cockpit does not show the plan's figure:\n%s", screen)
-	}
-	// the COST column has room for the mark: a cost under a twentieth of a cent has four decimals and is not cut
-	small := []widget.AgentRow{{ID: "main", Role: "worker", Cost: 0.0003, Plan: true, Hit: 0.5}}
-	if table := plainText(widget.AgentTable(small, 110, 0, widget.MonoPalette())); !strings.Contains(table, "≈$0.0003") {
-		t.Errorf("the agent table cuts a plan's cost:\n%s", table)
-	}
-	d.Budget = 5 // a budget counts what is billed: the plan's figure is not drawn against it
-	gov := plainText(widget.Dashboard(d, 140, 40, 0, widget.MonoPalette()))
-	if !strings.Contains(gov, "billed $0/$5") || strings.Contains(gov, "$0.0076/$5") {
-		t.Errorf("the budget is drawn against the plan's figure:\n%s", gov)
-	}
-	d.Billed, d.Spend = 2.5, 2.5076 // a session that mixes billed usage with the plan's: the meter is the bill's
-	if gov := plainText(widget.Dashboard(d, 140, 40, 0, widget.MonoPalette())); !strings.Contains(gov, "billed $2.50/$5") || !strings.Contains(gov, "≈$2.51 plan") {
-		t.Errorf("a mixed session's budget meter:\n%s", gov)
-	}
-
 	k := goldenLook(true)
-	got := k.turnSummary(2*time.Second, TurnResult{Steps: 2, ListUSD: 0.0076, Plan: true}, 100).Plain()
+	got := k.turnSummary(2*time.Second, 2, TurnResult{Steps: 2, ListUSD: 0.0076, Plan: true}, 100).Plain()
 	if !strings.Contains(got, "≈$0.0076 plan") {
 		t.Errorf("the turn's record: %q", got)
 	}
-	if got := k.turnSummary(2*time.Second, TurnResult{Steps: 2, CostUSD: 0.0076}, 100).Plain(); strings.Contains(got, "≈") || strings.Contains(got, "plan") {
+	if got := k.turnSummary(2*time.Second, 2, TurnResult{Steps: 2, CostUSD: 0.0076}, 100).Plain(); strings.Contains(got, "≈") || strings.Contains(got, "plan") {
 		t.Errorf("a billed turn is marked as a plan's: %q", got)
 	}
 }
@@ -93,7 +74,7 @@ func TestAPlanAnswerWithNoListPriceIsStillAPlans(t *testing.T) {
 	p := statetest.ResponsePayload("w-1.1", "gpt-next-x", 100, 0, 0, 10, 0)
 	p["list_usd"] = 0.0
 	st := state.New()
-	st.ApplyAll([]events.Event{b.Spawn("w-1", "backend", "T1", "mgr"), b.Request("w-1", "w-1.1", "gpt-next-x", "pk", statetest.Sec{Name: "shared", Tokens: 100}),
+	st.ApplyAll([]events.Event{b.Spawn("w-1", "main", "code"), b.Request("w-1", "w-1.1", "gpt-next-x", "pk", statetest.Sec{Name: "shared", Tokens: 100}),
 		b.Emit("w-1", events.TypeModelResponse, p)})
 	sn := st.Snapshot()
 	if sp := sn.Spend(); !sp.Plan || sp.Shown() != 0 {

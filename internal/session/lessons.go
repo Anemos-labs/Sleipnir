@@ -35,7 +35,8 @@ const (
 	lessonsEarlier    = 8 // earlier lessons the distiller is shown, which a new one may replace
 )
 
-// lessonMemory is a session's lesson memory: the store under ~/.sleipnir and the endpoints that embed and rerank.
+// lessonMemory is a session's lesson memory: the store under ~/.sleipnir and the endpoints that embed and rerank (the memory's
+// semantic search, semanticMemory).
 type lessonMemory struct {
 	store *lessons.Store
 	emb   *lessons.HTTPEmbedder // nil without an embedder: lessons are found by keyword alone
@@ -58,28 +59,22 @@ func (s *Session) roleRef(role string) string {
 	return s.cfg.Models.Roles[role]
 }
 
-// buildLessons turns the lesson memory on when the session has the global memory and the lessons plugin is on. Lessons are
-// found by keyword, and by meaning too when the embedder role names a model.
-func (s *Session) buildLessons() error {
-	if s.opts.NoMemory || !s.pluginOn(plugin.Lessons) {
+// buildLessons builds the memory's search by meaning (buildSemantic) when the session has the global memory and the memory tool or
+// the lessons plugin is on, and turns the lesson memory on when the lessons plugin is. Lessons are found by keyword, and by meaning
+// too when the search has an embedder.
+func (s *Session) buildLessons(ctx context.Context) error {
+	if s.opts.NoMemory || (!s.pluginOn(plugin.Lessons) && !s.pluginOn(plugin.MemoryTool)) {
 		return nil
 	}
-	m := &lessonMemory{store: lessons.NewStore(filepath.Join(stateRoot(s.opts.Home), "lessons.json"))}
-	if ref := s.roleRef(EmbedderRole); ref != "" {
-		base, key, headers, model, err := s.rawEndpoint(ref)
-		if err != nil {
-			return fmt.Errorf("embedder model %s: %w", ref, err)
-		}
-		m.emb = lessons.NewHTTPEmbedder(base, key, model, headers, nil)
+	sem, err := s.buildSemantic(ctx)
+	if err != nil {
+		return err
 	}
-	if rref := s.roleRef(RerankerRole); rref != "" {
-		base, key, headers, model, err := s.rawEndpoint(rref)
-		if err != nil {
-			return fmt.Errorf("reranker model %s: %w", rref, err)
-		}
-		m.rr = lessons.NewHTTPReranker(base, key, model, headers, nil)
+	s.semantic = sem
+	if !s.pluginOn(plugin.Lessons) {
+		return nil
 	}
-	s.lessons = m
+	s.lessons = &lessonMemory{store: lessons.NewStore(filepath.Join(stateRoot(s.opts.Home), "lessons.json")), emb: sem.emb, rr: sem.rr}
 	return nil
 }
 
@@ -118,6 +113,7 @@ func (s *Session) GoalStart(ctx context.Context, g *goal.State) string {
 	if s.lessons == nil || g == nil {
 		return msg
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, lessonsTimeout)
 	defer cancel()
 	m := s.lessons
@@ -126,8 +122,24 @@ func (s *Session) GoalStart(ctx context.Context, g *goal.State) string {
 		k = lessonsCandidates
 	}
 	found, err := m.store.RetrieveIn(ctx, m.embedder(), g.Objective, lore.Key(s.opts.Root), k)
+	if err != nil && m.emb != nil && parent.Err() == nil {
+		// Embeddings that cannot be read (an endpoint down or slower than lessonsTimeout) leave the lessons found by keyword.
+		s.notice("", "lesson memory: the embeddings could not be read ("+short(provider.SanitizeText(err.Error(), 200), 200)+"); lessons are found by keyword")
+		found, err = m.store.RetrieveIn(ctx, nil, g.Objective, lore.Key(s.opts.Root), k)
+	}
+	reranked := false
 	if err == nil && m.rr != nil {
-		found, err = lessons.Rerank(ctx, m.rr, g.Objective, found, lessonsShown)
+		ranked, rerr := lessons.Rerank(ctx, m.rr, g.Objective, found, lessonsShown)
+		switch {
+		case rerr == nil:
+			found, reranked = ranked, true
+		case ctx.Err() == nil:
+			// The lessons the first stage found still serve, in its order.
+			s.notice("", "lesson memory: the reranker could not be asked ("+short(provider.SanitizeText(rerr.Error(), 200), 200)+"); the lessons are in the order they were found")
+			found = found[:min(len(found), lessonsShown)]
+		default:
+			err = rerr
+		}
 	}
 	s.chargeLessons()
 	if err != nil {
@@ -138,7 +150,7 @@ func (s *Session) GoalStart(ctx context.Context, g *goal.State) string {
 	for _, l := range found {
 		g.Lessons = append(g.Lessons, l.ID)
 	}
-	s.Log.Emit("", "lessons.retrieve", map[string]any{"ids": g.Lessons, "reranked": m.rr != nil})
+	s.Log.Emit("", "lessons.retrieve", map[string]any{"ids": g.Lessons, "reranked": reranked})
 	if block := lessons.Render(found); block != "" {
 		msg += "\n\n" + block
 	}
@@ -174,6 +186,12 @@ func (s *Session) goalEnded(ctx context.Context, g *goal.State, won bool, outcom
 				}
 			}
 			saved, err = m.store.Save(ctx, m.embedder(), drafts)
+			if err != nil && m.emb != nil && ctx.Err() == nil {
+				// An embeddings endpoint that fails does not cost what the goal taught: the lessons are kept without vectors, found by
+				// keyword.
+				s.notice("", "lesson memory: the embeddings could not be read ("+short(provider.SanitizeText(err.Error(), 200), 200)+"); the lessons are kept without them")
+				saved, err = m.store.Save(ctx, nil, drafts)
+			}
 		}
 	}
 	s.chargeLessons()
@@ -240,17 +258,17 @@ func (s *Session) distill(ctx context.Context, g *goal.State, outcome string, ea
 	return drafts, nil
 }
 
-// chargeLessons adds what the embeddings and rerank endpoints reported since the last call to the session's spend.
+// chargeLessons adds what the embeddings and rerank endpoints of the memory reported since the last call to the session's spend.
 func (s *Session) chargeLessons() {
-	if s.lessons == nil {
+	if s.semantic == nil {
 		return
 	}
 	var usd float64
-	if s.lessons.emb != nil {
-		usd = s.lessons.emb.TakeUsage().Cost
+	if s.semantic.emb != nil {
+		usd = s.semantic.emb.TakeUsage().Cost
 	}
-	if s.lessons.rr != nil {
-		usd += s.lessons.rr.TakeUsage().Cost
+	if s.semantic.rr != nil {
+		usd += s.semantic.rr.TakeUsage().Cost
 	}
 	if usd > 0 {
 		s.mu.Lock()

@@ -3,22 +3,15 @@ package state
 import "time"
 
 // The bounds of a State. A session of any length holds at most this much: when a cap is reached the oldest finished entry is
-// evicted (agents, tasks, prefixes) or overwritten (the rings), and what could not be kept is counted in Stats.
+// evicted (agents, prefixes) or overwritten (the rings), and what could not be kept is counted in Stats.
 const (
-	// MaxAgents bounds the agents a State tracks. A swarm is 10 to 50 agents (a swarm runs at most 24 workers unless swarm.max_workers says otherwise); when the cap
-	// is reached the agent that has been idle, done or failed the longest makes room for a new one, and a new agent is
-	// dropped (Stats.Dropped) only when all MaxAgents are active.
+	// MaxAgents bounds the agents a State tracks: the main agent and its tree of child agents. When the cap is reached the agent
+	// that has been idle, done or failed the longest makes room for a new one, and a new agent is dropped (Stats.Dropped) only
+	// when all MaxAgents are active.
 	MaxAgents = 256
-	// MaxTasks bounds the tasks of the board; it is the board's own limit (swarm.BoardLimits.MaxTasks).
-	MaxTasks = 1000
 
 	// FeedCap is the length of the feed, the ring of short human lines.
 	FeedCap = 200
-	// MailCap is the length of the ring of recent messages.
-	MailCap = 100
-	// MergeCap is the length of the ring of finished merge-queue entries; waiting entries are bounded by MaxMergeWaiting.
-	MergeCap        = 64
-	MaxMergeWaiting = 64
 	// HistCap is the number of hit-ratio samples kept per agent (one per main request).
 	HistCap = 256
 	// MarkCap is the number of sparkline markers (anomalies, compactions, epochs) kept per agent.
@@ -29,9 +22,6 @@ const (
 	AnomalyCap = 16
 	AnomalyLog = 64
 
-	// ActivitySeconds is the width of the activity matrix: the last 120 one-second buckets of event time.
-	ActivitySeconds = 120
-
 	// MaxSections bounds the sections kept from one request (the harness writes four), MaxBreakpoints the breakpoints (at most
 	// four on Anthropic), MaxOpenTools the tool calls tracked as running per agent and MaxOpenRequests the model requests.
 	MaxSections     = 8
@@ -39,9 +29,6 @@ const (
 	MaxOpenTools    = 64
 	MaxOpenRequests = 32
 
-	// MaxLeasesPerAgent and MaxLeases bound the lease table (the swarm's own table holds at most 512 entries).
-	MaxLeasesPerAgent = 16
-	MaxLeases         = 512
 	// MaxPrefixes bounds the prefix groups (one per distinct prefix_key), MaxRiders the agents named in one. The TTL entries are
 	// one per prefix and per agent, so they are bounded by those.
 	MaxPrefixes = 64
@@ -53,14 +40,8 @@ const (
 	MaxPermPaths = 5
 	// MaxModels bounds the models whose prices are remembered (session.start lists at most 24).
 	MaxModels = 64
-	// MaxAlerts and MaxNotes bound what the board's alerts and pending notes keep (the board itself shows 8 and 48).
-	MaxAlerts = 8
-	MaxNotes  = 256
-	// MaxFiles bounds the files named on one task, merge entry or scope; MaxDeps the dependencies of a task.
+	// MaxFiles bounds the files named in one list: a checkpoint's writers, the files of one merge outcome.
 	MaxFiles = 16
-	// MaxStretches is how many stretches of its life a task keeps (Task.History): the newest.
-	MaxStretches = 12
-	MaxDeps      = 16
 	// MaxUnknownTypes bounds the event types counted by name in Stats.Unknown.
 	MaxUnknownTypes = 64
 )

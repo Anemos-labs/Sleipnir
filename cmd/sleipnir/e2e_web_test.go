@@ -315,12 +315,11 @@ func TestWebRefusesWhatItShouldNotServe(t *testing.T) {
 		{"an address without a port", []string{"web", "--addr", "127.0.0.1"}, 1, []string{"bad address"}},
 		{"an argument", []string{"web", "extra"}, 1, []string{"takes no arguments", "sleipnir web -h lists the flags"}},
 		{"an unknown mode", []string{"web", "--mode", "yeet"}, 1, []string{"--mode must be one of default, accept-edits, plan, bypass, yolo"}},
-		{"an unknown isolation", []string{"web", "--isolation", "docker"}, 1, []string{"--isolation must be one of none, worktree"}},
 		{"a negative budget", []string{"web", "--budget-usd", "-1"}, 1, []string{"--budget-usd must not be negative"}},
-		{"a negative team", []string{"web", "--swarm", "-2"}, 1, []string{"--swarm must not be negative"}},
+		{"a negative cap of child agents", []string{"web", "--agents-max", "-2"}, 1, []string{"--agents-max must not be negative"}},
 		{"both resume flags", []string{"web", "--resume", "latest", "--continue"}, 1, []string{"--resume and --continue are alternatives"}},
 		{"a working directory that is not one", []string{"web", "--cwd", missing}, 1, []string{"is not a directory"}},
-		{"a malformed flag", []string{"web", "--swarm", "many"}, 2, []string{"invalid value", "swarm"}},
+		{"a malformed flag", []string{"web", "--agents-max", "many"}, 2, []string{"invalid value", "agents-max"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assertRun(t, w.run("", tc.args...), tc.code, []string{"!http://"}, tc.stderr)
@@ -333,8 +332,8 @@ func TestWebHelpListsTheChatFlagsItTakesAsDefaults(t *testing.T) {
 	r := w.run("", "web", "-h")
 	assertRun(t, r, 0, nil, []string{
 		"usage: sleipnir web [flags]", "token", "loopback", "SSH", "defaults of the sessions started in the page",
-		"-addr", "-open", "-cwd", "-model", "-mode", "-swarm", "-budget-usd", "-isolation", "-verify", "-commit", "-mailman", "-role-model",
-		"-allow", "-trust-project", "-no-mcp", "-resume", "-continue", "127.0.0.1:6969", "8 workers",
+		"-addr", "-open", "-cwd", "-model", "-mode", "-agents-max", "-agents-depth", "-agent-model", "-no-agents", "-budget-usd", "-role-model",
+		"-allow", "-trust-project", "-no-mcp", "-resume", "-continue", "127.0.0.1:6969", "child agents",
 	})
 	if strings.Contains(r.stderr, "-token") {
 		t.Errorf("the help offers a --token flag:\n%s", r.stderr)
@@ -510,9 +509,9 @@ func noTokenIn(t *testing.T, dir string, secrets ...string) {
 	})
 }
 
-// The shop fixture: a team on the mock model whose frontend asks to install a package. The page signs in with the printed address,
+// The shop fixture: the main agent and its children on the mock model, the web child asking to install a package. The page signs in with the printed address,
 // opens the stream from the hello's id, sees the question, is refused an answer in the instant it appeared, answers after the floor,
-// and the worker goes on. No credential of the server reaches a file of the state directory or the project.
+// and the child goes on. No credential of the server reaches a file of the state directory or the project.
 func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("the shop fixture needs git")
@@ -538,8 +537,8 @@ func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 	}
 	ask := frames.waitEv(tab, "ask", nil)
 	q := ask["q"].(map[string]any)
-	if q["agent"] != "fe-1" || fmt.Sprint(q["cmd"]) != "npm install --save-dev vitest" || q["kind"] != "command" || !strings.HasPrefix(fmt.Sprint(q["cwd"]), "worktree ") {
-		t.Fatalf("the question: %v (the command whole, and the worker's tree named rather than its absolute path)", q)
+	if q["agent"] != "web-1" || fmt.Sprint(q["cmd"]) != "npm install --save-dev vitest" || q["kind"] != "command" || q["cwd"] != "." || !strings.Contains(fmt.Sprint(q["scope"]), "(in web-1's worktree ") {
+		t.Fatalf("the question: %v (the command whole, where it runs in the child's copy of the project, and whose copy that is)", q)
 	}
 	qid := fmt.Sprint(q["id"])
 	// An answer sent the moment the question is seen is too soon (the floor is 350 ms; the host's unit tests hold it to the
@@ -558,7 +557,7 @@ func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 		t.Errorf("a second answer = %d", code)
 	}
 	frames.waitEv(tab, "answer", map[string]any{"qid": qid, "by": "you", "choice": 1})
-	frames.waitEv(tab, "state", map[string]any{"id": "fe-1"})
+	frames.waitEv(tab, "state", map[string]any{"id": "web-1"})
 	out := r.stop()
 	if out != "" {
 		t.Errorf("standard output after the address: %q", out)
@@ -567,7 +566,7 @@ func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 	noTokenIn(t, w.project, r.token)
 }
 
-// The orders fixture: a single agent's turn reaches the page; a restart as a team starts a new generation; a second tab opens in a
+// The orders fixture: the main agent's turn reaches the page; a restart with other delegation limits starts a new generation; a second tab opens in a
 // project of the list; the last tab cannot be closed; Ctrl-C ends the server with status 0.
 func TestWebFixtureOrdersTurnRestartAndClose(t *testing.T) {
 	w := newWorld(t, "")
@@ -589,14 +588,14 @@ func TestWebFixtureOrdersTurnRestartAndClose(t *testing.T) {
 		t.Fatalf("message = %d %s", code, body)
 	}
 	frames.waitEv(tab, "say", map[string]any{"who": "you", "text": "and the pagination docs"})
-	eight := 8
-	if code, body := r.api(cookie, "POST", "/api/sessions/"+tab+"/restart", wire.RestartRequest{Kind: "swarm", Swarm: &eight, Fresh: true}); code != 202 {
+	if code, body := r.api(cookie, "POST", "/api/sessions/"+tab+"/restart", wire.RestartRequest{Kind: "restart", Flags: []string{"--agents-max", "8"}, Fresh: true}); code != 202 {
 		t.Fatalf("restart = %d %s", code, body)
 	}
 	frames.waitFor("reset to gen 2", func(f frame) bool { return f.event == "reset" && strings.Contains(string(f.data), `"gen":2`) })
-	frames.waitFor("meta of a team of 8", func(f frame) bool { return f.event == "meta" && strings.Contains(string(f.data), `"swarm":8`) })
-	zero := 0
-	code, body := r.api(cookie, "POST", "/api/sessions", wire.NewSessionRequest{Cwd: physicalDir(w.project), Swarm: &zero})
+	frames.waitFor("meta of a policy of 8 children at once", func(f frame) bool {
+		return f.event == "meta" && strings.Contains(string(f.data), `"maxConcurrent":8`)
+	})
+	code, body := r.api(cookie, "POST", "/api/sessions", wire.NewSessionRequest{Cwd: physicalDir(w.project)})
 	if code != 201 {
 		t.Fatalf("a new session = %d %s", code, body)
 	}

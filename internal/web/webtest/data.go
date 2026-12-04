@@ -45,7 +45,7 @@ func modeOf(path []string) (mode, why string) {
 	case "login":
 		return "tty_only", "Settings > Connections"
 	case "watch":
-		return "tty_only", "the Cockpit shows it live"
+		return "tty_only", "a session's page shows its agents live"
 	case "mock", "rl serve", "daemon":
 		return "server", ""
 	case "inspect":
@@ -111,22 +111,35 @@ func Models() wire.ModelsView {
 		},
 		Favs: []string{"anthropic/claude-sonnet-5-5", "anthropic/claude-haiku-5-5"},
 		Roles: []wire.RoleInfo{
-			{Name: "manager", Code: "mgr", Desc: "coordinates pools and handles direct work"},
-			{Name: "scout", Code: "sc", RO: true, Desc: "reads and reports; cannot write"},
-			{Name: "backend", Code: "be", Desc: "writes server code"},
-			{Name: "frontend", Code: "fe", Desc: "writes the page"},
-			{Name: "tester", Code: "te", Desc: "writes and runs tests"},
+			{Name: "compactor", Desc: "folds an agent's thread when it grows long (default: each agent's own model)"},
+			{Name: "judge", Desc: "judges a standing goal's evidence after each turn (default: the session's model)"},
+			{Name: "fallback", Desc: "answers when the session's model fails for good (default: none)"},
+			{Name: "embedder", Desc: "embeds notes and lessons, so a memory search finds them by meaning (default: keywords only)"},
+			{Name: "reranker", Desc: "orders what a memory search found by relevance (default: none)"},
+			{Name: "vision", Desc: "describes pictures for a model that cannot see them (default: none)"},
 		},
-		RoleOrder:  []string{"scout", "backend", "frontend", "tester"},
-		RoleModels: map[string]string{"scout": "anthropic/claude-haiku-5-5"},
+		RoleOrder:  []string{"compactor", "judge", "fallback", "embedder", "reranker", "vision"},
+		RoleModels: map[string]string{"default": "anthropic/claude-sonnet-5-5", "compactor": "anthropic/claude-haiku-5-5"},
 		Efforts:    []string{"default", "minimal", "low", "medium", "high", "xhigh"},
 		FetchedAt:  1760048000000,
 		// the defaults a new session reads: the page says the configuration does not load when there are none
 		Saved: map[string]wire.SavedModel{
-			"default": {Key: "models.default", Ref: "anthropic/claude-sonnet-5-5", From: "~/.sleipnir/config.json", Layer: "user"},
-			"scout":   {Key: "models.roles.scout", Ref: "anthropic/claude-haiku-5-5", From: ".sleipnir/config.json", Layer: "project"},
+			"default":   {Key: "models.default", Ref: "anthropic/claude-sonnet-5-5", From: "~/.sleipnir/config.json", Layer: "user"},
+			"compactor": {Key: "models.roles.compactor", Ref: "anthropic/claude-haiku-5-5", From: ".sleipnir/config.json", Layer: "project"},
 		},
 		SaveFile: "~/.sleipnir/config.json",
+	}
+}
+
+// Agents is the Agents settings view: the canned delegation policy, saved in the user's file, and the running session's.
+func Agents() wire.AgentsView {
+	saved, session := ShopPolicy(), ShopPolicy()
+	return wire.AgentsView{
+		Saved: saved, Session: &session,
+		Defaults: wire.AgentPolicy{Models: []wire.AgentModel{}, MaxConcurrent: 64, MaxTotal: 1000, MaxDepth: 3, MaxChildren: 32},
+		Kinds:    []string{"plan", "code", "test", "review", "research", "docs"},
+		File:     "~/.sleipnir/config.json",
+		Sources:  map[string]string{"agents.models": "~/.sleipnir/config.json", "agents.max_concurrent": "~/.sleipnir/config.json"},
 	}
 }
 
@@ -135,10 +148,10 @@ func Providers() wire.ProvidersView {
 	return wire.ProvidersView{
 		Providers: []wire.ProviderRow{
 			{ID: "heimdallm", Name: "Heimdallm", Base: "https://api.heimdallm.example/v1", Key: "stored", State: "ready", Recommended: true, KeyWhere: "auth.json", Dialect: "chat", UsedBy: "the default"},
-			{ID: "anthropic", Name: "Anthropic", Base: "https://api.anthropic.com", Key: "env", Env: "ANTHROPIC_API_KEY", State: "ready", KeyWhere: "the environment", Dialect: "messages", UsedBy: "manager"},
+			{ID: "anthropic", Name: "Anthropic", Base: "https://api.anthropic.com", Key: "env", Env: "ANTHROPIC_API_KEY", State: "ready", KeyWhere: "the environment", Dialect: "messages", UsedBy: "the main agent (anthropic/claude-sonnet-5-5), child agents (anthropic/claude-haiku-5-5)"},
 			{ID: "openai", Name: "OpenAI", Base: "https://api.openai.com/v1", Key: "none", State: "no key", Dialect: "chat"},
 			{ID: "chatgpt", Name: "ChatGPT plan", Base: "https://chatgpt.com", Key: "signed in", State: "ready", SignedIn: true, Who: "me@example.com", Dialect: "responses"},
-			{ID: "local", Name: "Local server", Base: "http://127.0.0.1:8000/v1", Key: "none", State: "no key needed", Dialect: "chat"},
+			{ID: "local", Name: "Local server", Base: "http://127.0.0.1:8000/v1", Key: "not needed", State: "no key needed", Dialect: "chat"},
 		},
 		Note: "Keys are read from the environment first, then from ~/.sleipnir/auth.json. This page never shows a key.",
 	}
@@ -155,9 +168,9 @@ func Permissions(mode string) wire.PermissionsView {
 			{ID: "bypass", Danger: true, Text: "asks for nothing except the hard denies"},
 			{ID: "yolo", Danger: true, Text: "asks for nothing at all"},
 		},
-		Order:         []string{"hard denies", "deny rules", "ask rules", "allow rules", "the mode"},
-		ManagerWrites: wire.ManagerWrites{Text: "The manager can edit files and run commands under the session's permissions.", Note: "Substantial work uses persistent role pools; the manager handles direct requests and GitHub operations."},
-		TestsPreset:   wire.TestsPreset{Name: "tests", Summary: "go, cargo, npm and make: test, build, check, lint and vet; never install or run", Rules: TestsPreset()},
+		Order:       []string{"hard denies", "deny rules", "ask rules", "allow rules", "the mode"},
+		Children:    "Child agents are judged by the same rules and mode as the main agent, and their questions come to you the same way.",
+		TestsPreset: wire.TestsPreset{Name: "tests", Summary: "go, cargo, npm and make: test, build, check, lint and vet; never install or run", Rules: TestsPreset()},
 		Rules: map[string][]wire.Rule{
 			"allow": {{Effect: "allow", Rule: "Bash(go test:*)", Origin: "--allow flag"}},
 			"deny":  {{Effect: "deny", Rule: "Read(./.env)", Origin: "project config", File: ".sleipnir/config.json"}, {Effect: "deny", Rule: "Read(~/.ssh/**)", Origin: "built-in protection", Fixed: true}},
@@ -193,7 +206,7 @@ func MCP() wire.MCPView {
 			{Name: "fs", Origin: "user config", From: "~/.sleipnir/config.json", Transport: "stdio", State: "running", Tools: []string{"read_file", "list_dir"}, Command: "mcp-fs", Args: []string{"--root", "."}, Approved: true},
 			{Name: "tracker", Origin: "project config", From: ".mcp.json", Transport: "http", State: "needs approval", Tools: []string{}, Server: "https://tracker.example/mcp", Describe: "issue tracker", Note: "a project entry needs your approval before it starts", EnvRefs: []string{"TRACKER_TOKEN"}},
 		},
-		SessionNote: "the tool list of a running session is fixed: changes apply when the team starts again",
+		SessionNote: "the tool list of a running session is fixed: changes apply when the session starts again",
 		FrozenTools: []string{"read_file", "list_dir"},
 	}
 }
@@ -226,8 +239,8 @@ func Config() wire.ConfigView {
 		Precedence: "defaults, then user, then project, then local; flags last",
 		Effective: []wire.ConfigValue{
 			{Key: "models.default", Value: Model, Layer: "user", File: "~/.sleipnir/config.json"},
-			{Key: "swarm.max_workers", Value: 8, Layer: "defaults", File: "built in"},
-			{Key: "swarm.isolation", Value: "worktree", Layer: "project", File: ".sleipnir/config.json", Below: map[string]string{"defaults": "none"}},
+			{Key: "agents.max_concurrent", Value: 8, Layer: "user", File: "~/.sleipnir/config.json", Below: map[string]string{"defaults": "64"}},
+			{Key: "agents.max_depth", Value: 3, Layer: "defaults", File: "built in"},
 			{Key: "permissions.mode", Value: "default", Layer: "defaults", File: "built in"},
 		},
 		Warnings: []string{},
@@ -238,7 +251,7 @@ func Config() wire.ConfigView {
 func Schedule() wire.ScheduleView {
 	return wire.ScheduleView{
 		Jobs: []wire.ScheduleJob{
-			{ID: "j1", Cron: "0 7 * * 1-5", Goal: "Run the test suite and summarise failures", Dir: Cwd, Model: Model, Mode: "plan", BudgetUSD: 1, Created: "2026-10-01", LastRun: "2026-10-09 07:00", LastExit: "0", Log: "j1.log", Next: "2026-10-12 07:00"},
+			{ID: "j1", Cron: "0 7 * * 1-5", Goal: "Run the test suite and summarise failures", Dir: Cwd, Model: Model, Mode: "plan", Git: "local", Sandbox: "docker", BudgetUSD: 1, Created: "2026-10-01", LastRun: "2026-10-09 07:00", LastExit: "0", Log: "j1.log", Next: "2026-10-12 07:00"},
 			{ID: "j2", Cron: "30 22 * * *", Goal: "Draft release notes from the day's commits", Dir: Cwd, Model: "anthropic/claude-haiku-5-5", Mode: "default", BudgetUSD: 0.5, Created: "2026-10-03", LastRun: "never", LastExit: "-", Next: "2026-10-09 22:30", Paused: true},
 		},
 		Daemon: wire.DaemonState{Running: false, Owner: "none", Every: "1m", Timeout: "30m", Line: "sleipnir daemon --every 1m"},
@@ -257,7 +270,7 @@ func DoctorEndpoints() []wire.DoctorEndpoint {
 
 // Update is the update status.
 func Update() wire.UpdateStatus {
-	return wire.UpdateStatus{Current: "v0.9.0", Latest: "v0.9.1", Available: true, Notes: "fixes the resume of a team whose manager was interrupted"}
+	return wire.UpdateStatus{Current: "v0.9.0", Latest: "v0.9.1", Available: true, Notes: "fixes the resume of a session whose main agent was interrupted"}
 }
 
 // ---- the Workspace -----------------------------------------------------------------------------------------------------------
@@ -265,22 +278,22 @@ func Update() wire.UpdateStatus {
 // WsIndex is the Workspace index of the canned tab: three checkpoints over four files.
 func WsIndex() wire.WsIndex {
 	return wire.WsIndex{
-		Root: Cwd, Isolation: "worktree",
+		Root: Cwd,
 		Base: wire.WsBase{ID: "base", Label: "before the session", Time: "22:15:30"},
 		Cps: []wire.WsCheckpoint{
-			{ID: "c01", Time: "22:15:42", At: 1760048142000, Label: "turn 1: build the shop", Files: []string{"api/catalog/items.go", "web/cart/Cart.tsx"}, Agents: []string{"be-1", "fe-1"}, Tasks: []string{"T2", "T3"}, Added: 85, NFiles: 2,
+			{ID: "c01", Time: "22:15:42", At: 1760048142000, Label: "turn 1: build the shop", Files: []string{"api/catalog/items.go", "web/cart/Cart.tsx"}, Agents: []string{"catalogue", "cart"}, Added: 85, NFiles: 2,
 				Changes: []wire.WsChange{
-					{Path: "api/catalog/items.go", Status: "added", Added: 31, Agents: []string{"be-1"}, Task: "T2"},
-					{Path: "web/cart/Cart.tsx", Status: "added", Added: 54, Agents: []string{"fe-1"}, Task: "T3"},
+					{Path: "api/catalog/items.go", Status: "added", Added: 31, Agents: []string{"catalogue"}},
+					{Path: "web/cart/Cart.tsx", Status: "added", Added: 54, Agents: []string{"cart"}},
 				}},
-			{ID: "c02", Time: "22:16:05", At: 1760048165000, Label: "turn 2: page size", Files: []string{"api/catalog/items.go"}, Agents: []string{"be-1"}, Tasks: []string{"T2"}, Added: 2, Removed: 1, NFiles: 1,
-				Changes: []wire.WsChange{{Path: "api/catalog/items.go", Status: "modified", Added: 2, Removed: 1, Agents: []string{"be-1"}, Task: "T2"}}},
-			{ID: "c03", Time: "22:16:20", At: 1760048180000, Label: "turn 3: tests", Skipped: true, Files: []string{}, Agents: []string{}, Tasks: []string{}, Changes: []wire.WsChange{}},
+			{ID: "c02", Time: "22:16:05", At: 1760048165000, Label: "turn 2: page size", Files: []string{"api/catalog/items.go"}, Agents: []string{"catalogue"}, Added: 2, Removed: 1, NFiles: 1,
+				Changes: []wire.WsChange{{Path: "api/catalog/items.go", Status: "modified", Added: 2, Removed: 1, Agents: []string{"catalogue"}}}},
+			{ID: "c03", Time: "22:16:20", At: 1760048180000, Label: "turn 3: tests", Skipped: true, Files: []string{}, Agents: []string{}, Changes: []wire.WsChange{}},
 		},
 		Tree: []wire.WsFile{
-			{Path: "api/catalog/items.go", Dir: "api/catalog", Name: "items.go", Kind: "go", Status: "added", Owner: "be-1", Task: "T2", Cp: "c02", Lease: &wire.WsLease{Agent: "be-1", Task: "T2", Glob: "api/catalog/**"}, Add: 32, Size: 811, Exists: true},
+			{Path: "api/catalog/items.go", Dir: "api/catalog", Name: "items.go", Kind: "go", Status: "added", Owner: "catalogue", Cp: "c02", Add: 32, Size: 811, Exists: true},
 			{Path: "api/server.go", Dir: "api", Name: "server.go", Kind: "go", Status: "unchanged", Size: 5200, Exists: true},
-			{Path: "web/cart/Cart.tsx", Dir: "web/cart", Name: "Cart.tsx", Kind: "ts", Status: "added", Owner: "fe-1", Task: "T3", Cp: "c01", Add: 54, Size: 1900, Exists: true},
+			{Path: "web/cart/Cart.tsx", Dir: "web/cart", Name: "Cart.tsx", Kind: "ts", Status: "added", Owner: "cart", Cp: "c01", Add: 54, Size: 1900, Exists: true},
 			{Path: ".env", Dir: "", Name: ".env", Kind: "text", Status: "unchanged", Protected: &wire.WsProtect{Rule: "Read(./.env)", Origin: "project config", Tier: "deny", Why: "secrets live here"}, Size: 80, Exists: true},
 			{Path: ".github/workflows/ci.yml", Dir: ".github/workflows", Name: "ci.yml", Kind: "yaml", Status: "unchanged", Ask: &wire.WsAsk{Rule: "Edit(.github/**)", Why: "workflow changes need a person"}, Size: 640, Exists: true},
 		},
@@ -289,8 +302,8 @@ func WsIndex() wire.WsIndex {
 	}
 }
 
-// The two files the canned team wrote. be-1 wrote items.go whole in turn 1 (c01) and changed its page size in turn 2 (c02);
-// fe-1 wrote Cart.tsx whole in turn 1. Every count the Workspace shows (the index, the tree, a diff's header) is taken from
+// The two files the canned session's children wrote. catalogue wrote items.go whole in turn 1 (c01) and changed its page size in
+// turn 2 (c02); cart wrote Cart.tsx whole in turn 1. Every count the Workspace shows (the index, the tree, a diff's header) is taken from
 // these texts, so the pages cannot disagree with each other.
 const (
 	itemsOld  = "const Size = 100\n"
@@ -332,13 +345,13 @@ func WsContent(path, at string) wire.WsContent {
 	if n == 0 { // the file is not there at this point: no text, and no line to blame
 		return wire.WsContent{Path: path, At: firstNonEmpty(at, "live"), Blame: []wire.BlameRun{}}
 	}
-	blame := []wire.BlameRun{{Line: 1, Count: n, Ag: "fe-1", ID: "c01", Task: "T3"}}
+	blame := []wire.BlameRun{{Line: 1, Count: n, Ag: "cart", ID: "c01"}}
 	if path == itemsPath {
 		at1 := len(wsLines(strings.SplitN(itemsC01, itemsOld, 2)[0]))
-		blame = []wire.BlameRun{{Line: 1, Count: n, Ag: "be-1", ID: "c01", Task: "T2"}}
+		blame = []wire.BlameRun{{Line: 1, Count: n, Ag: "catalogue", ID: "c01"}}
 		if at != "c01" {
-			blame = []wire.BlameRun{{Line: 1, Count: at1, Ag: "be-1", ID: "c01", Task: "T2"}, {Line: at1 + 1, Count: 2, Ag: "be-1", ID: "c02", Task: "T2"},
-				{Line: at1 + 3, Count: n - at1 - 2, Ag: "be-1", ID: "c01", Task: "T2"}}
+			blame = []wire.BlameRun{{Line: 1, Count: at1, Ag: "catalogue", ID: "c01"}, {Line: at1 + 1, Count: 2, Ag: "catalogue", ID: "c02"},
+				{Line: at1 + 3, Count: n - at1 - 2, Ag: "catalogue", ID: "c01"}}
 		}
 	}
 	return wire.WsContent{Path: path, At: firstNonEmpty(at, "live"), Exists: true, Text: text, Size: int64(len(text)), Exact: true, Blame: blame}

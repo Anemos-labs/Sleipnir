@@ -19,15 +19,21 @@ func (m *chatModel) msg(x chatMsg) {
 	case mText:
 		if m.isMain(x.agent) {
 			m.stream.md.Append(x.text)
+		} else {
+			m.childSays(x.agent, x.text)
 		}
 	case mReset:
 		if m.isMain(x.agent) {
 			m.stream.md.Reset() // what was final stays in the scrollback; the attempt that failed leaves no more
 			m.stream.printed = 0
+		} else {
+			delete(m.said, x.agent)
 		}
 	case mResponse:
 		if m.isMain(x.agent) {
 			m.endStream()
+		} else {
+			m.childSaid(x.agent)
 		}
 	case mToolStart:
 		m.toolStart(x)
@@ -44,6 +50,11 @@ func (m *chatModel) msg(x chatMsg) {
 		if !m.busy() {
 			m.drainQueue()
 		}
+	case mWake:
+		m.woken = true
+		if !m.busy() {
+			m.drainQueue()
+		}
 	}
 }
 
@@ -52,7 +63,7 @@ func (m *chatModel) msg(x chatMsg) {
 // ready, and could take the end first, and show a tool that has finished as one that never did.
 func (m *chatModel) settle() {
 	// What the run sent is in the channel already, and at most as much as it holds: a bound keeps a producer that never stops (an
-	// agent of a swarm that is still talking) from keeping the program here.
+	// child agent that is still talking) from keeping the program here.
 	for i := 0; i < 2*linkBuffer; i++ {
 		select {
 		case x := <-m.c.Link.msgs:
@@ -120,6 +131,47 @@ func (m *chatModel) notice(x chatMsg) {
 	m.block(bkNote, m.k.noticeLines(x.agent, x.level, x.text, m.cols, m.isMain(x.agent) || x.agent == ""))
 }
 
+// ---- what a child agent says ----
+
+// maxSaid bounds what is kept of one message of a child agent while it is in progress; maxChildRows is how many lines of it the
+// scrollback shows (the whole of it is a ctrl+o away).
+const (
+	maxSaid      = 64 << 10
+	maxChildRows = 3
+)
+
+// childSays keeps a piece of a child agent's message: it is not streamed into the scrollback, where several children would
+// interleave their words character by character, but printed whole when the message is complete.
+func (m *chatModel) childSays(agent, text string) {
+	b := m.said[agent]
+	if b == nil {
+		b = &strings.Builder{}
+		m.said[agent] = b
+	}
+	if b.Len() < maxSaid {
+		b.WriteString(text[:min(len(text), maxSaid-b.Len())])
+	}
+}
+
+// childSaid prints a child agent's message that is complete: a few lines in the scrollback under its id, the whole of it for ctrl+o
+// when it is longer.
+func (m *chatModel) childSaid(agent string) {
+	b := m.said[agent]
+	delete(m.said, agent)
+	if b == nil || strings.TrimSpace(b.String()) == "" {
+		return
+	}
+	lines, exp := m.k.childLines(agent, b.String(), m.cols)
+	if exp != nil {
+		m.expand = append(m.expand, exp)
+		if len(m.expand) > 16 {
+			m.expand = m.expand[1:]
+		}
+	}
+	m.syncStream()
+	m.block(bkChild, lines)
+}
+
 // toolKey separates agent and call IDs with a NUL byte to form a composite lookup key.
 func toolKey(agent, id string) string { return agent + "\x00" + id }
 
@@ -130,14 +182,14 @@ func (m *chatModel) toolStart(x chatMsg) {
 	t := &toolRun{key: key, id: x.call.ToolID, agent: x.agent, name: x.call.ToolName, input: x.call.Input, since: m.clock()}
 	if _, dup := m.tools[key]; !dup {
 		m.toolSeq = append(m.toolSeq, key)
+		m.calls++
 	}
 	m.tools[key] = t
 }
 
 func (m *chatModel) toolEnd(x chatMsg) {
 	key := toolKey(x.agent, x.call.ToolID)
-	if t, ok := m.tools[key]; ok {
-		x.took = max(x.took-t.waited, 0) // what it took to do the work: the time a person was asked is not the tool's
+	if _, ok := m.tools[key]; ok {
 		delete(m.tools, key)
 		for i, k := range m.toolSeq {
 			if k == key {
@@ -146,7 +198,7 @@ func (m *chatModel) toolEnd(x chatMsg) {
 			}
 		}
 	}
-	m.printTool(doneTool{agent: x.agent, call: x.call, res: x.res, took: x.took, cwd: m.info.Cwd, worker: !m.isMain(x.agent)})
+	m.printTool(doneTool{agent: x.agent, call: x.call, res: x.res, took: x.took, cwd: m.info.Cwd, child: !m.isMain(x.agent)})
 }
 
 // printTool writes a finished call into the scrollback.
@@ -167,7 +219,7 @@ func (m *chatModel) printTool(t doneTool) {
 }
 
 // flushTools writes the calls of the turn's own agent that never ended (the turn was cancelled under them) as cancelled, so that the
-// scrollback does not lose them. The calls of a swarm's workers go on: a worker outlives the manager's turn, and says itself when its
+// scrollback does not lose them. The calls of child agents go on: a child outlives the main agent's turn, and says itself when its
 // call has ended.
 func (m *chatModel) flushTools(cancelled bool) {
 	kept := m.toolSeq[:0:0]

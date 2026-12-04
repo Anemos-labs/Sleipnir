@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// What a rollout does when its policy endpoint is down. A long rollout (hours, a team's) meets the gateway's outages: on one
+// What a rollout does when its policy endpoint is down. A long rollout (hours, with child agents) meets the gateway's outages: on one
 // day, two of about twenty and eighty minutes, answered with 502s and 503s or not at all. Ending every rollout that ran then as an
 // infra failure throws hours of work away, and charging the outage to the rollout's wall-clock budget ends it as a budget episode
 // that the policy did nothing to earn. So the agents wait an outage out (RunSpec.OutagePatience), and the wall clock stops while
@@ -36,7 +36,7 @@ var (
 // WallClock is the wall-clock budget of one attempt at a rollout, which does not run while the policy endpoint is down. The
 // harness says when the endpoint goes down (Down, at the first failure that is an outage) and when it answers again (Up, at the
 // next response); the runner's context for the harness (Watch) ends when the active time reaches the wall budget, or when the
-// outages together reach the pause limit. It is safe for concurrent use: every agent of a team reports to the same clock, and an
+// outages together reach the pause limit. It is safe for concurrent use: every agent of a rollout reports to the same clock, and an
 // outage lasts from the first of them that met it to the first that got an answer.
 //
 // The methods of a nil *WallClock do nothing and report zero, so a harness can call them whether or not the runner keeps one.

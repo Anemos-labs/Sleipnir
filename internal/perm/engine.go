@@ -52,6 +52,16 @@ type Config struct {
 	// safe for concurrent use.
 	Ignored func(path string) bool
 
+	// Git is what the session may publish to a code host (GitLocal, the default when empty; GitFork; GitHub), enforced for every
+	// agent in every mode.
+	Git string
+	// PublishCheck, when set, is asked about every command that publishes (git push, git send-email, a gh command that changes
+	// something on the host) when Git is GitFork or GitHub, after the git mode allowed it: it returns why the command may not run,
+	// or "" to let the rest of the policy judge it. Its refusal holds in every mode, as the git mode's does. The session sets it,
+	// because the session knows what is private (the person's words, their home and their ids). It is called outside any engine
+	// lock, once for every rule set the request is judged against, and must be safe for concurrent use.
+	PublishCheck func(Publish) string
+
 	// Allow, Ask and Deny are rule strings in the form ParseRule accepts.
 	Allow, Ask, Deny []string
 
@@ -63,24 +73,11 @@ type Config struct {
 	// Prompter is asked when a request needs a human decision. With no
 	// Prompter such requests are denied ("approval required").
 	Prompter Prompter
-	// Delegate, when set, is asked first about a routine question (routine.go: one that stays inside the workspace and that nothing
-	// guards): in a team, the manager answers its workers' questions. It returns the decision and who made it ("manager"), or by ""
-	// when it does not settle the question (it is not its to answer, the delegate passed it on, or its time ran out): the question
-	// then goes to the Prompter as without a delegate. A delegate's answer is never remembered as a rule. It is called outside any
-	// engine lock, before the question waits its turn for the Prompter.
-	Delegate func(ctx context.Context, r Request) (d Decision, by string)
 	// AskTimeout, when positive, is how long a question may wait for its answer, counted from the moment the Prompter is given it (a
 	// question that waited its turn behind another is not charged for that). One that nobody answers is refused, by "no one" as when
-	// there is no Prompter, and the refusal says so: a worker held at a question for hours, with the person away, is held for nothing.
+	// there is no Prompter, and the refusal says so: an agent held at a question for hours, with the person away, is held for nothing.
 	// Zero waits for ever, which is right where the person is at the keys.
 	AskTimeout time.Duration
-	// Fallback, when set with a positive FallbackAfter, answers a question the person has left unanswered for FallbackAfter, if
-	// its danger is at most FallbackUpTo (Danger): in a team, the manager decides for the person who is away. It returns the
-	// decision and who made it, or by "" when it does not settle the question, which then waits for the person as before. Its
-	// answer withdraws the person's question and is never remembered as a rule.
-	Fallback      func(ctx context.Context, r Request) (d Decision, by string)
-	FallbackAfter time.Duration
-	FallbackUpTo  Danger
 	// Persist is called (outside any engine lock) when a project-scope rule is
 	// added, so the caller can write it to the project's settings.
 	Persist func(Scope, Rule)
@@ -102,9 +99,8 @@ type Audit struct {
 	// Reason is why it was asked, or why it was decided.
 	Reason   string
 	Decision Decision
-	// By says who decided: "user" (the prompter), "no one" (there was nobody to ask: a run, a swarm, a rollout), "policy" (a
-	// deny rule, a built-in protection or the mode), "canceled" (the request was cancelled while it waited), or what
-	// Config.Delegate named ("manager").
+	// By says who decided: "user" (the prompter), "no one" (there was nobody to ask: a run, a rollout), "policy" (a
+	// deny rule, a built-in protection or the mode) or "canceled" (the request was cancelled while it waited).
 	By string
 }
 
@@ -153,8 +149,6 @@ type Engine struct {
 	persisted         map[Rule]bool // rules already handed to Config.Persist
 	granted           []string      // the allow rules added while the session ran (what the person said yes to), in order
 	confined          map[string]rootPair
-	// writeCheck, when set (SetWriteCheck), may refuse each write a request is known to make, by agent and path.
-	writeCheck func(agent, path string, tree bool) string
 
 	readOnlyOnce  sync.Once
 	readOnly      *Engine      // PlanOnly(ReadOnlyAllow...), built on the first ReadOnly check
@@ -182,26 +176,6 @@ func (e *Engine) Confine(agent, dir string) {
 	}
 	e.confined[agent] = rp
 	e.mu.Unlock()
-}
-
-// SetWriteCheck installs a check of every write a request is statically known to make: a file tool's path, a shell command's
-// redirection target, or an operand a known command writes (cp's destination, rm's operand, sed -i's file). check gets the agent,
-// the absolute path and whether the write reaches everything below it (rm -r), and returns why the agent may not write there, or
-// "". A refusal is final in every mode, as confinement is. Writes that cannot be pinned down (an operand of an unlisted program, a
-// path built from a variable, what a build tool or a script writes), formatter walks and the session's scratch directory are not
-// checked: the check sees what the engine sees, no more. A swarm sharing one tree uses it to hold a worker's shell to the scope of
-// its task, which the file tools are held to already. nil removes it.
-func (e *Engine) SetWriteCheck(check func(agent, path string, tree bool) string) {
-	e.mu.Lock()
-	e.writeCheck = check
-	e.mu.Unlock()
-}
-
-// writeChecker reads the installed write check under a read lock.
-func (e *Engine) writeChecker() func(agent, path string, tree bool) string {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
-	return e.writeCheck
 }
 
 // Unconfine lifts Confine (the agent's tree is gone).
@@ -327,6 +301,13 @@ func NewEngine(cfg Config) (*Engine, error) {
 	}
 	if !validMode(mode) {
 		return nil, fmt.Errorf("perm: unknown mode %q", cfg.Mode)
+	}
+	if cfg.Git == "" {
+		cfg.Git = unsetGitMode
+	} else if git, gerr := NormalGitMode(cfg.Git); gerr != nil {
+		return nil, fmt.Errorf("perm: %w", gerr)
+	} else {
+		cfg.Git = git
 	}
 	home := cfg.Home
 	if home == "" {
@@ -602,8 +583,8 @@ func (e *Engine) Check(ctx context.Context, r Request) Decision {
 		e.audit(Audit{Kind: "decide", Request: r, Reason: d.Reason, Decision: d, By: "policy"})
 		return d
 	}
-	// A question the person refused, or that nobody answered, earlier in the session is answered with that, before the manager could
-	// approve it: the person's no wins, and nobody is asked. That holds where only a refusal applies, too.
+	// A question the person refused, or that nobody answered, earlier in the session is answered with that: the person's no wins,
+	// and nobody is asked. That holds where only a refusal applies, too.
 	if d, ok := e.pr.earlier(settledKey(r, v)); ok {
 		e.audit(Audit{Kind: "decide", Request: r, Reason: d.Reason, Decision: d, By: "policy"})
 		return d
@@ -612,38 +593,7 @@ func (e *Engine) Check(ctx context.Context, r Request) Decision {
 		return Decision{Allow: true, Reason: "not asked (only a refusal applies): " + v.reason}
 	}
 	e.audit(Audit{Kind: "ask", Request: r, Reason: v.reason})
-	if v.routine && e.cfg.Delegate != nil {
-		shown := r
-		shown.Summary, shown.Why, shown.PackageIndex = withWhy(r.Summary, v.reason), strings.TrimSpace(v.reason), v.index
-		if d, by := e.cfg.Delegate(ctx, shown); by != "" {
-			if ctx.Err() != nil {
-				d, by = canceledDecision(ctx), "canceled"
-			}
-			if d.Allow {
-				if reason, refused := e.refusedReadOnly(ctx, r); refused { // a hold that began during the wait
-					d, by = Decision{Reason: "read-only turn: " + reason}, "policy"
-				}
-			}
-			// The manager answered for the policy in force when it was asked. A mode switch or a rule added during the wait is
-			// honoured: what is now refused stays refused, and what is no longer routine goes to the person.
-			again := v
-			if d.Allow {
-				again = judge()
-			}
-			switch {
-			case d.Allow && again.kind == vDeny:
-				d, by = Decision{Reason: "the policy changed while the manager was asked: " + again.reason}, "policy"
-			case d.Allow && again.kind == vAsk && e.Mode() == ModeBypass: // bypass asks nothing, the person included
-				d, by = Decision{Reason: bypassRefusal(again.reason)}, "policy"
-			case d.Allow && again.kind == vAsk && !again.routine:
-				v = again
-				goto person
-			}
-			e.audit(Audit{Kind: "decide", Request: r, Reason: d.Reason, Decision: d, By: by})
-			return d
-		}
-	}
-person:
+	defer addAskWait(ctx, time.Now()) // from here the call waits for an answer, in line behind other questions or at its own
 	d := e.resolveAsk(ctx, r, v, judge)
 	by := "user"
 	switch {
@@ -776,7 +726,7 @@ func ReadOnly(ctx context.Context) context.Context {
 }
 
 // HoldReadOnly holds every check of the engine to what ReadOnly allows until release is called, whatever context it comes with: the
-// work a read-only turn hands on (a swarm's workers run under their own contexts) is held as well. Holds nest; the mode is untouched.
+// work a read-only turn hands on (child agents run under their own contexts) is held as well. Holds nest; the mode is untouched.
 func (e *Engine) HoldReadOnly() (release func()) {
 	e.readOnlyHolds.Add(1)
 	var once sync.Once

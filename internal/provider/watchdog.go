@@ -13,8 +13,8 @@ import (
 // reasoning model may think for minutes before its first token (marketplaces that
 // do not send keep-alive comments send nothing until then), and a huge cold
 // prompt takes a while to prefill. A hung endpoint is still bounded, which is
-// what matters: a request that never returns pins a governor slot, the warm
-// gate's primer and the agent.
+// what matters: a request that never returns pins the agent, and the concurrency
+// slot of a child agent.
 const (
 	// DefaultFirstByteTimeout bounds the wait from sending a request to the first
 	// byte of the response body.
@@ -29,8 +29,8 @@ const (
 	// but keep-alive comments: from the start until its first content line, and
 	// between two content lines after that. A gateway whose upstream has hung keeps
 	// sending ": keep-alive" every few seconds, which the first-byte and idle
-	// deadlines take for a response; two workers each sat twenty minutes in such a
-	// request, until the swarm's stuck-worker watchdog cut them, and answered in a
+	// deadlines take for a response; two agents each sat twenty minutes in such a
+	// request, until a stuck-agent watchdog cut them, and answered in a
 	// minute when retried. Ten minutes is longer than a reasoning model thinks
 	// before its first delta. Zero disables it.
 	DefaultStreamContentTimeout = 10 * time.Minute

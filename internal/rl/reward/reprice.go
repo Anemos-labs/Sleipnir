@@ -124,7 +124,7 @@ func (r Repriced) StepOf(ai, si int) (StepBill, bool) {
 // (Prompt.Tokens, else the recorded input tokens), its position in the agent's
 // append-only chain, the shared prefix it carries (Prompt.SharedPrefix) and the
 // time it was issued (Step.At); the output size is the recorded usage.
-// Requests are replayed in time order across all agents, so a worker that
+// Requests are replayed in time order across all agents, so a child agent that
 // starts before the primer's first byte pays a cold write, exactly as in sim.
 func Reprice(ep *rl.Episode, target cost.Model) (Repriced, error) {
 	return RepriceWith(ep, target, RepriceOptions{})
@@ -288,8 +288,8 @@ func outputTokens(st *rl.Step) int {
 	return n
 }
 
-// isFork identifies compactor and mailman steps for fork-specific repricing.
-func isFork(st *rl.Step) bool { return st.Kind == rl.KindCompactor || st.Kind == rl.KindMailman }
+// isFork identifies compactor steps for fork-specific repricing.
+func isFork(st *rl.Step) bool { return st.Kind == rl.KindCompactor }
 
 // isMain treats an omitted step kind as the legacy main-agent kind.
 func isMain(st *rl.Step) bool { return st.Kind == rl.KindMain || st.Kind == "" }
@@ -352,8 +352,8 @@ func collectSteps(ep *rl.Episode) ([]stepInfo, []string) {
 
 // fillTimes gives unstamped steps a time: leading ones count back from the first
 // stamped step, the rest follow their predecessor, and an agent with no
-// timestamps at all starts after everything laid out so far (a manager's
-// workers therefore find its shared prefix warm, as the warm gate arranges).
+// timestamps at all starts after everything laid out so far (a parent's
+// children therefore find its shared prefix warm).
 func fillTimes(steps []stepInfo, stamped int, cursor time.Duration) {
 	gap := func(i int) time.Duration {
 		g := synthStepGap

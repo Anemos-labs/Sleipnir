@@ -9,8 +9,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/memory"
 )
 
-// The allowance is selected once at session creation. Model switches and worker
-// roles must not independently change the shared prompt bytes.
+// The allowance is selected once at session creation. Model switches and child
+// agents must not independently change the shared prompt bytes.
 func instructionTokenBudget(configured, contextWindow int) int {
 	if configured > 0 {
 		return configured

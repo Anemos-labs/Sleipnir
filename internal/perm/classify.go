@@ -20,10 +20,8 @@ const (
 	OriginRemembered = "don't ask again"
 	// OriginTests is a rule of the tests preset (TestsAllow).
 	OriginTests = "the tests preset"
-	// OriginIsolation is the confinement of a worker to its own tree.
+	// OriginIsolation is the confinement of a child agent to its own tree.
 	OriginIsolation = "isolation"
-	// OriginScope is a write check the embedder installed (Engine.SetWriteCheck): a swarm worker's task scope.
-	OriginScope = "task scope"
 )
 
 // Tiers of a decision, as Classify reports them.
@@ -161,16 +159,6 @@ func (e *Engine) RuleInfos() []RuleInfo {
 		}
 	}
 	return out
-}
-
-// DeclinedByManager is the refusal reason of the manager's "no" to a worker's question (a delegate's answer, Config.Delegate): the
-// advice not to work around it, then "The manager says: " and its instruction, when it gave one.
-func DeclinedByManager(note string) string {
-	r := "denied by the manager (do not make it another way, with another tool or command; do what the manager says, or ask it)"
-	if note = strings.TrimSpace(note); note != "" {
-		r += " The manager says: " + note
-	}
-	return r
 }
 
 // DeclinedWith is the refusal reason of a person's "no" with an instruction: the

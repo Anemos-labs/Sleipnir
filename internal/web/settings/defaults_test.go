@@ -37,18 +37,16 @@ func TestDefaultModelIsKeptAndItsSourceShown(t *testing.T) {
 	}
 	v = wire.ModelsView{}
 	e.ok("GET", "/api/models", nil, nil, &v)
-	if v.Saved["default"].Ref != "acme/big" || v.Saved["manager"].Ref != "acme/big" {
+	if v.Saved["default"].Ref != "acme/big" || v.Saved["judge"].Ref != "acme/small" {
 		t.Errorf("the page reads the saved default: %+v", v.Saved)
 	}
-
-	// the manager: an entry of models.roles.manager in the user's file would outrank the default written, so it goes
-	if err := config.Save(config.UserConfigPath(e.home), map[string]any{"models": map[string]any{"roles": map[string]any{"manager": "acme/old"}}}); err != nil {
-		t.Fatal(err)
+	if _, ok := v.Saved["manager"]; ok {
+		t.Errorf("a role of the fixed team is listed: %+v", v.Saved)
 	}
-	e.ok("POST", "/api/models/default", wire.DefaultRequest{Ref: "acme/new", Role: "manager"}, nil, &r)
-	cfg, _, _ = config.Load(config.LoadOpts{Home: e.home, Cwd: e.home, UntrustedProject: true})
-	if cfg.ModelFor("manager") != "acme/new" || cfg.Models.Roles["judge"] != "acme/small" || r.Over != "" {
-		t.Errorf("the manager's default: %+v %+v", cfg.Models, r)
+
+	// a role that is neither the session's default nor a service role is refused
+	if rec := e.do("POST", "/api/models/default", wire.DefaultRequest{Ref: "acme/new", Role: "backend"}, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("a team role's default: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// a project's file outranks the user's: the answer and the page say which file wins

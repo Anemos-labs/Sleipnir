@@ -1,0 +1,42 @@
+{
+  "agents": 7,
+  "cache_breaks": 1,
+  "cache_hit_ratio": 0.642487,
+  "checkpoint_files": 5,
+  "checkpoints": 2,
+  "children_by_state": {
+    "asking": 1,
+    "idle": 3,
+    "stuck": 1,
+    "working": 1
+  },
+  "children_by_work": {
+    "code": 3,
+    "docs": 1,
+    "research": 1,
+    "test": 1
+  },
+  "compactions": 1,
+  "cost_usd": 0.0084,
+  "goal_state": "active",
+  "goal_turns": 3,
+  "goal_verdict": "continue",
+  "list_usd": 0,
+  "main_responses": 6,
+  "main_state": "waiting",
+  "max_depth": 2,
+  "merge_conflicts": 1,
+  "merges": 1,
+  "permission_denials": 1,
+  "plan": false,
+  "questions_asked": 1,
+  "rate_limited": 1,
+  "retries": 1,
+  "savings_usd": 0.00558,
+  "tokens_cache_read": 6200,
+  "tokens_cache_write": 1200,
+  "tokens_output": 390,
+  "tokens_prompt": 9650,
+  "tool_calls": 4,
+  "tool_errors": 1
+}

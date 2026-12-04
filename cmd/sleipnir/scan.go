@@ -25,22 +25,22 @@ func init() { extraCommands["scan"] = cmdScan }
 const scanCLIUsage = `usage: sleipnir scan [SCAN] [flags]
 
 The deep scans of a project (docs/SCAN.md). A scan is started in the chat or the web page:
-/scan [survey|standard|deep] [DIR] has a team map the repository at HEAD, hunt it for holes, and report
+/scan [survey|standard|deep] [DIR] has the agents map the repository at HEAD, hunt it for holes, and report
 only what verifiers confirmed and, from the depth's bar up, a reproducer showed in the sandbox
 (start the session with --sandbox docker). Each scan keeps its ledger and its report under
 .sleipnir/scan/SCAN.
 
 Without SCAN it lists the scans, newest first; with SCAN it shows where the scan stands. --start creates a
-scan of HEAD (of DIR, the positional, when given) and prints the goal that drives it, for a headless team:
-  sleipnir swarm 12 --sandbox docker "$(sleipnir scan --start)"
+scan of HEAD (of DIR, the positional, when given) and prints the goal that drives it, for a headless run:
+  sleipnir run --sandbox docker "$(sleipnir scan --start)"
 --start --diff BASE reviews a change instead: the files HEAD changed since BASE (a commit or a branch, from
 their merge base), with leads only where a step of the trace is on a line the change wrote:
-  sleipnir swarm 8 --sandbox docker "$(sleipnir scan --start --diff origin/main)"
+  sleipnir run --sandbox docker "$(sleipnir scan --start --diff origin/main)"
 SCAN --rerun creates a new scan of what SCAN scanned (the same depth and focus, or the same base for a
 review) at HEAD, and prints its goal; --pull fast-forwards the branch from its upstream first. SCAN
 --compare says which findings are new, fixed and unchanged since the scan SCAN reruns, the newest earlier
 scan of the same code, or the scan --since names:
-  sleipnir swarm 12 --sandbox docker "$(sleipnir scan SCAN --rerun --pull)"
+  sleipnir run --sandbox docker "$(sleipnir scan SCAN --rerun --pull)"
   sleipnir scan NEW --compare
 
 flags:
@@ -262,7 +262,7 @@ func scanRoot(project string) string {
 }
 
 // warnScanPluginOff says on stderr when a session started in root would have no scan tool: the goal a scan prints is then
-// a team reading a brief whose every step is a call it cannot make. It is said only when the plugin is off whether or not the
+// agents reading a brief whose every step is a call it cannot make. It is said only when the plugin is off whether or not the
 // project's own configuration is trusted.
 func warnScanPluginOff(root string) {
 	if msg := scanPluginOff(root); msg != "" {

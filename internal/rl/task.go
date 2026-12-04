@@ -70,16 +70,16 @@ type RepoSpec struct {
 	License string `json:"license,omitempty"` // SPDX id
 }
 
-// Team says who works on the task.
+// Team describes how much parallel work a task holds. Every task is given to one
+// agent, which starts child agents as it sees fit; Agents, when set, bounds the
+// child agents a rollout runs at once. Mode "swarm" marks a task of several
+// independent parts (the generators' composite, chain and rebuild tasks). Roles
+// and Owns are accepted in task files and configure nothing.
 type Team struct {
 	Mode   string   `json:"mode"`             // single | swarm
-	Agents int      `json:"agents,omitempty"` // workers; the manager is not counted
+	Agents int      `json:"agents,omitempty"` // child agents running at once
 	Roles  []string `json:"roles,omitempty"`
-	// Owns maps a role to the repository paths that only agents of that role may
-	// write, as globs in Verifier.Protected's syntax ("*.css", "web/"). The swarm's
-	// write guard refuses a file tool's write to an owned path by an agent of any
-	// other role, the manager included; a path several roles own may be written by
-	// any of them. It applies to swarm teams only.
+	// Owns maps a role name to repository globs.
 	Owns map[string][]string `json:"owns,omitempty"`
 }
 

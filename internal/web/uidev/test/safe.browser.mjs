@@ -60,13 +60,12 @@ try {
     SL.sessions.reg.recorded.push({ id: '20261001-000000-aaaaaa', first: X, model: X, cost: 0, mb: 0, ageS: 9e5, agents: 1, resumable: true });
     SL.data.map.mcp({ servers: [{ name: X, origin: X, transport: 'stdio', state: X, tools: [X] }] });
     SL.loop.dirty = true; return true; })()`);
-  await p.sleep(1500); await check('transcript, feed, stalls, question, strip');
-  for (const v of ['cache', 'mail', 'board', 'replay', 'sessions']) { await p.eval(`SL.views.show(${JSON.stringify(v)})`); await p.sleep(600); await check('view ' + v); }
-  await p.eval(`SL.views.show('cockpit')`); await p.sleep(400);
-  await p.eval(`document.querySelector('.stall[data-ag="be-1"]').click()`); await p.sleep(400);
-  for (const t of ['info', 'log', 'mail', 'cache']) { await p.eval(`document.querySelector('.drawer [data-tab="${t}"]').click()`); await p.sleep(300); await check('drawer ' + t); }
-  await p.key('Escape');
-  await p.eval(`(document.getElementById('sInboxAll') || document.getElementById('sInbox')).click()`); await p.sleep(400); await check('inbox'); await p.key('Escape');
+  await p.sleep(1500); await check('transcript, agent cards, question, sidebar');
+  for (const v of ['cache', 'sessions', 'settings', 'tools']) { await p.eval(`SL.views.show(${JSON.stringify(v)})`); await p.sleep(600); await check('view ' + v); }
+  await p.eval(`SL.views.show('chat')`); await p.sleep(400);
+  await p.eval(`SL.ui.panel.show('agents')`); await p.sleep(400); await check('agents tab');
+  await p.eval(`const c = document.querySelector('.acard .ac-h'); if (c) c.click()`); await p.sleep(400); await check('an open agent card');
+  await p.eval(`SL.ui.inbox.toggle(document.getElementById('sInbox'))`); await p.sleep(400); await check('inbox'); await p.key('Escape');
   await p.eval(`document.getElementById('sRes').click()`); await p.sleep(400); await check('resume dialog'); await p.key('Escape');
   await p.eval(`document.getElementById('goalBtn').click()`); await p.sleep(400); await check('goal sheet'); await p.key('Escape');
   await p.eval(`SL.palette.open('')`); await p.sleep(400); await check('palette'); await p.key('Escape');

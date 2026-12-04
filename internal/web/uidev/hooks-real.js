@@ -28,9 +28,8 @@
   T.idle = () => new Promise(r => raf(() => raf(() => st(r, 40))));          // let real frames, finishes and timers run
   T.listenerMap = () => { const o = {}; targets.forEach(r => { const tgt = r.deref(); if (!tgt || tgt instanceof Animation) return; if (!(tgt === window || tgt === document || tgt.isConnected !== false)) return; const m = L.get(tgt); const n = tgt === window ? 'window' : tgt === document ? 'document' : (tgt.tagName || '?').toLowerCase() + (tgt.id ? '#' + tgt.id : '') + (tgt.className && tgt.className.baseVal === undefined ? '.' + String(tgt.className).split(' ')[0] : ''); m.forEach((s, k) => { if (s.size) o[n + ' ' + k] = (o[n + ' ' + k] || 0) + s.size; }); }); return o; };
   T.sig = (m, noChan) => {
-    const o = { ag: {}, tasks: {}, merged: m.merged.slice(), plan: m.plan.slice(), goal: m.goal.state, mail: m.mail.length, anom: m.anomalies.length, comp: m.compactions.length, steps: m.steps, refused: m.refused, lastReq: m.lastReq, rpm: m.rpm, qs: m.qs.map(q => q.id + ':' + q.answered), q: m.qHead ? m.qHead.task + m.qHead.step : null };
-    m.order.forEach(id => { const a = m.ag[id]; o.ag[id] = [a.state, a.doing, a.task, Math.round(a.rd * 100) / 100, Math.round(a.un * 100) / 100, a.out, a.calls, a.nreq, a.ratios.map(r => Math.round(r * 1000) / 1000).join(','), a.segs.length]; });
-    m.torder.forEach(id => { o.tasks[id] = m.tasks[id].st; });
+    const o = { ag: {}, plan: m.plan.slice(), goal: m.goal.state, anom: m.anomalies.length, comp: m.compactions.length, steps: m.steps, refused: m.refused, lastReq: m.lastReq, rpm: m.rpm, qs: m.qs.map(q => q.id + ':' + q.answered) };
+    m.order.forEach(id => { const a = m.ag[id]; o.ag[id] = [a.state, a.doing, a.life ? a.life.s : '', Math.round(a.rd * 100) / 100, Math.round(a.un * 100) / 100, a.out, a.calls, a.nreq, a.ratios.map(r => Math.round(r * 1000) / 1000).join(',')]; });
     o.chan = {}; if (!noChan) Object.keys(m.chan).forEach(c => { const k = {}; m.chan[c].forEach(e => { k[e.k] = (k[e.k] || 0) + 1; }); o.chan[c] = k; });
     return JSON.stringify(o);
   };

@@ -19,8 +19,8 @@ import (
 func marksLog() (evs []events.Event, want []string) {
 	b := newLog(t0)
 	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work"})
-	b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"})
-	b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1"})
+	b.add(time.Second, "main", "agent.spawn", map[string]any{"id": "main", "role": "manager", "model": "m1"})
+	b.add(time.Second, "main", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1"})
 	for i := 1; i <= 40; i++ {
 		mark := ""
 		switch i {

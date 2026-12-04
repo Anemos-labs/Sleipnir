@@ -40,23 +40,22 @@ test('the helpers: a plan\'s figure is the bill plus the list-price value, with 
 test('the reducer over a plan\'s recording: nothing billed, the list-price value per agent and in all, as the terminal computes it', () => {
   const SL = load(context({}), MODS).SL;
   const events = fs.readFileSync(STREAM, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
-  const roster = [{ id: 'mgr', role: 'manager', code: 'mgr', nth: 1, k: 0, leg: -1, scope: '', ro: false, model: 'gpt-6-luna', spawn: 0 },
-    { id: 'be-1', role: 'backend', code: 'be', nth: 1, k: 1, leg: 0, scope: '', ro: false, model: 'gpt-6-luna', spawn: 0 }];
+  const roster = [{ id: 'main', depth: 0, model: 'gpt-6-luna', spawn: 0 }, { id: 'health-1', parent: 'main', depth: 1, name: 'health-1', work: 'code', model: 'gpt-6-luna', spawn: 0 }];
   const m = SL.model.newModel({ id: 't', meta: { goalText: '' }, roster }, {});
-  events.forEach(e => SL.model.reduce(m, e));
+  events.forEach(e => SL.model.reduce(m, SL.model.clean(e)));
   const T = SL.calc.totals(m), want = JSON.parse(fs.readFileSync(FACTS, 'utf8'));
   assert.equal(T.cost, 0); assert.equal(T.plan, true);
   assert.ok(Math.abs(T.list - want.list_usd) < 1.5e-6, T.list + ' vs ' + want.list_usd);
-  const be = SL.calc.agent(m.ag['be-1']);
+  const be = SL.calc.agent(m.ag['health-1']);
   assert.equal(be.plan, true); assert.ok(be.list > 0); assert.equal(be.cost, 0);
   assert.equal(SL.u.fmtSpend(T, 4), '≈$' + (T.list).toFixed(4));
   // a plan's model the table does not know: its use event says plan with no list figure, and the agent is still a plan's
-  SL.model.reduce(m, { t: 99, k: 'use', id: 'mgr', rd: 0, un: 100, out: 1, wr: 0, cost: 0, saved: 0, plan: true });
-  const mg = SL.calc.agent(m.ag.mgr);
+  SL.model.reduce(m, { t: 99, k: 'use', id: 'main', rd: 0, un: 100, out: 1, wr: 0, cost: 0, saved: 0, plan: true });
+  const mg = SL.calc.agent(m.ag.main);
   assert.equal(mg.plan, true); assert.equal(mg.list, 0); assert.equal(SL.u.fmtSpend(mg, 2), '≈$0.00');
 });
 
-const session = o => Object.assign({ id: 'p', name: 'p', roster: [{ id: 'mgr', role: 'manager', model: 'chatgpt/gpt-6-luna' }], wm: {}, m: {}, meta: { model: 'chatgpt/gpt-6-luna', mode: 'default', effort: 'default', budget: 5, roleModels: {}, rules: [], swarm: 0, isolation: 'none', verify: '', cwd: '/p', trustProject: true } }, o || {});
+const session = o => Object.assign({ id: 'p', name: 'p', roster: [{ id: 'main', depth: 0, model: 'chatgpt/gpt-6-luna' }], wm: {}, m: {}, meta: { model: 'chatgpt/gpt-6-luna', mode: 'default', effort: 'default', budget: 5, roleModels: {}, rules: [],  cwd: '/p', trustProject: true } }, o || {});
 
 test('the budget page of a plan\'s session: the list-price figure marked, and a gauge the plan does not fill', () => {
   const { SL } = page({ modules: ['91-views-b.js', '98-ui-settings.js'] });

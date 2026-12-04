@@ -122,10 +122,10 @@
 
   /* ---------- the command list and the form: pure builders of markup ---------- */
   /** The commands grouped by what a person does with them, for the Tools page and the runner's list: [id, title, what the group is for,
-   *  the card of the Tools page that holds it (83b-ui-dash.js), its top-level commands in the order they are listed]. A command of no
+   *  the section of the Tools page that holds it (83-ui-page.js), its top-level commands in the order they are listed]. A command of no
    *  group is listed under Other. */
   const TASKS = [
-    ['run', 'Run work', 'start a session, run a goal without a terminal, or put one on a schedule', 'tools.run', ['chat', 'run', 'swarm', 'research', 'scan', 'pentest', 'schedule', 'daemon', 'demo']],
+    ['run', 'Run work', 'start a session, run a goal without a terminal, or put one on a schedule', 'tools.run', ['chat', 'run', 'research', 'scan', 'pentest', 'schedule', 'daemon', 'demo']],
     ['sessions', 'Sessions', 'find, replay, watch and clean up recorded sessions', 'tools.observe', ['sessions', 'storage', 'replay', 'watch', 'inspect', 'friction']],
     ['models', 'Models & providers', 'keys, the model catalogue, and what an endpoint really does', 'tools.evaluate', ['models', 'login', 'logout', 'doctor', 'mock', 'sim', 'council', 'tooleval']],
     ['ext', 'Skills & plugins', 'plugins, tool servers and what a project may configure', 'tools.setup', ['plugins', 'mcp', 'acp', 'trust']],
@@ -135,7 +135,7 @@
   const OTHER = ['other', 'Other', 'commands of no group', 'tools.other', []];
   /** What each top-level command is for, in a few plain words (its summary in the spec says how). */
   const PLAIN = {
-    chat: 'Start a chat with the team', run: 'Run one goal and exit', swarm: 'Run a goal with a whole team', research: 'List and publish research runs', scan: 'List deep scans and their reports', pentest: 'List penetration tests and their reports', schedule: 'Schedule a goal', daemon: 'Run the scheduled goals', demo: 'Watch a scripted demo team',
+    chat: 'Start a chat with the agent', run: 'Run one goal and exit', research: 'List and publish research runs', scan: 'List deep scans and their reports', pentest: 'List penetration tests and their reports', schedule: 'Schedule a goal', daemon: 'Run the scheduled goals', demo: 'Watch a scripted demo session',
     sessions: 'List and prune recorded sessions', storage: 'See and free the room Sleipnir takes', replay: 'Replay a recorded session', watch: 'Watch a session as it runs', inspect: 'Serve the dashboard of a session', friction: 'Find what slowed sessions down',
     models: 'Browse the model catalogue', login: 'Add a provider key', logout: 'Remove a provider key', doctor: 'Test what an endpoint does', mock: 'Serve the built-in test model', sim: 'Estimate what caching saves', council: 'Score screenshots of a design', tooleval: 'Measure how models use the tools',
     plugins: 'Turn plugins on and off', mcp: 'Approve and test tool servers', acp: 'Be an ACP agent for another harness', trust: 'Trust a project\u2019s own settings',
@@ -218,11 +218,11 @@
       card.innerHTML = '<div class="rc ' + (ok ? 'ok' : 'bad') + '"><b>' + (ok ? '✓' : '✗') + ' ' + esc((r.card && r.card.title) || (canceled ? key(st.c) + ' (canceled)' : key(st.c))) + '</b><span>exit status ' + esc(r.exit) + '</span><span>elapsed ' + msTxt(ms) + '</span>' + arr(r.card && r.card.rows).map(row => '<span><i class="dim">' + esc(row[0]) + '</i> ' + esc(row[1]) + '</span>').join('') + '</div>' + watchHtml();
       runBtn.disabled = false; loadRuns().then(ok2 => { if (!ok2) { G.runs.unshift({ cmd: cmdline(st.c, st), exit: r.exit, ms, path: st.c.path.slice(), flags: Object.assign({}, st.flags) }); G.runs = G.runs.slice(0, 12); } hist(); }); findWatch();
     }
-    /** a `run` or `swarm` writes a session of its own: when one shows up in the recorded list, Watch it opens it read-only */
+    /** a `run` writes a session of its own: when one shows up in the recorded list, Watch it opens it read-only */
     let watch = null;
     const watchHtml = () => watch ? '<div class="row2" style="margin:8px 0 0"><button class="btn sm" type="button" data-watchit title="a read-only tab: the run belongs to another process">Watch it</button> <span class="dim">' + esc(watch.id) + '</span></div>' : '';
     async function findWatch() {
-      if (!['run', 'swarm'].includes(st.c.path[0]) || st.c.path.length > 1) return; await TK.refreshRecorded(); const hosted = TK.sessions.hostedSids();
+      if (st.c.path[0] !== 'run' || st.c.path.length > 1) return; await TK.refreshRecorded(); const hosted = TK.sessions.hostedSids();
       const cand = arr(SL.sessions.recorded).filter(r => r.lastWritten >= st.t0 - 5000 && !hosted.has(r.id) && (r.locked || TK.sessions.isLive(r))).sort((a, b) => b.lastWritten - a.lastWritten)[0];
       if (cand && sc.alive) { watch = cand; const h = $('[data-watchit]', card); if (!h) card.insertAdjacentHTML('beforeend', watchHtml()); }
     }
@@ -249,7 +249,7 @@
       await after(r, cmd);
     }
     async function after(r, cmd) {
-      if (r.state === 'started') { setStopBtn(); if (['run', 'swarm'].includes(st.c.path[0]) && st.c.path.length === 1) { const iv = sc.interval(() => { if (!ctl.open) sc.clear(iv); else findWatch(); }, 3000); } if (r.cmdline && r.cmdline !== cmd) { const h = term.querySelector('.tl.hd'); if (h) { hdLine = r.cmdline; h.innerHTML = '<span class="prompt">$</span> '; h.appendChild(document.createTextNode(r.cmdline)); } } return; }
+      if (r.state === 'started') { setStopBtn(); if (st.c.path[0] === 'run' && st.c.path.length === 1) { const iv = sc.interval(() => { if (!ctl.open) sc.clear(iv); else findWatch(); }, 3000); } if (r.cmdline && r.cmdline !== cmd) { const h = term.querySelector('.tl.hd'); if (h) { hdLine = r.cmdline; h.innerHTML = '<span class="prompt">$</span> '; h.appendChild(document.createTextNode(r.cmdline)); } } return; }
       if (r.state === 'confirm') {
         const shownCmd = (r.detail && r.detail.cmdline) || cmd;
         ui.confirm({ title: 'Run a privileged command', kicker: 'confirm', text: 'This command can change your configuration, trust, schedule or sessions, or run with fewer questions: <b class="mono">' + esc(shownCmd) + '</b>', detail: '<span class="dim">It runs on this machine, as you, in the directory of the active session.</span>', ok: 'Run it', danger: true,

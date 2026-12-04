@@ -100,9 +100,8 @@ func TestRequestsThatWidenARunNeedAConfirmation(t *testing.T) {
 		"no host is every interface": {"path": []string{"mock"}, "flags": map[string]any{"addr": ":39777"}},
 		"allow and trust":            {"path": []string{"run"}, "flags": map[string]any{"allow": "Bash(*)", "trust-project": true}, "pos": map[string]string{"PROMPT": "x"}},
 		"trust spelled TRUE":         {"path": []string{"run"}, "flags": map[string]any{"trust-project": "TRUE"}, "pos": map[string]string{"PROMPT": "x"}},
-		"verify":                     {"path": []string{"swarm"}, "flags": map[string]any{"verify": "make"}, "pos": map[string]string{"N": "2", "GOAL": "x"}},
 		"tool servers of a file":     {"path": []string{"run"}, "flags": map[string]any{"mcp-config": "servers.json"}, "pos": map[string]string{"PROMPT": "x"}},
-		"tool servers of a swarm":    {"path": []string{"swarm"}, "flags": map[string]any{"mcp-config": []any{"a.json", "b.json"}}, "pos": map[string]string{"N": "2", "GOAL": "x"}},
+		"two tool server files":      {"path": []string{"run"}, "flags": map[string]any{"mcp-config": []any{"a.json", "b.json"}}, "pos": map[string]string{"PROMPT": "x"}},
 		"yolo in capitals":           {"path": []string{"run"}, "flags": map[string]any{"mode": "YOLO"}, "pos": map[string]string{"PROMPT": "x"}},
 		"perm-mode bypass":           {"path": []string{"rl", "rollout"}, "flags": map[string]any{"perm-mode": "bypass"}},
 		"pass-env":                   {"path": []string{"rl", "eval"}, "flags": map[string]any{"pass-env": "HOME"}},
@@ -156,7 +155,7 @@ func TestJudgeParsesEverySpelling(t *testing.T) {
 		}
 		return c
 	}
-	run, swarm, mock, doctor := lookup("run"), lookup("swarm"), lookup("mock"), lookup("doctor")
+	run, mock, doctor := lookup("run"), lookup("mock"), lookup("doctor")
 	for _, tc := range []struct {
 		name   string
 		c      *wire.CLICommand
@@ -169,8 +168,7 @@ func TestJudgeParsesEverySpelling(t *testing.T) {
 		{"-trust-project=1", run, []string{"-trust-project=1"}, "priv", false},
 		{"--trust-project=false", run, []string{"--trust-project=false", "--mode=default", "goal"}, "net", false},
 		{"no mode: bypass by itself", run, []string{"goal"}, "priv", false},
-		{"a swarm with no mode: bypass by itself", swarm, []string{"2", "goal"}, "priv", false},
-		{"a swarm with a mode", swarm, []string{"--mode", "default", "2", "goal"}, "net", false},
+		{"delegation flags with a mode", run, []string{"--mode", "default", "--agents-max", "2", "goal"}, "net", false},
 		{"a configuration file named false", run, []string{"--mode", "default", "--mcp-config", "false", "goal"}, "priv", false},
 		{"no mode but --allow", run, []string{"--allow", "Bash(go:*)", "goal"}, "priv", false},
 		{"-allow after a word", run, []string{"goal", "-allow", "Bash(go:*)"}, "priv", false},

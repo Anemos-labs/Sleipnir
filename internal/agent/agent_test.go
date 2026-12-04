@@ -67,6 +67,7 @@ func tokenPlanner() kv.Planner {
 }
 
 type rigOpts struct {
+	narrate   int
 	mock      mock.Config
 	planner   kv.Planner
 	noCompact bool
@@ -139,6 +140,7 @@ func newRig(t *testing.T, opts rigOpts, r mock.Responder) *rig {
 		SessionID: "testsession", MaxSteps: opts.steps, BudgetUSD: opts.budget,
 		Now: time.Now, Blobs: opts.blobs, CaptureTokens: opts.capture, TrainingLogs: opts.training, Hooks: opts.hooks,
 		Compactor: opts.compactor, CompactorModel: opts.compactorModel, CompactorHealth: opts.compactorHealth, PlanOpen: opts.planOpen, VerifyHint: opts.verifyHint, Sink: opts.sink,
+		NarrateAfter: opts.narrate,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -684,5 +686,119 @@ func TestPromptTokensIsTheLatestRequestsInput(t *testing.T) {
 	last := st[len(st)-1]
 	if n := r.agent.PromptTokens(); n != last.PromptTokens || n <= st[0].PromptTokens {
 		t.Fatalf("PromptTokens = %d, want the last request's %d (the first was %d)", n, last.PromptTokens, st[0].PromptTokens)
+	}
+}
+
+// A prompt over 85% of the window is folded by the safety net before a compactor is asked: a compactor started on the thread the
+// safety net then rewrote wrote a patch that could only be rejected, a request paid for nothing at every such boundary.
+func TestTheSafetyNetFoldsBeforeACompactorIsAskedToWorkOnAStaleThread(t *testing.T) {
+	model := cost.Defaults().All()[0]
+	if m, ok := cost.Defaults().Lookup("mock-1"); ok {
+		model = m
+	}
+	model.Cache = cost.OpenAICacheModel()
+	model.Cache.MinPrefixTokens = 64
+	model.Price = cost.Price{InputPerM: 4, OutputPerM: 20, CacheReadPerM: 1, CacheWrite5mPerM: 4, CacheWrite1hPerM: 4}
+	model.ContextTokens = 6_000
+	pl := kv.DefaultPlanner()
+	pl.MinThreadTokens = 500
+	var mu sync.Mutex
+	asked := 0
+	r := newRig(t, rigOpts{planner: pl, model: &model, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}},
+		scriptedWork(14, func(c *mock.Call) string {
+			mu.Lock()
+			asked++
+			mu.Unlock()
+			n := 0
+			for _, m := range c.Messages {
+				if m.Role == "assistant" {
+					n++
+				}
+			}
+			return compactorPatch(max(2*n-6, 3))(c)
+		}))
+	if _, err := r.agent.Run(context.Background(), "please build the whole thing"); err != nil {
+		t.Fatal(err)
+	}
+	r.agent.Close()
+	emergencies := 0
+	for _, e := range r.log.OfType(events.TypeCompactCommit) {
+		var d struct{ Reason string }
+		_ = json.Unmarshal(e.Data, &d)
+		if strings.HasPrefix(d.Reason, "emergency: ") {
+			emergencies++
+		}
+	}
+	if emergencies == 0 {
+		t.Fatal("the window was never over 85%: the test does not test what it says")
+	}
+	for _, e := range r.log.OfType(events.TypeCompactReject) {
+		var d struct{ Reason string }
+		_ = json.Unmarshal(e.Data, &d)
+		if strings.Contains(d.Reason, kv.ErrStaleEpoch.Error()) {
+			mu.Lock()
+			t.Errorf("a compactor's patch was rejected because the safety net had rewritten its thread (%d compactor requests, %d emergencies)", asked, emergencies)
+			mu.Unlock()
+			break
+		}
+	}
+}
+
+// A compactor that does not answer does not hold the safety net off: a prompt over 85% of the window is folded at once, and the job
+// whose patch the fold has made stale is cancelled, instead of the thread growing past the window while the job waits for its endpoint.
+func TestTheSafetyNetDoesNotWaitForAHungCompactor(t *testing.T) {
+	model := cost.Defaults().All()[0]
+	if m, ok := cost.Defaults().Lookup("mock-1"); ok {
+		model = m
+	}
+	model.Cache = cost.OpenAICacheModel()
+	model.Cache.MinPrefixTokens = 64
+	model.Price = cost.Price{InputPerM: 4, OutputPerM: 20, CacheReadPerM: 1, CacheWrite5mPerM: 4, CacheWrite1hPerM: 4}
+	model.ContextTokens = 12_000
+	pl := kv.DefaultPlanner()
+	pl.MinThreadTokens = 500
+	release := make(chan struct{})
+	r := newRig(t, rigOpts{planner: pl, model: &model, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}},
+		scriptedWork(30, func(c *mock.Call) string {
+			select { // the compactor's endpoint never answers while the agent works
+			case <-release:
+			case <-time.After(time.Minute):
+			}
+			return compactorPatch(3)(c)
+		}))
+	t.Cleanup(func() { close(release) })
+	if _, err := r.agent.Run(context.Background(), "please build the whole thing"); err != nil {
+		t.Fatal(err)
+	}
+	started, emergencies := 0, 0
+	for _, e := range r.log.OfType(events.TypeCompactPlan) {
+		var d struct{ Decision string }
+		_ = json.Unmarshal(e.Data, &d)
+		if d.Decision == "start" {
+			started++
+		}
+	}
+	for _, e := range r.log.OfType(events.TypeCompactCommit) {
+		var d struct{ Reason string }
+		_ = json.Unmarshal(e.Data, &d)
+		if strings.HasPrefix(d.Reason, "emergency: ") {
+			emergencies++
+		}
+	}
+	if started == 0 {
+		t.Fatal("no compactor was started: the test does not test what it says")
+	}
+	if emergencies == 0 {
+		t.Error("the thread grew past 85% of the window while a compactor that never answers held the safety net off")
+	}
+	// The job the fold cancelled proposes nothing: no mechanical patch of the old thread is parked to hold the next compaction off.
+	stages := map[string]int{}
+	for _, e := range r.log.OfType(events.TypeCompactReject) {
+		var d struct{ Stage string }
+		_ = json.Unmarshal(e.Data, &d)
+		stages[d.Stage]++
+	}
+	if stages["model_patch"] > 0 || stages["cancelled"] == 0 {
+		t.Errorf("rejections by stage %v: a cancelled job must be said as cancelled, not fall back to a patch of the thread it no longer matches", stages)
 	}
 }

@@ -1,6 +1,7 @@
 package state
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -57,9 +58,6 @@ type agentState struct {
 	run        runState
 	tools      []openTool
 	reqs       []openReq
-	leaseOrder []string
-	busySince  time.Time
-	row        actRow
 	hits       ring[float64]
 	marks      ring[Mark]
 	compacts   ring[Compaction]
@@ -71,9 +69,9 @@ type agentState struct {
 	fallbackOf string // why the patch was refused, when it said ("" when it did not)
 	prefix     string // the prefix group it rides
 	touch      touchInfo
-	lastTask   string  // the task it last held, for settling "done" whichever of the accept and the end comes first
 	asks       int     // permission questions of this agent that are waiting for an answer (State.perms.pending holds them)
 	failed     failure // its newest failed model request, until something else of its own happens
+	reported   float64 // the cost the tree's agent.state last reported for it (Agent.CostUSD is the larger of it and its responses)
 }
 
 // newAgentState initializes bounded activity histories and marks an agent as starting at the
@@ -85,27 +83,6 @@ func newAgentState(id string, t time.Time) *agentState {
 	}
 	a.ID, a.Status, a.LastActive = id, StatusStarting, t
 	return a
-}
-
-// setTask records the assignment the agent holds; the last non-empty one is remembered.
-func (a *agentState) setTask(id string) {
-	a.Task = id
-	if id != "" {
-		a.lastTask = id
-	}
-}
-
-// settleDone turns an idle worker into a done one when the task it last held was accepted: its job is finished. It is called when
-// the worker goes idle and when the task is accepted, so the order of the two does not matter.
-func (s *State) settleDone(a *agentState) {
-	s.touchAgent(a.ID)
-	if a.run != runIdle || a.lastTask == "" {
-		return
-	}
-	if ts := s.tasks[a.lastTask]; ts != nil && ts.Status == "done" && (ts.Owner == "" || ts.Owner == a.ID) {
-		a.run = runDone
-		a.refresh()
-	}
 }
 
 // active marks the agent as having done something at t.
@@ -155,28 +132,17 @@ func (a *agentState) refresh() {
 			break
 		}
 	}
-}
-
-// syncBusy opens or closes the busy interval of the activity lane: the agent is busy while a model request or a tool call is
-// in flight. A closed interval is credited to the lane; an open one is credited by the snapshot, up to its own now.
-func (a *agentState) syncBusy(t time.Time) {
-	busy := len(a.tools)+len(a.reqs) > 0
-	switch {
-	case busy && a.busySince.IsZero():
-		a.busySince = t
-	case !busy && !a.busySince.IsZero():
-		a.row.addBusy(a.busySince, t)
-		a.busySince = time.Time{}
+	if a.Outage.Active() && !slices.ContainsFunc(a.reqs, func(r openReq) bool { return r.req == a.Outage.Req }) {
+		a.Outage = Outage{} // the request is over, whatever became of it
 	}
 }
 
 // endRun closes every open span and sets the run state: the agent has stopped.
-func (a *agentState) endRun(r runState, t time.Time) {
+func (a *agentState) endRun(r runState) {
 	a.run = r
 	a.tools, a.reqs = a.tools[:0], a.reqs[:0]
 	a.Stuck.Active = false
 	a.Compacting = false
-	a.syncBusy(t)
 	a.refresh()
 }
 
@@ -186,7 +152,7 @@ func (a *agentState) endRun(r runState, t time.Time) {
 func (s *State) endRun(a *agentState, r runState, t time.Time) {
 	s.touchAgent(a.ID)
 	s.dropAsks(a)
-	a.endRun(r, t)
+	a.endRun(r)
 }
 
 // halt sets the run state of an agent that has stopped working by a way that closes its spans itself (a final answer, a request
@@ -195,15 +161,6 @@ func (s *State) halt(a *agentState, r runState) {
 	s.touchAgent(a.ID)
 	s.dropAsks(a)
 	a.run = r
-}
-
-// stopped is the run state of an agent whose run was cut short: idle, unless it had ended for good already (a cancel that arrives
-// after the manager's answer, or after a failure, does not bring the agent back).
-func stopped(r runState) runState {
-	if r == runDone || r == runError {
-		return r
-	}
-	return runIdle
 }
 
 // removeTool takes the open tool call with the id off the list.
@@ -235,152 +192,6 @@ func (a *agentState) takeReq(id string) (openReq, bool) {
 }
 
 // ---- lifecycle events -------------------------------------------------------------------------------------------------
-
-func (s *State) onSpawn(e events.Event, t time.Time) {
-	var p struct {
-		ID      string `json:"id"`
-		Role    string `json:"role"`
-		Task    string `json:"task"`
-		By      string `json:"by"`
-		Parent  string `json:"parent"`
-		Model   string `json:"model"`
-		Service bool   `json:"service"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	id := firstOf(p.ID, e.Agent)
-	a := s.agent(id, t)
-	if a == nil {
-		if nonAgents[clip(id, textID)] {
-			s.bad()
-		}
-		return
-	}
-	s.sess.Swarm = true
-	a.Role = firstOf(clip(p.Role, textID), a.Role)
-	a.Parent = firstOf(clip(firstOf(p.Parent, p.By), textID), a.Parent)
-	a.Model = firstOf(clip(p.Model, textID), a.Model)
-	a.setTask(firstOf(clip(p.Task, textID), a.Task))
-	a.Service = a.Service || p.Service
-	a.Spawned, a.SpawnSeq = t, e.Seq
-	a.EndState = ""
-	if a.run != runThinking {
-		a.run = runStarting
-	}
-	a.active(t)
-	a.refresh()
-	what := a.Role
-	if what == "" {
-		what = "agent"
-	}
-	text := "spawned " + a.ID + " (" + what + ")"
-	if a.Service {
-		text = "started " + a.ID + " (" + what + ", harness service)"
-	} else if a.Task != "" {
-		text += " for " + a.Task
-	}
-	s.line(e.Seq, t, a.ID, FeedSpawn, GlyphSpawn, text, "")
-}
-
-func (s *State) onAssign(e events.Event, t time.Time) {
-	var p struct {
-		ID   string `json:"id"`
-		Role string `json:"role"`
-		Task string `json:"task"`
-		By   string `json:"by"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	a := s.agent(firstOf(p.ID, e.Agent), t)
-	if a == nil {
-		return
-	}
-	a.Role = firstOf(a.Role, clip(p.Role, textID))
-	a.setTask(firstOf(clip(p.Task, textID), a.Task))
-	a.EndState = ""
-	if a.run != runThinking {
-		a.run = runStarting
-	}
-	a.active(t)
-	a.refresh()
-	s.line(e.Seq, t, a.ID, FeedSpawn, GlyphSpawn, "gave "+firstOf(a.Task, "new work")+" to "+a.ID, "")
-}
-
-func (s *State) onAgentState(e events.Event, t time.Time) {
-	var p struct {
-		ID    string  `json:"id"`
-		State string  `json:"state"`
-		Line  string  `json:"line"`
-		Task  *string `json:"task"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	a := s.agent(firstOf(p.ID, e.Agent), t)
-	if a == nil {
-		return
-	}
-	s.applyInfo(a, p.State, p.Line, p.Task, t)
-}
-
-// applyInfo is what agent.state and the board's "agent" op both say: the harness-derived state, line and task of an agent.
-func (s *State) applyInfo(a *agentState, state, line string, task *string, t time.Time) {
-	a.Line = clean(line, textShort)
-	if task != nil {
-		a.setTask(clip(*task, textID))
-	}
-	switch state {
-	case "running", "waiting":
-		if a.run == runIdle || a.run == runDone || a.run == runError {
-			a.run = runStarting
-		}
-		a.refresh()
-	case "idle":
-		s.endRun(a, runIdle, t)
-		s.settleDone(a)
-	case "done":
-		s.endRun(a, runDone, t)
-	case "failed":
-		s.endRun(a, runError, t)
-	}
-	a.active(t)
-}
-
-func (s *State) onAgentEnd(e events.Event, t time.Time) {
-	var p struct {
-		ID       string `json:"id"`
-		State    string `json:"state"`
-		Evidence string `json:"evidence"`
-		Service  bool   `json:"service"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	a := s.agent(firstOf(p.ID, e.Agent), t)
-	if a == nil {
-		return
-	}
-	a.Service = a.Service || p.Service
-	a.EndState = clip(p.State, textID)
-	a.Evidence = clean(p.Evidence, textLong)
-	switch p.State {
-	case "failed":
-		s.endRun(a, runError, t)
-	case "done":
-		s.endRun(a, runDone, t)
-	default:
-		s.endRun(a, runIdle, t)
-		s.settleDone(a)
-	}
-	a.active(t)
-	glyph, text := GlyphEnd, a.ID+" finished"
-	if a.run == runError {
-		glyph, text = GlyphFail, a.ID+" stopped with a failure"
-	}
-	s.line(e.Seq, t, a.ID, FeedEnd, glyph, text, a.Evidence)
-}
 
 // sentBack says why the loop gave an agent that is not stuck a note (most often: why its answer was sent back), by the
 // phase of the agent.stuck that records it.
@@ -424,7 +235,6 @@ func (s *State) onStuck(e events.Event, t time.Time) {
 		if a.run != runIdle && a.run != runDone && a.run != runError {
 			a.Stuck.Active = true
 		}
-		a.row.markAt(t, ActStuck)
 		a.active(t)
 		a.refresh()
 	}
@@ -438,7 +248,7 @@ func (s *State) onStuck(e events.Event, t time.Time) {
 // onCancel is agent.cancel (internal/agent agent.go run): the run ended because its context was cancelled, and the event says what
 // the run was doing (phase) and how far it had got (steps). The producer writes it as the last thing the run does, after the
 // results of the tools that were interrupted and after the model.error that reports a request cancelled, so the agent has stopped:
-// it is idle, unless it had ended for good already. A swarm worker's agent.end follows and says what it is now.
+// it is idle, unless it had ended for good already. A child agent's agent.state follows and says what it is now.
 func (s *State) onCancel(e events.Event, t time.Time) {
 	var p struct {
 		Phase string `json:"phase"`
@@ -457,7 +267,7 @@ func (s *State) onCancel(e events.Event, t time.Time) {
 		}
 		a.failed = failure{}
 		a.Cancel = Cancel{Count: a.Cancel.Count + 1, Phase: phase, Cause: cause, Steps: clampInt(p.Steps), At: t}
-		s.endRun(a, stopped(a.run), t)
+		s.endRun(a, stopped(runIdle, a.run), t)
 		a.active(t)
 	}
 	who := "a run"

@@ -4,7 +4,7 @@
 #   scripts/look.sh OUT.png [--cols N] [--rows N] [--wait SECONDS] [--home DIR] [--cwd DIR] [--key NAME | --type TEXT | --pause SECONDS]... -- COMMAND [ARGS...]
 #
 #   scripts/look.sh /tmp/menu.png --key Down --key Down -- sleipnir login
-#   scripts/look.sh /tmp/stats.png --home ~/.sleipnir-look --type 'hello' --key Enter --pause 20 --key C-t -- sleipnir --swarm 0
+#   scripts/look.sh /tmp/stats.png --home ~/.sleipnir-look --type 'hello' --key Enter --pause 20 --key C-t -- sleipnir
 #
 # --key is a tmux key name (Enter, Down, Escape, C-t, ...) and --type literal text, typed a character at a time; they are pressed in the order
 # given, with --wait seconds (default 3) before the first and after the last, a short pause between, and --pause SECONDS where a screen
@@ -69,7 +69,8 @@ while IFS="$(printf '\t')" read -r kind arg; do
     key) tmux send-keys -t "$s" "$arg" ;;
     pause) sleep "$arg" ;;
     type) printf '%s' "$arg" | awk 'BEGIN{ORS=""} {for(i=1;i<=length($0);i++) print substr($0,i,1) "\n"}' | while IFS= read -r ch; do
-        if [ -z "$ch" ]; then tmux send-keys -t "$s" Space; else tmux send-keys -t "$s" -l -- "$ch"; fi
+        # a word that ends in ; separates tmux commands, so a ; is sent escaped
+        if [ -z "$ch" ]; then tmux send-keys -t "$s" Space; elif [ "$ch" = ";" ]; then tmux send-keys -t "$s" -l -- '\;'; else tmux send-keys -t "$s" -l -- "$ch"; fi
         sleep 0.04
       done ;;
   esac

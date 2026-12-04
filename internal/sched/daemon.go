@@ -82,10 +82,11 @@ func JobEnv(env []string) []string {
 	return env
 }
 
-// Args is the argument list of a job's run, after the program's name: a quiet headless `run` with the job's model, directory, mode
-// and budget, and the goal after "--".
+// Args is the argument list of a job's run, after the program's name: a headless `run` with the job's model, directory, mode, git
+// mode, sandbox and budget, and the goal after "--". A job with no git mode runs with the configuration's. It is not --quiet: the
+// run's log keeps what it did (each tool call), its answer, and the closing line with its cost and the session it can be resumed from.
 func Args(j Job) []string {
-	args := []string{"run", "--quiet"}
+	args := []string{"run"}
 	if j.Model != "" {
 		args = append(args, "--model", j.Model)
 	}
@@ -99,6 +100,15 @@ func Args(j Job) []string {
 		mode = "default"
 	}
 	args = append(args, "--mode", mode)
+	if j.Git != "" {
+		args = append(args, "--git", j.Git)
+	}
+	if j.Sandbox != "" {
+		args = append(args, "--sandbox", j.Sandbox)
+		if j.SandboxNetwork {
+			args = append(args, "--sandbox-network")
+		}
+	}
 	if j.BudgetUSD > 0 {
 		args = append(args, "--budget-usd", fmt.Sprint(j.BudgetUSD))
 	}

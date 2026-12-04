@@ -24,3 +24,14 @@ func chownPath(path string, o *owner) {
 		_ = os.Lchown(path, o.UID, o.GID)
 	}
 }
+
+// fileID names a file by its device and inode, whatever its path; the zero value names none.
+type fileID struct{ dev, ino uint64 }
+
+// idOf reads a file's identity from its info.
+func idOf(fi fs.FileInfo) fileID {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return fileID{uint64(st.Dev), uint64(st.Ino)}
+	}
+	return fileID{}
+}

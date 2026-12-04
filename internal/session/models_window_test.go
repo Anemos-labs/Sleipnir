@@ -75,12 +75,10 @@ func TestEachModelTakesTheContextWindowItsProviderReports(t *testing.T) {
 	o := session.Options{
 		Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(), Config: cfg,
 		Model: "gw/openai/gpt-6-luna", Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
-		Swarm: true, Workers: 2, RoleModels: map[string]string{
-			"reviewer":  "gw/openai/gpt-6.1-sol",
-			"scout":     "bare/openai/gpt-6-astra",
-			"architect": "bare/openai/gpt-6-sol",
-			"tester":    "pinned/openai/gpt-5.6-luna",
-			"docs":      "pinned/acme/small",
+		RoleModels: map[string]string{
+			session.JudgeRole:     "gw/openai/gpt-6.1-sol",
+			session.CompactorRole: "bare/openai/gpt-6-astra",
+			session.VisionRole:    "bare/openai/gpt-6-sol",
 		},
 	}
 	s, err := session.New(context.Background(), o)
@@ -95,27 +93,45 @@ func TestEachModelTakesTheContextWindowItsProviderReports(t *testing.T) {
 	}
 	s.Close()
 
-	got := recordedModels(t, o.Dir)
-	want := map[string]startRecord{
-		"openai/gpt-6-luna":   {Source: "table", Context: 400000, ContextSource: "catalogue", InputPerM: 0.10, OutputPerM: 0.50},
-		"openai/gpt-6.1-sol":  {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 2, OutputPerM: 10},
-		"openai/gpt-6-astra":  {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 10, OutputPerM: 50},
-		"openai/gpt-6-sol":    {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 2, OutputPerM: 10},
-		"openai/gpt-5.6-luna": {Source: "table", Context: 150000, ContextSource: "configured", InputPerM: 0.20, OutputPerM: 1.20},
-		"acme/small":          {Source: "catalogue", Context: 150000, ContextSource: "configured", InputPerM: 1, OutputPerM: 4},
-	}
-	for id, w := range want {
-		r, ok := got[id]
-		if !ok || r.Source != w.Source || r.Context != w.Context || r.ContextSource != w.ContextSource || r.InputPerM != w.InputPerM || r.OutputPerM != w.OutputPerM {
-			t.Errorf("%s: recorded %+v, want %+v", id, r, w)
+	check := func(dir string, want map[string]startRecord) {
+		t.Helper()
+		got := recordedModels(t, dir)
+		for id, w := range want {
+			r, ok := got[id]
+			if !ok || r.Source != w.Source || r.Context != w.Context || r.ContextSource != w.ContextSource || r.InputPerM != w.InputPerM || r.OutputPerM != w.OutputPerM {
+				t.Errorf("%s: recorded %+v, want %+v", id, r, w)
+			}
 		}
 	}
+	check(o.Dir, map[string]startRecord{
+		"openai/gpt-6-luna":  {Source: "table", Context: 400000, ContextSource: "catalogue", InputPerM: 0.10, OutputPerM: 0.50},
+		"openai/gpt-6.1-sol": {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 2, OutputPerM: 10},
+		"openai/gpt-6-astra": {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 10, OutputPerM: 50},
+		"openai/gpt-6-sol":   {Source: "table", Context: 200000, ContextSource: "table", InputPerM: 2, OutputPerM: 10},
+	})
 	if n := bareHits.Load(); n != 1 {
 		t.Errorf("the catalogue that is not there was asked %d times for two models; want once", n)
 	}
 	if n := gwHits.Load(); n != 1 {
 		t.Errorf("the gateway's catalogue was asked %d times; want once, then read from the copy kept", n)
 	}
+
+	// A provider's configured window holds for a model the table knows and for one only its catalogue describes.
+	pinnedOpts := o
+	pinnedOpts.Home, pinnedOpts.Dir = t.TempDir(), t.TempDir()
+	pinnedOpts.RoleModels = map[string]string{session.JudgeRole: "pinned/openai/gpt-5.6-luna", session.VisionRole: "pinned/acme/small"}
+	ps, err := session.New(context.Background(), pinnedOpts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ps.Run(context.Background(), "say when there is nothing to do"); err != nil {
+		t.Fatal(err)
+	}
+	ps.Close()
+	check(pinnedOpts.Dir, map[string]startRecord{
+		"openai/gpt-5.6-luna": {Source: "table", Context: 150000, ContextSource: "configured", InputPerM: 0.20, OutputPerM: 1.20},
+		"acme/small":          {Source: "catalogue", Context: 150000, ContextSource: "configured", InputPerM: 1, OutputPerM: 4},
+	})
 
 	// Offline, nobody is asked: the table's window stands, and the record says so.
 	gwHits.Store(0)

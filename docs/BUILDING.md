@@ -27,7 +27,7 @@ repository checks. See [Testing](TESTING.md) and [Repository setup](REPO-SETUP.m
 - Keep tool schemas and descriptions concise. Every agent sends the same tool
   list; enforce restrictions through permissions.
 - Protect shared state explicitly. Avoid mutable globals.
-- Route writes through permissions, leases, checkpoints, and stale-read checks.
+- Route writes through permissions, checkpoints, and stale-read checks.
 - Use the event log for usage and progress shown by the UI.
 - Keep command help and tables readable in an 80-column terminal.
 
@@ -66,8 +66,11 @@ on it against a server with canned data, or against the real one on a demo proje
 ```sh
 go run ./internal/web/webtest/cmd/fakeserver          # canned sessions, no model and no keys
 sleipnir web --fixture shop                           # a real server over a demo project on the mock provider
+sleipnir web --fixture browser                        # the same, the main agent looking at a page in the Browser tab
+                                                      # (also orders, docs, fanout, outage, all)
 node --test internal/web/uidev/test/*.test.mjs        # data layer, reducer, forms, hostile strings
-node scripts/web-parity.mjs                           # the page against the reference page (uidev/mock), per scene; --a names another
+node scripts/web-shots.mjs                            # the screenshots of docs/media/web, each from a `--fixture` server (Playwright)
+node scripts/web-ui-dev.mjs                           # the page's files alone, with the server's Content-Security-Policy
 ```
 
 Open the page and look at it, in a wide and a phone-sized window; a test of the markup cannot tell a readable

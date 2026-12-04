@@ -21,7 +21,7 @@ func (p *pool) take() (int, bool) {
 	return 0, false
 }
 
-// waves splits the task list into sequential swarm launches separated by idle
+// waves splits the task list into sequential launches separated by idle
 // gaps. A gap longer than the cache lifetime makes every launch a cold start.
 func waves(w Workload) (n, per int) {
 	n = w.Waves
@@ -64,7 +64,7 @@ func managerBill(r *runner, now time.Duration, layered bool, mgrThread *[]seg, m
 }
 
 // firstDispatch is when the manager's dispatch response has finished streaming
-// and the workers can start: nobody runs before the plan that spawns them.
+// and the child agents can start: nobody runs before the plan that spawns them.
 func firstDispatch(start, mttfb time.Duration) time.Duration { return start + mttfb + 8*time.Second }
 
 // ---- naive policy ------------------------------------------------------------------
@@ -193,7 +193,7 @@ func DefaultLayered() LayeredOptions {
 	return LayeredOptions{Compaction: true, ColdMask: true, Gate: true, Affinity: true, RetainedFrac: 0.22, SpineFrac: 0.03, MaskedResult: 40, HotEvery: 3, Planner: kv.DefaultPlanner()}
 }
 
-// primerGate is the simulator's model of swarm.WarmGate: the first request over
+// primerGate is the simulator's model of a warm gate: the first request over
 // a cold prefix goes alone; the rest wait for its first response byte, after
 // which the provider serves the prefix from cache. Requests arrive one at a time
 // in simulated order, so "the first" is well defined. Like the real gate it keys
@@ -638,7 +638,7 @@ func (c Comparison) Baseline() Result { return c.Results[0] }
 func (c Comparison) Table() string {
 	b := c.Baseline()
 	var s string
-	s += fmt.Sprintf("workload: %d workers, %d tasks in %d wave(s), ~%.0f work steps/task, shared pin %dk, role pin %dk, orientation %dk (naive) vs %.0f%% (pinned), seed %d\n",
+	s += fmt.Sprintf("workload: %d agents, %d tasks in %d wave(s), ~%.0f work steps/task, shared pin %dk, role pin %dk, orientation %dk (naive) vs %.0f%% (pinned), seed %d\n",
 		c.Workload.Agents, c.Workload.Tasks, max(1, c.Workload.Waves), c.Workload.StepsMean, c.Workload.SharedTokens/1000, c.Workload.RoleTokens/1000,
 		c.Workload.ExploreTokens/1000, c.Workload.OrientFrac*100, c.Workload.Seed)
 	s += fmt.Sprintf("provider: %s\n\n", c.Provider.Name)

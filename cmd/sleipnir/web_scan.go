@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,10 +21,13 @@ import (
 
 // scanAction is POST /api/sessions/{id}/scan: start a scan (the goal /scan sets, queued like any goal), write a finding up as
 // an issue, open the issue the person approved, or set the goal that fixes a finding.
-func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (map[string]any, error) {
+func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (_ map[string]any, err error) {
 	s := t.readySession(ctx)
 	if s == nil {
 		return nil, t.noSession()
+	}
+	if req.Action == "start" {
+		defer func() { notStarted(s, "deep scan", err) }()
 	}
 	if msg, off := s.SlashOff("/scan"); off {
 		return nil, werr(http.StatusConflict, "plugin_off", msg)
@@ -34,10 +38,11 @@ func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (map[stri
 		if err != nil {
 			return nil, werr(http.StatusBadRequest, "bad_scan", err.Error())
 		}
-		queued, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true)
+		queued, err := t.goalActionShown(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true, strings.TrimSpace("Deep scan of this folder: "+firstNonEmpty(strings.TrimSpace(req.Focus), "everything")))
 		if err != nil {
 			return nil, err
 		}
+		t.markRun("scan")
 		return map[string]any{"ok": true, "queued": queued}, nil
 	case "rerun":
 		text, err := s.RerunScan(ctx, req.Slug, req.Pull)

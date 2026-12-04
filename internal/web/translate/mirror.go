@@ -8,28 +8,24 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// The mirror is a Go reduction of what the page's world model holds, minus the transcript rows: per agent its state,
-// token table, ratio history and prompt layers; the tasks and the merged list; the plan, the goal and the verdict; the checkpoints;
-// the open questions; the last mails, anomalies and compactions, and how many there were in all; the warm clock, the governor, the
-// merge queue; the board's alerts, the open stall findings, the mail counts and what the harness's service agents used. The journal
+// The mirror is a Go reduction of what the page's world model holds, minus the transcript rows: per agent its state, its life in
+// the agent tree, token table, ratio history and prompt layers; the plan, the goal and the verdict; the checkpoints; the open
+// questions; the last anomalies and compactions, and how many there were in all; the warm clock and the governor. The journal
 // folds into one mirror every event it evicts, and the keyframe of a snapshot is that mirror written back as events: a page that
 // reduces keyframe ⧺ retained events ends where one that reduced every event would, for everything but the transcript.
 
 // The caps of the mirror.
 const (
-	mirrorRatios = 256 // ratio history per agent (state.HistCap)
-	mirrorMails  = 400 // the page keeps 400 mails
-	mirrorAnoms  = 100 // anomalies and compactions kept
-	mirrorCkpts  = 256 // checkpoints kept
-	mirrorAlerts = 64  // open alerts kept
-	mirrorStalls = 64  // open stall findings kept
-	mirrorAgents = 512 // agents kept
-	mirrorTasks  = 2000
+	mirrorRatios = 256  // ratio history per agent (state.HistCap)
+	mirrorAnoms  = 100  // anomalies and compactions kept
+	mirrorCkpts  = 256  // checkpoints kept
+	mirrorAgents = 2048 // agents kept
 )
 
 // mAgent is one agent of the mirror.
 type mAgent struct {
 	state   *StateX
+	tree    *wire.Agent
 	use     *UseX
 	layers  *wire.Layers
 	ratios  []float64
@@ -39,42 +35,30 @@ type mAgent struct {
 
 // mirror is the reduction. The zero value is not usable: make one with newMirror.
 type mirror struct {
-	agents   map[string]*mAgent
-	aorder   []string
-	tasks    map[string]*TaskX
-	torder   []string
-	merged   []string
-	plan     *wire.Plan
-	goal     *wire.Goal
-	verdict  *wire.Verdict
-	ckpts    map[string]*wire.Ckpt
-	corder   []string
-	open     map[string]*wire.Ask
-	qorder   []string
-	mails    []*MailX
-	anoms    []*wire.Break
-	comps    []*CompactX
-	warm     *wire.Warm
-	gov      *wire.Gov
-	queue    *wire.Queue
-	alerts   map[string]*Alert
-	alorder  []string
-	stalls   map[string]*wire.Stall
-	sorder   []string
-	mailstat *MailStat
-	svc      *SvcUse
-	count    counts  // the mails, cache breaks and compactions folded, the ones the caps let go included
-	t        float64 // the t of the newest event folded
-	n        uint64  // events folded
+	agents  map[string]*mAgent
+	aorder  []string
+	plan    *wire.Plan
+	goal    *wire.Goal
+	verdict *wire.Verdict
+	ckpts   map[string]*wire.Ckpt
+	corder  []string
+	open    map[string]*wire.Ask
+	qorder  []string
+	anoms   []*wire.Break
+	comps   []*CompactX
+	warm    *wire.Warm
+	gov     *wire.Gov
+	count   counts  // the cache breaks and compactions folded, the ones the caps let go included
+	t       float64 // the t of the newest event folded
+	n       uint64  // events folded
 }
 
 // counts are how many events of the kinds whose number a page shows a mirror folded: a Tally's fields as totals.
-type counts struct{ breaks, loud, compacts, mails int }
+type counts struct{ breaks, loud, compacts int }
 
 // newMirror returns an empty mirror.
 func newMirror() *mirror {
-	return &mirror{agents: map[string]*mAgent{}, tasks: map[string]*TaskX{}, ckpts: map[string]*wire.Ckpt{}, open: map[string]*wire.Ask{},
-		alerts: map[string]*Alert{}, stalls: map[string]*wire.Stall{}}
+	return &mirror{agents: map[string]*mAgent{}, ckpts: map[string]*wire.Ckpt{}, open: map[string]*wire.Ask{}}
 }
 
 // agent returns the mirror's agent with the id, creating it (nil when the mirror holds mirrorAgents already).
@@ -111,6 +95,11 @@ func (m *mirror) fold(e wire.Event) {
 		if a := m.agent(v.ID); a != nil {
 			a.state = &StateX{State: *v}
 		}
+	case *wire.Agent:
+		if a := m.agent(v.ID); a != nil {
+			c := *v
+			a.tree = &c
+		}
 	case *UseX:
 		if a := m.agent(v.ID); a != nil {
 			c := *v
@@ -129,15 +118,6 @@ func (m *mirror) fold(e wire.Event) {
 		m.request(&v.Req, v.Mark)
 	case *wire.Req:
 		m.request(v, "")
-	case *TaskX:
-		m.task(v)
-	case *wire.Task:
-		m.task(&TaskX{Task: *v})
-	case *wire.Merge:
-		if t := m.tasks[v.ID]; t != nil {
-			t.S = "merged"
-			m.markMerged(v.ID)
-		}
 	case *wire.Plan:
 		if v.Steps != nil {
 			c := *v
@@ -173,13 +153,6 @@ func (m *mirror) fold(e wire.Event) {
 			delete(m.open, v.QID)
 			m.qorder = remove(m.qorder, v.QID)
 		}
-	case *MailX:
-		c := *v
-		m.mails = appendCapped(m.mails, &c, mirrorMails)
-		m.count.mails++
-	case *wire.Mail:
-		m.mails = appendCapped(m.mails, &MailX{Mail: *v}, mirrorMails)
-		m.count.mails++
 	case *wire.Break:
 		c := *v
 		m.anoms = appendCapped(m.anoms, &c, mirrorAnoms)
@@ -198,58 +171,12 @@ func (m *mirror) fold(e wire.Event) {
 		m.count.breaks += max(v.Breaks, 0)
 		m.count.loud += max(v.Loud, 0)
 		m.count.compacts += max(v.Compacts, 0)
-		m.count.mails += max(v.Mails, 0)
 	case *wire.Warm:
 		c := *v
 		m.warm = &c
 	case *wire.Gov:
 		c := *v
 		m.gov = &c
-	case *wire.Queue:
-		c := *v
-		m.queue = &c
-	case *MailStat:
-		c := *v
-		m.mailstat = &c
-	case *SvcUse:
-		c := *v
-		m.svc = &c
-	case *Alert:
-		k := v.Kind + "|" + v.Key
-		if v.S == "clear" {
-			if _, ok := m.alerts[k]; ok {
-				delete(m.alerts, k)
-				m.alorder = remove(m.alorder, k)
-			}
-			return
-		}
-		if _, ok := m.alerts[k]; !ok {
-			if len(m.alorder) >= mirrorAlerts {
-				delete(m.alerts, m.alorder[0])
-				m.alorder = m.alorder[1:]
-			}
-			m.alorder = append(m.alorder, k)
-		}
-		c := *v
-		m.alerts[k] = &c
-	case *wire.Stall:
-		k := v.ID + "|" + v.Kind + "|" + v.Task
-		if v.S == "clear" {
-			if _, ok := m.stalls[k]; ok {
-				delete(m.stalls, k)
-				m.sorder = remove(m.sorder, k)
-			}
-			return
-		}
-		if _, ok := m.stalls[k]; !ok {
-			if len(m.sorder) >= mirrorStalls {
-				delete(m.stalls, m.sorder[0])
-				m.sorder = m.sorder[1:]
-			}
-			m.sorder = append(m.sorder, k)
-		}
-		c := *v
-		m.stalls[k] = &c
 	}
 }
 
@@ -262,69 +189,17 @@ func (m *mirror) request(v *wire.Req, mark string) {
 	}
 }
 
-// task folds a task event: the first creates the task, later ones change what they carry.
-func (m *mirror) task(v *TaskX) {
-	t := m.tasks[v.ID]
-	if t == nil {
-		if len(m.tasks) >= mirrorTasks || v.ID == "" {
-			return
-		}
-		c := *v
-		c.Deps = append([]string(nil), v.Deps...)
-		m.tasks[v.ID] = &c
-		m.torder = append(m.torder, v.ID)
-		t = &c
-	} else {
-		if v.Title != "" {
-			t.Title = v.Title
-		}
-		if v.Owner != "" {
-			t.Owner = v.Owner
-		}
-		if v.Deps != nil {
-			t.Deps = append([]string(nil), v.Deps...)
-		}
-		if v.Scope != "" {
-			t.Scope = v.Scope
-		}
-		if v.S != "" {
-			t.S = v.S
-		}
-		t.Closure, t.Failed, t.Blocked = v.Closure, v.Failed, v.Blocked
-		if v.Attempts != 0 {
-			t.Attempts = v.Attempts
-		}
-	}
-	if t.S == "merged" {
-		m.markMerged(v.ID)
-	}
-}
-
-// markMerged adds a task to the merged list once.
-func (m *mirror) markMerged(id string) {
-	for _, x := range m.merged {
-		if x == id {
-			return
-		}
-	}
-	m.merged = append(m.merged, id)
-}
-
-// keyframe writes the mirror back as events (seq 0): the dated ones (open questions, mails, anomalies, compactions, checkpoints)
-// at their own t, oldest first, then everything else at t0, which is not before any of them. A tally says how many mails, anomalies
-// and compactions came before the ones it carries.
+// keyframe writes the mirror back as events (seq 0): the dated ones (open questions, anomalies, compactions, checkpoints) at their
+// own t, oldest first, then everything else at t0, which is not before any of them. A tally says how many anomalies and compactions
+// came before the ones it carries.
 func (m *mirror) keyframe(t0 float64) []wire.Event {
 	var dated []wire.Event
 	for _, id := range m.qorder {
 		c := *m.open[id]
 		dated = append(dated, &c)
 	}
-	mails, anoms, comps := lastN(m.mails, mirrorMails), lastN(m.anoms, mirrorAnoms), lastN(m.comps, mirrorAnoms)
-	tally := Tally{Breaks: m.count.breaks - len(anoms), Loud: m.count.loud, Compacts: m.count.compacts - len(comps), Mails: m.count.mails - len(mails)}
-	for _, v := range mails {
-		c := *v
-		dated = append(dated, &c)
-	}
+	anoms, comps := lastN(m.anoms, mirrorAnoms), lastN(m.comps, mirrorAnoms)
+	tally := Tally{Breaks: m.count.breaks - len(anoms), Loud: m.count.loud, Compacts: m.count.compacts - len(comps)}
 	for _, v := range anoms {
 		c := *v
 		dated = append(dated, &c)
@@ -368,34 +243,13 @@ func (m *mirror) keyframe(t0 float64) []wire.Event {
 		for i, r := range lastN(a.ratios, mirrorRatios) {
 			at(&ReqX{Req: wire.Req{ID: id, Ratio: r, Hist: true}, Mark: marks[i]})
 		}
+		if a.tree != nil {
+			c := *a.tree
+			at(&c)
+		}
 		if a.state != nil {
 			c := *a.state
 			at(&c)
-		}
-	}
-	merged := map[string]bool{}
-	for _, id := range m.merged {
-		merged[id] = true
-	}
-	for _, id := range m.torder {
-		c := *m.tasks[id]
-		c.Deps = append([]string(nil), c.Deps...)
-		if merged[id] {
-			c.S = "" // created here; merged below, in the order the tasks were merged
-		}
-		at(&c)
-	}
-	for _, id := range m.merged {
-		if t, ok := m.tasks[id]; ok {
-			c := *t
-			c.Deps = append([]string(nil), c.Deps...)
-			c.S = "merged"
-			at(&c)
-			if t.S != "merged" { // merged once, and back at work since
-				d := *t
-				d.Deps = append([]string(nil), d.Deps...)
-				at(&d)
-			}
 		}
 	}
 	if m.plan != nil {
@@ -418,28 +272,8 @@ func (m *mirror) keyframe(t0 float64) []wire.Event {
 		c := *m.gov
 		at(&c)
 	}
-	if m.queue != nil {
-		c := *m.queue
-		at(&c)
-	}
-	if m.mailstat != nil {
-		c := *m.mailstat
-		at(&c)
-	}
-	if m.svc != nil {
-		c := *m.svc
-		at(&c)
-	}
-	for _, k := range m.alorder {
-		c := *m.alerts[k]
-		at(&c)
-	}
-	for _, k := range m.sorder {
-		c := *m.stalls[k]
-		at(&c)
-	}
-	tally.Breaks, tally.Loud, tally.Compacts, tally.Mails = max(tally.Breaks, 0), max(tally.Loud, 0), max(tally.Compacts, 0), max(tally.Mails, 0)
-	if tally.Breaks+tally.Loud+tally.Compacts+tally.Mails > 0 {
+	tally.Breaks, tally.Loud, tally.Compacts = max(tally.Breaks, 0), max(tally.Loud, 0), max(tally.Compacts, 0)
+	if tally.Breaks+tally.Loud+tally.Compacts > 0 {
 		at(&tally)
 	}
 	return out
@@ -475,12 +309,8 @@ func newOfKind(k string) wire.Event {
 		return &wire.Sys{}
 	case "tool":
 		return &ToolX{}
-	case "note":
-		return &wire.Note{}
 	case "state":
 		return &StateX{}
-	case "task":
-		return &TaskX{}
 	case "plan":
 		return &wire.Plan{}
 	case "verdict":
@@ -493,18 +323,12 @@ func newOfKind(k string) wire.Event {
 		return &wire.Warm{}
 	case "gov":
 		return &wire.Gov{}
-	case "mail":
-		return &MailX{}
 	case "ckpt":
 		return &wire.Ckpt{}
 	case "ask":
 		return &wire.Ask{}
 	case "answer":
 		return &wire.Answer{}
-	case "queue":
-		return &wire.Queue{}
-	case "merge":
-		return &wire.Merge{}
 	case "break":
 		return &wire.Break{}
 	case "compact":
@@ -527,18 +351,10 @@ func newOfKind(k string) wire.Event {
 		return &wire.More{}
 	case "turn":
 		return &wire.Turn{}
-	case "stall":
-		return &wire.Stall{}
-	case "handover":
-		return &wire.Handover{}
 	case "layers":
 		return &wire.Layers{}
-	case "alert":
-		return &Alert{}
-	case "mailstat":
-		return &MailStat{}
-	case "svc":
-		return &SvcUse{}
+	case "agent":
+		return &wire.Agent{}
 	case "tally":
 		return &Tally{}
 	}

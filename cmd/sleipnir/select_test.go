@@ -138,3 +138,18 @@ func TestRunSummaryMovesTheDirectoryDownWhenTheLineWouldWrap(t *testing.T) {
 		}
 	}
 }
+
+// One step and one compaction are written in the singular.
+func TestRunSummaryCountsOneInTheSingular(t *testing.T) {
+	old := termWidth
+	t.Cleanup(func() { termWidth = old })
+	termWidth = func(io.Writer) int { return 0 }
+	got := runSummary(io.Discard, time.Second, &session.Result{Steps: 1, Compactions: 1, Dir: "/s"})
+	if !strings.Contains(got, " 1 step · ") || !strings.Contains(got, " 1 compaction · ") {
+		t.Errorf("one step and one compaction: %q", got)
+	}
+	got = runSummary(io.Discard, time.Second, &session.Result{Steps: 2, Dir: "/s"})
+	if !strings.Contains(got, " 2 steps · ") || !strings.Contains(got, " 0 compactions · ") {
+		t.Errorf("two steps, no compaction: %q", got)
+	}
+}

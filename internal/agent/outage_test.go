@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/provider/chaos"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
@@ -31,6 +32,9 @@ func TestAnEndpointThatIsDownForALongTimeIsWaitedOut(t *testing.T) {
 	}
 	if got := n.Load(); got != 10 {
 		t.Errorf("%d requests, want 10", got)
+	}
+	if n := len(r.log.OfType(events.TypeModelRecover)); n != 1 {
+		t.Errorf("%d model.recover events, want 1", n)
 	}
 	notices := r.sink.all()
 	// Five before the repeats of the usual six attempts, and one for the wait that only patience allows: the next only when half a minute has gone

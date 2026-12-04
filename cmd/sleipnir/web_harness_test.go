@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -62,11 +63,17 @@ func TestTheTerminalChatSendsTheAgentOnAfterItsReload(t *testing.T) {
 		t.Fatalf("queued %v, %s=%q", link.lines, reloadEnv, os.Getenv(reloadEnv))
 	}
 
+	// The sessions directory is the state directory's, as a resume finds it: the test's own, never the one of the person running it.
+	state := t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", state)
 	first := chatSessionWith(t, false, nil, func(o *session.Options) { o.Dir = "" }, nil)
 	if _, err := first.Run(context.Background(), "hello"); err != nil {
 		t.Fatal(err)
 	}
 	id, home, cwd := first.ID, first.Home(), first.Cwd()
+	if _, err := os.Stat(filepath.Join(state, "sessions", id)); err != nil {
+		t.Fatalf("the session is not in the test's own state directory: %v", err)
+	}
 	first.Close()
 	again := chatSessionWith(t, false, nil, func(o *session.Options) { o.Resume, o.Home, o.Cwd, o.Root, o.Dir = id, home, cwd, cwd, "" }, nil)
 	link = &fakeLink{}

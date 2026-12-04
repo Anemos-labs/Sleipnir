@@ -216,7 +216,7 @@ var (
 	webEventDirs      = []string{"internal/web/translate", "internal/web/wsvc"}
 	// constDirs are the packages whose string constants name event types (package events, the State's own, and the producers that
 	// export theirs).
-	constDirs = []string{"internal/events", "internal/tui/state", "internal/swarm", "internal/workspace"}
+	constDirs = []string{"internal/events", "internal/tui/state", "internal/tree", "internal/workspace"}
 )
 
 // ---- the contract ---------------------------------------------------------------------------------------------------------------
@@ -370,66 +370,62 @@ const (
 	probeEndAt   = 8 * time.Second
 )
 
-// probeBoardOp is a board.op of one task in the board's full form.
-func probeBoardOp(op, task, status, owner string, rev uint64) map[string]any {
-	return map[string]any{"op": op, "version": rev + 1, "task": task, "status": status, "owner": owner, "line": "", "result": "", "evidence": "",
-		"attempts": 1, "rev": rev, "files": []string{"api/" + task + "/**"}, "closure": nil, "blocked_on": "", "verification_failures": 0,
-		"title": "catalogue", "role": "backend", "deps": []string{}}
-}
-
-// probeRecording is a small team's log up to the moment the event under test arrives: a manager that has answered once, a task and a
-// worker that has claimed it and has a model request in flight, in an isolated team.
+// probeRecording is a small tree's log up to the moment the event under test arrives: a main agent that has answered once and started
+// a child in a worktree of its own, which has a model request in flight.
 func probeRecording() []pev {
 	req := func(id string) map[string]any {
 		return map[string]any{"req": id, "kind": "main", "model": "m1", "prefix_key": "pk1",
 			"sections": []map[string]any{{"name": "shared", "tokens": 1000, "hash": "h1"}, {"name": "role", "tokens": 200}}}
 	}
 	return []pev{
-		{"", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work/p", "isolation": "worktree"}},
-		{"mgr", "user.input", map[string]any{"text": "Build"}},
-		{"swarm", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"}},
-		{"mgr", "model.request", req("r1")},
-		{"mgr", "model.response", map[string]any{"req": "r1", "usage": map[string]any{"input_tokens": 500, "output_tokens": 50}, "stop": "tool_use"}},
-		{"mgr", "board.op", probeBoardOp("create", "T1", "todo", "", 0)},
-		{"swarm", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1", "by": "mgr", "parent": "mgr"}},
-		{"be-1", "board.op", probeBoardOp("claim", "T1", "doing", "be-1", 1)},
-		{"be-1", "model.request", req("r2")},
+		{"", "session.start", map[string]any{"model": "m1", "root": "/work/p"}},
+		{"main", "user.input", map[string]any{"text": "Build"}},
+		{"main", "model.request", req("r1")},
+		{"main", "model.response", map[string]any{"req": "r1", "usage": map[string]any{"input_tokens": 500, "output_tokens": 50}, "stop": "tool_use"}},
+		{"main", "agent.spawn", map[string]any{"id": "code-1", "parent": "main", "name": "catalogue", "work": "code", "model": "m1", "depth": 1, "isolation": "worktree", "prompt": "the catalogue"}},
+		{"main", "agent.state", map[string]any{"id": "code-1", "state": "running", "turn": 1}},
+		{"code-1", "model.request", req("r2")},
 	}
 }
 
-// probeAsk is the permission question of the worker that the decision probes answer.
-var probeAsk = pev{"be-1", "perm.ask", map[string]any{"tool": "bash", "command": "npm i", "role": "backend", "reason": "installs a package"}}
+// probeAsk is the permission question of the child that the decision probes answer.
+var probeAsk = pev{"code-1", "perm.ask", map[string]any{"tool": "bash", "command": "npm i", "role": "worker", "reason": "installs a package"}}
 
 // eventProbes are the cases for every type the terminal has code for and the translator names nowhere. The payloads are the shapes
 // the producers write (and the recordings under internal/web/translate/testdata hold); a case that shows no change is meant to show
 // none: it is what makes the type a difference.
 var eventProbes = map[string][]probeCase{
-	"agent.abandon": {{ev: pev{"swarm", "agent.abandon", map[string]any{"id": "be-1"}}}},
-	"agent.state":   {{ev: pev{"be-1", "agent.state", map[string]any{"id": "be-1", "state": "failed", "line": "", "task": "T1"}}}},
+	"agent.abandon":  {{ev: pev{"main", "agent.abandon", map[string]any{"id": "code-1"}}}},
+	"agent.worktree": {{ev: pev{"main", "agent.worktree", map[string]any{"id": "code-1", "dir": "/state/worktrees/s1/code-1", "base": "abcdef0123456789"}}}},
+	"agent.state":    {{ev: pev{"main", "agent.state", map[string]any{"id": "code-1", "state": "failed", "turn": 1, "error": "the endpoint refused the request"}}}},
+	"model.recover": {
+		{setup: []pev{
+			{"code-1", "model.request", map[string]any{"req": "down-1", "agent": "code-1", "model": "m", "kind": "main"}},
+			{"code-1", "model.error", map[string]any{"req": "down-1", "kind": "server", "status": 503, "attempt": 1, "delay_ms": 60000}}},
+			ev: pev{"code-1", "model.recover", map[string]any{"req": "down-1", "attempts": 1, "down_ms": 1000}}},
+	},
 	"agent.stuck": {
-		{ev: pev{"be-1", "agent.stuck", map[string]any{"guard": "repeat", "note": "bash failed the same way 4 times", "phase": "nudge"}}},
-		{ev: pev{"be-1", "agent.stuck", map[string]any{"note": "the answer was sent back", "phase": "plan"}}},
+		{ev: pev{"code-1", "agent.stuck", map[string]any{"guard": "repeat", "note": "bash failed the same way 4 times", "phase": "nudge"}}},
+		{ev: pev{"code-1", "agent.stuck", map[string]any{"note": "the answer was sent back", "phase": "plan"}}},
 	},
-	"compact.patch":      {{ev: pev{"be-1", "compact.patch", map[string]any{"reason": "thread over its limit", "stage": "request", "thread_from": 1, "thread_to": 7}}}},
-	"compact.plan":       {{ev: pev{"be-1", "compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": true, "reason": "thread over its limit"}}}},
-	"governor":           {{ev: pev{"", "governor", map[string]any{"action": "rate-limited", "rate_per_min": 30, "pause_ms": 1000, "inflight": 3, "queued": 2}}}},
-	"log.corrupt":        {{ev: pev{"", "log.corrupt", map[string]any{"corrupt_lines": 2, "first_corrupt_line": 5}}}},
-	"log.open":           {{ev: pev{"", "log.open", map[string]any{"schema": 1}}}},
-	"merge.fast_forward": {{ev: pev{"swarm", "merge.fast_forward", map[string]any{"branch": "main", "to": "abcdef0123456789"}}}},
-	"perm.ask":           {{ev: probeAsk}},
-	"plugins":            {{ev: pev{"", "plugins", map[string]any{"profile": "minimal", "off": []string{"web", "swarm"}}}}},
-	"plugin.state":       {{ev: pev{"", "plugin.state", map[string]any{"id": "mailman", "state": "pending", "reason": "needs swarm, which is off"}}}},
+	"compact.patch": {{ev: pev{"code-1", "compact.patch", map[string]any{"reason": "thread over its limit", "stage": "request", "thread_from": 1, "thread_to": 7}}}},
+	"compact.plan":  {{ev: pev{"code-1", "compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": true, "reason": "thread over its limit"}}}},
+	"governor":      {{ev: pev{"", "governor", map[string]any{"action": "rate-limited", "rate_per_min": 30, "pause_ms": 1000, "inflight": 3, "queued": 2}}}},
+	"log.corrupt":   {{ev: pev{"", "log.corrupt", map[string]any{"corrupt_lines": 2, "first_corrupt_line": 5}}}},
+	"log.open":      {{ev: pev{"", "log.open", map[string]any{"schema": 1}}}},
+	"perm.ask":      {{ev: probeAsk}},
+	"plugins":       {{ev: pev{"", "plugins", map[string]any{"profile": "minimal", "off": []string{"web", "agents"}}}}},
+	"plugin.state":  {{ev: pev{"", "plugin.state", map[string]any{"id": "research", "state": "pending", "reason": "needs agents, which is off"}}}},
 	"perm.decide": {
-		{setup: []pev{probeAsk}, ev: pev{"be-1", "perm.decide", map[string]any{"tool": "bash", "command": "npm i", "role": "backend", "allow": true, "by": "user"}}},
-		{ev: pev{"be-1", "perm.decide", map[string]any{"tool": "bash", "command": "rm -rf /", "role": "backend", "allow": false, "by": "policy", "reason": "denied by a rule"}}},
+		{setup: []pev{probeAsk}, ev: pev{"code-1", "perm.decide", map[string]any{"tool": "bash", "command": "npm i", "role": "worker", "allow": true, "by": "user"}}},
+		{ev: pev{"code-1", "perm.decide", map[string]any{"tool": "bash", "command": "rm -rf /", "role": "worker", "allow": false, "by": "policy", "reason": "denied by a rule"}}},
 	},
-	"swarm.integration": {{ev: pev{"swarm", "swarm.integration", map[string]any{"applied": true, "branch": "sleipnir/s1/_integration", "files": []string{"a.go"}, "tip": "abcdef0123456789"}}}},
-	"tool.timeout":      {{ev: pev{"be-1", "tool.timeout", map[string]any{"id": "c1", "name": "bash", "limit_ms": 600000}}}},
-	"workspace.commit":  {{ev: pev{"be-1", "workspace.commit", map[string]any{"commit": "abcdef0123456789"}}}},
-	"workspace.create":  {{ev: pev{"be-1", "workspace.create", map[string]any{"base": "abcdef0123456789", "mode": "worktree", "path": "/work/trees/be-1"}}}},
-	"workspace.prune":   {{ev: pev{"", "workspace.prune", map[string]any{"kept": 0, "live": 0, "removed": 1}}}},
-	"workspace.remove":  {{ev: pev{"be-1", "workspace.remove", map[string]any{"force": true, "path": "/work/trees/be-1"}}}},
-	"workspace.reset":   {{ev: pev{"be-1", "workspace.reset", map[string]any{"reason": "the worker starts again"}}}},
+	"tool.timeout":     {{ev: pev{"code-1", "tool.timeout", map[string]any{"id": "c1", "name": "bash", "limit_ms": 600000}}}},
+	"workspace.commit": {{ev: pev{"code-1", "workspace.commit", map[string]any{"commit": "abcdef0123456789"}}}},
+	"workspace.create": {{ev: pev{"code-1", "workspace.create", map[string]any{"base": "abcdef0123456789", "mode": "worktree", "path": "/work/trees/code-1"}}}},
+	"workspace.prune":  {{ev: pev{"", "workspace.prune", map[string]any{"kept": 0, "live": 0, "removed": 1}}}},
+	"workspace.remove": {{ev: pev{"code-1", "workspace.remove", map[string]any{"force": true, "path": "/work/trees/code-1"}}}},
+	"workspace.reset":  {{ev: pev{"code-1", "workspace.reset", map[string]any{"reason": "the child starts again"}}}},
 }
 
 // probeJournal is what the translator sends the page for the recording, the case's setup, the event (or, with control, an event of an
@@ -558,9 +554,9 @@ func TestEventsAreReadFromTheSource(t *testing.T) {
 		{"the State handles a type it names by a literal (notice)", in.term.handled["notice"]},
 		{"the State handles a type named by a constant of its own package (goal.state)", in.term.handled["goal.state"]},
 		{"the State knows a type and shows nothing for it (cache.plan)", in.term.ignored["cache.plan"] && !in.term.handled["cache.plan"]},
-		{"the translator handles a type by the constant of package events (mail.send)", in.web.handled["mail.send"]},
-		{"the translator handles a type named by a constant of another package (verify.run)", in.web.handled["verify.run"]},
-		{"the translator has no code of its own for a type it shows through the State (agent.state)", !in.web.handled["agent.state"] && !in.web.ignored["agent.state"]},
+		{"the translator handles a type by the constant of package events (model.response)", in.web.handled["model.response"]},
+		{"the translator handles a type named by a constant of another package (agent.merge)", in.web.handled["agent.merge"]},
+		{"the translator has no code of its own for a type it shows through the State (governor)", !in.web.handled["governor"] && !in.web.ignored["governor"]},
 	} {
 		if !tc.ok {
 			t.Errorf("not found in the source: %s", tc.what)
@@ -579,7 +575,7 @@ func TestEventProbesTellOneTypeFromAnother(t *testing.T) {
 	if strings.Join(a, "\n") == strings.Join(probeJournal(t, pc, true), "\n") {
 		t.Error("an agent.state that fails the worker changes nothing the page is sent: the probe cannot see a change")
 	}
-	none := probeCase{ev: pev{"be-1", controlType, map[string]any{"id": "be-1", "state": "failed"}}}
+	none := probeCase{ev: pev{"code-1", controlType, map[string]any{"id": "code-1", "state": "failed"}}}
 	if strings.Join(probeJournal(t, none, false), "\n") != strings.Join(probeJournal(t, none, true), "\n") {
 		t.Error("an event of an unknown type changes what the page is sent")
 	}
@@ -722,9 +718,9 @@ func TestEventsViaStateIsMeasured(t *testing.T) {
 		t.Errorf("a type that became visible through the State was not asked for:\n%s", got)
 	}
 	f := cloneInput(in)
-	f.surfaced["agent.state"] = false // the translator stops showing it
+	f.surfaced["governor"] = false // the translator stops showing it
 	got := asText(c.check(f))
-	for _, want := range []string{`"agent.state" under via_state is stale`, `"agent.state" exists in the terminal interface and not in the web interface`} {
+	for _, want := range []string{`"governor" under via_state is stale`, `"governor" exists in the terminal interface and not in the web interface`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a type that stopped being visible through the State: missing %q in:\n%s", want, got)
 		}

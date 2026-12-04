@@ -9,17 +9,19 @@ import (
 	"strings"
 )
 
-// uiID is the agent id of the vocabulary: the single agent ("main") and the manager are "mgr"; every other id is as the
-// swarm named it.
+// mainID is the id of the agent the person talks to, in the log and in the vocabulary (session.RootAgent).
+const mainID = "main"
+
+// uiID is the agent id of the vocabulary: the harness's own, except "mgr", an older host's name for the main agent, which is "main".
 func uiID(id string) string {
-	if id == "main" {
-		return "mgr"
+	if id == "mgr" {
+		return mainID
 	}
 	return id
 }
 
-// nonAgent reports whether a log's agent field names nobody of the vocabulary: the swarm runtime, the harness's own mail and board
-// writes, the notes curator.
+// nonAgent reports whether a log's agent field names nobody of the vocabulary: the harness itself, an older release's team runtime,
+// the notes curator.
 func nonAgent(id string) bool {
 	switch id {
 	case "", "swarm", "harness", "curator":
@@ -51,16 +53,10 @@ func displayName(tool string) string {
 		return "WebSearch"
 	case "plan":
 		return "Plan"
-	case "task":
-		return "TaskBoard"
-	case "spawn":
-		return "Spawn"
-	case "mail":
-		return "Mail"
+	case "agent":
+		return "Agent"
 	case "note":
 		return "Notes"
-	case "wait":
-		return "Wait"
 	case "recall":
 		return "Recall"
 	case "skill":
@@ -104,15 +100,11 @@ type callInput struct {
 	IDs      []string        `json:"ids"`
 	Title    string          `json:"title"`
 	Text     string          `json:"text"`
-	Task     string          `json:"task"`
-	Role     string          `json:"role"`
-	To       string          `json:"to"`
-	Agent    string          `json:"agent"`
+	Work     string          `json:"work"`
 	Name     string          `json:"name"`
 	Handle   string          `json:"handle"`
 	Job      string          `json:"job"`
 	Shell    string          `json:"shell_id"`
-	Until    []string        `json:"until"`
 	Items    json.RawMessage `json:"items"`
 	Patch    string          `json:"patch"`
 	Input    string          `json:"input"`
@@ -149,8 +141,8 @@ func relPath(root, p string) string {
 	return filepath.ToSlash(p)
 }
 
-// argOf is the one-line argument of a tool row: the command, the path, the pattern, what a swarm tool was asked.
-// spawned names the agents a spawn call started, when the result said so.
+// argOf is the one-line argument of a tool row: the command, the path, the pattern, what the agent tool was asked. spawned is the
+// id of the child an agent tool's spawn started, when its result said so.
 func argOf(root, tool string, in *callInput, spawned string) string {
 	switch tool {
 	case "bash":
@@ -180,33 +172,23 @@ func argOf(root, tool string, in *callInput, spawned string) string {
 			return strconv.Itoa(len(items)) + " steps"
 		}
 		return ""
-	case "task":
+	case "agent":
 		v := in.Action
-		ids := in.IDs
-		if in.ID != "" {
-			ids = append([]string{in.ID}, ids...)
-		}
-		switch {
-		case len(ids) > 0:
-			v += " " + strings.Join(ids, " ")
-		case in.Title != "":
-			v += " " + in.Title
+		switch in.Action {
+		case "spawn":
+			who := firstNonEmpty(spawned, in.Name)
+			if in.Work != "" {
+				who = strings.TrimSpace(who + " (" + in.Work + ")")
+			}
+			v += " " + who
+		case "wait", "status":
+			v += " " + strings.Join(in.IDs, " ")
+		default:
+			v += " " + in.ID
 		}
 		return strings.TrimSpace(v)
-	case "spawn":
-		if spawned != "" {
-			return spawned
-		}
-		return strings.TrimSpace(firstNonEmpty(in.Agent, in.Role) + " " + in.Task)
-	case "mail":
-		return "→ " + uiID(in.To)
 	case "note":
 		return firstNonEmpty(in.Action, "append")
-	case "wait":
-		if len(in.Until) > 0 {
-			return strings.Join(in.Until, " ")
-		}
-		return "the team"
 	case "recall":
 		return firstNonEmpty(in.Handle, in.ID)
 	case "skill":
@@ -244,22 +226,6 @@ func patchFiles(patch, alt string) []string {
 	return out
 }
 
-// agentIDs finds agent ids (be-1, sc-12) in a text: the agents a spawn result names.
-var agentIDs = regexp.MustCompile(`\b[a-z]{2,3}-[0-9]{1,3}\b`)
-
-// spawnedIn names the agents a spawn call's result says it started, joined by spaces.
-func spawnedIn(result string) string {
-	seen := map[string]bool{}
-	var out []string
-	for _, id := range agentIDs.FindAllString(cutBytes(result, 4096), 32) {
-		if !seen[id] {
-			seen[id] = true
-			out = append(out, id)
-		}
-	}
-	return strings.Join(out, " ")
-}
-
 // firstNonEmpty returns the first argument that is not empty.
 func firstNonEmpty(ss ...string) string {
 	for _, s := range ss {
@@ -268,20 +234,4 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
-}
-
-// roleCode is the short code of an agent id (be of be-1) and its number; the manager is mgr, 0.
-func roleCode(id string) (code string, nth int) {
-	if id == "mgr" || id == "main" {
-		return "mgr", 0
-	}
-	i := strings.LastIndexByte(id, '-')
-	if i <= 0 {
-		return id, 0
-	}
-	n, err := strconv.Atoi(id[i+1:])
-	if err != nil {
-		return id, 0
-	}
-	return id[:i], n
 }

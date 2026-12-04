@@ -21,7 +21,7 @@ func TestBreaksAreQuietByTheChatsRule(t *testing.T) {
 	}
 	step("", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work/shop",
 		"models": map[string]any{"m1": map[string]any{"source": "session", "input_per_m": 3.0, "output_per_m": 15.0, "cache_read_per_m": 0.3, "ttl_s": 300}}})
-	step("mgr", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "model": "m1"})
+	step("main", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "model": "m1"})
 	step("be-1", "model.request", request("r1"))
 	// cheap: 1,000 tokens at $2.70/M is $0.0027
 	step("be-1", "cache.anomaly", map[string]any{"kind": "low_hit", "expected_read": 1000, "actual_read": 0, "req": "r1"})

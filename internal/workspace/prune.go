@@ -34,7 +34,7 @@ type PruneOptions struct {
 	Salvage bool
 	// KeepUnmerged keeps a tree whose branch holds commits that exist nowhere else, as a tree with uncommitted changes is kept
 	// without Salvage: only a tree that holds nothing of its own is removed (with its branch), so a later run that needs it can
-	// make it again from the integration tip and lose nothing. It is how the trees of a stopped session that may still be
+	// make it again and lose nothing. It is how the trees of a stopped session that may still be
 	// resumed are reclaimed.
 	KeepUnmerged bool
 	// DryRun reports what would happen without changing anything.
@@ -574,8 +574,6 @@ var workCommit = gitx.CommitOptions{LeaveUntrackedStores: true}
 // Windows PE, a Java class): what a build writes, never source. They are left out of an agent's commit and stay in its tree.
 // The signature is a heuristic, not proof that a build wrote the file: a binary fixture meant for history is kept by staging it
 // (git add), since only untracked files are listed here.
-// A team's `go build ./cmd/app` put a 12 MB binary named app at the root of the tree; the commit recorded it, and the merge
-// queue refused the work five times because another task claimed that path for its .gitignore line.
 func builtExecutables(root string, untracked []string) []string {
 	var out []string
 	for _, p := range untracked {

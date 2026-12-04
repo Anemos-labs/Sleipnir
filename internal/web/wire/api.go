@@ -135,25 +135,32 @@ type TabSummary struct {
 	// Pinned says the tab's session is pinned: the server tries to open it again, in a tab of its own, each time it starts (one that
 	// needs a confirmation is left to the person).
 	Pinned bool `json:"pinned,omitempty"`
+	// Run is research, scan or pentest once such a run started in the tab (the first one: the sidebar marks the session with it).
+	Run string `json:"run,omitempty"`
+	// Model and Mode are, for the tab of a session another process runs (a watched one), the model and the permission mode its log
+	// says it runs with; meta frames bring their changes. A tab the page runs has them in its meta.
+	Model string `json:"model,omitempty"`
+	Mode  string `json:"mode,omitempty"`
 }
 
-// RosterEntry is one agent of a tab. ID is the agent's id (mgr for the manager and for a single agent; a role's short code, "-" and a
-// number for a worker, such as be-2), Role its role, Code the role's short code and Nth the number in the id. K is the worker's
-// 1-based start order and Leg its leg of the horse: a leg is a role, the built-in roles in their order (architect 0 ... reviewer 7)
-// and other roles after them, eight to a round (-1 while the role is unknown); the manager has K 0 and Leg -1. Scope is the globs of its current
-// task ("- (read-only)" for a read-only role, "**" for the manager or a single agent), RO whether
-// its role writes no file, Model the model it runs on and Spawn the session time at which it started.
+// RosterEntry is one agent of a tab: the main agent (ID "main", Depth 0, no Parent) or a child agent of the agent tree. The roster
+// lists them in tree order: the main agent first, then each agent's children in the order they were started, each followed by its
+// own children (depth first). ID is the agent's id (a child's is made from its name or its kind of work, unique in the session),
+// Parent the agent that started it and Depth how far below the main agent it is (1 for a child of the main agent). Name is the short
+// name its parent gave it, Work its kind of work (plan, code, test, review, research or docs), Model the model it runs on (for an
+// external agent, "acp:" and its name, with External set) and Isolation where it works: worktree (a git worktree of its own, merged
+// back into its parent's directory), shared (its parent's directory) or readonly. Spawn is the session time at which it started. What
+// an agent is doing is in its State events, how its work goes in its Agent events, and what it costs in its Use events.
 type RosterEntry struct {
-	ID    string  `json:"id"`
-	Role  string  `json:"role"`
-	Code  string  `json:"code"`
-	Nth   int     `json:"nth"`
-	K     int     `json:"k"`
-	Leg   int     `json:"leg"`
-	Scope string  `json:"scope"`
-	RO    bool    `json:"ro"`
-	Model string  `json:"model"`
-	Spawn float64 `json:"spawn"`
+	ID        string  `json:"id"`
+	Parent    string  `json:"parent,omitempty"`
+	Depth     int     `json:"depth"`
+	Name      string  `json:"name,omitempty"`
+	Work      string  `json:"work,omitempty"`
+	Model     string  `json:"model"`
+	Isolation string  `json:"isolation,omitempty"`
+	External  bool    `json:"external,omitempty"`
+	Spawn     float64 `json:"spawn"`
 }
 
 // Rule is a permission rule with its origin as the Permissions page shows it. Effect is allow, deny or ask; Origin says where the rule
@@ -187,30 +194,30 @@ type QueuedDrop struct {
 }
 
 // MetaPatch is a change to a tab's meta, the settings and state of the session that the page shows (its directory, model, mode,
-// effort, budget, team size, launch flags, rules, goal, queued lines and whether a turn runs); only set fields are sent. Pointers
+// effort, budget, delegation policy, launch flags, rules, goal, queued lines and whether a turn runs); only set fields are sent. Pointers
 // distinguish "unset" from zero, and a pointer to an empty slice or map sends an empty value (the last rule removed, the queue
-// drained). Launch is the `sleipnir chat` command line that starts the same team again (staged flags included), StartedAt (epoch
+// drained). Launch is the `sleipnir chat` command line that starts the same session again (staged flags included), StartedAt (epoch
 // milliseconds) the moment this run began, which the session time of its events counts from, and ResumedFrom the recorded session
 // that it continues.
 type MetaPatch struct {
-	Cwd       *string  `json:"cwd,omitempty"`
-	Model     *string  `json:"model,omitempty"`
-	Mode      *string  `json:"mode,omitempty"`
-	Effort    *string  `json:"effort,omitempty"`
-	Budget    *float64 `json:"budget,omitempty"`
-	Swarm     *int     `json:"swarm,omitempty"`
-	Isolation *string  `json:"isolation,omitempty"`
-	Verify    *string  `json:"verify,omitempty"`
-	Commit    *bool    `json:"commit,omitempty"`
-	Mailman   *bool    `json:"mailman,omitempty"`
-	AutoDocs  *bool    `json:"autoDocs,omitempty"`
-	// ManagerApproves says whether the team's manager answers its workers' routine permission questions first (--manager-approves).
-	ManagerApproves *bool       `json:"managerApproves,omitempty"`
-	Team            *[]TeamSlot `json:"team,omitempty"`
-	TrustProject    *bool       `json:"trustProject,omitempty"`
-	NoMcp           *bool       `json:"noMcp,omitempty"`
+	Cwd    *string  `json:"cwd,omitempty"`
+	Model  *string  `json:"model,omitempty"`
+	Mode   *string  `json:"mode,omitempty"`
+	Effort *string  `json:"effort,omitempty"`
+	Budget *float64 `json:"budget,omitempty"`
+	// Agents is the session's delegation policy: the models its agents may start children on and the caps of its agent tree.
+	Agents       *AgentPolicy `json:"agents,omitempty"`
+	TrustProject *bool        `json:"trustProject,omitempty"`
+	NoMcp        *bool        `json:"noMcp,omitempty"`
+	// Git is the session's git mode (local, fork, github): what its agents may publish to a code host.
+	Git *string `json:"git,omitempty"`
+	// NextGit is the git mode the session takes when it starts again: the one staged for its next start (PATCH .../launch), else the
+	// one it runs with.
+	NextGit *string `json:"nextGit,omitempty"`
 	// NoMemory says the session was started without the global memory (--no-memory).
-	NoMemory    *bool              `json:"noMemory,omitempty"`
+	NoMemory *bool `json:"noMemory,omitempty"`
+	// RoleModels are the models of the session's service roles (compactor, judge, fallback, embedder, reranker, vision) by role, and
+	// "default" for the session's own model.
 	RoleModels  *map[string]string `json:"roleModels,omitempty"`
 	Rules       *[]Rule            `json:"rules,omitempty"`
 	GoalText    *string            `json:"goalText,omitempty"`
@@ -304,27 +311,24 @@ type OpenQuestion struct {
 
 // NewSessionRequest is the New session dialog: every chat flag it shows, plus a name and a first goal. Cwd is an absolute path of a
 // folder on the server's machine: one of the projects the server lists, or any other folder that exists (or that CreateDir makes),
-// which raises what the request needs confirmed. CreateDir makes the last part of Cwd when it does not exist yet (its parent must);
+// which raises what the request needs confirmed. CreateDir makes the last part of Cwd when it does not exist yet (its parent must,
+// unless CreateParents asks for the folders above it to be made too);
 // GitInit makes an empty folder, or the one CreateDir makes, a git repository with an empty first commit. Neither is a chat flag.
-// Swarm is the number of workers (0 is a single agent; absent takes the server's default), Rules are --allow rules, Budget is in US
-// dollars (0 is no limit, not even the cap a team has where nobody chose a budget; absent leaves it to the server's configuration),
-// and RoleModels maps a role to the model it runs on.
+// Rules are --allow rules, Budget is in US dollars (0 is no limit; absent leaves it to the server's configuration), RoleModels maps a
+// service role (compactor, judge, fallback, embedder, reranker, vision) to the model it runs on, and Agents is the delegation policy
+// of the session (absent: the configuration's agents section).
 type NewSessionRequest struct {
-	Name         string   `json:"name,omitempty"`
-	Cwd          string   `json:"cwd"`
-	CreateDir    bool     `json:"createDir,omitempty"`
-	GitInit      bool     `json:"gitInit,omitempty"`
-	Model        string   `json:"model,omitempty"`
-	Mode         string   `json:"mode,omitempty"`
-	Swarm        *int     `json:"swarm,omitempty"`
-	Isolation    string   `json:"isolation,omitempty"`
-	Verify       string   `json:"verify,omitempty"`
-	Commit       bool     `json:"commit,omitempty"`
-	Mailman      bool     `json:"mailman,omitempty"`
-	Budget       *float64 `json:"budget,omitempty"`
-	Rules        []string `json:"rules,omitempty"`
-	TrustProject bool     `json:"trustProject"`
-	NoMcp        bool     `json:"noMcp,omitempty"`
+	Name          string   `json:"name,omitempty"`
+	Cwd           string   `json:"cwd"`
+	CreateDir     bool     `json:"createDir,omitempty"`
+	CreateParents bool     `json:"createParents,omitempty"`
+	GitInit       bool     `json:"gitInit,omitempty"`
+	Model         string   `json:"model,omitempty"`
+	Mode          string   `json:"mode,omitempty"`
+	Budget        *float64 `json:"budget,omitempty"`
+	Rules         []string `json:"rules,omitempty"`
+	TrustProject  bool     `json:"trustProject"`
+	NoMcp         bool     `json:"noMcp,omitempty"`
 	// NoMemory starts the session without the global memory (--no-memory).
 	NoMemory bool `json:"noMemory,omitempty"`
 	// Sandbox runs the session's commands in a container (--sandbox: docker or docker=IMAGE; "" runs them on the host), and
@@ -334,31 +338,14 @@ type NewSessionRequest struct {
 	GoalText       string            `json:"goalText,omitempty"`
 	Effort         string            `json:"effort,omitempty"`
 	RoleModels     map[string]string `json:"roleModels,omitempty"`
-	// Team is the team's composition, one entry per worker slot (--role-model given per slot); empty is the default team of
-	// one worker per role. Swarm then equals its length.
-	Team []TeamSlot `json:"team,omitempty"`
-	// TeamName is the saved team (--team NAME) Team was loaded from and still is: the session starts with --team NAME in place of
-	// the slots and of the models of the roles that are no slot, which the file brings.
-	TeamName string `json:"teamName,omitempty"`
-	// AutoDocs false makes docs a role the manager assigns (--auto-docs=false); nil or true keeps the docs worker at work by itself.
-	AutoDocs *bool `json:"autoDocs,omitempty"`
-	// ManagerApproves false puts every worker's permission question to the person (--manager-approves=false); nil or true lets the
-	// manager answer the routine ones first.
-	ManagerApproves *bool `json:"managerApproves,omitempty"`
-	// ManagerAnswersAfter ("10m") is how long a worker's question waits for the person before the manager answers it for them
-	// (--manager-answers-after); "" leaves it to the configuration. ManagerAnswersUpTo is the most dangerous kind it may answer
-	// then: low, medium or high (--manager-answers-up-to).
-	ManagerAnswersAfter string `json:"managerAnswersAfter,omitempty"`
-	ManagerAnswersUpTo  string `json:"managerAnswersUpTo,omitempty"`
+	// Agents is the session's delegation policy; nil takes the configuration's agents section.
+	Agents *AgentPolicy `json:"agents,omitempty"`
 	// CompactAt is the percentage of each model's context window at which agents' compaction starts, 10 to 90 (--compact-at);
 	// nil or 0 leaves it to the configuration (cache.compact_at_percent, else 25).
 	CompactAt *int `json:"compactAt,omitempty"`
-}
-
-// TeamSlot is one worker slot of a team: its role, and its model ("" is the role's).
-type TeamSlot struct {
-	Role  string `json:"role"`
-	Model string `json:"model,omitempty"`
+	// Git is what the session may publish to a code host (--git: local, fork or github); "" leaves it to the configuration's
+	// permissions.git, else local.
+	Git string `json:"git,omitempty"`
 }
 
 // ResumeRequest resumes a recorded session ("latest" or a session id) in a new tab.
@@ -368,16 +355,32 @@ type ResumeRequest struct {
 	Cwd  string `json:"cwd,omitempty"`
 }
 
-// RestartRequest is the restart family: Kind new, clear, swarm, restart, model, roles; Fresh starts the chat empty. A roles restart
-// takes Team, the whole team to start again with (one entry per worker slot), with or instead of RoleModels.
+// RestartRequest is the restart family: Kind new, clear, restart or model; Fresh starts the chat empty. RoleModels sets the models
+// of service roles for the new run.
 type RestartRequest struct {
 	Kind       string            `json:"kind"`
-	Swarm      *int              `json:"swarm,omitempty"`
 	Model      string            `json:"model,omitempty"`
 	RoleModels map[string]string `json:"roleModels,omitempty"`
-	Team       []TeamSlot        `json:"team,omitempty"`
 	Fresh      bool              `json:"fresh"`
 	Flags      []string          `json:"flags,omitempty"`
+}
+
+// RewindRequest names a person's message by its Point (wire.Say) in the session's log, read in the tab's generation Gen. What is
+// "plan" (what a rewind there would do: RewindPlan), "conversation" (the tab continues from the conversation as it was before the
+// message: a resume of a copy of the log up to that point, or an empty chat before the first finished turn; the session it leaves
+// stays recorded) or "fork" (a new tab continues from that point, and this one runs on). The files are put back by the workspace's
+// restore of the checkpoint the plan names.
+type RewindRequest struct {
+	Point uint64 `json:"point"`
+	Gen   uint64 `json:"gen"`
+	What  string `json:"what"`
+}
+
+// RewindPlan says what a rewind to a message does: Ckpt is the checkpoint whose restore puts the files back as they were before it
+// ("" when no file changed since); Fresh is true when the conversation before it is empty (the message started the first turn).
+type RewindPlan struct {
+	Ckpt  string `json:"ckpt"`
+	Fresh bool   `json:"fresh"`
 }
 
 // MessageRequest is a line sent from the composer: Text is what reaches the agent, Display what the transcript shows (the line as
@@ -413,9 +416,6 @@ type SendResult struct {
 	Position int    `json:"position,omitempty"`
 	ID       string `json:"id"`
 	Steered  bool   `json:"steered,omitempty"`
-	// Stopped is set when the message asked the team to stop (session.StopRequest): the harness stopped the whole team instead of
-	// delivering it, and this is the line that says what it stopped.
-	Stopped string `json:"stopped,omitempty"`
 }
 
 // CommandRequest is a slash line the page has no handler for (custom commands, skills, MCP prompts, /mcp reconnect) or that the
@@ -501,7 +501,7 @@ type ScanRun struct {
 	Phase   string `json:"phase"`
 	Created string `json:"created"` // RFC 3339
 	Team    int    `json:"team"`    // the agents the scan asks for
-	// Workers is the team this session runs the scan with (its --swarm size), on the scan the session works on now; 0 otherwise.
+	// Workers is the child agents of this session running now, on the scan the session works on now; 0 otherwise.
 	Workers  int `json:"workers,omitempty"`
 	Problems int `json:"problems"`
 	Files    int `json:"files"`
@@ -592,15 +592,14 @@ type ModeRequest struct {
 	Mode string `json:"mode"`
 }
 
-// ModelRequest sets the manager's model (Role empty or "manager") or a role's (a team restarts that role). Roles, when it names any,
-// changes several at once instead of Ref and Role: role to model, "manager" for the team's model, all applied by one restart. Team,
-// when it names any slot, is the whole team the session goes on with, one entry per worker slot in team order: it sets how many
-// workers each role has and the model of each slot ("" is the role's), in the same restart as Roles.
+// ModelRequest sets the model of the session's main agent (Role empty or "default") or of a service role (compactor, judge,
+// fallback, embedder, reranker or vision). The models child agents may use are the delegation policy's (AgentPolicy).
 type ModelRequest struct {
-	Ref   string            `json:"ref,omitempty"`
-	Role  string            `json:"role,omitempty"`
-	Roles map[string]string `json:"roles,omitempty"`
-	Team  []TeamSlot        `json:"team,omitempty"`
+	Ref  string `json:"ref,omitempty"`
+	Role string `json:"role,omitempty"`
+	// Now, for the main agent's model while a turn runs: the turn stops, the conversation moves, and the agent goes on with what it
+	// was doing on the new model (the way out when the model's provider does not answer). Without it the change waits for the turn.
+	Now bool `json:"now,omitempty"`
 }
 
 // EffortRequest sets the reasoning effort.
@@ -625,17 +624,13 @@ type CompactRequest struct {
 	Focus string `json:"focus,omitempty"`
 }
 
-// LaunchPatch stages flags that apply when the team starts again.
+// LaunchPatch stages flags that apply when the session starts again. Agents stages a delegation policy for the next run, Git the
+// git mode (--git: local, fork or github).
 type LaunchPatch struct {
-	Isolation    *string `json:"isolation,omitempty"`
-	Verify       *string `json:"verify,omitempty"`
-	Commit       *bool   `json:"commit,omitempty"`
-	Mailman      *bool   `json:"mailman,omitempty"`
-	AutoDocs     *bool   `json:"autoDocs,omitempty"`
-	NoMcp        *bool   `json:"noMcp,omitempty"`
-	TrustProject *bool   `json:"trustProject,omitempty"`
-	// ManagerApproves stages --manager-approves.
-	ManagerApproves *bool `json:"managerApproves,omitempty"`
+	NoMcp        *bool        `json:"noMcp,omitempty"`
+	TrustProject *bool        `json:"trustProject,omitempty"`
+	Agents       *AgentPolicy `json:"agents,omitempty"`
+	Git          *string      `json:"git,omitempty"`
 }
 
 // RuleRequest adds (Effect allow, deny, ask) or removes a session rule; "tests" stands for the tests preset.
@@ -721,9 +716,9 @@ type DirState struct {
 	Repo *RepoState `json:"repo,omitempty"`
 }
 
-// RepoState is what a repository says about starting an isolated team in it: Bare (no work tree), HasCommits (a commit to start the
-// workers' trees from), Branch (the checked-out branch; Detached when HEAD is on none), and Clean (nothing staged, modified or
-// untracked), which --commit needs.
+// RepoState is what a repository says about giving child agents worktrees in it: Bare (no work tree), HasCommits (a commit to cut the
+// children's worktrees from), Branch (the checked-out branch; Detached when HEAD is on none), and Clean (nothing staged, modified or
+// untracked).
 type RepoState struct {
 	Bare       bool   `json:"bare,omitempty"`
 	HasCommits bool   `json:"hasCommits"`
@@ -758,8 +753,6 @@ type RecordedSession struct {
 	// marked as the plan's (session.Summary). A session whose last run wrote no session.end has the sum of that run's responses added.
 	List float64 `json:"list,omitempty"`
 	Plan bool    `json:"plan,omitempty"`
-	// Mailman says the last run had the mailman mode on (--mailman): a replay of it shows the mailman as on.
-	Mailman bool `json:"mailman,omitempty"`
 	// Pinned says the session is pinned: the server tries to reopen it when it starts (one that needs a confirmation is left to the person).
 	Pinned bool `json:"pinned,omitempty"`
 }

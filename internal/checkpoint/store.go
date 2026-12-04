@@ -1,7 +1,7 @@
 // Package checkpoint records the state of files before agents modify them, so
 // a session's edits can be inspected (Diff) and rewound (Restore).
 //
-// A checkpoint is opened per user prompt or swarm phase (Begin). While it is
+// A checkpoint is opened per turn of the agent the person talks to (Begin). While it is
 // current, the first Before(agent, path) for each path saves that path's
 // pre-modification state: content in the shared blob store, plus mode, or the
 // fact that the path did not exist yet. Restoring checkpoint N rewinds every
@@ -135,6 +135,9 @@ type fileRec struct {
 	// got its Before: the write will have created them, so rewinding removes
 	// them again (when empty). Top-most first.
 	NewDirs []string `json:"new_dirs,omitempty"`
+	// Keep says why a rewind leaves the file as it is though a command made it ("" for a file it may remove): it may hold content
+	// that nothing else does.
+	Keep string `json:"keep,omitempty"`
 	// Writes is the write journal of the path in this checkpoint: one entry per
 	// write that After was told of, oldest first, with the content the write left
 	// (see Store.Writes). WritesLost counts entries that were not kept (over the
@@ -255,8 +258,10 @@ type Store struct {
 	// in the order the changes happened and each one describes the store as it
 	// is when it is delivered.
 	notifyMu sync.Mutex
-	// undoMu serialises the undo store (undo.go).
-	undoMu sync.Mutex
+	// undoMu serialises the undo store (undo.go), and guards undoOut: the captured files outside the project, by capture. An absolute
+	// path is not trusted from disk, so only the process that rewound such a file can undo it.
+	undoMu  sync.Mutex
+	undoOut map[string][]*undoRec
 
 	mu       sync.Mutex // guards everything below
 	now      func() time.Time
@@ -483,6 +488,7 @@ func (s *Store) validRecord(r *fileRec) error {
 		r.Post = nil // a fingerprint that does not check out is no fingerprint
 	}
 	r.NewDirs = slices.DeleteFunc(r.NewDirs, func(k string) bool { return validKey(k) != nil })
+	r.Keep = cleanText(r.Keep, 600)
 	if len(r.Agents) > 64 {
 		r.Agents = r.Agents[:64]
 	}
@@ -561,7 +567,7 @@ func cleanLabel(label string) string {
 }
 
 // Begin opens a new checkpoint and makes it current: files first touched from
-// now on are recorded in it. Call it once per user prompt or swarm phase. Ids
+// now on are recorded in it. Call it once per turn of the agent the person talks to. Ids
 // are short and ordered ("cp_0001", "cp_0002", ...) and never reused.
 func (s *Store) Begin(label string) (ID string) {
 	s.gate.RLock()
@@ -936,6 +942,23 @@ func (s *Store) Infos() []Info {
 	return out
 }
 
+// FirstChanged is the first checkpoint from id on that has files to put back, "" when there is none; id itself may have been dropped by
+// a restore.
+func (s *Store) FirstChanged(id string) string {
+	seq, err := strconv.Atoi(strings.TrimPrefix(normalizeID(id), "cp_"))
+	if err != nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, cp := range s.cps {
+		if cp.Seq >= seq && len(cp.files) > 0 {
+			return cp.ID
+		}
+	}
+	return ""
+}
+
 // infoLocked describes one checkpoint without line counts; the caller holds the
 // store lock.
 func infoLocked(cp *checkpoint) Info {
@@ -1087,6 +1110,7 @@ func (s *Store) indexLocked(id string) int {
 type planned struct {
 	key     string
 	want    state
+	keep    string // fileRec.Keep of the earliest record
 	agents  []string
 	last    fileRec
 	newDirs []string
@@ -1106,7 +1130,7 @@ func (s *Store) planLocked(idx int) []*planned {
 		for _, r := range cp.files {
 			p := byKey[r.Path]
 			if p == nil {
-				p = &planned{key: r.Path, want: r.Pre}
+				p = &planned{key: r.Path, want: r.Pre, keep: r.Keep}
 				byKey[r.Path] = p
 				order = append(order, p)
 				seen[p] = &seenSets{agents: map[string]bool{}, dirs: map[string]bool{}}

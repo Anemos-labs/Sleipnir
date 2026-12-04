@@ -25,26 +25,7 @@ var legacy = []struct {
 	id   string
 	get  func(*config.Config) (bool, bool) // value, and whether it is meaningful
 }{
-	{"swarm.mailman", Mailman, func(c *config.Config) (bool, bool) { return c.Swarm.Mailman, true }},
-	{"swarm.auto_docs", AutoDocs, func(c *config.Config) (bool, bool) {
-		if c.Swarm.AutoDocs == nil {
-			return false, false
-		}
-		return *c.Swarm.AutoDocs, true
-	}},
-	{"swarm.push_progress", PushProgress, func(c *config.Config) (bool, bool) {
-		if c.Swarm.PushProgress == nil {
-			return false, false
-		}
-		return *c.Swarm.PushProgress, true
-	}},
 	{"tools.builtin_skills", BuiltinSkills, func(c *config.Config) (bool, bool) { return c.Tools.BuiltinSkills, true }},
-	{"permissions.manager_approves", ManagerApproves, func(c *config.Config) (bool, bool) {
-		if c.Permissions.ManagerApproves == nil {
-			return false, false
-		}
-		return *c.Permissions.ManagerApproves, true
-	}},
 }
 
 // LegacyPaths lists the older settings each plugin also answers to, by plugin id.

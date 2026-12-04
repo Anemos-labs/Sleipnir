@@ -10,20 +10,17 @@ import (
 )
 
 // deriveState is everything the translator remembers between events to derive the next ones. It is guarded by the translator's
-// lock. Every map is bounded: by the agents and tasks of the session (themselves bounded by internal/tui/state), by the open tool
-// calls and questions, or by an explicit cap.
+// lock. Every map is bounded: by the agents of the session (themselves bounded by internal/tui/state), by the open tool calls and
+// questions, or by an explicit cap.
 type deriveState struct {
-	ags      map[string]*agentOut // by UI id
+	ags      map[string]*agentOut // by agent id
 	ros      rosterOut
-	hid      map[string]string   // UI id -> the harness's id (mgr -> main for a single agent)
-	msgs     map[string]*message // the open prose message of an agent (UI id)
+	msgs     map[string]*message // the open prose message of an agent
 	codes    map[string]*message // the open code stream of a write (callKey of the agent and the tool call id)
 	runs     map[string]*toolRun // open tool calls seen through the sink (callKey of the agent and the tool call id)
 	qs       map[string]*openQ   // open questions (question id)
 	qorder   []string
 	reqSide  map[string]bool // agent|req -> a side request (compactor)
-	tasks    map[string]*taskOut
-	queue    queueOut
 	goalKey  string
 	breaks   state.BreakNotices // which cache breaks the page is told of without /verbose (wire.Break.Quiet)
 	verdKey  string
@@ -32,24 +29,18 @@ type deriveState struct {
 	g0       int
 	gate     noticeGate
 	dedupe   noticeDedupe
-	pairs    []*pair       // events with a notice twin, with the feed row held for it, until the notice came or the wait is over (pairs.go)
-	shown    []shownNotice // notices of the sink that were shown, until the event they may belong to came
 	lastErr  map[string]string
-	hold     map[string]holdInfo  // UI id -> a sink tool start the log has not caught up with
+	hold     map[string]holdInfo  // agent -> a sink tool start the log has not caught up with
 	pend     map[string]*pendTool // log-only tool rows waiting for their output (callKey of the agent and the tool call id)
-	plans    map[string]pendPlan  // UI id -> a plan call waiting for its result: a plan the tool refused is not shown
+	plans    map[string]pendPlan  // agent -> a plan call waiting for its result: a plan the tool refused is not shown
 	hist     []string             // the person's lines
 	ckpts    map[string]*ckptOut  // cid
 	ckptSeen map[string]bool      // cid -> a ckpt event was journalled (the first is critical)
-	mstat    MailStat
-	mstatOK  bool
-	svc      map[string]svcRow     // harness id -> what a service agent (the mailman) has used; at most maxSvc
-	svcSent  *SvcUse               // the service agents' total as last sent
-	digests  map[string]digestInfo // a mailman digest's mail.send, until its mail.digest
-	full     float64               // the session time of the last full pass over the agents
+	full     float64              // the session time of the last full pass over the agents
 
-	logOnly    bool // everything comes from the log (a followed log, a resumed session's history)
-	history    bool // translating the history of a resumed log: t 0, at the event's time
+	mark       MessageMark // where the main agent's message being read starts in the log
+	logOnly    bool        // everything comes from the log (a followed log, a resumed session's history)
+	history    bool        // translating the history of a resumed log: t 0, at the event's time
 	histBuf    []histEntry
 	histDrop   int
 	histN      int    // history entries ever put: the absolute index of the next one
@@ -81,37 +72,27 @@ type histEntry struct {
 	pre func(seq uint64)
 }
 
-// maxDigests bounds the mailman digests waiting for their mail.digest; maxPend the log-only tool rows waiting for their output;
-// maxSvc the service agents whose use is kept.
+// maxPend bounds the log-only tool rows waiting for their output; maxHist the person's lines kept.
 const (
-	maxDigests = 256
-	maxPend    = 1024
-	maxHist    = 200
-	maxSvc     = 16
+	maxPend = 1024
+	maxHist = 200
 )
 
 // init makes the maps.
 func (d *deriveState) init() {
 	d.ags = map[string]*agentOut{}
-	d.ros.ents = map[string]*wire.RosterEntry{}
-	d.hid = map[string]string{}
+	d.ros.known = map[string]bool{}
 	d.msgs = map[string]*message{}
 	d.codes = map[string]*message{}
 	d.runs = map[string]*toolRun{}
 	d.qs = map[string]*openQ{}
 	d.reqSide = map[string]bool{}
-	d.tasks = map[string]*taskOut{}
-	d.queue.at = map[string]time.Time{}
-	d.queue.ms = map[string]int64{}
-	d.queue.vfails = map[string]int{}
 	d.lastErr = map[string]string{}
 	d.hold = map[string]holdInfo{}
 	d.pend = map[string]*pendTool{}
 	d.plans = map[string]pendPlan{}
 	d.ckpts = map[string]*ckptOut{}
 	d.ckptSeen = map[string]bool{}
-	d.digests = map[string]digestInfo{}
-	d.svc = map[string]svcRow{}
 	d.dedupe.n = map[string]*dedupeEntry{}
 	d.histSlot = -1
 }
@@ -147,7 +128,7 @@ func (d *deriveState) addHist(s string) {
 	}
 }
 
-// callKey names a tool call by its agent (UI id) and its id. A call id is the model's own, unique among one agent's calls and
+// callKey names a tool call by its agent and its id. A call id is the model's own, unique among one agent's calls and
 // nothing more: agents of one session may use the same id at the same moment (the demo's mock model numbers every agent's calls from
 // w1, r1, c1), so a table of open calls keyed by the id alone lets one agent's call replace another's. The key is unambiguous: the
 // agent's length comes first.

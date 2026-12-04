@@ -13,9 +13,9 @@ import (
 // duplicates a descriptor or discards output into /dev/null.
 //
 // It knows nothing of the workspace, the variables or the directory the line runs in, so a read outside the project is
-// still a read. It is not a permission: what may run is decided by an Engine. It tells inspection from work, as a team's
-// stall sweep does: `cd web && echo "== a.ts ==" && sed -n '1,80p' src/a.ts | head -40 2>/dev/null` only reads, and
-// `npx tsc --noEmit`, `go test ./...` or `sed -i s/a/b/ x` may do more.
+// still a read. It is not a permission: what may run is decided by an Engine. It tells inspection from work:
+// `cd web && echo "== a.ts ==" && sed -n '1,80p' src/a.ts | head -40 2>/dev/null` only reads, and `npx tsc --noEmit`,
+// `go test ./...` or `sed -i s/a/b/ x` may do more.
 func ReadsOnly(cmd string) bool {
 	if strings.TrimSpace(cmd) == "" {
 		return false

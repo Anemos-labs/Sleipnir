@@ -13,6 +13,7 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/provider"
@@ -155,7 +156,7 @@ func mcpTest(ctx context.Context, w, errw io.Writer, dir string, names []string,
 	// No model is involved: a stand-in provider satisfies the assembly and is never called.
 	m := cost.Model{ID: "mcp-test", ContextTokens: 100_000, MaxOutput: 4096}
 	o := session.Options{Cwd: dir, TrustProject: trust, Offline: true, NoRecon: true, NoWeb: true, Provider: noModel{}, ModelInfo: &m, Model: m.ID,
-		Sink: session.NewTextSink(io.Discard, errw, "main", false)}
+		Sink: startNoticesSaidBelow{session.NewTextSink(io.Discard, errw, "main", false)}}
 	o.Prompter = session.TerminalPrompter(bufio.NewReader(os.Stdin), errw)
 	s, err := session.New(ctx, o)
 	if err != nil {
@@ -196,6 +197,18 @@ func mcpTest(ctx context.Context, w, errw io.Writer, dir string, names []string,
 		return fmt.Errorf("%d server(s) not ready", bad)
 	}
 	return nil
+}
+
+// startNoticesSaidBelow is the sink of `mcp test`: the notice of a server that did not start is left out, because the test prints each
+// server's state with its error, and the notice's advice to run this very test would be read here.
+type startNoticesSaidBelow struct{ agent.Sink }
+
+// Notice passes every notice on except that of a tool server that did not start.
+func (s startNoticesSaidBelow) Notice(agentID, level, msg string) {
+	if strings.HasPrefix(msg, "mcp: server ") && strings.Contains(msg, " did not start (") {
+		return
+	}
+	s.Sink.Notice(agentID, level, msg)
 }
 
 // noModel is the provider of a session that never talks to a model.

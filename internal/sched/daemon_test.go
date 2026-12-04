@@ -214,7 +214,7 @@ func TestRunJobRunsTheJobWithItsKeysAndLogsIt(t *testing.T) {
 		t.Fatalf("%q %q", exit, log)
 	}
 	b, _ := os.ReadFile(log)
-	want := "args: run|--quiet|--model|m/x|--cwd|/w|--mode|plan|--budget-usd|2|--|do it"
+	want := "args: run|--model|m/x|--cwd|/w|--mode|plan|--budget-usd|2|--|do it"
 	for _, got := range []string{string(b), out.String()} {
 		if !strings.Contains(got, want) || !strings.Contains(got, "key: true") {
 			t.Errorf("output %q", got)

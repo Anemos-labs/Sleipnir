@@ -96,9 +96,8 @@ func TestSessionsOfAServerSeeAndMessageEachOther(t *testing.T) {
 	})
 	r := newWebRig(t, soloDefaults(project), base)
 	first := r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, Name: "bee"}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Name: "bee"}, 201, &created)
 	bee := r.ready(created.Tab.ID)
 	a, b := r.h.tab(first.ID), r.h.tab(bee.ID)
 	a.session().Perm.SetMode(perm.ModeBypass) // a message to another session is a change, which accept-edits asks the person about
@@ -152,9 +151,8 @@ func TestASessionWritesToAnotherABoundedNumberOfTimes(t *testing.T) {
 	_, base := newWebModel(t, peerScript)
 	r := newWebRig(t, soloDefaults(project), base)
 	first := r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, Name: "bee"}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Name: "bee"}, 201, &created)
 	r.ready(created.Tab.ID)
 	a := r.h.tab(first.ID)
 	a.mu.Lock()
@@ -181,8 +179,7 @@ func TestASessionStartsAnother(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(project, "docs"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	zero := 0
-	out, err := webHarnessHost{a}.PeerSpawn(session.PeerSpawn{Name: "helper", Dir: "docs", Text: "write the docs", Workers: &zero})
+	out, err := webHarnessHost{a}.PeerSpawn(session.PeerSpawn{Name: "helper", Dir: "docs", Text: "write the docs"})
 	if err != nil || !strings.Contains(out, "started session helper") {
 		t.Fatalf("spawn = %q %v", out, err)
 	}
@@ -193,7 +190,7 @@ func TestASessionStartsAnother(t *testing.T) {
 	r.ready("helper")
 	waitTrue(t, "its answer comes back", func() bool { return said(a, "answer from session helper", "pong") })
 	p := h.peerInfo()
-	if p.Parent != first.ID || p.Dir != filepath.Join(project, "docs") || p.Workers != 0 {
+	if p.Parent != first.ID || p.Dir != filepath.Join(project, "docs") {
 		t.Errorf("helper = %+v", p)
 	}
 	if m := string(h.session().Perm.Mode()); m != string(a.session().Perm.Mode()) {
@@ -263,27 +260,6 @@ func TestTheSessionsActionOfTheTool(t *testing.T) {
 	s.SetHost(webHarnessHost{a})
 }
 
-// A team's manager reads a message of another session as mail in a run of its own and answers it; words that would stop the team
-// when the person says them stop nothing when another session writes them.
-func TestATeamsManagerAnswersAnotherSession(t *testing.T) {
-	project := webWorld(t)
-	_, base := newWebModel(t, peerScript)
-	r := newWebRig(t, soloDefaults(project), base)
-	first := r.ready("")
-	a := r.h.tab(first.ID)
-	team := r.h.tab(r.startTeam(project, nil))
-	if _, err := (webHarnessHost{a}).PeerSend(team.id, "stop all the agents"); err != nil {
-		t.Fatal(err)
-	}
-	waitTrue(t, "the manager answers", func() bool { return said(a, "answer from session "+team.id, "pong") }, a, team)
-	if s := team.session(); s.Swarm.Stopped() {
-		t.Error("another session's words stopped the team")
-	}
-	if p := team.peerInfo(); p.Workers != 8 {
-		t.Errorf("the team = %+v", p)
-	}
-}
-
 // A message of another session that reaches the agent just as its turn ends is not left unread: a turn on it follows.
 func TestAMessageThatCameAsTheTurnEndedIsRead(t *testing.T) {
 	project := webWorld(t)
@@ -320,9 +296,8 @@ func TestAnAgentWaitsForTheAnswer(t *testing.T) {
 	_, base := newWebModel(t, peerScript)
 	r := newWebRig(t, soloDefaults(project), base)
 	first := r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, Name: "bee"}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Name: "bee"}, 201, &created)
 	r.ready(created.Tab.ID)
 	a, b := r.h.tab(first.ID), r.h.tab(created.Tab.ID)
 	a.session().Perm.SetMode(perm.ModeBypass)

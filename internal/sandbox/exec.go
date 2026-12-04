@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -20,6 +21,9 @@ const ExecCommand = "__sandbox-exec"
 // its output. Everything else (PATH, HOME, the toolchains' variables, anything that could carry a credential) stays outside.
 var passEnv = []string{"TERM", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "NO_COLOR", "FORCE_COLOR", "CLICOLOR", "CI", "PAGER",
 	"GIT_PAGER", "GIT_TERMINAL_PROMPT", "DEBIAN_FRONTEND", "PYTHONUNBUFFERED"}
+
+// gitSettingRE matches the variables that give git settings.
+var gitSettingRE = regexp.MustCompile(`^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$`)
 
 // IDVar is the variable each command runs with inside the container, set to the id of its run: the processes it starts inherit
 // it, so the helper finds all of them to stop the command.
@@ -93,6 +97,10 @@ func ExecArgs(name, wd, id string, environ, prog []string) []string {
 	for _, kv := range environ {
 		k, _, ok := strings.Cut(kv, "=")
 		if !ok {
+			continue
+		}
+		if gitSettingRE.MatchString(k) { // the session's git mode
+			args = append(args, "--env", kv)
 			continue
 		}
 		for _, p := range passEnv {

@@ -1,0 +1,127 @@
+/* the shell: the sessions sidebar on the left, the main column (its header, the conversation or a page) and the side panel on the
+   right (agents, changes, files, checkpoints). #app carries the state: data-side (open, closed), data-panel (open, closed),
+   data-panel-wide, data-pv (chat: the conversation shows; page: a page covers it). */
+#app{height:100%;display:grid;grid-template-columns:var(--side) minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr);grid-template-areas:"side main panel";background:var(--bg)}
+#app[data-side="closed"]{grid-template-columns:0 minmax(0,1fr) 0}
+#app[data-panel="open"]{grid-template-columns:var(--side) minmax(440px,1fr) minmax(300px,var(--panelw))}
+#app[data-panel="open"][data-side="closed"]{grid-template-columns:0 minmax(440px,1fr) minmax(300px,var(--panelw))}
+#app[data-panel-wide="1"]{--panelw:min(860px,56vw)}
+
+/* ---------- the sessions sidebar ---------- */
+#side{grid-area:side;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg2);border-right:1px solid var(--line);overflow:hidden}
+#app[data-side="closed"] #side{visibility:hidden;border:0}
+.side-h{display:flex;align-items:center;gap:6px;padding:12px 10px 8px 14px;flex:none}
+.brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--bright);min-width:0;flex:1}
+.brand .mark{width:26px;height:26px;flex:none}
+.brand .word{font:600 15px var(--f-ui);letter-spacing:-.01em}
+.brand .ver{font:400 11.5px var(--f-num);color:var(--faint);white-space:nowrap}
+.side-acts{display:flex;flex-direction:column;gap:1px;padding:4px 8px 8px;flex:none}
+.sbtn{display:flex;align-items:center;gap:10px;width:100%;padding:7px 10px;border-radius:var(--r);color:var(--fg);font:400 13.5px var(--f-ui);text-align:left}
+.sbtn:hover{background:var(--raise);color:var(--bright)}
+.sbtn svg{flex:none;color:var(--dim)}
+.sbtn:hover svg{color:var(--fg)}
+.sbtn kbd{margin-left:auto;font-size:10.5px;color:var(--faint);border-color:var(--line);background:transparent}
+.sbtn.new{font-weight:500}
+.side-l{flex:1;min-height:0;overflow-y:auto;padding:4px 8px 12px}
+.side-sec{padding:14px 10px 6px;font:500 12px var(--f-ui);color:var(--dim)}
+.side-sec:first-child{padding-top:6px}
+.stabw{position:relative;border-radius:var(--r)}
+.stab{display:flex;align-items:center;gap:9px;width:100%;padding:7px 30px 7px 10px;border-radius:var(--r);text-align:left;color:var(--fg);min-width:0}
+.stab:hover{background:var(--raise)}
+.stabw.sel .stab{background:var(--accent-a);color:var(--bright)}
+.stab .sdot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--line2)}
+.stab[data-state="run"] .sdot{background:var(--accent);box-shadow:0 0 0 3px var(--accent-a)}
+.stab[data-state="ask"] .sdot{background:var(--warm);box-shadow:0 0 0 3px var(--warm-a)}
+.stab[data-state="done"] .sdot{background:var(--ok)}
+.stab[data-state="paused"] .sdot{background:var(--warm)}
+.stab .stx-t{display:flex;flex-direction:column;min-width:0;flex:1}
+.stab .sn{font:500 13.5px/1.3 var(--f-ui);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stab .ssub{font:400 12px/1.3 var(--f-ui);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stab .nb{flex:none;font:600 11px/18px var(--f-ui);min-width:18px;padding:0 5px;border-radius:999px;background:var(--warm);color:var(--on-warm);text-align:center}
+.stab .dgm{flex:none;color:var(--err);font-size:12px}
+.stab .spn{flex:none;color:var(--dim)}
+.stx{position:absolute;right:4px;top:50%;transform:translateY(-50%);width:24px;height:24px;border-radius:5px;color:var(--dim);display:grid;place-items:center;opacity:0}
+.stabw:hover .stx,.stabw.sel .stx,.stx:focus-visible{opacity:1}
+.stx:hover{background:var(--line);color:var(--bright)}
+.side-rec .stab .sdot{background:transparent;border:1.5px solid var(--line2)}
+.side-more{display:block;width:100%;padding:6px 10px;color:var(--dim);font:400 12.5px var(--f-ui);text-align:left;border-radius:var(--r)}
+.side-more:hover{background:var(--raise);color:var(--fg)}
+.side-f{flex:none;border-top:1px solid var(--line);padding:8px;display:flex;flex-direction:column;gap:2px}
+.sbtn.inbox{color:var(--warm);font-weight:500}
+.sbtn.inbox .nyq{display:grid;place-items:center;width:18px;height:18px;border-radius:50%;background:var(--warm);color:var(--on-warm);font:700 11px var(--f-ui);flex:none}
+.sbtn.inbox .nyage{margin-left:auto;font:400 12px var(--f-num);color:var(--dim)}
+.side-gbud{padding:4px 10px;font:400 12px var(--f-ui);color:var(--dim)}
+.side-gbud b{color:var(--fg);font-weight:500}
+.conn{display:flex;align-items:center;gap:7px;padding:4px 10px;font:400 12px var(--f-ui);color:var(--dim);cursor:default}
+.conn .on{width:7px;height:7px;border-radius:50%;background:var(--ok);flex:none}
+.conn.down{color:var(--warm)}.conn.down .on{background:var(--warm)}
+.conn .upd{margin-left:auto}
+
+/* ---------- the main column ---------- */
+#main{grid-area:main;display:flex;flex-direction:column;min-width:0;min-height:0;position:relative;background:var(--bg)}
+#top{display:flex;align-items:center;gap:6px;height:52px;padding:0 10px 0 14px;flex:none;border-bottom:1px solid transparent}
+#app[data-pv="page"] #top{border-bottom-color:var(--line)}
+#sideOpen{display:none}
+#app[data-side="closed"] #sideOpen{display:inline-grid}
+.top-t{display:flex;align-items:center;gap:10px;min-width:0;flex:1 1 auto}
+.top-name{flex:0 0 auto;font:600 15px var(--f-ui);color:var(--bright);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:28vw}
+.top-back{display:flex;align-items:center;gap:4px;padding:5px 8px;border-radius:var(--r);color:var(--dim);font:400 13.5px var(--f-ui)}
+.top-back:hover{background:var(--raise);color:var(--bright)}
+.goalbtn{display:flex;align-items:center;gap:7px;min-width:0;flex:0 1 auto;max-width:min(520px,40vw);padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--fg2);font:400 13px var(--f-ui);background:var(--panel)}
+.goalbtn:hover{border-color:var(--line2);color:var(--bright)}
+.goalbtn .gdot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--accent)}
+.goalbtn[data-goal="none"]{border-style:dashed;background:transparent;color:var(--dim)}
+.goalbtn[data-goal="met"] .gdot{background:var(--ok)}.goalbtn[data-goal="paused"] .gdot{background:var(--warm)}.goalbtn[data-goal="none"] .gdot{background:var(--line2)}
+.goalbtn .goal-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.top-m{display:flex;align-items:center;gap:12px;font:400 13px var(--f-ui);color:var(--dim);white-space:nowrap;margin-right:4px}
+.top-m b{color:var(--fg);font-weight:500;font-variant-numeric:tabular-nums}
+.top-m .tm-bud{display:flex;align-items:center;gap:6px;color:inherit;text-decoration:none;cursor:pointer}
+.top-m .gauge{min-width:42px;width:42px;height:5px}
+.top-m .tm-act{display:flex;align-items:center;gap:6px;color:var(--fg2);text-decoration:none;padding:4px 8px;border-radius:var(--r)}
+.top-m .tm-act:hover{background:var(--raise);color:var(--bright)}
+.top-m .tm-act .spin{color:var(--accent)}
+.pbadge{position:absolute;top:3px;right:2px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:var(--accent);color:var(--on-accent);font:600 10px/16px var(--f-ui);text-align:center}
+.pbadge.q{background:var(--warm);color:var(--on-warm)}
+.banner{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 16px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel2);font:400 13px var(--f-ui);color:var(--fg)}
+.banner b{color:var(--bright)}
+.banner.warn{border-color:var(--warm-b);background:var(--warm-a)}
+.banner .rp-ctl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.banner input[type=range]{width:180px}
+.qbanner{display:flex;align-items:center;gap:10px;margin:0 16px 8px;padding:8px 12px;border:1px solid var(--warm-b);border-radius:var(--r-lg);background:var(--warm-a);color:var(--fg);font:400 13px var(--f-ui);text-align:left}
+.qbanner b{display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:var(--warm);color:var(--on-warm);font:700 12px var(--f-ui);flex:none}
+.qbanner span:not(.go){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qbanner .go{font-weight:600;color:var(--warm)}
+#app[data-pv="chat"] .qbanner{display:none}
+.views{flex:1;min-height:0;position:relative}
+#app[data-pv="chat"] .views{display:none}
+#app[data-pv="page"] #chat{display:none}
+.view{position:absolute;inset:0;overflow:auto;padding:24px clamp(16px,3vw,40px) 40px}
+
+/* ---------- the side panel ---------- */
+#panel{grid-area:panel;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--bg);border-left:1px solid var(--line);overflow:hidden}
+.panel-h{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 10px;border-bottom:1px solid var(--line);flex:none;height:52px}
+.ptabs{display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:none}.ptabs::-webkit-scrollbar{display:none}
+/* a narrow panel (docked beside the conversation on a mid-size screen) keeps every tab in view: tighter tabs, and the counts go
+   (the badge on the panel's own button still has them) */
+#panel{container-type:inline-size;container-name:panel}
+@container panel (max-width:420px){.ptab{padding:6px 5px;gap:4px;font-size:12.5px}.ptab .pn{display:none}.panel-h{gap:2px;padding-left:6px}}
+@container panel (max-width:350px){.ptab{padding:6px 4px;font-size:12px}.panel-h{padding-right:4px}.ptab{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}}
+.ptab{display:flex;align-items:center;gap:6px;padding:6px 8px;border-radius:var(--r);font:500 13px var(--f-ui);color:var(--dim);white-space:nowrap}
+.ptab:hover{color:var(--bright);background:var(--raise)}
+.ptab[aria-selected="true"]{color:var(--bright);background:var(--raise)}
+.ptab .pn{font:500 11px/16px var(--f-ui);min-width:16px;padding:0 5px;border-radius:999px;background:var(--panel2);color:var(--fg2);text-align:center}
+.ptab[aria-selected="true"] .pn{background:var(--accent-a);color:var(--accent)}
+.panel-b{flex:1;min-height:0;overflow:auto;position:relative}
+#app[data-panel="closed"] #panel{display:none}
+.side-scrim{display:none}
+#mnav{display:none}
+body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!important}
+/* the session menu: Stop and Close stand apart from Rename, below a rule and a gap */
+.sessmenu .smsep{margin:8px 0 6px;border:0;border-top:1px solid var(--line)}
+.sessmenu .smdanger{display:flex;flex-direction:column;padding-top:4px}
+#navMenu .nmd{display:block;font-size:11.5px;color:var(--dim);font-weight:400}
+.sessmenu button.bad{color:var(--err)}
+.skind{display:inline-block;margin-right:5px;padding:0 5px;border-radius:4px;font:600 10.5px/16px var(--f-ui);text-transform:uppercase;letter-spacing:.03em;background:var(--bg2);color:var(--dim);border:1px solid var(--line);vertical-align:1px}
+.skind[data-kind="research"]{color:var(--info)}.skind[data-kind="scan"]{color:var(--warm)}.skind[data-kind="pentest"]{color:var(--err)}
+.tok .tokc{color:var(--dim)}
+.top-m .tm-mode{font:600 12px/18px var(--f-ui);color:var(--err);border:1px solid currentColor;border-radius:999px;padding:0 8px;white-space:nowrap}

@@ -17,7 +17,9 @@
 //     root, "dir" below it)
 //  3. for each directory from the root down to cwd, SLEIPNIR.local.md and
 //     .sleipnir/SLEIPNIR.local.md (scope "local"), and at the root
-//     .sleipnir/MEMORY.local.md, the memory tool's notes for this project (scope "local")
+//     .sleipnir/MEMORY.local.md, the memory tool's notes for this project as an earlier version kept them (scope "local")
+//  4. the memory tool's notes of this project (Opts.ProjectNotes, scope "project notes") and of this session (Opts.SessionNotes,
+//     scope "session notes"), which the harness keeps under its state directory, outside the repository
 //
 // A line consisting of "@path" imports another file (relative to the importing
 // file, or "~/" for the home directory). Imports are followed to a depth of
@@ -86,12 +88,49 @@ const (
 	ScopeDir     = "dir"
 	ScopeLocal   = "local"
 	ScopeImport  = "import"
+	// ScopeProjectNotes and ScopeSessionNotes are the memory tool's notes of the project and of the session, kept by the harness
+	// outside the repository: they are the agent's and the person's own, read whether or not the project is trusted.
+	ScopeProjectNotes = "project notes"
+	ScopeSessionNotes = "session notes"
 )
 
-// ProjectNotes is where the memory tool keeps a project's notes, relative to the project root. It is git-ignored by the
-// .sleipnir/.gitignore the tool writes beside it, and read like the project's other local files: only when the project
-// is trusted.
+// ProjectNotesLabel and SessionNotesLabel are how the notes of scopes ScopeProjectNotes and ScopeSessionNotes are shown: a
+// heading that says which scope they are, never the machine path of the file.
+const (
+	ProjectNotesLabel = "Memory notes, project scope (this project only; kept by Sleipnir outside the repository)"
+	SessionNotesLabel = "Memory notes, session scope (this session only)"
+)
+
+// ProjectNotes is where an earlier version of the memory tool kept a project's notes, relative to the project root. It is
+// git-ignored by the .sleipnir/.gitignore that version wrote beside it, and read like the project's other local files: only when
+// the project is trusted. The tool now keeps a project's notes under the state directory (Opts.ProjectNotes).
 const ProjectNotes = ".sleipnir/MEMORY.local.md"
+
+// Markers of a ProjectNotes file whose notes were dealt with once: moved into the project's notes under the state directory, or
+// left out at the person's word. A file whose first line is one of them is no longer read.
+const (
+	LegacyMovedMarker   = "<!-- sleipnir: notes moved -->"
+	LegacySkippedMarker = "<!-- sleipnir: notes skipped -->"
+)
+
+// Legacy states LegacyState reports.
+const (
+	LegacyMoved   = "moved"
+	LegacySkipped = "skipped"
+)
+
+// LegacyState says whether the bytes of a ProjectNotes file carry a marker on their first line: LegacyMoved, LegacySkipped, or ""
+// for a file whose notes were not dealt with yet.
+func LegacyState(raw []byte) string {
+	first, _, _ := bytes.Cut(raw, []byte("\n"))
+	switch strings.TrimSpace(string(first)) {
+	case LegacyMovedMarker:
+		return LegacyMoved
+	case LegacySkippedMarker:
+		return LegacySkipped
+	}
+	return ""
+}
 
 const (
 	// MaxFileBytes caps one file; longer files are cut and say so. It is the most a notes file of the memory tool holds
@@ -139,8 +178,11 @@ type Source struct {
 // FromUser reports whether the source is the user's own: ~/.sleipnir's instruction file, or a file that one imports (shown with a "~/"
 // path). Everything else came with the project.
 func (s Source) FromUser() bool {
-	return s.Scope == ScopeUser || (s.Scope == ScopeImport && s.user)
+	return s.Scope == ScopeUser || s.Scope == ScopeProjectNotes || s.Scope == ScopeSessionNotes || (s.Scope == ScopeImport && s.user)
 }
+
+// harnessNotes reports whether scope is one of the notes files the harness keeps outside the repository.
+func harnessNotes(scope string) bool { return scope == ScopeProjectNotes || scope == ScopeSessionNotes }
 
 // Opts says where to look.
 type Opts struct {
@@ -157,6 +199,10 @@ type Opts struct {
 	NoNotes bool
 	// NoProject reads the user's files only: there is no project (Root and Cwd are ignored).
 	NoProject bool
+	// ProjectNotes and SessionNotes are the absolute paths of the memory tool's notes of the project and of the session, which the
+	// harness keeps under its state directory ("" for none). They are read last, shown under ProjectNotesLabel and SessionNotesLabel,
+	// import nothing, and are left out with NoNotes.
+	ProjectNotes, SessionNotes string
 }
 
 // domain is a place instruction files may be read from. A file and everything it
@@ -171,6 +217,8 @@ type domain struct {
 	// root confines every access of a project domain to dir, race-free: a
 	// symlink, a ".." or an absolute link that leaves it fails the open itself.
 	root *os.Root
+	// label is how the domain's one file is shown, when it is a notes file of the harness's (never its machine path).
+	label string
 }
 
 // open opens the file at rel (slash-separated, relative to the domain) without
@@ -218,7 +266,7 @@ func Load(opts Opts) ([]Source, error) {
 	}
 	defer ld.close()
 	if opts.NoNotes {
-		ld.excludeNotes()
+		ld.excludeNotes(opts.ProjectNotes, opts.SessionNotes)
 	}
 	if ld.user != nil {
 		ld.file(ld.user, "SLEIPNIR.md", ScopeUser, 0)
@@ -244,6 +292,10 @@ func Load(opts Opts) ([]Source, error) {
 				ld.file(ld.proj, path.Join(d, ProjectNotes), ScopeLocal, 0) // the project's notes of the memory tool (scope project)
 			}
 		}
+	}
+	if !opts.NoNotes {
+		ld.notesFile(opts.ProjectNotes, ProjectNotesLabel, ScopeProjectNotes)
+		ld.notesFile(opts.SessionNotes, SessionNotesLabel, ScopeSessionNotes)
 	}
 	ld.applyBudget()
 	if ld.dropped > 0 {
@@ -387,9 +439,28 @@ func isMissing(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
 }
 
-// excludeNotes counts the notes files of the memory tool (the user's and the project's) as loaded already, by what they are
-// rather than by name: without the notes, an "@path" import or an instruction file linked to one does not bring it in either.
-func (ld *loader) excludeNotes() {
+// notesFile loads the harness's notes file at path (when there is one) under label, with no imports: the file is the harness's
+// own, written by the memory tool and the person, and is read wherever it is.
+func (ld *loader) notesFile(path, label, scope string) {
+	if path == "" {
+		return
+	}
+	d := &domain{dir: filepath.Dir(path), user: true, label: label}
+	ld.file(d, filepath.Base(path), scope, MaxImportDepth)
+}
+
+// excludeNotes counts the notes files of the memory tool (the user's, the project's in the repository and the harness's files
+// at extra) as loaded already, by what they are rather than by name: without the notes, an "@path" import or an instruction file
+// linked to one does not bring it in either.
+func (ld *loader) excludeNotes(extra ...string) {
+	for _, p := range extra {
+		if p == "" {
+			continue
+		}
+		if fi, err := os.Stat(p); err == nil {
+			ld.seen = append(ld.seen, fi)
+		}
+	}
 	if ld.user != nil {
 		if fi, err := os.Stat(filepath.Join(ld.user.dir, "MEMORY.md")); err == nil {
 			ld.seen = append(ld.seen, fi)
@@ -422,6 +493,9 @@ func (ld *loader) file(d *domain, rel, scope string, depth int) {
 	}
 	if !ok {
 		return // not a regular file, or already loaded
+	}
+	if scope == ScopeLocal && path.Base(rel) == path.Base(ProjectNotes) && LegacyState(raw) != "" {
+		return // its notes were moved to the project's notes, or left out at the person's word
 	}
 	if scope == ScopeImport {
 		ld.importBytes += len(raw)
@@ -558,6 +632,9 @@ func unwrapPath(err error) error {
 // display renders a file the way it appears in Source.Path. Both branches show a
 // domain-relative path, so no machine-specific prefix can reach the prompt.
 func (ld *loader) display(d *domain, rel string) string {
+	if d.label != "" {
+		return d.label
+	}
 	if d.user {
 		return sanitize("~/.sleipnir/" + rel)
 	}
@@ -709,7 +786,8 @@ var (
 // Render formats sources as markdown: one "### <path> (<scope>)" block per
 // source, in order, separated by a blank line. Sources from the repository carry
 // ", unverified" after the scope, so nothing a repository author wrote reads like
-// something the user said. The output depends only on the
+// something the user said. The harness's notes files are shown under their label
+// alone ("### <label>"), which names their scope. The output depends only on the
 // sources, so it is byte-stable across runs and machines.
 func Render(srcs []Source) string {
 	var b strings.Builder
@@ -719,6 +797,12 @@ func Render(srcs []Source) string {
 		}
 		b.WriteString("### ")
 		b.WriteString(s.Path)
+		if harnessNotes(s.Scope) {
+			b.WriteString("\n")
+			b.WriteString(s.Text)
+			b.WriteByte('\n')
+			continue
+		}
 		b.WriteString(" (")
 		b.WriteString(s.Scope)
 		if s.Scope != ScopeUser && !(s.Scope == ScopeImport && strings.HasPrefix(s.Path, "~/")) {

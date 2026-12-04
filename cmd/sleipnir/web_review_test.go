@@ -19,7 +19,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/goal"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/seam"
@@ -28,7 +27,7 @@ import (
 
 // teamDefaults are the server's defaults for a manager and two workers in project.
 func teamDefaults(project string) webDefaults {
-	return webDefaults{Cwd: project, Workers: 8, WorkersGiven: true, Mode: "accept-edits"}
+	return webDefaults{Cwd: project, Mode: "accept-edits"}
 }
 
 // endReason is the reason the session.end event of a session directory records ("" when there is none).
@@ -116,9 +115,8 @@ func TestARestartNeverResumesASessionItCannotHold(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	a := r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project}, 201, &created)
 	b := r.ready(created.Tab.ID)
 	r.json("POST", "/api/sessions/"+b.ID+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
 	r.waitEv(b.ID, "final", nil)
@@ -157,9 +155,8 @@ func TestTheHostWaitsForATabThatIsClosing(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project}, 201, &created)
 	b := r.ready(created.Tab.ID)
 	r.json("POST", "/api/sessions/"+b.ID+"/messages", wire.MessageRequest{Text: "one"}, 200, nil) // a session that ran records its end
 	r.waitEv(b.ID, "final", nil)
@@ -171,12 +168,12 @@ func TestTheHostWaitsForATabThatIsClosing(t *testing.T) {
 	t.Cleanup(unblock) // after the rig's own cleanup was registered, so it runs first: a close that waits must not outlive a failed test
 	entered := make(chan struct{})
 	prev := webCloseSession
-	webCloseSession = func(s *session.Session, reason string) *swarm.IntegrationReport {
+	webCloseSession = func(s *session.Session, reason string) {
 		if s != nil && s.Dir == dir {
 			close(entered)
-			<-release // the minutes an isolated team's integration can take
+			<-release // a close that takes long (a session's tool servers that are slow to stop)
 		}
-		return prev(s, reason)
+		prev(s, reason)
 	}
 	t.Cleanup(func() { webCloseSession = prev })
 
@@ -232,17 +229,14 @@ func TestWebThatCannotListenStartsNoSession(t *testing.T) {
 	}
 }
 
-// /roles with several roles restarts the team once, with every role (the manager's own included), as the terminal does.
+// /roles with several roles restarts the session once, with every role, as the terminal does.
 func TestRolesLineRestartsOnceWithEveryRole(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, teamDefaults(project), base)
 	tab := r.ready("")
-	if r.h.tab(tab.ID).session().Swarm == nil {
-		t.Fatal("the tab is not a team")
-	}
 	var res wire.CommandResult
-	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/roles tester=mock/mock-1 manager=mock/mock-1 backend=mock/mock-1"}, 200, &res)
+	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/roles judge=mock/mock-1 compactor=mock/mock-1"}, 200, &res)
 	if res.Output != "" {
 		t.Fatalf("/roles said %q", res.Output)
 	}
@@ -252,7 +246,7 @@ func TestRolesLineRestartsOnceWithEveryRole(t *testing.T) {
 	got := append([]string(nil), wt.args...)
 	gen := wt.gen
 	wt.mu.Unlock()
-	for _, want := range []string{"manager=mock/mock-1", "tester=mock/mock-1", "backend=mock/mock-1"} {
+	for _, want := range []string{"judge=mock/mock-1", "compactor=mock/mock-1"} {
 		if i := slices.Index(got, want); i < 1 || got[i-1] != "--role-model" {
 			t.Errorf("the restart's arguments %q lack --role-model %s", got, want)
 		}
@@ -262,41 +256,12 @@ func TestRolesLineRestartsOnceWithEveryRole(t *testing.T) {
 	}
 }
 
-// "budget off" is refused for a team whose configuration sets swarm.budget_usd: the team would start with that budget again.
-func TestTeamBudgetOffIsRefusedWhenTheConfigurationSetsOne(t *testing.T) {
-	project := webWorld(t)
-	_, base := newWebModel(t, sayScript("ok"))
-	cfg := *base.Config
-	cfg.Swarm.BudgetUSD = 1.5
-	base.Config = &cfg
-	r := newWebRig(t, teamDefaults(project), base)
-	tab := r.ready("")
-	path := "/api/sessions/" + tab.ID
-	code, body := r.do("POST", path+"/budget", wire.BudgetRequest{Off: true})
-	var e struct{ Code string }
-	if code != 409 || json.Unmarshal(body, &e) != nil || e.Code != "budget_configured" {
-		t.Fatalf("budget off for a team with swarm.budget_usd = %d %s", code, body)
-	}
-	r.json("POST", path+"/budget", wire.BudgetRequest{USD: 3}, 200, nil)
-	r.json("POST", path+"/restart", wire.RestartRequest{Kind: "restart"}, 202, nil)
-	r.waitForSID(tab.ID, 2)
-	var snap tabSnapshot
-	r.json("GET", path+"/snapshot", nil, 200, &snap)
-	if snap.Meta.Budget == nil || *snap.Meta.Budget != 3 {
-		t.Errorf("the team's budget after the restart: %v, want 3", snap.Meta.Budget)
-	}
-	if got := configuredTeamBudget(r.h.tab(tab.ID).session()); got != 1.5 {
-		t.Errorf("configuredTeamBudget = %v", got)
-	}
-}
-
 // Requests with one client id that overlap make one session: the repeats wait for the first and return its answer.
 func TestOverlappingRepeatsOfOneClientIDMakeOneSession(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	for round := range 3 {
 		before := len(r.h.tabList())
 		var wg sync.WaitGroup
@@ -306,7 +271,7 @@ func TestOverlappingRepeatsOfOneClientIDMakeOneSession(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				var created struct{ Tab wire.TabSummary }
-				r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: project, Swarm: &zero}, ClientID: fmt.Sprintf("c-%d", round)}, 201, &created)
+				r.json("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: project}, ClientID: fmt.Sprintf("c-%d", round)}, 201, &created)
 				ids[i] = created.Tab.ID
 			}()
 		}
@@ -333,7 +298,7 @@ func TestMetaFramesArriveInOrder(t *testing.T) {
 	var lastV uint64
 	set := func(v string) {
 		tab.mu.Lock()
-		tab.staged.Verify = &v
+		tab.staged.Agents = &wire.AgentPolicy{Models: []wire.AgentModel{{Model: v}}}
 		tab.mu.Unlock()
 	}
 	for i := range 2000 {
@@ -362,8 +327,8 @@ func TestMetaFramesArriveInOrder(t *testing.T) {
 				t.Fatalf("trial %d: a meta frame of version %d after %d: %s", i, f.V, lastV, ev.Data)
 			}
 			lastV = f.V
-			if f.Patch.Verify != nil {
-				page = *f.Patch.Verify
+			if a := f.Patch.Agents; a != nil && len(a.Models) == 1 {
+				page = a.Models[0].Model
 			}
 		}
 		if want := fmt.Sprintf("b%d", i); page != want {
@@ -413,9 +378,8 @@ func TestTrustCommandShowsTheSessionsProject(t *testing.T) {
 	d.Projects = []string{other}
 	r := newWebRig(t, d, base)
 	r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other}, 201, &created)
 	tab := r.ready(created.Tab.ID)
 	var res wire.CommandResult
 	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/trust"}, 200, &res)
@@ -430,9 +394,8 @@ func TestCtrlCRecordsTheSessionsAsInterrupted(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	a := r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project}, 201, &created)
 	b := r.ready(created.Tab.ID)
 	for _, id := range []string{a.ID, b.ID} { // a session that ran records its end
 		r.json("POST", "/api/sessions/"+id+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
@@ -537,9 +500,8 @@ func TestANewSessionDoesNotResumeALockedOne(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project}, 201, &created)
 	b := r.ready(created.Tab.ID)
 	r.json("POST", "/api/sessions/"+b.ID+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
 	r.waitEv(b.ID, "final", nil)
@@ -554,7 +516,7 @@ func TestANewSessionDoesNotResumeALockedOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(r.h.tabList())
-	code, body := r.do("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: project, Swarm: &zero}, Resume: b.SID})
+	code, body := r.do("POST", "/api/sessions", newSessionRequest{NewSessionRequest: wire.NewSessionRequest{Cwd: project}, Resume: b.SID})
 	var e struct{ Code string }
 	if code != 409 || json.Unmarshal(body, &e) != nil || e.Code != "locked" || len(r.h.tabList()) != before {
 		t.Errorf("resuming a locked session = %d %s", code, body)
@@ -606,7 +568,7 @@ func TestWebDeliveryCommandReportsItsResult(t *testing.T) {
 	r := newWebRig(t, soloDefaults(project), base)
 	tab := r.ready("")
 	for _, tc := range []struct{ line, want string }{
-		{"/delivery both", "GitHub automation set for the next objective: both"},
+		{"/delivery both", "auto-fix and auto-merge need full GitHub access; this session's is Off (--git local): /restart --git github allows them"},
 		{"/delivery off", "GitHub automation set for the next objective: off"},
 		{"/delivery resume", "no delivery workflow to resume"},
 	} {
@@ -618,8 +580,8 @@ func TestWebDeliveryCommandReportsItsResult(t *testing.T) {
 	}
 }
 
-// Several model changes in one request restart a team once, with all of them (the manager's as the team's model), and a goal that was
-// active goes on in the next generation without being resumed by hand.
+// A change of a service role's model restarts the session, and a goal that was active goes on in the next generation without being
+// resumed by hand.
 func TestModelChangesApplyTogetherAndTheGoalGoesOn(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
@@ -627,16 +589,13 @@ func TestModelChangesApplyTogetherAndTheGoalGoesOn(t *testing.T) {
 	tab := r.ready("")
 	wt := r.h.tab(tab.ID)
 	s := wt.session()
-	if s.Swarm == nil {
-		t.Fatal("the tab is not a team")
-	}
 	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "first"}, 200, nil)
 	r.waitEv(tab.ID, "final", nil) // a session with a turn can be resumed
 	wt.goals.set(s, goal.New("ship the shop"))
 	var res struct{ Restarted bool }
-	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"manager": "mock/mock-1", "tester": "mock/mock-1", "backend": "mock/mock-1"}}, 200, &res)
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Role: "judge", Ref: "mock/mock-1"}, 200, &res)
 	if !res.Restarted {
-		t.Error("a team's model changes did not restart it")
+		t.Error("a service role's model change did not restart the session")
 	}
 	if sid := r.waitForSID(tab.ID, 2); sid != tab.SID {
 		t.Errorf("the restart did not carry the conversation: sid %s, want %s", sid, tab.SID)
@@ -647,69 +606,23 @@ func TestModelChangesApplyTogetherAndTheGoalGoesOn(t *testing.T) {
 	if gen != 2 {
 		t.Errorf("one request made %d generations", gen)
 	}
-	for _, want := range []string{"tester=mock/mock-1", "backend=mock/mock-1"} {
-		if i := slices.Index(got, want); i < 1 || got[i-1] != "--role-model" {
-			t.Errorf("the restart's arguments %q lack --role-model %s", got, want)
-		}
-	}
-	if typedFlag(got, "--model") != "mock/mock-1" {
-		t.Errorf("the restart's arguments %q lack the team's model", got)
+	if i := slices.Index(got, "judge=mock/mock-1"); i < 1 || got[i-1] != "--role-model" {
+		t.Errorf("the restart's arguments %q lack --role-model judge=mock/mock-1", got)
 	}
 	r.waitEv(tab.ID, "sys", map[string]any{"text": "the goal goes on: it was active when the models changed"})
 
-	// A role a single agent does not have, or a model that is not one, changes nothing.
-	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"tester": " "}}); code != 422 {
-		t.Errorf("an empty model in a batch = %d", code)
+	// A role that is not a service role, or a model that is not one, changes nothing.
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Role: "judge", Ref: " "}); code != 422 {
+		t.Errorf("an empty model = %d", code)
 	}
-	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"a=b": "mock/mock-1"}}); code != 422 {
-		t.Errorf("a role that is not a name = %d", code)
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Role: "tester", Ref: "mock/mock-1"}); code != 422 {
+		t.Errorf("a role that is not a service role = %d", code)
 	}
 }
 
 // A restart that is not for a change of models leaves an active goal paused, as a resumed session does.
 func TestOtherRestartsDoNotCarryTheGoal(t *testing.T) {
-	if restartCarries["restart"] || restartCarries["swarm"] || restartCarries["new"] || !restartCarries["roles"] || !restartCarries["model"] {
+	if restartCarries["restart"] || restartCarries["new"] || !restartCarries["roles"] || !restartCarries["model"] {
 		t.Errorf("restartCarries = %v", restartCarries)
-	}
-}
-
-// A team sent slot by slot restarts the team once with exactly those slots; a team with a role the session does not have is refused
-// by the model route and by the restart route before anything closes.
-func TestATeamChangeRestartsWithItsSlots(t *testing.T) {
-	project := webWorld(t)
-	_, base := newWebModel(t, sayScript("ok"))
-	r := newWebRig(t, teamDefaults(project), base)
-	tab := r.ready("")
-	wt := r.h.tab(tab.ID)
-	if wt.session().Swarm == nil {
-		t.Fatal("the tab is not a team")
-	}
-	team := []wire.TeamSlot{{Role: "architect"}, {Role: "scout"}, {Role: "backend", Model: "mock/mock-1"}, {Role: "backend"},
-		{Role: "frontend"}, {Role: "devops"}, {Role: "tester"}, {Role: "docs"}, {Role: "reviewer"}}
-	bad := append([]wire.TeamSlot{{Role: "nosuchrole"}}, team...)
-	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Team: bad}); code != 422 {
-		t.Errorf("a team with an unknown role on the model route = %d, want 422", code)
-	}
-	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/restart", wire.RestartRequest{Kind: "roles", Team: bad}); code != 422 {
-		t.Errorf("a team with an unknown role on the restart route = %d, want 422", code)
-	}
-	var res struct{ Restarted bool }
-	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Team: team}, 200, &res)
-	if !res.Restarted {
-		t.Error("a team change did not restart the team")
-	}
-	r.waitForSID(tab.ID, 2)
-	wt.mu.Lock()
-	got, gen := append([]string(nil), wt.args...), wt.gen
-	wt.mu.Unlock()
-	if gen != 2 {
-		t.Errorf("the requests made %d generations, want 2 (the refused ones none)", gen)
-	}
-	f, err := parseChatFlags(got)
-	if err != nil {
-		t.Fatalf("the restart's arguments do not parse: %v\n%q", err, got)
-	}
-	if len(f.team) != len(team) || f.team[2].Model != "mock/mock-1" || f.team[3].Role != "backend" {
-		t.Errorf("the restart's team = %v, want %v", f.team, team)
 	}
 }

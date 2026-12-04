@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -34,8 +33,6 @@ type translatorConfig struct {
 	// Publish sends frames to the pages; it never blocks.
 	Publish func(wire.Frame)
 	Now     func() time.Time
-	// Verify returns the session's --verify command and whether the team is isolated.
-	Verify func() (cmd string, isolated bool)
 	// Session returns the generation's session (nil while it starts).
 	Session func() *session.Session
 }
@@ -51,7 +48,7 @@ func frameClass(tab string, ev wire.Event, firstCkpt bool) (critical, coalescabl
 		return false, true, "use/" + tab + "/" + e.ID
 	case *wire.Layers:
 		return false, true, "layers/" + tab + "/" + e.ID
-	case *wire.Gov, *wire.Warm, *wire.Plan, *wire.Verdict, *wire.Queue:
+	case *wire.Gov, *wire.Warm, *wire.Plan, *wire.Verdict:
 		return false, true, wire.KindOf(ev) + "/" + tab
 	case *wire.Diff:
 		return false, true, "diff/" + tab + "/" + e.File
@@ -191,15 +188,15 @@ func (t *stubTranslator) Sink() agent.Sink { return stubSink{t} }
 // NewSink is the per-agent sink constructor.
 func (t *stubTranslator) NewSink(string) agent.Sink { return stubSink{t} }
 
-// uiAgent is an agent as the page names it: the single agent is in the manager's place.
+// uiAgent is an agent as the page names it: the harness's id, and the main agent for a sink call that names none.
 func uiAgent(id string) string {
-	if id == "" || id == "main" {
-		return "mgr"
+	if id == "" {
+		return session.RootAgent
 	}
 	return id
 }
 
-// Roster lists the manager (or single agent) and the team's workers, in the order they are named.
+// Roster lists the main agent, then its child agents in tree order with their parents and depths.
 func (t *stubTranslator) Roster() []wire.RosterEntry {
 	var s *session.Session
 	if t.c.Session != nil {
@@ -208,38 +205,16 @@ func (t *stubTranslator) Roster() []wire.RosterEntry {
 	if s == nil {
 		return []wire.RosterEntry{}
 	}
-	mgr := wire.RosterEntry{ID: "mgr", Role: "manager", Code: "mgr", Leg: -1, Scope: "- (edits no file)", Model: s.Model.ID}
-	if s.Swarm == nil {
-		mgr.Role, mgr.Scope = "agent", "**"
-		return []wire.RosterEntry{mgr}
+	out := []wire.RosterEntry{{ID: session.RootAgent, Model: s.Model.ID}}
+	if s.Tree == nil {
+		return out
 	}
-	out := []wire.RosterEntry{mgr}
-	snap := s.Swarm.Board.Snapshot()
-	ids := make([]string, 0, len(snap.Agents))
-	roles := map[string]string{}
-	for _, a := range snap.Agents {
-		if a.ID == "" || a.ID == s.Swarm.ManagerID() || strings.HasPrefix(a.ID, "mm-") {
-			continue
-		}
-		ids = append(ids, a.ID)
-		roles[a.ID] = a.Role
-	}
-	sort.Strings(ids)
-	for i, id := range ids {
-		code, nth := id, 0
-		if c, n, ok := strings.Cut(id, "-"); ok {
-			code = c
-			fmt.Sscan(n, &nth)
-		}
-		ro := false
-		if r, ok := s.Roles[roles[id]]; ok {
-			ro = r.ReadOnly
-		}
-		scope := ""
-		if ro {
-			scope = "- (read-only)"
-		}
-		out = append(out, wire.RosterEntry{ID: id, Role: roles[id], Code: code, Nth: nth, K: i + 1, Leg: i % 8, RO: ro, Scope: scope, Model: s.Model.ID})
+	depth := map[string]int{session.RootAgent: 0}
+	for _, st := range s.Tree.Snapshot() {
+		parent := s.Tree.ParentOf(st.ID)
+		d := depth[parent] + 1
+		depth[st.ID] = d
+		out = append(out, wire.RosterEntry{ID: st.ID, Parent: parent, Depth: d, Name: st.Name, Work: st.Work, Model: st.Model, Isolation: st.Isolation})
 	}
 	return out
 }
@@ -283,7 +258,7 @@ func (s stubSink) Text(agentID, delta string) {
 	t := s.t
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if uiAgent(agentID) != "mgr" {
+	if uiAgent(agentID) != session.RootAgent {
 		return
 	}
 	delta = tools.SanitizeForTerminal(delta)
@@ -292,7 +267,7 @@ func (s stubSink) Text(agentID, delta string) {
 		m = &stubMsg{mid: fmt.Sprintf("m%d", t.seq+1)}
 		t.open[agentID] = m
 		m.bytes = len(delta)
-		t.emitLocked(&wire.Say{Who: "mgr", Text: delta, Stream: true, Rate: 240, Mid: m.mid})
+		t.emitLocked(&wire.Say{Who: session.RootAgent, Text: delta, Stream: true, Rate: 240, Mid: m.mid})
 		return
 	}
 	if m.bytes >= maxMessageBytes {
@@ -345,7 +320,7 @@ func (s stubSink) Notice(agentID, level, msg string) {
 	}
 	ch := uiAgent(agentID)
 	ag := ""
-	if ch != "mgr" {
+	if ch != session.RootAgent {
 		ag = ch
 	}
 	s.t.Emit(&wire.Sys{Ch: ch, Glyph: glyph, Text: clip(msg, 300), Ag: ag})

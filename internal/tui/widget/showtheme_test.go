@@ -1,7 +1,7 @@
 package widget_test
 
-// The palette: the default one is the sketches' (docs/design/ux/sketchlib.py PAL and LAYER, and the horse of sprite.py), the mono
-// one has no colour at all, and the zero Palette is the mono one.
+// The palette: the default one is the sketches' (docs/design/ux/sketchlib.py PAL and LAYER), the mono one has no colour at all, and
+// the zero Palette is the mono one.
 
 import (
 	"reflect"
@@ -22,26 +22,22 @@ func TestShowDefaultPaletteIsTheSketches(t *testing.T) {
 	for name, c := range map[string][2]cell.Color{ // PAL: green, red, yellow, cyan, magenta, dim, faint
 		"good": {p.Good, h("#9ece6a")}, "bad": {p.Bad, h("#f7768e")}, "warn": {p.Warn, h("#e0af68")}, "info": {p.Info, h("#7dcfff")},
 		"accent": {p.Accent, h("#bb9af7")}, "dim": {p.Dim, h("#565f89")}, "faint": {p.Faint, h("#3b4261")},
-		"horse body": {p.HorseBody, h("#e9e7f5")}, "horse hair": {p.HorseHair, h("#8f6bf0")}, "horse eye": {p.HorseEye, h("#1a1b26")},
-		"horse hoof": {p.HorseHoof, h("#3b3850")},
 	} {
 		if c[0] != c[1] || c[0].Kind != cell.KindRGB {
 			t.Errorf("%s is %+v, want %+v", name, c[0], c[1])
 		}
 	}
-	// the roles: manager, backend, frontend, tester, reviewer, docs are the sketch's colours, and scout, devops and architect differ from all
-	for i, hex := range []string{"#bb9af7", "#7aa2f7", "#7dcfff", "#9ece6a", "#e0af68", "#ff9e64"} {
-		if p.RoleColors[i] != h(hex) {
-			t.Errorf("role %d is %+v, the sketches have %s", i, p.RoleColors[i], hex)
-		}
+	// the kinds of work: each has a colour of its own, and the main agent has the accent's
+	if p.WorkColors[widget.WorkMain] != p.Accent {
+		t.Errorf("the main agent is %+v, the accent is %+v", p.WorkColors[widget.WorkMain], p.Accent)
 	}
 	seen := map[cell.Color]int{}
-	for i, c := range p.RoleColors {
+	for i, c := range p.WorkColors {
 		if c.Kind != cell.KindRGB {
-			t.Errorf("role %d has no colour", i)
+			t.Errorf("work %d has no colour", i)
 		}
 		if j, ok := seen[c]; ok {
-			t.Errorf("roles %d and %d have the same colour", j, i)
+			t.Errorf("kinds of work %d and %d have the same colour", j, i)
 		}
 		seen[c] = i
 	}
@@ -59,17 +55,15 @@ func TestShowMonoPaletteHasNoColour(t *testing.T) {
 		t.Errorf("MonoPalette has colours in it: %+v", m)
 	}
 	// the zero Palette is the same as MonoPalette: what every widget draws with it is the same, styles included
-	data := showSketchDashboard(8)
-	for _, sz := range showDashSizes {
-		if a, b := widget.Dashboard(data, sz.w, sz.h, 4, widget.Palette{}), widget.Dashboard(data, sz.w, sz.h, 4, m); !reflect.DeepEqual(a, b) {
-			t.Errorf("the zero palette and MonoPalette draw the cockpit differently at %dx%d", sz.w, sz.h)
+	layers := []widget.Layer{{Name: "G0", Tokens: 4000}, {Name: "G1", Tokens: 1200}, {Name: "G5", Tokens: 300}}
+	for _, w := range []int{20, 60, 120} {
+		o := widget.NewStackOpts(w, 4500)
+		if a, b := widget.StackTable(layers, o, widget.Palette{}), widget.StackTable(layers, o, m); !reflect.DeepEqual(a, b) {
+			t.Errorf("the zero palette and MonoPalette draw the stack differently at %d", w)
 		}
+		showNoColour(t, "the stack without colours", widget.StackTable(layers, o, m))
 	}
-	legs := []widget.Leg{{Busy: true}, {}, {Busy: true, Color: 3}}
-	if a, b := widget.Gallop(legs, 2, 60, widget.Palette{}), widget.Gallop(legs, 2, 60, m); !reflect.DeepEqual(a, b) {
-		t.Error("the zero palette and MonoPalette draw the horse differently")
-	}
-	for _, l := range widget.Gallop(legs, 2, 60, m) {
-		showNoColour(t, "the horse without colours", []cell.Line{l})
+	if m.WorkStyle("code").FG != (cell.Color{}) {
+		t.Error("a kind of work has a colour without a palette")
 	}
 }

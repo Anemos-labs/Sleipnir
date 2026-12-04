@@ -432,17 +432,12 @@ func TestDetachedHeadRepository(t *testing.T) {
 	m := newManager(t, repo)
 	a := mustCreate(t, m, "a")
 	edit(t, a, "README.md", "# detached\n")
-	q := mustQueue(t, m, QueueOptions{})
-	if r := mustSubmit(t, q, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("submit: %+v", r)
-	}
-	// there is no branch to fast-forward
-	if _, err := q.FastForward(tctx(t)); !errors.Is(err, ErrNotFastForward) {
-		t.Fatalf("FastForward on a detached HEAD: %v", err)
-	}
-	patch, err := q.Finish(tctx(t))
+	patch, err := a.Diff(tctx(t))
 	if err != nil || !strings.Contains(patch, "# detached") {
-		t.Fatalf("Finish: %q, %v", patch, err)
+		t.Fatalf("Diff: %q, %v", patch, err)
+	}
+	if _, err := a.Commit(tctx(t), "detached"); err != nil {
+		t.Fatal(err)
 	}
 	if head, _ := repo.Head(tctx(t)); head != m.BaseSHA() {
 		t.Fatal("detached HEAD moved")
@@ -463,17 +458,16 @@ func TestBareRepository(t *testing.T) {
 		t.Fatal("tree from a bare repository is empty")
 	}
 	edit(t, a, "docs/guide.md", "# guide\n\nedited\n")
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f README.md"})
-	if r := mustSubmit(t, q, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("submit: %+v", r)
+	sha, err := a.Commit(tctx(t), "guide")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// FastForward in a bare repository moves the branch HEAD points at
-	ff, err := q.FastForward(tctx(t))
-	if err != nil || ff.Branch != "main" || ff.To != q.Tip() {
-		t.Fatalf("FastForward: %+v, %v", ff, err)
+	// the commit is on the tree's branch, not on the one HEAD points at
+	if got, _ := repo.BranchSHA(tctx(t), a.Branch); got != sha {
+		t.Fatalf("the tree's branch is at %s, want %s", got, sha)
 	}
-	if sha, _ := repo.BranchSHA(tctx(t), "main"); sha != q.Tip() {
-		t.Fatal("bare branch did not move")
+	if main, _ := repo.BranchSHA(tctx(t), "main"); main != m.BaseSHA() {
+		t.Fatal("the bare repository's main moved")
 	}
 	// Copy extras need a work tree to copy from.
 	if _, err := m.Create(tctx(t), "b", CreateOptions{Copy: []string{".env"}}); !errors.Is(err, ErrUnsupported) {
@@ -523,11 +517,10 @@ func TestUnicodeAndSpacesEverywhere(t *testing.T) {
 	if err != nil || !strings.Contains(patch, "new ✓.txt") {
 		t.Fatalf("Diff: %v", err)
 	}
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f 'ü file.txt'"})
-	if r := mustSubmit(t, q, Submission{Tree: a, Task: "unicode ✓ task"}); !r.Merged() || len(r.Files) != 2 {
-		t.Fatalf("submit: %+v", r)
+	if _, err := a.Commit(tctx(t), "unicode ✓ task"); err != nil {
+		t.Fatal(err)
 	}
-	if err := a.Remove(tctx(t), false); err != nil {
+	if err := a.Remove(tctx(t), true); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -632,38 +625,23 @@ func TestBinaryRenameDeleteAndModeChanges(t *testing.T) {
 			t.Errorf("patch lacks %q", need)
 		}
 	}
-	q := mustQueue(t, m, QueueOptions{})
-	if r := mustSubmit(t, q, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("submit: %+v", r)
-	}
-	// integration tree content is exactly the agent's tree content
-	want2 := projectFiles(t, a.Path)
-	got2 := projectFiles(t, q.tree.Path)
-	if len(want2) != len(got2) {
-		t.Fatalf("file sets differ: %d vs %d", len(want2), len(got2))
-	}
-	for name, c := range want2 {
-		if got2[name] != c {
-			t.Fatalf("%s differs in the integration tree", name)
-		}
-	}
-	if b, _ := os.ReadFile(filepath.Join(q.tree.Path, "asset.bin")); !bytes.Equal(b, bin2) {
+	if b, _ := os.ReadFile(filepath.Join(a.Path, "asset.bin")); !bytes.Equal(b, bin2) {
 		t.Fatal("binary content corrupted")
 	}
-	// the patch reproduces the result on a pristine checkout of the base
+	// the patch reproduces the agent's tree on a pristine checkout of the base
+	want2 := projectFiles(t, a.Path)
 	fresh := filepath.Join(t.TempDir(), "fresh")
-	rawGit(t, dir, "worktree", "add", "-q", "--detach", fresh, q.Base())
-	final, err := q.Finish(tctx(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := openRepo(t, fresh).Apply(tctx(t), final, false); err != nil {
-		t.Fatalf("Finish patch does not apply: %v", err)
+	rawGit(t, dir, "worktree", "add", "-q", "--detach", fresh, m.BaseSHA())
+	if err := openRepo(t, fresh).Apply(tctx(t), patch, false); err != nil {
+		t.Fatalf("the patch does not apply: %v", err)
 	}
 	applied := projectFiles(t, fresh)
+	if len(applied) != len(want2) {
+		t.Fatalf("file sets differ: %d vs %d", len(applied), len(want2))
+	}
 	for name, c := range want2 {
 		if applied[name] != c {
-			t.Fatalf("%s differs after applying the final patch", name)
+			t.Fatalf("%s differs after applying the patch", name)
 		}
 	}
 }
@@ -704,14 +682,15 @@ func TestSparseTrees(t *testing.T) {
 	if err != nil || strings.Contains(patch, "deleted file") {
 		t.Fatalf("Diff in a sparse tree: %v\n%s", err, patch)
 	}
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f docs/guide.md"}) // the integration tree is complete
-	r := mustSubmit(t, q, Submission{Tree: sp, Task: "sparse work"})
-	if !r.Merged() || len(r.Files) != 2 {
-		t.Fatalf("submit: %+v", r)
+	sha, err := sp.Commit(tctx(t), "sparse work")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// nothing outside the cone was lost by the merge
-	if !exists(filepath.Join(q.tree.Path, "docs", "guide.md")) || !exists(filepath.Join(q.tree.Path, "internal", "util", "util.go")) {
-		t.Fatal("integration tree lost files")
+	// nothing outside the cone was lost by the commit
+	for _, f := range []string{"docs/guide.md", "internal/util/util.go"} {
+		if got, err := repo.Show(tctx(t), sha, f); err != nil || len(got) == 0 {
+			t.Fatalf("the sparse tree's commit lost %s: %v", f, err)
+		}
 	}
 	// a sparse tree can be reset
 	edit(t, sp, "internal/core/junk.go", "x")

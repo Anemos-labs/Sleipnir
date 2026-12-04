@@ -242,13 +242,13 @@ func TestArgsKeepTheServersLimits(t *testing.T) {
 	real, _ := filepath.EvalSymlinks(root)
 	cfg := Config{Roots: []string{real}, Dir: real, Mode: "accept-edits", Allow: []string{"tests"}, TrustProject: true}
 
-	args, dir, err := Args(cfg, StartArgs{Goal: "g", Cwd: "sub", Workers: 8, Model: "heimdallm/x", Mode: "plan", Verify: "go test {dirs}", Isolation: "worktree", BudgetUSD: 2.5, RoleModel: []string{"manager=heimdallm/y"}})
+	args, dir, err := Args(cfg, StartArgs{Goal: "g", Cwd: "sub", Model: "heimdallm/x", Mode: "plan", BudgetUSD: 2.5, RoleModel: []string{"compactor=heimdallm/y"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"run", "--json", "--delegated", "--cwd", filepath.Join(real, "sub"), "--mode", "plan", "--allow", "tests", "--trust-project",
-		"--model", "heimdallm/x", "--swarm", "8", "--role-model", "manager=heimdallm/y", "--verify", "go test {dirs}",
-		"--isolation", "worktree", "--budget-usd", "2.5", "-"}
+		"--model", "heimdallm/x", "--role-model", "compactor=heimdallm/y",
+		"--budget-usd", "2.5", "-"}
 	if !slices.Equal(args, want) || dir != filepath.Join(real, "sub") {
 		t.Errorf("args =\n%q\nwant\n%q", args, want)
 	}
@@ -264,8 +264,6 @@ func TestArgsKeepTheServersLimits(t *testing.T) {
 		{StartArgs{Goal: "g", Mode: "root"}, "unknown mode"},
 		{StartArgs{Goal: "g", Cwd: outside}, "outside"},
 		{StartArgs{Goal: "g", Cwd: "../"}, "outside"},
-		{StartArgs{Goal: "g", Workers: 3}, "8 or more"},
-		{StartArgs{Goal: "g", Isolation: "chroot"}, "isolation"},
 		{StartArgs{Goal: "g", Model: "a\nb"}, "control character"},
 		{StartArgs{Goal: "g", BudgetUSD: -1}, "negative"},
 	} {

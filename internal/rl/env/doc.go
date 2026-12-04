@@ -1,6 +1,6 @@
 // Package env is the environment side of Sleipnir's RL pipeline: tasks, isolated
 // rollouts, clean-checkout verification, evaluation and a rollout server. The
-// harness itself (agent loop, tools, swarm, sessions) is somebody else's; this
+// harness itself (agent loop, tools, agent tree, sessions) is somebody else's; this
 // package drives it through the small Harness interface and supplies everything
 // around it that turns "an agent edited some files" into "a trustworthy reward".
 //

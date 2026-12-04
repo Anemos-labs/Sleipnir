@@ -1,7 +1,7 @@
 # Extending Sleipnir
 
 Six things shape how Sleipnir behaves in your project without touching Go: instruction files, skills, custom slash
-commands, agent (role) definitions, hooks, and the session machinery (resume, compaction) that you steer from the
+commands, agent definitions, hooks, and the session machinery (resume, compaction) that you steer from the
 command line. This page describes each as the binary implements it today. Settings and keys are in
 `docs/CONFIGURATION.md`; commands and flags are in `docs/CLI.md`.
 
@@ -32,9 +32,9 @@ read from `.agents`. Instruction files have their own names (section 1), and hoo
 live in the `hooks` key of a Sleipnir config file, not in `.claude/settings.json` (that file is never read).
 
 **Trust.** Anything that arrives with a repository is untrusted until you pass `--trust-project` (`chat`, `run`,
-`swarm`). Without it Sleipnir reads only your own files. Skills, commands and agent directories that exist in the
+`web`). Without it Sleipnir reads only your own files. Skills, commands and agent directories that exist in the
 repository are named in a start-up warning (`skills: .sleipnir/skills: not loaded: it is part of the repository and the
-project is not trusted`; agent directories are only looked at in swarm sessions); skipped project instruction files
+project is not trusted`); skipped project instruction files
 are also reported. Trust decides who wrote a
 file, not what it may do: a trusted skill or command cannot grant itself a permission (`allowed-tools` is parsed and
 applied nowhere), and everything it makes the agent do goes through the permission engine.
@@ -63,14 +63,41 @@ Plain Markdown that tells the agent how your project works: build and test comma
 
 1. `~/.sleipnir/SLEIPNIR.md` and `~/.sleipnir/MEMORY.md` (scope `user`; the second holds the notes the model saved with its `memory`
    tool: up to 1000 notes of up to 16384 characters each and 1 MiB in all (ceilings for memory only), saved without a question: the Memory item of the web interface's left bar counts the new ones, and the Memory page shows them to keep, edit or remove (a `memory` ask rule puts each change to you instead, a `memory` deny rule turns saving off); edit or delete the file freely. A session started with `--no-memory`, or
-   with `--no-memory` checked in the New session dialog, neither reads nor writes it, nor the lesson memory of `/goal`, docs/UX.md, nor a team's project memory by role,
-   docs/SWARM-PROTOCOL.md section 9)
+   with `--no-memory` checked in the New session dialog, neither reads nor writes it, nor the lesson memory of `/goal`)
 2. for each directory from the project root down to the working directory: `AGENTS.md`, `CLAUDE.md`, `SLEIPNIR.md`,
    `.sleipnir/SLEIPNIR.md` (scope `project` at the root, `dir` below it)
 3. for each of those directories: `SLEIPNIR.local.md`, `.sleipnir/SLEIPNIR.local.md` (scope `local`, for personal notes;
-   keep them out of git), and at the root `.sleipnir/MEMORY.local.md`: the notes the model saved with its `memory` tool
-   with `scope: project` (saved like a user note; the tool writes a `.sleipnir/.gitignore` that keeps the file
-   out of git; read only when the project is trusted, like the other project files; `--no-memory` leaves it out)
+   keep them out of git), and at the root `.sleipnir/MEMORY.local.md`, where an earlier version kept the project's notes of the
+   `memory` tool (read only when the project is trusted, like the other project files; the tool lists and searches it but no
+   longer writes it; the Memory page still edits it). Its notes are moved once into the project's notes of item 4: at the start of
+   a session of a trusted project, which says what it moved; in a project that is not trusted only with `/memory migrate` (or left
+   out with `/memory migrate skip`), since the file is the repository's text. The file stays, with a first line that marks it moved
+   or skipped, and is no longer read
+4. the `memory` tool's notes with `scope: project`, kept by the harness under the state directory at
+   `<state>/projects/<name>-<hash>/MEMORY.md` (the project folder's name and a hash of its path with its symbolic links resolved, so
+   the project opened through a link has the same notes), outside the repository: nothing
+   is written into the project, and they are read whether or not the project is trusted, shown under the heading "Memory notes,
+   project scope"; then the notes with `scope: session`, kept in the session's directory (`<state>/sessions/<id>/MEMORY.md`), shown
+   under "Memory notes, session scope" when that session is resumed. `--no-memory` leaves both out
+
+The `memory` tool also has a `search` action: a query over the notes of every scope, the lessons of earlier goals and the
+calling agent's archived turns, ranked by meaning when the session has an embeddings model (and reranked when it has a
+reranker), by keyword otherwise (`memory.semantic` in `docs/CONFIGURATION.md`). Each hit names its kind and scope
+(`[note, project]`, `[lesson, pitfall]`, `[turn, t12]`).
+
+With `scope: "code"` the search finds code instead: the calling agent's working tree, cut into chunks of whole lines at
+declarations, ranked by keyword (identifiers split at camelCase and underscores) and, with an embeddings model, by meaning, then
+reranked when there is a reranker. It reads what `grep` would (`.gitignore` honoured) less files over 256 KB, binary files, lock
+files, dependency stores and files that may hold secrets (`.env` files, private keys, token files), which are never sent to an
+embeddings endpoint. Embedding is lazy: the first search embeds the chunks, the keyword-best first, up to 2 MiB of text (16 MiB per
+session), and later searches embed what is left and what changed; each answer says how many chunks have a vector and what that
+search embedded. Vectors are kept by the hash of the text, one file per project and embeddings model under
+`<state>/cache/codeindex/`, so worktrees, branches and later sessions reuse them. The search is asked of the permission engine as a
+`grep` of the tree, and works in a session started with `--no-memory`.
+
+In the chat, `/memory` does the same for the person: `/memory [user|project|session]` lists the notes with their numbers,
+`/memory add [scope] TEXT` and `/memory remove [scope] N|WORDS` change them, `/memory search [scope|code] QUERY` searches, and
+`/memory migrate [skip]` moves the project's notes of an earlier version. The web interface's composer runs it too.
 
 `AGENTS.md` and `CLAUDE.md` are both read; if one is a symlink to the other it is read once. `~/.claude/CLAUDE.md` and a
 `~/AGENTS.md` are not read.
@@ -94,9 +121,9 @@ Set `cache.instruction_max_tokens` in configuration, or use an environment overr
 SLEIPNIR_CACHE_INSTRUCTION_MAX_TOKENS=24000 sleipnir
 ```
 
-The allowance is selected once per session, keeping the shared bytes identical for all workers and across turns.
+The allowance is selected once per session, keeping the shared bytes identical for every agent and across turns.
 Restart after changing it. An explicit allowance overrides automatic sizing; it must leave room for the other
-prompt layers and output on every model in the team. The file-size limits still apply. More instructions increase
+prompt layers and output on every model the session's agents run on. The file-size limits still apply. More instructions increase
 cold input and the stable prefix; provider cache reuse remains provider-dependent.
 
 **How it is rendered.** In the first user message of every agent, under `<shared-context>`:
@@ -213,11 +240,9 @@ directory above (a skill of yours with the same name replaces one, with a warnin
 | `shodan` | keyless Shodan lookups: the open ports, hostnames and likely CVEs of a public IP or domain (InternetDB), and CVE, KEV and EPSS data for a product version (CVEDB), with a dependency-free `shodan.mjs` |
 | `vuln-check` | keyless known-vulnerability checks: scan npm, Yarn, pnpm, pip, Poetry, uv, Pipenv, Cargo, Go, Bundler and Composer lockfiles against OSV.dev, look up a package version, a CVE or GHSA id (OSV, NVD) or CISA's exploited list, ranked by KEV and EPSS, with a dependency-free `vulns.mjs` |
 
-The role prompts say when each role loads which, so a team uses them without being asked: the manager and the
-architect load `spec` (the architect also `codebase-design`), the backend, frontend and tester `tdd` and `diagnose`,
-devops `diagnose`, `vuln-check` and `shodan`, the frontend `prototype` (and `landing-page-design` for a site), the reviewer `code-review` (and `vuln-check` or `shodan` for dependencies, a pinned version or a public host) and docs `plain-writing`; the constitution
-points every agent at `diagnose` for a hard bug. Built-in skills are unpacked under the state directory, and a script of theirs run as an interpreter's first word (`node <skill>/x.mjs`) does not ask because of that location, nor does reading their files; the command still needs its own permission (`--allow 'Bash(node:*)'`), and writes there still ask. `tools.builtin_skills = false` leaves every built-in skill out (the
-role prompts still name them, and the `skill` tool answers such a request with the skills that exist).
+The model chooses them from the listing by their descriptions; the constitution points every agent at `diagnose` for
+a hard bug. Built-in skills are unpacked under the state directory, and a script of theirs run as an interpreter's first word (`node <skill>/x.mjs`) does not ask because of that location, nor does reading their files; the command still needs its own permission (`--allow 'Bash(node:*)'`), and writes there still ask. `tools.builtin_skills = false` leaves every built-in skill out (the
+`skill` tool answers a request for one with the skills that exist).
 
 Only their one-line descriptions are in the listing; a body is read when the model loads the skill. They are written
 once per release under `<state>/cache/skills/<digest>/builtin/` (`<state>` is `$SLEIPNIR_HOME` or `~/.sleipnir`) and
@@ -348,14 +373,12 @@ safe spelling and the expansion fails.
 documents this syntax does not run it (arguments are still substituted). Included files and command output are inserted
 as data and never scanned for placeholders. The expanded prompt is limited to 256 KiB, a command file to 64 KiB.
 
-## 4. Role (agent) definitions
+## 4. Agent definitions
 
-Definitions add roles to a swarm: `<agents>/<name>.md`, with frontmatter and a body that becomes the role's
-instructions (its "role pin"). They are read **only in swarm sessions** (`sleipnir swarm N ...`, `run --swarm N`,
-`chat --swarm N`). The manager is told which project roles exist and can `spawn` them like the built-in ones
-(`architect`, `scout`, `backend`, `frontend`, `devops`, `tester`, `docs`, `reviewer`). The default team has one slot of
-each built-in role and of each project role; `--role-model` given per slot names another team (see
-[Configuration](CONFIGURATION.md)).
+An agent definition is a markdown file in the Claude Code layout: `<agents>/<name>.md`, with frontmatter and a body of
+instructions. Sleipnir reads them from `.sleipnir/agents/` and `.claude/agents/` (project, when trusted), then
+`~/.sleipnir/agents/` and `~/.claude/agents/` (user), then the agents directories of plugins that are on; the first
+definition of a name wins. The `agents` plugin loads them; with it off none are read.
 
 ```markdown
 ---
@@ -363,63 +386,50 @@ name: security-reviewer
 description: Reviews diffs for injection, authz and secret-handling problems.
 tools: Read, Grep, Glob, Bash(go vet:*)
 disallowedTools: WebFetch
-model: heimdallm/deepseek/deepseek-v4.1-flash
 permissionMode: plan
-maxTurns: 40
-priority: 1
-short: sr
 ---
 You are a security reviewer. Read the diff and the code it touches. Report injection, authz and
 secret-handling problems with file:line and a concrete fix. Do not modify files.
 ```
 
+Definitions are loaded and checked when a session starts, and problems are reported as start-up warnings like those
+of skills. Each definition's tool restrictions become a permission profile registered under its name, and the loaded
+definitions are listed, with their descriptions, in every agent's shared context. An agent starts a child from one with
+the `definition` of an `agent` `spawn` ([Agent tree](AGENT-TREE.md)): the child's standing instructions are the
+definition's body, followed by any `brief` the parent adds; its model is the definition's `model` when the delegation
+policy allows that model for the kind of work, else the policy's choice; a read-only definition makes a read-only child;
+and the child runs under the definition's permission profile. Other children run under the `worker` or `readonly` role.
+
 | Key | Type | Effect |
 |---|---|---|
-| `name` | string | Role name; default the file name. Lower-case letters, digits, `-`, `_`; at most 40 characters |
-| `description` | string | One line (200 characters) shown to the manager; default: the first line of the body |
-| `tools` | list or comma string | Allowlist of tools; `*` means no restriction. Enforced at run time, see below |
-| `disallowedTools` | list of rules | Tool rules the role may never use (`WebFetch`, `Bash(rm:*)`) |
-| `model` | string | `provider/model` this role runs on (`inherit` or empty: the session's model). Applied; `--role-model role=model` overrides it |
-| `permissionMode` | string | `default` (the session's mode, as when omitted), `plan`, `accept-edits`/`acceptEdits`. Values that would loosen the session (`bypassPermissions`, `dontAsk`, `auto`) are ignored with a warning |
-| `maxTurns` | integer | Steps of one window of an assignment, 1 to 1,000 (default 150): another follows while the worker makes new edits, unless the session keeps fixed step limits |
-| `priority` | integer | Order of this role's requests under contention: 0 interactive, 1 worker (default), 2 background |
-| `short` | string | Prefix of the agent ids (`sr` gives `sr-1`, `sr-2`), 2 to 4 lower-case letters or digits starting with a letter; derived from the name when absent or already used |
-| `readonly` | bool | Sleipnir addition: the role may not write files or run mutating commands |
+| `name` | string | Definition name; default the file name. Lower-case letters, digits, `-`, `_`; at most 40 characters |
+| `description` | string | One line (200 characters); default: the first line of the body |
+| `tools` | list or comma string | Allowlist of tools; `*` means no restriction |
+| `disallowedTools` | list of rules | Tool rules the definition may never use (`WebFetch`, `Bash(rm:*)`) |
+| `model` | string | `provider/model` (`inherit` or empty: the session's model) |
+| `permissionMode` | string | `default`, `plan`, `accept-edits`/`acceptEdits`. Values that would loosen the session (`bypassPermissions`, `dontAsk`, `auto`) are ignored with a warning |
+| `maxTurns`, `priority`, `short` | integer, integer, string | Checked when the file loads (`maxTurns` 1 to 1,000; `priority` 0 to 2; `short` 2 to 4 lower-case letters or digits starting with a letter) and kept for other harnesses; a child of the agent tree does not use them |
+| `readonly` | bool | Sleipnir addition: may not write files or run mutating commands |
 | `skills` | list | Informational |
 
 Accepted and ignored without a warning: `mcpServers`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`,
 `color`, `initialPrompt`, `experimental`, `kind`, `temperature`, `timeout_mins`, `version`, `license`. `hooks` warns.
 
-**Tool restrictions are run-time permissions, never hidden tools.** Every agent of a swarm, whatever its role, sends
-the same tool list, so the provider caches the tool schemas once for the whole team. A definition restricts its role
-through a permission profile the engine applies on top of the session's: a role can only be tightened, never loosened.
+**Tool restrictions are run-time permissions, never hidden tools.** Every agent sends the same tool list, so the
+provider caches the tool schemas once. A definition's profile can only tighten what the session allows:
 
 * `readonly: true`, `permissionMode: plan` or an allowlist made only of read-only tools (`Read`, `Grep`, `Glob`, `LS`,
-  `WebFetch`, `WebSearch`, `Skill`, ...) makes the role read-only: plan mode, and it does not count against the
-  swarm's writer cap. Any unknown or shell/edit/MCP/delegation tool in the list makes it a writer.
+  `WebFetch`, `WebSearch`, `Skill`, ...) makes it read-only (plan mode). Any unknown or shell/edit/MCP/delegation tool
+  in the list makes it a writer.
 * An allowlist denies every class it leaves out: `Bash`, `Edit`, `WebFetch`/`WebSearch`, MCP tools.
 * An entry that **narrows** a tool does not grant the whole tool: a pattern (`Bash(go vet:*)`, `Edit(docs/**)`) or one
-  named MCP tool (`mcp__github__list_issues`). Such a role runs in plan mode (nothing that writes or executes) with
-  exactly those entries as its exceptions, plus any whole tools it lists (`Edit`, `Bash`). So `tools: Read, Bash(go
-  vet:*)` may read and run `go vet`, and every other command is refused, even in a session that would let it run
-  anything. The permission engine still never grants more than the session does. Such a role counts as a writer for
-  the swarm's cap.
+  named MCP tool (`mcp__github__list_issues`) puts the profile in plan mode with exactly those entries as its
+  exceptions, plus any whole tools it lists.
 * `disallowedTools` entries are denied as written.
 
-Checked with a definition like the one above (on a stand-in model): the reviewer's `touch worker-file` was refused
-(`role security-reviewer: denied by rule Edit`), a `write` was refused (`the security-reviewer role is read-only:
-report findings instead of changing files`), `go vet ./...` ran, its requests went to the model named in `model:`, and
-every agent of the swarm sent the identical tool list.
-
-**Model per role.** Set `model:` in the definition, or pass `--role-model role=provider/model` (repeatable, works for
-built-in roles too), or `models.roles` in a config file (lowest priority of the three).
-
-**Limits and reserved names.** The instructions cost their size on every request of every agent of the role: over 800
-tokens loads with a warning that says so, over 4,000 tokens is refused. At most 128 definitions, 64 KB each. A
-definition may not take the name or short id of a built-in role (`manager`/`mgr`, `backend`/`be`, `frontend`/`fe`,
-`devops`/`dv`, `architect`/`ar`, `tester`/`ts`, `reviewer`/`rv`, `scout`/`sc`, `docs`/`dc`, and the legacy
-`fullstack`/`fs`), so a repository cannot replace the
-reviewer.
+**Limits and reserved names.** A body over 800 tokens loads with a warning that says what it costs; over 4,000 tokens
+is refused. At most 128 definitions, 64 KB each. A definition may not take the name of a role the session's own agents
+run under (`main`, `worker`, `readonly`), so a repository cannot replace their permission profiles.
 
 ## 5. Hooks
 
@@ -462,21 +472,18 @@ hooks for the session with a notice; the session still starts. Event names may b
 | `Notification` | beside a question to a person (a permission prompt), so a hook can pull them back to the terminal; it cannot answer it | `notification_type` (`permission_prompt`) | `notification_type`, `message` |
 | `PostToolUse` | after a tool call that succeeded | tool name | `tool_response` |
 | `PostToolUseFailure` | after a tool call that returned an error | tool name | `tool_response` |
-| `Stop` | when the agent the person talks to (a single agent, or a swarm's manager) is about to end its turn with a final answer | (none) | `stop_hook_active`, `last_assistant_message` |
-| `SubagentStart` | when a swarm spawns a worker, before its first run; on the worker's own goroutine, so the manager's `spawn` does not wait for it. Reuse of an idle worker for a new task does not fire it again | role (`agent_type`) | `task` (the task id) |
-| `SubagentStop` | when a swarm worker is about to end a run with a final answer; may block it like `Stop` | role (`agent_type`) | `stop_hook_active`, `last_assistant_message` |
+| `Stop` | when the agent the person talks to is about to end its turn with a final answer | (none) | `stop_hook_active`, `last_assistant_message` |
+| `SubagentStart` | before a child agent's first turn; the hook's additional context joins that turn's prompt | role (`agent_type`) | `prompt` (the parent's prompt, up to 4,000 characters) |
+| `SubagentStop` | when a child agent is about to end a turn with a final answer; may block it like `Stop` | role (`agent_type`) | `stop_hook_active`, `last_assistant_message` |
 | `PreCompact` | before a compaction is applied: a person's `/compact` (`trigger` `manual`, and the hook may refuse it) or one the agent decided on itself (`auto`, which no hook can refuse: the prompt would only grow) | `trigger` | `trigger`, and for `auto` the planner's `reason` |
 | `PostCompact` | after the compaction was applied | `trigger` | `trigger` |
-| `SessionEnd` | when a session that ran at least one goal closes | `reason` | `reason`: `completed` (a `run` that finished), `exit` (`/exit` or Ctrl-D in `chat`), `interrupted` (Ctrl-C ending a `run` or a swarm, a second Ctrl-C at the prompt of a `chat`, SIGTERM; one Ctrl-C during a chat turn only cancels the turn), `budget`, `error`, or `other` |
+| `SessionEnd` | when a session that ran at least one goal closes | `reason` | `reason`: `completed` (a `run` that finished), `exit` (`/exit` or Ctrl-D in `chat`), `interrupted` (Ctrl-C ending a `run`, a second Ctrl-C at the prompt of a `chat`, SIGTERM, a hang-up or a closed terminal; one Ctrl-C during a chat turn only cancels the turn), `budget`, `error`, or `other` |
 
-`SubagentStart` is the one event whose plain output is **not** context: only a JSON answer with `additionalContext`
-(`{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"read docs/style.md first"}}`) adds text,
-to the end of the worker's first task message (never to a cached layer), so a hook that merely logs cannot pollute
-a prompt. In a swarm the workers fire `SubagentStop` where the manager fires `Stop`, as in Claude Code, so one file
-serves both tools and a `Stop` hook is not run for every worker; the mailman (an agent of the harness, not a worker)
-fires neither. Events that exist only in Claude Code (`Setup`, `InstructionsLoaded`, `PermissionDenied`, `TaskCreated`,
-`FileChanged`, ...) are ignored with a warning, so one file can serve both tools. The other hooks (tool events and
-`PermissionRequest`) also run for a swarm's workers; `agent_id`, `agent_type` and `role` say which one.
+Child agents fire `SubagentStop` where the agent the person talks to fires `Stop`, as in Claude Code, so one file
+serves both tools and a `Stop` hook is not run for every child. Events that exist only in Claude Code (`Setup`,
+`InstructionsLoaded`, `PermissionDenied`, `TaskCreated`, `FileChanged`, ...) are ignored with a warning, so one file
+can serve both tools. The other hooks (tool events and `PermissionRequest`) also run for child agents; `agent_id`,
+`agent_type` and `role` say which one.
 
 ### Matchers
 
@@ -497,8 +504,7 @@ Hooks are written for Claude Code's tool names, so a tool answers to those too:
 | `edit` | `Edit` | `MultiEdit` |
 | `apply_patch` | `apply_patch` | `Edit`, `Write`, `MultiEdit` |
 | `web_fetch`, `web_search` | `WebFetch`, `WebSearch` | |
-| `spawn` | `spawn` | `Task`, `Agent` |
-| others (`skill`, `recall`, `mail`, `note`, `task`, `wait`) | their own name | |
+| others (`agent`, `skill`, `recall`, `plan`, ...) | their own name | |
 
 A hook's `if` is a permission rule (`Bash(git push:*)`, `Edit(src/**)`) evaluated by the permission engine's own
 matching; the hook runs only for tool calls the rule matches. It applies to tool events only (elsewhere it is ignored
@@ -676,9 +682,9 @@ checkpoints/     file snapshots taken before each turn, for /rewind and /diff
 ```
 
 **Resume.** `chat --resume ID` (an id, a session directory, or `latest`) and `chat --continue` (the same as
-`--resume latest`) continue an earlier session, of a single agent or of a team; `run` takes the same flags: `sleipnir run --continue "now
+`--resume latest`) continue an earlier session; `run` takes the same flags: `sleipnir run --continue "now
 add tests"`. `latest` is the newest session **of this project** (matched by the project root recorded at its start) that
-finished at least one turn of the agent you talk to (the single agent, or the team's manager). Giving both flags is an error.
+finished at least one turn of the agent you talk to. Giving both flags is an error.
 
 What a resume restores: the agent's conversation as of its last snapshot (snapshots are written at the end of every
 turn and after every compaction, so after a compaction it is the retained turns), its notes and spine (the folded
@@ -693,53 +699,31 @@ What it does not restore, or does differently:
 * **The shared layers** are rebuilt from the project as it is now: an edited `AGENTS.md`, new skills or changed config
   take effect.
 * **The model and the permission mode** are whatever you pass now (`--model`, `--mode`, config), not what the session
-  had. The `SessionStart` hook runs again with `source` `startup`.
+  had. The `SessionStart` hook runs again, with `source` `resume`.
 * **File-read state.** After a resume the agent has to see a file again before it edits it, which is what the staleness check
   exists to guarantee: the first edit is refused with the file's current content (a text file up to 48 KiB), or a `read`
   is needed first (a longer one).
 
-**A shared-tree team** restores the manager's conversation and task board. Interrupted
-tasks return to todo without an owner; completed tasks keep their results. It can
-also resume as a single agent with `--swarm 0`, using the manager's conversation.
+**Child agents** come back with the session: every child that was not closed is restored from the log, idle (or failed,
+or cancelled: one that was queued or running when the session stopped is cancelled), with its report, and on its next
+turn it continues its own conversation from its newest snapshot and is told the session was resumed. A worktree child
+takes back its worktree when a stopped run left it on disk, and gets a new one made from its parent's current files
+otherwise; edits that were never merged and whose worktree is gone are not brought back. New children never reuse an
+earlier child's id.
+`sleipnir sessions prune` salvages edits left in a removed session's worktrees into Git branches before removing them.
 
-**An isolated team** restores the manager, worker conversations, task board, original
-Git base, integration position and private worktrees. Workers start idle. Interrupted
-tasks still owned at interruption return to todo and remain reserved for that worker;
-`spawn task=T1` reuses it automatically. Tasks already released to the pool remain
-unassigned. Verification runs again before accepting unfinished
-work. Retired workers remain retired even when their dirty trees or review tasks
-remain on disk; their spending and IDs stay in the session history. A spawn
-interrupted before roster registration recovers only while its task is still owned.
-
-Use `--resume ID` or `--continue` from the original working directory. The team must
-keep worktree isolation and its original patch or commit mode; commit mode also needs
-the original checked-out branch. The configured agent limit must fit the recovered
-roster. An active session cannot be taken over. Logs created without isolation
-recovery metadata are refused with an explanation. Malformed complete log records
-also stop isolated recovery: a missing integration record cannot be safely guessed.
-Ordinary sessions retain best-effort recovery with a warning for skipped records.
-
-Isolated agents save context at complete tool-batch boundaries before model requests,
-including the initial input. A process killed during a model request can therefore
-resume even before its first final answer. A tool batch interrupted midway is not
-replayed automatically: files already written remain in the worker's tree and must
-be inspected before continuing. Recorded request and turn IDs are not reused, and
-reported usage after the last context snapshot still counts toward spending.
-
-Checkout integration records its intent before writing. On resume, matching before
-or after file contents establish whether the patch ran; partial or conflicting
-contents stop recovery without overwriting edits. The error names both comparison
-commits and the integration branch. After saving current edits, the affected paths
-must match either recorded state before recovery can continue. Complete snapshots consume local disk;
-`sleipnir sessions prune` removes selected histories and salvages remaining worker
-edits into Git branches before removing their cache directories.
+Agents save context at complete tool-batch boundaries before model requests, including the initial input, so a process
+killed during a model request can resume even before its first final answer. A tool batch interrupted midway is not
+replayed automatically: files already written remain and must be inspected before continuing. Recorded request and
+turn IDs are not reused, and reported usage after the last context snapshot still counts toward spending. An active
+session cannot be taken over. Malformed log records are skipped with a warning.
 
 `sleipnir inspect <session dir>` opens a read-only dashboard over any recorded session, resumable or not.
 
 ## 7. Manual compaction
 
-`/compact [focus]` in `chat` folds the older part of the conversation now instead of waiting for the planner. In a swarm
-chat it compacts the manager.
+`/compact [focus]` in `chat` folds the older part of the conversation of the agent you talk to now, instead of waiting
+for the planner.
 
 * It sends **one extra request** to the model, a fork of the agent's own request (so it reads the same cache), asking for
   a compaction patch; the two newest units stay verbatim (a unit is a tool-calling assistant turn together with its
@@ -748,8 +732,8 @@ chat it compacts the manager.
 * The result is validated and committed by the harness. If the model's answer is unusable, a deterministic "mechanical"
   patch is used instead; if only one unit is foldable, bulky tool results are masked. Nothing is lost: folded turns stay
   in the archive and the model can page them back with `recall`.
-  `recall` also reads other agents' turns: `agent="bk-2"` is a teammate in this session, and `session="last"` (or a
-  session id from `sleipnir sessions`) an earlier session of the same project, its manager or single agent unless `agent`
+  `recall` also reads other agents' turns: `agent="code-1"` is another agent of this session (a child's id), and `session="last"` (or a
+  session id from `sleipnir sessions`) an earlier session of the same project, its main agent unless `agent`
   names another. An earlier session is read from its log into memory; its folder is not written. `session="all"` with a
   `query` searches the 12 most recent earlier sessions of the project together, each hit naming the session to read it
   from. Hits are ranked by BM25: rare words weigh more than words every turn has.

@@ -84,7 +84,7 @@ func TestSessionStartRecordsThePricesEveryModelWasDescribedWith(t *testing.T) {
 	o := session.Options{
 		Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(), Config: cfg,
 		Model: "gw/acme/main", Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
-		Swarm: true, Workers: 2, RoleModels: map[string]string{"reviewer": "other/acme/small"},
+		RoleModels: map[string]string{session.JudgeRole: "other/acme/small"},
 	}
 	s, err := session.New(context.Background(), o)
 	if err != nil {
@@ -99,8 +99,8 @@ func TestSessionStartRecordsThePricesEveryModelWasDescribedWith(t *testing.T) {
 	if r := got["acme/main"]; r.Source != "catalogue" || r.ContextSource != "catalogue" || r.InputPerM != 2 || r.OutputPerM != 8 || r.CacheReadPerM != 0.5 || r.Context != 65536 {
 		t.Errorf("main model: %+v", r)
 	}
-	// A role's model is refined from its own endpoint the same way: it used to keep the generic
-	// 200k window and $3/$15 whatever the marketplace said.
+	// A role's model is refined from its own endpoint the same way, not left at the generic
+	// 200k window and $3/$15 whatever the marketplace says.
 	if r := got["acme/small"]; r.Source != "catalogue" || r.ContextSource != "catalogue" || r.InputPerM != 1 || r.OutputPerM != 4 || r.CacheReadPerM != 0.25 || r.Context != 32768 {
 		t.Errorf("role model: %+v", r)
 	}

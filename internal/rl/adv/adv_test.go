@@ -183,7 +183,7 @@ func TestAdvantagesSumToZeroWithinRoleGroups(t *testing.T) {
 			var eps []*rl.Episode
 			for i := 0; i < n; i++ {
 				eps = append(eps, mkEp(fmt.Sprintf("t/%d", i), "t",
-					mkAgent("m", "manager", 3+rng.NormFloat64(), 2),
+					mkAgent("m", "reviewer", 3+rng.NormFloat64(), 2),
 					mkAgent("w1", "worker", rng.Float64(), 3),
 					mkAgent("w2", "worker", rng.Float64()*10, 4)))
 			}
@@ -201,7 +201,7 @@ func TestAdvantagesSumToZeroWithinRoleGroups(t *testing.T) {
 					t.Fatalf("%s trial %d: advantages of role %s sum to %v", method, trial, role, sum)
 				}
 			}
-			if len(rep.Groups) != 2 { // manager, worker
+			if len(rep.Groups) != 2 { // reviewer, worker
 				t.Fatalf("groups: %d", len(rep.Groups))
 			}
 		}
@@ -253,7 +253,7 @@ func TestOrderIndependence(t *testing.T) {
 		for task := 0; task < 3; task++ {
 			for i := 0; i < 6; i++ {
 				eps = append(eps, mkEp(fmt.Sprintf("task%d/%d", task, i), fmt.Sprintf("task%d", task),
-					mkAgent("m", "manager", float64(i*task)+0.5*rng.Float64(), 2),
+					mkAgent("m", "reviewer", float64(i*task)+0.5*rng.Float64(), 2),
 					mkAgent("w", "worker", rng.Float64(), 3)))
 			}
 		}
@@ -347,24 +347,24 @@ func TestFlatGroupsSingletonsAndTinyVariance(t *testing.T) {
 }
 
 func TestPerRoleBaselinesKeepRolesApart(t *testing.T) {
-	// The manager's rewards live near 10 with tiny spread; workers near 0. A global
-	// baseline would mark every manager hugely positive and every worker negative.
+	// The reviewer's rewards live near 10 with tiny spread; workers near 0. A global
+	// baseline would mark every reviewer hugely positive and every worker negative.
 	var eps []*rl.Episode
 	for i := 0; i < 6; i++ {
 		eps = append(eps, mkEp(fmt.Sprintf("t/%d", i), "t",
-			mkAgent("m", "manager", 10+float64(i)*0.01, 2),
+			mkAgent("m", "reviewer", 10+float64(i)*0.01, 2),
 			mkAgent("w", "worker", float64(i)*0.2, 3)))
 	}
 	per := DefaultSpec()
 	mustApply(t, eps, per)
 	for _, ep := range eps {
 		if a := ep.Agents[0].Steps[0].Advantage; math.Abs(a) > 2 {
-			t.Errorf("per-role manager advantage %v should be O(1)", a)
+			t.Errorf("per-role reviewer advantage %v should be O(1)", a)
 		}
 	}
 	// Both roles' best episodes are the last ones and both are positive.
 	if eps[5].Agents[0].Steps[0].Advantage <= 0 || eps[5].Agents[1].Steps[0].Advantage <= 0 {
-		t.Error("the best manager and worker must both get positive advantages")
+		t.Error("the best reviewer and worker must both get positive advantages")
 	}
 	glob := DefaultSpec()
 	glob.PerRole = false
@@ -373,7 +373,7 @@ func TestPerRoleBaselinesKeepRolesApart(t *testing.T) {
 		t.Errorf("global baseline should be one group: %+v", rep.Groups)
 	}
 	if a := eps[0].Agents[0].Steps[0].Advantage; a < 0.5 {
-		t.Errorf("a global baseline lets the manager's scale dominate: %v", a)
+		t.Errorf("a global baseline lets the reviewer's scale dominate: %v", a)
 	}
 }
 
@@ -704,10 +704,10 @@ func TestGroupsFunction(t *testing.T) {
 func TestDropFlat(t *testing.T) {
 	flat := workers("flat", 0.5, 0.5, 0.5)
 	live := workers("live", 1, 0)
-	// An episode with a flat worker group but a live manager group has signal.
+	// An episode with a flat worker group but a live reviewer group has signal.
 	mixed := []*rl.Episode{
-		mkEp("mix/0", "mix", mkAgent("m", "manager", 1, 1), mkAgent("w", "worker", 0.5, 1)),
-		mkEp("mix/1", "mix", mkAgent("m", "manager", 0, 1), mkAgent("w", "worker", 0.5, 1)),
+		mkEp("mix/0", "mix", mkAgent("m", "reviewer", 1, 1), mkAgent("w", "worker", 0.5, 1)),
+		mkEp("mix/1", "mix", mkAgent("m", "reviewer", 0, 1), mkAgent("w", "worker", 0.5, 1)),
 	}
 	all := append(append(append([]*rl.Episode{}, flat...), live...), mixed...)
 	s := DefaultSpec()
@@ -808,7 +808,7 @@ func TestApplyScalesToLargeRuns(t *testing.T) {
 	for task := 0; task < 40; task++ {
 		for i := 0; i < 16; i++ {
 			var agents []rl.Agent
-			agents = append(agents, mkAgent("m", "manager", rng.Float64(), 20))
+			agents = append(agents, mkAgent("m", "reviewer", rng.Float64(), 20))
 			for w := 0; w < 5; w++ {
 				agents = append(agents, mkAgent(fmt.Sprintf("w%d", w), "worker", rng.Float64(), 60))
 			}

@@ -1,6 +1,6 @@
 // Package tooleval measures how well a model uses the harness's tools in the situations where models went wrong before.
 //
-// A case is one such situation, a real failure turned into a test. Its context is the role's actual first prompt in a team
+// A case is one such situation, a real failure turned into a test. Its context is the main agent's actual first prompt in a
 // session of this build (Base: the system text and every tool spec), then the case's turns: what the agent had done, what the
 // tools answered and what the harness showed it. Its expectation says what the model's next response must and must not do.
 // A case can also carry the exact prompt of a recorded request (Harvest takes them from a session kept with
@@ -28,16 +28,15 @@ import (
 // Case is one situation a model is asked to act in, and what its next response must do.
 type Case struct {
 	ID string `json:"id"`
-	// Role is the role whose base prompt the turns are played on: manager (the default), solo, or a worker role.
+	// Role is the agent whose prompt the case is: main (the default; "solo" is an older spelling of it), or, for a recorded
+	// prompt, the stem of a child agent's id. Only the main agent's prompt is built (Base), so a case played on a base
+	// prompt is the main agent's.
 	Role string `json:"role,omitempty"`
-	// Team names the role of each worker slot of the session, a role as often as it has slots (two backend slots make a
-	// backend pool); without it the team is the default one, a slot per role.
-	Team []string `json:"team,omitempty"`
 	// Source names where the failure was seen (a run's notes, a session and request), and Failure says what went wrong
 	// there: what a falling pass rate has lost.
 	Source  string `json:"source,omitempty"`
 	Failure string `json:"failure,omitempty"`
-	// Goal replaces the base prompt's objective; Board replaces its live board view.
+	// Goal replaces the base prompt's objective; Board replaces its live view (the "<live ...>" block), when it has one.
 	Goal  string `json:"goal,omitempty"`
 	Board string `json:"board,omitempty"`
 	// Turns follow the base messages, in order.
@@ -110,10 +109,12 @@ func (r Rule) String() string {
 	return r.Tool + "(" + strings.Join(parts, " ") + ")"
 }
 
-//go:embed cases/*.json
+// builtin holds the shipped cases; the directory may hold none (cases/.gitkeep keeps it in the tree).
+//
+//go:embed all:cases
 var builtin embed.FS
 
-// Builtin is the suite shipped with this build: the failures of real team runs, each with the run it came from.
+// Builtin is the suite shipped with this build: failures seen in real runs, each with the run it came from. It may be empty.
 func Builtin() ([]Case, error) {
 	return loadFS(builtin, "cases")
 }

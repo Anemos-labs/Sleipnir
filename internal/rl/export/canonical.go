@@ -17,7 +17,7 @@ import (
 // its full core.Prompt) or, by default, deduplicated: the unique tools, system
 // blocks and messages of the whole export are written once as a segment table and
 // each step references them by content hash, delta-encoded against the previous
-// step of the same agent (base, keep, add). A swarm's prompts share almost
+// step of the same agent (base, keep, add). The prompts of an agent and its children share almost
 // everything, so the deduplicated form is roughly the size of the unique content.
 // Expand turns a deduplicated export back into the inline form, byte for byte.
 

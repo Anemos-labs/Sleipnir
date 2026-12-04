@@ -85,7 +85,7 @@ func TestCiteKeepsOnlyQuotesOnThePage(t *testing.T) {
 	fr.pages["https://example.org/storm"] = &webtool.Page{Title: "STORM", Text: "STORM discovers diverse perspectives by surveying articles on similar topics and uses them to control the question asking process."}
 	out, isErr := call(t, tool, "sc-1", map[string]any{"action": "cite", "url": "https://example.org/storm#x",
 		"quotes": []string{"discovers diverse perspectives by surveying articles on similar topics", "STORM was trained end to end with reinforcement learning"}})
-	if isErr || !strings.Contains(out, "S1:") || !strings.Contains(out, "1 quotes found") || !strings.Contains(out, "is not on the page") {
+	if isErr || !strings.Contains(out, "S1:") || !strings.Contains(out, "1 quote found on the page") || !strings.Contains(out, "is not on the page") {
 		t.Fatalf("cite: %s", out)
 	}
 	// a quote that is on no page refuses the source
@@ -98,6 +98,11 @@ func TestCiteKeepsOnlyQuotesOnThePage(t *testing.T) {
 		"quotes": []string{"uses them to control the question asking process"}})
 	if !strings.Contains(out, "S1:") || !strings.Contains(out, "2 in all") {
 		t.Fatalf("dedup: %s", out)
+	}
+	// one finding is counted in the singular
+	out = must(t, tool, "sc-1", map[string]any{"action": "note", "claim": "STORM surveys articles on similar topics to find perspectives", "sources": []string{"S1"}})
+	if !strings.Contains(out, "F1 noted") || !strings.Contains(out, ". 1 finding in all.") {
+		t.Fatalf("note: %s", out)
 	}
 }
 
@@ -325,8 +330,13 @@ func TestAPlanWithoutTheOverviewGetsIt(t *testing.T) {
 	if len(run.Plan.Pages) != 2 || run.Plan.Pages[0].ID != "index" || run.Plan.Pages[0].Title != r.Question {
 		t.Errorf("pages: %+v", run.Plan.Pages)
 	}
-	if strings.Contains(must(t, tool, "mgr", map[string]any{"action": "status"}), "Phase: plan") {
+	status := must(t, tool, "mgr", map[string]any{"action": "status"})
+	if strings.Contains(status, "Phase: plan") {
 		t.Error("the run is still in the plan phase")
+	}
+	// the tracks are one list, separated and not ended by semicolons
+	if !strings.Contains(status, "Tracks: T1 One (0 sources, 0 findings); T2 Two (0 sources, 0 findings); T3 Three (0 sources, 0 findings)\n") {
+		t.Errorf("status: %s", status)
 	}
 }
 

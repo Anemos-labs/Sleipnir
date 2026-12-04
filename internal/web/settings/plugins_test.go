@@ -29,14 +29,14 @@ func TestPluginsCatalogueListsEveryBuiltinWithItsState(t *testing.T) {
 	})
 	var v pluginsView
 	e.ok("GET", "/api/plugins", nil, nil, &v)
-	if v.Profile != "standard" || len(v.Profiles) < 4 {
+	if v.Profile != "standard" || len(v.Profiles) < 3 {
 		t.Fatalf("profile %q, %d profiles", v.Profile, len(v.Profiles))
 	}
 	if r := rowByID(t, v, "web"); r.Enabled || r.State != "off" || r.Layer != "user" {
 		t.Errorf("web = %+v", r)
 	}
-	if r := rowByID(t, v, "mailman"); r.Enabled || r.Default {
-		t.Errorf("mailman is off by default: %+v", r)
+	if r := rowByID(t, v, "scan"); r.Enabled || r.Default {
+		t.Errorf("scan is off by default: %+v", r)
 	}
 	if r := rowByID(t, v, "core:kernel"); !r.Core || !r.Enabled || r.CoreReason == "" {
 		t.Errorf("core:kernel = %+v", r)
@@ -67,17 +67,17 @@ func TestPluginWritesAreMinimalDiffsInTheChosenFile(t *testing.T) {
 	if b, _ := os.ReadFile(user); strings.Contains(string(b), `"web"`) {
 		t.Errorf("a choice equal to the default is removed: %s", b)
 	}
-	e.ok("POST", "/api/plugins/mailman", pluginWrite{Enabled: ptr(true), Scope: "project"}, nil, &r)
-	if b, _ := os.ReadFile(filepath.Join(e.repo, ".sleipnir", "config.json")); !strings.Contains(string(b), `"mailman": true`) {
+	e.ok("POST", "/api/plugins/scan", pluginWrite{Enabled: ptr(true), Scope: "project"}, nil, &r)
+	if b, _ := os.ReadFile(filepath.Join(e.repo, ".sleipnir", "config.json")); !strings.Contains(string(b), `"scan": true`) {
 		t.Errorf("project file = %s", b)
 	}
-	if b, _ := os.ReadFile(user); strings.Contains(string(b), "mailman") {
+	if b, _ := os.ReadFile(user); strings.Contains(string(b), "scan") {
 		t.Errorf("a project write stays out of the user file: %s", b)
 	}
-	if rec := e.do("DELETE", "/api/plugins/mailman?scope=project", nil, nil); rec.Code != http.StatusOK {
+	if rec := e.do("DELETE", "/api/plugins/scan?scope=project", nil, nil); rec.Code != http.StatusOK {
 		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
 	}
-	if b, _ := os.ReadFile(filepath.Join(e.repo, ".sleipnir", "config.json")); strings.Contains(string(b), "mailman") {
+	if b, _ := os.ReadFile(filepath.Join(e.repo, ".sleipnir", "config.json")); strings.Contains(string(b), "scan") {
 		t.Errorf("reset leaves the project file without the row: %s", b)
 	}
 }

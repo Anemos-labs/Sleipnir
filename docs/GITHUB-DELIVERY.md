@@ -1,10 +1,19 @@
 # GitHub delivery
 
-Each objective can independently enable **Auto-fix CI & reviews** and **Auto-merge**
-in the chat composer. The terminal equivalents are `--auto-fix`, `--auto-merge`
+Each objective can independently enable **Auto-fix CI** (failed checks and review findings) and **Auto-merge**,
+the two switches under the web page's message box. Delivery publishes, so it needs full GitHub access, the `github` git mode
+(`--git github` or `permissions.git`; see [Configuration](CONFIGURATION.md)); in the default `local` mode (Off) and in `fork`
+mode (Fork only) the switches are off with `Needs full GitHub access` beside them, the objective runs without delivery, and
+`/delivery fix`, `merge` or `both` is refused with the flag that allows it. The terminal equivalents are `--auto-fix`, `--auto-merge`
 and `/delivery fix|merge|both|off`. These choices apply to messages and standing goals, including `/goal TEXT`, and
 reset for the next objective.
 `gh` must be installed and authenticated for the repository.
+
+Every push, pull request, comment and review delivery makes passes the publish guard ([Configuration](CONFIGURATION.md), `permissions.git`):
+commit messages, PR titles and bodies, replies, branch names and the added lines of pushed commits may not carry the person's
+messages, their home path or login name, their other email addresses, session or agent ids, or Sleipnir trailers, and pushed commits
+may not add harness records or ignored files. The delivery prompts ask for timeless, impersonal text; a refusal names what to
+reword.
 
 Windows delivery is currently unsupported: the existing Windows hard path
 protection classifies PR URL arguments as unsupported streams/device paths and
@@ -26,30 +35,26 @@ head repository and base branch and rechecks the repository/base identity on lat
 snapshots. To change that binding, configure the intended push remote/base and
 start delivery for a new objective; `/delivery resume` retains the saved binding.
 
-The manager implements, verifies, commits, pushes and opens or reuses the PR.
-Opening the PR is a direct manager operation. In isolated teams, `task deliver`
-with `text` set to a commit message verifies direct manager edits and commits the
-integrated result to the original checkout without creating a board task. It
-refuses unrelated dirty files, branch movement and explicit permission denials.
-Authorization names the actual fast-forward or path-limited commit operations,
-and both the operation and integration tip must still match the preview. The controller polls GitHub without
+The agent the person talks to implements, verifies, commits, pushes and opens or
+reuses the PR; child agents' changes reach its checkout through merges that never
+commit, so the commit is its own. The controller polls GitHub without
 model requests while checks are pending. Controller command results are stored
 as durable evidence for standing-goal judgments. Auto-fix returns failed checks, conflicts,
 unresolved review threads and changed review summaries (including CodeRabbit) to
-the manager. Findings are evidence to evaluate: valid findings are repaired;
+the agent the person talks to. Findings are evidence to evaluate: valid findings are repaired;
 inapplicable findings need an explanation before their threads are resolved.
-Review bodies reach the manager as text, without HTML markup, reviews before
+Review bodies reach the agent as text, without HTML markup, reviews before
 comments; a long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks.
-The manager must explicitly clear review summaries; a blocked or missing verdict
+The agent must explicitly clear review summaries; a blocked or missing verdict
 prevents auto-merge even when GitHub reports no open review thread.
-Repairs keep the existing task IDs and role pools. Conflicts are resolved by merging
+Conflicts are resolved by merging
 the base into the working branch, without force-pushing.
 
 Auto-merge uses a repository-supported merge method and the current head SHA. It
 never uses administrator bypasses or changes branch protection. Pending checks,
 requested changes, unresolved threads and merge conflicts prevent the merge request.
-After merge, it waits for base-branch workflows and asks the manager to verify any
+After merge, it waits for base-branch workflows and asks the agent to verify any
 release, its tag commit and published artifacts. Completion requires an explicit
 verification response naming the observed merge commit and concrete evidence;
 missing or pending verification cannot complete delivery. A changed workflow

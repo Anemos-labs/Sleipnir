@@ -2,7 +2,7 @@
 //
 // Tools describe what they are about to do as a Request (paths touched, shell
 // command, whether it writes); the Engine applies the permission mode and
-// rules, and asks a human (or a delegate) only when rules do not settle it.
+// rules, and asks a human only when rules do not settle it.
 //
 // # Precedence
 //
@@ -77,9 +77,10 @@
 //     and mkdir, touch, cp, mv, rm, rmdir, tee on workspace paths, and the
 //     commands of the tests preset (TestsAllow), a Python virtual environment of
 //     the workspace among them (venv.go), and reads of public websites with the
-//     web_fetch and web_search tools: a URL whose host is this machine, the local
+//     web_fetch, web_search and browser tools: a URL whose host is this machine, the local
 //     network or a cloud metadata service (weburl.LocalHost, judged without DNS)
-//     still asks, as does every other way to reach the network.
+//     still asks, except the browser opening a page of this machine (a dev
+//     server), as does every other way to reach the network.
 //   - ModePlan: read-only. Anything that writes, reaches the network or is not a
 //     provably read-only command is denied with a message that says so. Allow
 //     rules still carve exceptions (say, Edit(docs/plan.md)).
@@ -147,7 +148,7 @@
 //
 // When the outcome is "ask", the Prompter is consulted. With none, the request
 // is denied with reason "approval required: ...". Prompter calls are serialised
-// per Engine, so a swarm never shows two questions at once, and identical
+// per Engine, so a tree of agents never shows two questions at once, and identical
 // requests (same tool, command, directory, paths, effects) that arrive while one
 // is pending share a single answer. The Prompter is given the request with the
 // reason for asking appended to Summary, the one line a human reads.
@@ -202,7 +203,7 @@ const (
 	// ModeDefault allows reads inside the workspace and asks for the rest.
 	ModeDefault Mode = "default"
 	// ModeAcceptEdits also allows file edits inside the workspace, the commands that build and test a project (TestsAllow), and reads of
-	// public websites with web_fetch and web_search (publicWebRead).
+	// public websites with web_fetch, web_search and the browser, which may also open this machine's dev servers (publicWebRead).
 	ModeAcceptEdits Mode = "accept-edits"
 	// ModePlan is read-only: anything that writes or executes is denied.
 	ModePlan Mode = "plan"
@@ -233,6 +234,8 @@ const (
 	ToolMCPServer = "mcp-server"
 	// ToolProjectTrust asks, at the start of a chat, whether the project's own instructions and settings may be used.
 	ToolProjectTrust = "project-trust"
+	// ToolPentestTarget asks whether the person may have a target tested (internal/pentest): no mode and no rule answers it.
+	ToolPentestTarget = "pentest-target"
 )
 
 // ToolMemory is the memory tool (internal/tools/memtool): a change to the agent's notes in ~/.sleipnir/MEMORY.md, put to the person
@@ -241,12 +244,6 @@ const ToolMemory = "memory"
 
 // Request describes one action awaiting a decision.
 type Request struct {
-	// VerifiedIntegration is set only by the harness delivery bridge, after an
-	// integration dry run. It permits the manager to apply those exact verified
-	// files to the original checkout; all path protections and user rules remain.
-	// It is never decoded from model tool arguments.
-	VerifiedIntegration bool `json:"-"`
-
 	Agent string          `json:"agent"`
 	Role  string          `json:"role,omitempty"`
 	Tool  string          `json:"tool"`
@@ -293,9 +290,9 @@ type Decision struct {
 	// Remember asks the engine to persist this answer as a rule.
 	Remember Scope `json:"remember,omitempty"`
 	// Preset names a set of allow rules the answer adds for the rest of the session (PresetTests: the build and test commands of most
-	// projects), so that one yes covers every worker's go test, go build and the like.
+	// projects), so that one yes covers every agent's go test, go build and the like.
 	Preset string `json:"preset,omitempty"`
-	// by is who decided, when Config.Fallback did (Audit.By); Check clears it.
+	// by is who decided, when it was not the person asked (Audit.By); Check clears it.
 	by string
 }
 
@@ -317,7 +314,7 @@ func (AllowAll) Check(context.Context, Request) Decision {
 }
 
 // DenyAll is a Requester that permits nothing. It is what a constructor uses when it
-// was given no Requester (agent.New, swarm members, tools.Env.Defaults), so that
+// was given no Requester (agent.New, tools.Env.Defaults), so that
 // forgetting to wire the permission engine stops every tool that acts instead of
 // silently allowing all of them (S46).
 type DenyAll struct{}

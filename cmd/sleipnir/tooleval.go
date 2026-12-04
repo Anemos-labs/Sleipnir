@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,8 +24,8 @@ func init() {
 const toolevalUsage = `tooleval [flags]
 
 Measures how well models use the harness's tools in situations where models went wrong in real runs. Each case is the actual
-first prompt of a role in a team session of this build (its system text and every tool spec), then what had happened, and a rule
-for the next response: the call it must make, or must not. Every case is asked --samples times of each --model under each
+first prompt of the main agent in a session of this build (its system text and every tool spec), then what had happened, and a
+rule for the next response: the call it must make, or must not. Every case is asked --samples times of each --model under each
 variant of the tool descriptions (--variants), and the report gives each variant's pass rate beside the size of its
 descriptions, so a description can be rewritten or cut and the change kept when the pass rate holds. Without --cases it runs the
 suite shipped with this build, whose cases name the run they came from. Exit status 0 means every model passed at --min-pass or
@@ -75,6 +76,12 @@ func cmdTooleval(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	if err != nil {
 		return fmt.Errorf("tooleval: %w", err)
+	}
+	if len(cases) == 0 {
+		if *casesPath != "" {
+			return fmt.Errorf("tooleval: %s holds no cases", *casesPath)
+		}
+		return errors.New("tooleval: this build ships no cases; name a case file or directory with --cases, or make one with --harvest")
 	}
 	if cases = tooleval.Filter(cases, ids); len(cases) == 0 {
 		return usageError(fs, "tooleval: no case matches --case")

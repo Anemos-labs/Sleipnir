@@ -16,9 +16,8 @@ import (
 // roleNameRE is the shape of a role name a saved default may name: the built-in roles and those of agent definitions.
 var roleNameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
 
-// DefaultKey is the configuration key that holds the default model of role: models.default for "", "default" and "manager" (the
-// manager runs on the team's model, which is models.default, unless models.roles.manager names another), models.roles.<role> for
-// any other role.
+// DefaultKey is the configuration key that holds the default model of role: models.default for "", "default" and "manager" (an
+// older name of the main agent, which runs on the session's model), models.roles.<role> for any other role.
 func DefaultKey(role string) string {
 	switch role = strings.TrimSpace(role); role {
 	case "", "default", "manager":
@@ -40,13 +39,9 @@ type SavedDefault struct {
 	Key, Ref, Source, Kind string
 }
 
-// DefaultOf reads the default model of role from cfg and rep (config.Load's result). For the manager, an entry under
-// models.roles.manager wins over models.default, as it does when a team starts.
+// DefaultOf reads the default model of role from cfg and rep (config.Load's result).
 func DefaultOf(cfg *config.Config, rep *config.Report, role string) SavedDefault {
 	key := DefaultKey(role)
-	if strings.TrimSpace(role) == "manager" && cfg != nil && cfg.Models.Roles["manager"] != "" {
-		key = "models.roles.manager"
-	}
 	d := SavedDefault{Key: key}
 	if cfg != nil {
 		if key == "models.default" {
@@ -62,8 +57,8 @@ func DefaultOf(cfg *config.Config, rep *config.Report, role string) SavedDefault
 }
 
 // SaveDefault keeps ref as the default model of role in the user's configuration under home (DefaultKey says which key), keeping
-// every other setting of the file (its comments are not kept: config.Save writes canonical JSON). For the manager it also removes
-// a models.roles.manager entry of the user's file, which would otherwise outrank the default it writes. It returns the path it wrote.
+// every other setting of the file (its comments are not kept: config.Save writes canonical JSON). For "manager" it also removes the
+// models.roles.manager entry an older version kept in the user's file, which no session reads. It returns the path it wrote.
 func SaveDefault(home, role, ref string) (string, error) {
 	if strings.TrimSpace(home) == "" {
 		return "", fmt.Errorf("no home directory: the user configuration cannot be located")

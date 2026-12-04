@@ -101,6 +101,9 @@ func (m *Manager) deleteTree(ctx context.Context, p, admin string, force bool) e
 		_ = replaceGitPointer(p, gitFile, admin)
 	}
 	err := m.st.base.WorktreeRemove(ctx, p, force)
+	if err == nil && adminOK {
+		_, _ = m.st.base.Git(ctx, "update-ref", "-d", baseRef(admin)) // SetBase's; most trees have none
+	}
 	if err == nil || !force {
 		return err
 	}

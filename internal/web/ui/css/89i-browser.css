@@ -1,0 +1,33 @@
+/* the side panel's Browser tab (98h-ui-browser.js): the address bar, the tabs, who drives the page, its live picture with the spot
+   or box the person points at, and the note that goes to the agent */
+.brw{display:flex;flex-direction:column;gap:8px;padding:10px 12px 16px}
+.brw-bar{display:flex;align-items:center;gap:4px;margin:0}
+.brw-bar .btn.sm{min-width:30px;padding:4px 8px}
+.brw-bar .btn:disabled{opacity:.45;cursor:default}
+.brw-url{flex:1;min-width:0;display:flex}
+.brw-url input{flex:1;min-width:0;height:30px;padding:0 10px;border:1px solid var(--line2);border-radius:var(--r);background:var(--well);color:var(--fg);font:400 12.5px/1 var(--f-mono)}
+.brw-url input:focus{outline:2px solid var(--accent-b);outline-offset:0;border-color:var(--accent)}
+.brw-tabs{display:flex;flex-wrap:wrap;gap:6px}
+.brw-tabs:empty{display:none}
+.brw-tabs .chip{cursor:pointer;font-family:var(--f-mono);font-size:11.5px}
+.brw-tabs .chip.on{border-color:var(--accent);color:var(--accent);background:var(--accent-a)}
+.brw-meta{margin:0;font:400 12px/1.45 var(--f-ui);color:var(--dim);overflow-wrap:anywhere}
+.brw-meta b{color:var(--fg);font-weight:600}
+.brw-meta:empty{display:none}
+.brw-view{border:1px solid var(--line2);border-radius:6px;overflow:hidden;background:var(--panel2)}
+.brw-stage{position:relative;width:100%;cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none}
+.brw-img{display:block;width:100%;height:100%;object-fit:contain;background:#fff}
+.brw-mark{position:absolute;pointer-events:none;box-sizing:border-box}
+.brw-mark.box{border:2px solid #e61e3c;background:rgba(230,30,60,.08);box-shadow:0 0 0 1px rgba(255,255,255,.7)}
+.brw-mark.dot{width:0!important;height:0!important}
+.brw-mark.dot::after{content:"";position:absolute;left:-11px;top:-11px;width:18px;height:18px;border:2px solid #e61e3c;border-radius:50%;box-shadow:0 0 0 1px rgba(255,255,255,.8)}
+.brw-point{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--accent-b);border-radius:6px;background:var(--accent-a)}
+.brw-point .row2{margin-top:2px}
+.brw-where{margin:0;font:500 12.5px/1.4 var(--f-ui);color:var(--fg)}
+.brw-point textarea{width:100%;box-sizing:border-box;resize:vertical;min-height:64px;padding:8px 10px;border:1px solid var(--line2);border-radius:var(--r);background:var(--panel);color:var(--fg);font:400 13px/1.45 var(--f-ui)}
+.brw-point textarea:focus{outline:2px solid var(--accent-b);outline-offset:0;border-color:var(--accent)}
+.brw-hint{margin:0;font:400 12px/1.45 var(--f-ui);color:var(--dim)}
+.brw-hint .btn.lnk{min-height:0;font-size:12px;padding:0;box-shadow:none;vertical-align:baseline}
+.brw-empty .stubnote{padding:18px 4px;margin:0}
+.brw-empty:empty{display:none}
+@media (prefers-reduced-motion:no-preference){.brw-mark{transition:left .08s,top .08s,width .08s,height .08s}}

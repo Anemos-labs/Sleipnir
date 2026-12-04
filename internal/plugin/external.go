@@ -117,7 +117,7 @@ func LoadDir(dir string) (Manifest, error) {
 	if !ValidID(id) {
 		return Manifest{}, fmt.Errorf("%s: id %q is not valid (lower-case letters, digits, - _ . :)", ManifestFile, id)
 	}
-	if strings.HasPrefix(id, "core:") || strings.HasPrefix(id, ViewPrefix) || strings.HasPrefix(id, RolePrefix) {
+	if strings.HasPrefix(id, "core:") || strings.HasPrefix(id, ViewPrefix) {
 		return Manifest{}, fmt.Errorf("%s: id %q uses a namespace reserved for built-in plugins", ManifestFile, id)
 	}
 	// The manifest is the plugin author's text, and lists and prompts print it: on one line, without terminal controls.

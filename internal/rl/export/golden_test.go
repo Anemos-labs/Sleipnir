@@ -33,7 +33,7 @@ func trimmed(ep *rl.Episode, n int) *rl.Episode {
 func TestGolden(t *testing.T) {
 	fx, _ := fixture(t)
 	fxTrim := export.Source{Episode: trimmed(fx.Episode, 3), Prompts: fx.Prompts}
-	sw := swarmSource(t, true)
+	tr := treeSource(t, true)
 	grp := group(t, 4)
 	packedChain := chainRun(t, 4, nil)
 
@@ -56,17 +56,17 @@ func TestGolden(t *testing.T) {
 		{"fixture_atif_first3", []export.Source{fxTrim}, base(export.FormatATIF)},
 		{"fixture_canonical_first3_inline", []export.Source{fxTrim}, with(base(export.FormatCanonical), func(o *export.Options) { o.Inline = true })},
 		{"fixture_canonical_first3_dedup", []export.Source{fxTrim}, base(export.FormatCanonical)},
-		// A swarm: manager, worker with compaction and hot tail, teacher reviewer.
-		{"swarm_steps", []export.Source{sw}, base(export.FormatSteps)},
-		{"swarm_tokens", []export.Source{sw}, base(export.FormatTokens)},
-		{"swarm_tokens_packed", []export.Source{sw}, with(base(export.FormatTokens), func(o *export.Options) { o.PackSegments = true })},
-		{"swarm_groups", []export.Source{sw}, base(export.FormatGroups)},
-		{"swarm_sft", []export.Source{sw}, with(base(export.FormatSFT), func(o *export.Options) { o.TeacherOK = []string{"teacher-x"} })},
-		{"swarm_sft_packed", []export.Source{sw}, with(base(export.FormatSFT), func(o *export.Options) { o.PackSegments = true })},
-		{"swarm_kto", []export.Source{sw}, base(export.FormatKTO)},
-		{"swarm_atif", []export.Source{sw}, base(export.FormatATIF)},
-		{"swarm_canonical_inline", []export.Source{sw}, with(base(export.FormatCanonical), func(o *export.Options) { o.Inline = true })},
-		{"swarm_canonical_dedup", []export.Source{sw}, base(export.FormatCanonical)},
+		// A tree: root agent, child with compaction and hot tail, teacher reviewer child.
+		{"tree_steps", []export.Source{tr}, base(export.FormatSteps)},
+		{"tree_tokens", []export.Source{tr}, base(export.FormatTokens)},
+		{"tree_tokens_packed", []export.Source{tr}, with(base(export.FormatTokens), func(o *export.Options) { o.PackSegments = true })},
+		{"tree_groups", []export.Source{tr}, base(export.FormatGroups)},
+		{"tree_sft", []export.Source{tr}, with(base(export.FormatSFT), func(o *export.Options) { o.TeacherOK = []string{"teacher-x"} })},
+		{"tree_sft_packed", []export.Source{tr}, with(base(export.FormatSFT), func(o *export.Options) { o.PackSegments = true })},
+		{"tree_kto", []export.Source{tr}, base(export.FormatKTO)},
+		{"tree_atif", []export.Source{tr}, base(export.FormatATIF)},
+		{"tree_canonical_inline", []export.Source{tr}, with(base(export.FormatCanonical), func(o *export.Options) { o.Inline = true })},
+		{"tree_canonical_dedup", []export.Source{tr}, base(export.FormatCanonical)},
 		// A GRPO group of one task.
 		{"group_steps", grp, base(export.FormatSteps)},
 		{"group_groups", grp, base(export.FormatGroups)},

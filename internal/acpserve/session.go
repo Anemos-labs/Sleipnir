@@ -28,14 +28,6 @@ var effortChoices = []struct{ Value, Name string }{
 	{"high", "High"},
 }
 
-// swarmChoices are the team sizes exposed as a select option.
-var swarmChoices = []struct{ Value, Name string }{
-	{"0", "One agent"},
-	{"8", "Manager and 8 workers"},
-	{"16", "Manager and 16 workers"},
-	{"32", "Manager and 32 workers"},
-}
-
 // Session is one ACP conversation. Its fields that a turn changes are
 // protected by mu; the rest are fixed at setup.
 type Session struct {
@@ -77,7 +69,7 @@ var recordIDPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,80}$`)
 // newSession creates a session with the server's default options.
 func newSession(s *Server, dir, cwd, mcpFile, system string) *Session {
 	values := map[string]string{
-		"model": s.model, "mode": s.cfg.Mode, "swarm": "0", "effort": "medium",
+		"model": s.model, "mode": s.cfg.Mode, "effort": "medium",
 	}
 	return &Session{
 		srv: s, ID: s.newID(), Cwd: cwd, Dir: dir, MCPFile: mcpFile,
@@ -89,10 +81,12 @@ func newSession(s *Server, dir, cwd, mcpFile, system string) *Session {
 // sessionFromRecord restores a session from its persisted record.
 func sessionFromRecord(s *Server, rec *sessionRecord, dir, mcpFile string) *Session {
 	values := map[string]string{
-		"model": s.model, "mode": s.cfg.Mode, "swarm": "0", "effort": "medium",
+		"model": s.model, "mode": s.cfg.Mode, "effort": "medium",
 	}
 	for k, v := range rec.Values {
-		values[k] = v
+		if _, ok := values[k]; ok { // an option this agent no longer offers is dropped
+			values[k] = v
+		}
 	}
 	return &Session{
 		srv: s, ID: rec.ID, Cwd: rec.Cwd, Dir: dir, MCPFile: mcpFile,
@@ -129,7 +123,6 @@ func (s *Session) setValue(id, value string) bool {
 	for _, m := range s.srv.cfg.ModeOptions() {
 		allowed["mode"] = append(allowed["mode"], m)
 	}
-	allowed["swarm"] = []string{"0", "8", "16", "32"}
 	allowed["effort"] = []string{"low", "medium", "high"}
 	values, ok := allowed[id]
 	if !ok {
@@ -159,10 +152,6 @@ func (s *Session) configOptions() []map[string]any {
 		}
 		modeOpts = append(modeOpts, map[string]any{"value": id, "name": name})
 	}
-	swarmOpts := make([]map[string]any, 0, len(swarmChoices))
-	for _, c := range swarmChoices {
-		swarmOpts = append(swarmOpts, map[string]any{"value": c.Value, "name": c.Name})
-	}
 	effortOpts := make([]map[string]any, 0, len(effortChoices))
 	for _, c := range effortChoices {
 		effortOpts = append(effortOpts, map[string]any{"value": c.Value, "name": c.Name})
@@ -174,8 +163,6 @@ func (s *Session) configOptions() []map[string]any {
 			"currentValue": s.values["model"], "options": modelOpts},
 		{"id": "mode", "name": "Permission mode", "category": "mode", "type": "select",
 			"currentValue": s.values["mode"], "options": modeOpts},
-		{"id": "swarm", "name": "Team", "category": "_sleipnir", "type": "select",
-			"currentValue": s.values["swarm"], "options": swarmOpts},
 		{"id": "effort", "name": "Reasoning", "category": "thought_level", "type": "select",
 			"currentValue": s.values["effort"], "options": effortOpts},
 	}

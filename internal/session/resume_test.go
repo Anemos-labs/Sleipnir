@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +15,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 )
 
 func TestResumeContinuesTheConversationAndTheLog(t *testing.T) {
@@ -172,12 +170,6 @@ func TestResumeErrorsAreClear(t *testing.T) {
 	if _, err := session.New(context.Background(), o); err == nil || !strings.Contains(err.Error(), "no snapshot") {
 		t.Errorf("resuming a session without a snapshot: %v", err)
 	}
-	// A team's session that never finished a turn has none either.
-	o = opts(t, repo, client, model)
-	o.Swarm, o.Resume = true, empty
-	if _, err := session.New(context.Background(), o); err == nil || !strings.Contains(err.Error(), "no snapshot") {
-		t.Errorf("resuming a team's session without a snapshot: %v", err)
-	}
 }
 
 func TestCompactThroughTheSession(t *testing.T) {
@@ -222,191 +214,6 @@ func TestCompactThroughTheSession(t *testing.T) {
 }
 
 func itoa(n int) string { b, _ := json.Marshal(n); return string(b) }
-
-// Legacy isolated sessions lack the original base and integration-mode metadata.
-// "latest" reports that limitation instead of silently choosing an older session.
-func TestResumeOfTeamSessionsAndOfIsolatedOnes(t *testing.T) {
-	home, root := t.TempDir(), t.TempDir()
-	sessions := filepath.Join(home, ".sleipnir", "sessions")
-	forge := func(id, agent string, swarm bool, isolation string) string {
-		dir := filepath.Join(sessions, id)
-		l, err := events.Open(dir, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		start := map[string]any{"swarm": swarm, "root": root}
-		if isolation != "" {
-			start["isolation"] = isolation
-		}
-		l.Emit("", events.TypeSessionStart, start)
-		l.Emit(agent, events.TypeAgentSnapshot, map[string]any{"blob": "x"})
-		if err := l.Close(); err != nil {
-			t.Fatal(err)
-		}
-		return dir
-	}
-	single := forge("20260101-000000-aaaaaa", "main", false, "")
-	team := forge("20260102-000000-bbbbbb", "mgr", true, "")
-	isolated := forge("20260103-000000-cccccc", "mgr", true, "worktree") // the newest, but not resumable
-	workersOnly := forge("20260104-000000-dddddd", "be-1", true, "")     // a worker saved a snapshot, the manager never did
-
-	// "latest" is the newest session of the project: when that is a team in worktrees, which cannot be resumed, it says so and does not
-	// resume an older session in its place (a trial's --continue did, and brought back a "say hi" instead of the stalled team).
-	if d, err := session.ResolveResume(home, root, "latest"); err == nil || !strings.Contains(err.Error(), "20260103-000000-cccccc") || !strings.Contains(err.Error(), "recovery metadata") {
-		t.Errorf("latest with a team in worktrees as the newest session: %s %v", d, err)
-	}
-	for name, c := range map[string]struct {
-		dir  string
-		want bool
-	}{"single": {single, true}, "team": {team, true}, "isolated": {isolated, false}, "workers only": {workersOnly, false}} {
-		if got := session.Resumable(c.dir); got != c.want {
-			t.Errorf("Resumable(%s) = %v, want %v", name, got, c.want)
-		}
-	}
-	if _, err := session.ResolveResume(home, root, "20260103-000000-cccccc"); err == nil || !strings.Contains(err.Error(), "recovery metadata") {
-		t.Errorf("an isolated team's session: %v, want the reason it cannot be resumed", err)
-	}
-	if _, err := session.ResolveResume(home, root, "20260104-000000-dddddd"); err == nil || !strings.Contains(err.Error(), "no snapshot") {
-		t.Errorf("a team whose manager never finished a turn: %v", err)
-	}
-	if d, err := session.ResolveResume(home, root, "20260102-000000-bbbbbb"); err != nil || d != team {
-		t.Errorf("a team's session by its id: %s %v", d, err)
-	}
-	// a resumed session keeps its shape unless the person says another: a single agent comes back as one, a team as a team
-	if isTeam, ok := session.ResumedAsTeam(home, root, "20260101-000000-aaaaaa"); !ok || isTeam {
-		t.Errorf("ResumedAsTeam(single) = %v, %v; want false, true", isTeam, ok)
-	}
-	if isTeam, ok := session.ResumedAsTeam(home, root, "20260102-000000-bbbbbb"); !ok || !isTeam {
-		t.Errorf("ResumedAsTeam(team) = %v, %v; want true, true", isTeam, ok)
-	}
-	if _, ok := session.ResumedAsTeam(home, root, "nosuch"); ok {
-		t.Error("ResumedAsTeam of a session that does not exist is known")
-	}
-	// without the worktree session, "latest" passes by the session in which no manager finished a turn, and finds the team
-	if err := os.RemoveAll(isolated); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := session.ResolveResume(home, root, "latest"); err != nil || got != team {
-		t.Errorf("latest = %s %v, want the newest session that can be resumed, the team's %s", got, err, team)
-	}
-}
-
-// The default chat is a team, so it has to be resumable: the manager comes back with what it was told and what it did (its conversation, its
-// notes), and the board with it, the tasks that were somebody's todo again because nothing of the workers is running. A session of a single
-// agent can be resumed as a team and the other way round.
-func TestResumeATeamBringsBackTheManagerAndTheBoard(t *testing.T) {
-	repo := newRepo(t)
-	home := t.TempDir()
-	t.Setenv("SLEIPNIR_HOME", home)
-	var prompts []string
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		var all []string
-		for _, m := range c.Messages {
-			all = append(all, m.Content)
-		}
-		prompts = append(prompts, strings.Join(all, "\n"))
-		if strings.Contains(c.LastUser(), "plan the work") && assistantTurns(c) == 0 {
-			return mock.Reply{Text: "planning", ToolCalls: []mock.ToolCall{
-				call("t1", "task", map[string]any{"action": "create", "title": "write the handler", "description": "the HTTP handler"}),
-				call("t2", "task", map[string]any{"action": "create", "title": "write the docs", "description": "the README section"}),
-			}}
-		}
-		return mock.Reply{Text: "noted"}
-	})
-	o := opts(t, repo, client, model)
-	o.Dir, o.Home = "", home
-	o.Swarm, o.Workers, o.Interactive = true, 3, true
-	s1, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s1.Run(context.Background(), "plan the work: the handler and the docs, codeword PINEAPPLE"); err != nil {
-		t.Fatal(err)
-	}
-	id, dir := s1.ID, s1.Dir
-	if err := s1.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if !session.Resumable(dir) {
-		t.Fatal("a team's session that finished a turn can be resumed")
-	}
-
-	o2 := opts(t, repo, client, model)
-	o2.Dir, o2.Home = "", home
-	o2.Swarm, o2.Workers, o2.Interactive, o2.Resume = true, 3, true, "latest"
-	s2, err := session.New(context.Background(), o2)
-	if err != nil {
-		t.Fatalf("a team's session is resumed as a team: %v", err)
-	}
-	defer s2.Close()
-	if s2.ID != id || s2.Dir != dir {
-		t.Errorf("a resumed team continues under its own session: %s %s, want %s %s", s2.ID, s2.Dir, id, dir)
-	}
-	if m := s2.Main(); m == nil || len(m.Stack().Thread.Turns) < 2 {
-		t.Fatalf("the manager comes back with its thread: %+v", m)
-	}
-	snap := s2.Swarm.Board.Snapshot()
-	if len(snap.Tasks) != 2 || snap.Tasks[0].Title != "write the handler" || snap.Tasks[1].Title != "write the docs" {
-		t.Fatalf("the board comes back: %+v", snap.Tasks)
-	}
-	if _, err := s2.Run(context.Background(), "what was the codeword?"); err != nil {
-		t.Fatal(err)
-	}
-	last := prompts[len(prompts)-1]
-	for _, want := range []string{"codeword PINEAPPLE", "write the handler", "what was the codeword?"} {
-		if !strings.Contains(last, want) {
-			t.Errorf("the resumed manager does not see %q", want)
-		}
-	}
-	// tasks go on from where the old board stopped
-	if next, err := s2.Swarm.Board.CreateTask("mgr", swarm.TaskSpec{Title: "one more"}); err != nil || next.ID != "T3" {
-		t.Errorf("the next task is %q (%v), want T3", next.ID, err)
-	}
-}
-
-// A session of a team can be resumed as a single agent (the manager's thread is handed to the one agent), and a single agent's as a team.
-func TestResumeAcrossTheShapeOfASession(t *testing.T) {
-	repo := newRepo(t)
-	home := t.TempDir()
-	t.Setenv("SLEIPNIR_HOME", home)
-	var prompts []string
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		var all []string
-		for _, m := range c.Messages {
-			all = append(all, m.Content)
-		}
-		prompts = append(prompts, strings.Join(all, "\n"))
-		return mock.Reply{Text: "noted"}
-	})
-	run := func(label string, shape func(*session.Options), goal string) {
-		t.Helper()
-		o := opts(t, repo, client, model)
-		o.Dir, o.Home = "", home
-		shape(&o)
-		s, err := session.New(context.Background(), o)
-		if err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		defer s.Close()
-		if _, err := s.Run(context.Background(), goal); err != nil {
-			t.Fatalf("%s: %v", label, err)
-		}
-		last := prompts[len(prompts)-1]
-		if strings.Contains(goal, "CODEWORD") {
-			return
-		}
-		for _, want := range []string{"codeword PINEAPPLE", "reminds"} {
-			if !strings.Contains(last, want) {
-				t.Errorf("%s: the resumed agent does not see %q", label, want)
-			}
-		}
-	}
-	team := func(o *session.Options) { o.Swarm, o.Workers, o.Interactive = true, 3, true }
-	solo := func(o *session.Options) {}
-	run("team", team, "the codeword PINEAPPLE, CODEWORD")
-	run("resumed as a single agent", func(o *session.Options) { solo(o); o.Resume = "latest" }, "what reminds you of it?")
-	run("resumed again as a team", func(o *session.Options) { team(o); o.Resume = "latest" }, "and what reminds you of it now?")
-}
 
 // The model is a property of the run, not of the conversation: a session can be
 // continued on a different model (a cheaper one, or after the first ran out of
@@ -489,14 +296,14 @@ func TestSessionDirectoryLockReleasedAfterFailedStart(t *testing.T) {
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	o := opts(t, repo, client, model)
 	o.Dir = filepath.Join(t.TempDir(), "session")
-	o.Isolation = "invalid"
+	o.RoleModels = map[string]string{"backend": "mock/mock-1"}
 	if s, err := session.New(context.Background(), o); err == nil {
 		s.Close()
-		t.Fatal("invalid isolation mode unexpectedly started a session")
-	} else if !strings.Contains(err.Error(), "isolation") {
+		t.Fatal("a role model for a role the session does not have unexpectedly started a session")
+	} else if !strings.Contains(err.Error(), "--role-model") {
 		t.Fatalf("unexpected construction failure: %v", err)
 	}
-	o.Isolation = ""
+	o.RoleModels = nil
 	s, err := session.New(context.Background(), o)
 	if err != nil {
 		t.Fatalf("a failed start left the session locked: %v", err)
@@ -653,34 +460,6 @@ func TestDelegatedResumeBringsBackOnlyRestrictions(t *testing.T) {
 	}
 }
 
-// A delegated run's verification command is held to the run's permissions before any agent starts.
-func TestDelegatedVerifyIsJudgedAsAShellCommand(t *testing.T) {
-	repo := newRepo(t)
-	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
-	start := func(mode perm.Mode, allow []string, delegated bool) error {
-		o := opts(t, repo, client, model)
-		o.Dir = filepath.Join(t.TempDir(), "sessions", "20260101-000000-abcdef")
-		o.Mode, o.Allow, o.Verify, o.Delegated, o.Prompter = mode, allow, "touch made-by-verify", delegated, nil
-		s, err := session.New(context.Background(), o)
-		if err == nil {
-			s.Close()
-		}
-		return err
-	}
-	if err := start(perm.ModeDefault, nil, true); err == nil || !strings.Contains(err.Error(), "verification command is not allowed") {
-		t.Errorf("a command nobody can approve: %v", err)
-	}
-	if err := start(perm.ModePlan, nil, true); err == nil {
-		t.Error("plan mode ran a command that writes")
-	}
-	if err := start(perm.ModeDefault, []string{"Bash(touch:*)"}, true); err != nil {
-		t.Errorf("a command a rule allows: %v", err)
-	}
-	if err := start(perm.ModeDefault, nil, false); err != nil {
-		t.Errorf("the person's own --verify: %v", err)
-	}
-}
-
 func TestResumeKeepsThePermissionsTheSessionHad(t *testing.T) {
 	repo := newRepo(t)
 	dir := filepath.Join(t.TempDir(), "sessions", "20260101-000000-abcdef")
@@ -738,21 +517,17 @@ func TestLatestStartIsTheLastRecordedStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l.Emit("", events.TypeSessionStart, map[string]any{"swarm": true, "team": []session.TeamSlot{{Role: "backend"}, {Role: "tester"}}})
-	l.Emit("mgr", events.TypeAgentSnapshot, map[string]any{"blob": "x"})
-	l.Emit("", events.TypeSessionStart, map[string]any{"swarm": true, "verify": "sh gate.sh", "resumed": true,
-		"team": []session.TeamSlot{{Role: "backend", Model: "p/x"}, {Role: "tester"}}, "sandbox": "docker=node:22", "sandbox_network": true})
+	l.Emit("", events.TypeSessionStart, map[string]any{"sandbox": "docker=node:20"})
+	l.Emit("main", events.TypeAgentSnapshot, map[string]any{"blob": "x"})
+	l.Emit("", events.TypeSessionStart, map[string]any{"resumed": true, "sandbox": "docker=node:22", "sandbox_network": true})
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
 	got := session.LatestStart(dir)
-	if want := []session.TeamSlot{{Role: "backend", Model: "p/x"}, {Role: "tester"}}; got.Verify != "sh gate.sh" || !slices.Equal(got.Team, want) {
-		t.Errorf("LatestStart = %+v, want the second start's verify command and team", got)
-	}
 	if got.Sandbox != "docker=node:22" || !got.SandboxNetwork {
 		t.Errorf("LatestStart = %+v, want the sandbox the session ran in (a resume runs in it again)", got)
 	}
-	if got := session.LatestStart(t.TempDir()); got.Verify != "" || got.Team != nil {
+	if got := session.LatestStart(t.TempDir()); got.Sandbox != "" || got.SandboxNetwork {
 		t.Errorf("LatestStart of a directory with no log = %+v", got)
 	}
 }

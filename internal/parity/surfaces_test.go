@@ -244,7 +244,7 @@ var flagMirrors = []flagMirror{
 	{"chat --verbose", "the /verbose handler of the composer", needHandler("/verbose")},
 	{"chat --no-anim", "Settings > Appearance and /anim", allOf(needHandler("/anim"), needControl("look", "seg:motion"))},
 	{"watch --no-anim", "Settings > Appearance and /anim", allOf(needHandler("/anim"), needControl("look", "seg:motion"))},
-	{"watch --view", "the Cockpit, Cache, Mail and Board views of the rail", needViews("cockpit", "cache", "mail", "board")},
+	{"watch --view", "the Agents and Cache views of the rail", needViews("agents", "cache")},
 	{"watch --agent", "the agent rows of the Cache view", needViews("cache")},
 	{"watch SESSION", "the Sessions view, which opens a recorded session or follows one another process writes", needViews("sessions")},
 	{"login PROVIDER", "the Sign in button of each provider in Settings > Connections, which shows the command for that provider", needControl("providers", "prov*")},
@@ -390,8 +390,8 @@ func TestParityFlagsFailOnDrift(t *testing.T) {
 	}
 
 	noControl := cloneInventory(t, &ui)
-	noControl.NewSession.ControlFlags = dropFirst(noControl.NewSession.ControlFlags, "commit")
-	if got := run(spec, &noControl); !strings.Contains(got, `"chat --commit" exists in the terminal interface`) || !strings.Contains(got, "builds --commit but no control of the dialog sets it") {
+	noControl.NewSession.ControlFlags = dropFirst(noControl.NewSession.ControlFlags, "agents-max")
+	if got := run(spec, &noControl); !strings.Contains(got, `"chat --agents-max" exists in the terminal interface`) || !strings.Contains(got, "builds --agents-max but no control of the dialog sets it") {
 		t.Errorf("a chat flag whose control the New session dialog lost passed:\n%s", got)
 	}
 
@@ -435,7 +435,7 @@ func dropFirst(list []string, s string) []string {
 
 // chatPages are the pages of the whole screen that the chat program draws on the alternate screen, with the view of the page that
 // stands for each. The terminal draws them from a slash command or a key; the page has them as views.
-var chatPages = map[string]string{"chat:stats": "cache", "chat:cockpit": "cockpit"}
+var chatPages = map[string]string{"chat:stats": "cache", "chat:agents": "agents"}
 
 // chatPageCalls counts the places in the chat program that put a page of the whole screen up, from the source of internal/tui/app:
 // every call of SetFull with something other than nil. A new page there is one more than the table above lists.
@@ -546,7 +546,7 @@ func viewReachability(ui *uiInventory) []string {
 	return out
 }
 
-// The views: every screen of the terminal interface (the four views of watch and replay, the stats page and the cockpit of the chat,
+// The views: every screen of the terminal interface (the views of watch and replay, the stats page and the agents page of the chat,
 // the replay screen) is a view of the page or is listed; every view of the page is reachable and is a screen of the terminal or listed.
 func TestParityViews(t *testing.T) {
 	spec, ui := loadCLISpec(t), loadPageUI(t)
@@ -573,9 +573,9 @@ func TestParityViewsFailOnDrift(t *testing.T) {
 		t.Fatalf("the real data does not pass: %s", got)
 	}
 
-	noMail := cloneInventory(t, &ui)
-	noMail.Views = slices.DeleteFunc(noMail.Views, func(v viewEntry) bool { return v.Name == "mail" })
-	if got := run(spec, &noMail); !strings.Contains(got, `"mail" exists in the terminal interface and not in the web interface`) {
+	noCache := cloneInventory(t, &ui)
+	noCache.Views = slices.DeleteFunc(noCache.Views, func(v viewEntry) bool { return v.Name == "cache" })
+	if got := run(spec, &noCache); !strings.Contains(got, `"cache" exists in the terminal interface and not in the web interface`) {
 		t.Errorf("a view the page lost passed:\n%s", got)
 	}
 
@@ -690,23 +690,23 @@ func TestParitySettingsFailOnDrift(t *testing.T) {
 	if got := strings.Join(d.Check("settings", settingItems(), settingWeb(&ui)), "\n"); got != "" {
 		t.Fatalf("the real data does not pass: %s", got)
 	}
-	if got := strings.Join(d.Check("settings", append(settingItems(), "swarm.zzz_new_key"), settingWeb(&ui)), "\n"); !strings.Contains(got, `"swarm.zzz_new_key" exists in the terminal interface and not in the web interface`) {
+	if got := strings.Join(d.Check("settings", append(settingItems(), "agents.zzz_new_key"), settingWeb(&ui)), "\n"); !strings.Contains(got, `"agents.zzz_new_key" exists in the terminal interface and not in the web interface`) {
 		t.Errorf("a new configuration key passed:\n%s", got)
 	}
 
 	lost := cloneInventory(t, &ui)
 	for pi := range lost.Settings {
 		lost.Settings[pi].Controls = slices.DeleteFunc(lost.Settings[pi].Controls, func(c settingControl) bool {
-			return c.ID == "do:budget" || c.ID == "do:budget-off" || c.ID == "id:bIn"
+			return slices.Contains(c.Keys, "permissions.mode")
 		})
 	}
-	if got := strings.Join(d.Check("settings", settingItems(), settingWeb(&lost)), "\n"); !strings.Contains(got, `"swarm.budget_usd" exists in the terminal interface and not in the web interface`) {
-		t.Errorf("a Budget page without its controls passed:\n%s", got)
+	if got := strings.Join(d.Check("settings", settingItems(), settingWeb(&lost)), "\n"); !strings.Contains(got, `"permissions.mode" exists in the terminal interface and not in the web interface`) {
+		t.Errorf("a Settings page without its permission mode control passed:\n%s", got)
 	}
 
 	phantom := cloneInventory(t, &ui)
-	phantom.Settings[0].Controls = append(phantom.Settings[0].Controls, settingControl{ID: "do:zzz", Scope: "config", Keys: []string{"swarm.no_such_key"}})
-	if got := strings.Join(d.Check("settings", settingItems(), settingWeb(&phantom)), "\n"); !strings.Contains(got, `"swarm.no_such_key" exists in the web interface and not in the terminal interface`) {
+	phantom.Settings[0].Controls = append(phantom.Settings[0].Controls, settingControl{ID: "do:zzz", Scope: "config", Keys: []string{"agents.no_such_key"}})
+	if got := strings.Join(d.Check("settings", settingItems(), settingWeb(&phantom)), "\n"); !strings.Contains(got, `"agents.no_such_key" exists in the web interface and not in the terminal interface`) {
 		t.Errorf("a control for a key nobody has passed:\n%s", got)
 	}
 }
@@ -715,7 +715,7 @@ func TestParitySettingsFailOnDrift(t *testing.T) {
 // in the file format is none.
 func TestSchemaKeysAreReadFromTheConfigType(t *testing.T) {
 	keys := schemaKeys()
-	for _, want := range []string{"swarm.max_workers", "swarm.budget_usd", "models.roles.*", "models.favorites", "providers.*.base_url", "permissions.roles.*.mode", "hooks.*", "mcp.*", "cache.shared_ttl", "tools.web_allow_hosts"} {
+	for _, want := range []string{"agents.max_depth", "agents.models", "models.roles.*", "models.favorites", "providers.*.base_url", "permissions.roles.*.mode", "hooks.*", "mcp.*", "cache.shared_ttl", "tools.web_allow_hosts"} {
 		if !inList(keys, want) {
 			t.Errorf("the schema has no %q: %v", want, keys)
 		}

@@ -84,22 +84,22 @@ func TestRepeatedReadsOfUnchangedFiles(t *testing.T) {
 	}
 }
 
-func TestSwarmEfficiencySignalsSumOverAgents(t *testing.T) {
+func TestTreeEfficiencySignalsSumOverAgents(t *testing.T) {
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "m")
-	mgr.User("go")
-	mgr.Step(trajtest.Call{Text: "spawn", Tool: "spawn", Input: `{}`, Result: "ok"})
-	w := b.Spawn("mgr", "w-1", "backend", "m", "T1")
+	root := b.Agent("main", "worker", "m")
+	root.User("go")
+	root.Step(trajtest.Call{Text: "spawn", Tool: "agent", Input: `{"action":"spawn"}`, Result: "ok"})
+	w := b.Spawn("main", "w-1", "worker", "m", "part")
 	w.User("t1")
 	w.Step(trajtest.Call{Text: "read", Tool: "read", Input: `{"path":"a.go"}`, Result: "package a"})
 	w.Step(trajtest.Call{Text: "read", Tool: "read", Input: `{"path":"a.go"}`, Result: "package a"})
 	b.Emit("w-1", events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": "repeat", "note": "n"})
 	w.Step(trajtest.Call{Text: "done"})
-	b.End(w, "idle")
-	// The manager reads the same file: a different agent's first read is not a re-read.
-	mgr.Step(trajtest.Call{Text: "check", Tool: "read", Input: `{"path":"a.go"}`, Result: "package a"})
-	b.Emit("mgr", events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": "repeat", "note": "n"})
-	mgr.Step(trajtest.Call{Text: "All done"})
+	b.State(w, "idle")
+	// The root reads the same file: a different agent's first read is not a re-read.
+	root.Step(trajtest.Call{Text: "check", Tool: "read", Input: `{"path":"a.go"}`, Result: "package a"})
+	b.Emit("main", events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": "repeat", "note": "n"})
+	root.Step(trajtest.Call{Text: "All done"})
 
 	ep := episode(t, traj.OpenWith(b.Events(), b.Blobs), traj.Options{Policy: rl.PolicyRef{Model: "m"}})
 	checkSignals(t, ep, map[string]float64{

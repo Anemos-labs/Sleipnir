@@ -306,7 +306,7 @@ func TestRequestBeforeInitializeIsRefused(t *testing.T) {
 	}
 }
 
-func TestSessionNewExposesModelModeAndTeamOptions(t *testing.T) {
+func TestSessionNewExposesModelModeAndEffortOptions(t *testing.T) {
 	s, _ := testServer(t, "ok", nil)
 	c, closeFn := connect(t, s)
 	defer closeFn()
@@ -321,10 +321,13 @@ func TestSessionNewExposesModelModeAndTeamOptions(t *testing.T) {
 		m, _ := o.(map[string]any)
 		byID[m["id"].(string)] = m
 	}
-	for _, id := range []string{"model", "mode", "swarm", "effort"} {
+	for _, id := range []string{"model", "mode", "effort"} {
 		if byID[id] == nil {
 			t.Errorf("missing config option %s in %v", id, opts)
 		}
+	}
+	if len(byID) != 3 {
+		t.Errorf("config options %v, want model, mode and effort only", opts)
 	}
 	modes, _ := res["modes"].(map[string]any)
 	if modes["currentModeId"] == "" {

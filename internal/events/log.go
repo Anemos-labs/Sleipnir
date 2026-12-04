@@ -79,9 +79,9 @@ type Log struct {
 
 // groupCommitWindow bounds how long an event may wait in the write buffer.
 // While events keep arriving the log flushes at most once per window, so a
-// burst from a busy swarm shares write syscalls; when they stop, a timer flushes
+// burst from a busy agent tree shares write syscalls; when they stop, a timer flushes
 // what is left within the window, so a crash or SIGKILL in a quiet period (every
-// agent waiting on a model call, the manager parked in wait) loses at most the
+// agent waiting on a model call, a parent parked in wait) loses at most the
 // last few milliseconds of events, not everything since the last flush.
 const groupCommitWindow = 5 * time.Millisecond
 
@@ -373,6 +373,13 @@ func (l *Log) Dir() string { return l.dir }
 // Session returns the session id stamped on every event.
 func (l *Log) Session() string { return l.session }
 
+// Seq returns the sequence number of the newest event (0 before the first): the next event emitted carries a larger one.
+func (l *Log) Seq() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.seq
+}
+
 // SetClock overrides the timestamp source (tests, simulation).
 func (l *Log) SetClock(now func() time.Time) {
 	l.mu.Lock()
@@ -536,7 +543,7 @@ func (l *Log) flushTail() {
 }
 
 // Subscribe returns a channel of future events. The channel is buffered;
-// slow subscribers lose events (counted) instead of stalling the swarm.
+// slow subscribers lose events (counted) instead of stalling the agents.
 // Subscribing to a closed log returns a channel that is already closed (and a
 // cancel that does nothing): nothing will ever be delivered, and a consumer
 // ranging over the channel ends instead of waiting for ever.

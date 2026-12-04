@@ -1,4 +1,4 @@
-// Package reward turns one recorded episode (a team's run of a task) into
+// Package reward turns one recorded episode (an agent's run of a task, with the child agents it started) into
 // named reward components, hack flags, a counterfactual cost and, from those,
 // a scalar reward per agent, per role and per compaction event. It is the
 // reward side of the RL pipeline described in docs/TRAINING-DATA.md, sections 5

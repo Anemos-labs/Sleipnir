@@ -11,7 +11,7 @@
     start: '<svg class="ic" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="1.5" y="1.5" width="2" height="9"/><path d="M10.5 1.5 L4.5 6 L10.5 10.5Z"/></svg>',
     end: '<svg class="ic" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><rect x="8.5" y="1.5" width="2" height="9"/><path d="M1.5 1.5 L7.5 6 L1.5 10.5Z"/></svg>',
   };
-  /** Motion off: the horse stands, arcs and flashes are skipped; the clocks still advance. */
+  /** Motion off: spinners stand and transitions are skipped; the clocks still advance. */
   const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   ui.still = () => { const m = SL.settings.motion; return m === 'reduce' || (m === 'auto' && !!(mq && mq.matches)); };
   ui.applyMotion = () => document.body.classList.toggle('still', ui.still());
@@ -34,15 +34,19 @@
 
   /* ---------- modal ---------- */
   const MODAL = ui.modalState = { cur: null };
-  /** Open a modal. o = {title, kicker, desc, body (html), wide, color, cls, focus (css), onMount(bodyEl, scope, close)}. Returns {close, el, scope}. */
+  /** Open a modal. o = {title, kicker, desc, body (html), wide, color, cls, focus (css), sticky, onMount(bodyEl, scope, close)}. Returns
+   *  {close, el, scope}. A sticky modal (a form that holds typed work) stays open on a press outside it: the sheet nudges instead, and
+   *  only its close button, Cancel or Esc closes it. On a narrow screen the sidebar laid over the page closes first, so that no tap
+   *  lands on it through the dialog. */
   ui.modal = function (o) {
     ui.closeModal(true);
+    if (ui.nav && ui.nav.closeSide) ui.nav.closeSide();
     const host = $('#overlayHost'), prev = document.activeElement, root = mk('div', { class: 'scrim' });
-    root.innerHTML = '<div class="sheet ' + (o.wide ? 'wide ' : '') + (o.cls || '') + '" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '" style="--c:' + (o.color || 'var(--mgr)') + '" tabindex="-1"><div class="sh-h"><h2>' + esc(o.title) + '</h2>' + (o.kicker ? '<span class="k">' + esc(o.kicker) + '</span>' : '') + '<span class="d">' + esc(o.desc || '') + '</span><button class="x" type="button" data-close>esc · close</button></div><div class="sh-b">' + (o.body || '') + '</div></div>';
+    root.innerHTML = '<div class="sheet ' + (o.wide ? 'wide ' : '') + (o.cls || '') + '" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '" style="--c:' + (o.color || 'var(--accent)') + '" tabindex="-1"><div class="sh-h"><h2>' + esc(o.title) + '</h2>' + (o.kicker ? '<span class="k">' + esc(o.kicker) + '</span>' : '') + '<span class="d">' + esc(o.desc || '') + '</span><button class="x" type="button" data-close aria-label="Close (Esc)" title="Close (Esc)"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button></div><div class="sh-b">' + (o.body || '') + '</div></div>';
     host.appendChild(root); const sc = SL.makeScope(root, 'modal:' + o.title), sh = $('.sheet', root), body = $('.sh-b', root);
     const rec = { el: root, sheet: sh, body, scope: sc, close: () => ui.closeModal(), prev, onClose: o.onClose };
     MODAL.cur = rec;
-    sc.listen(root, 'mousedown', e => { if (e.target === root) rec.close(); }); sc.listen($('[data-close]', root), 'click', () => rec.close());
+    sc.listen(root, 'mousedown', e => { if (e.target !== root) return; if (!o.sticky) { rec.close(); return; } sh.classList.remove('nudge'); void sh.offsetWidth; sh.classList.add('nudge'); }); sc.listen($('[data-close]', root), 'click', () => rec.close());
     sc.listen(sh, 'keydown', e => { if (e.key !== 'Tab') return; const f = $$('button:not([disabled]),input:not([disabled]),textarea,select,[tabindex="0"]', sh).filter(x => x.offsetParent !== null); if (!f.length) return; const a = f[0], z = f[f.length - 1]; if (e.shiftKey && document.activeElement === a) { e.preventDefault(); z.focus(); } else if (!e.shiftKey && document.activeElement === z) { e.preventDefault(); a.focus(); } });
     if (o.onMount) o.onMount(body, sc, rec.close, rec);
     const first = o.focus ? $(o.focus, sh) : null; (first || sh).focus(); SL.bus.emit('modal', true);
@@ -50,7 +54,13 @@
   };
   ui.closeModal = function (quiet) {
     const r = MODAL.cur; if (!r) return false; MODAL.cur = null; r.scope.dispose(); r.el.remove(); if (r.onClose) r.onClose();
-    if (!quiet && r.prev && r.prev.focus && document.contains(r.prev)) r.prev.focus(); SL.bus.emit('modal', false); return true;
+    if (!quiet) {
+      /* back where the dialog was opened from; a dialog nothing opened (the New session dialog of a first visit) or whose opener is gone
+         leaves the focus in the message box when it is shown, never on the page's body */
+      const back = r.prev && r.prev !== document.body && r.prev.focus && document.contains(r.prev) ? r.prev : $('#input');
+      if (back && !back.disabled && back.offsetParent !== null) back.focus();
+    }
+    SL.bus.emit('modal', false); return true;
   };
   ui.hasModal = () => !!MODAL.cur;
 
@@ -104,8 +114,10 @@
   ui.sessionMenu = function (btn) {
     if (MENU.cur) { closeMenu(false); return; }
     const S = SL.sessions.active, app = $('#app');
-    const p = mk('div', { class: 'popover sessmenu', role: 'menu' }, '<button role="menuitem" type="button" data-a="rename">Rename…</button>' + (S && !S.readOnly ? '<button role="menuitem" type="button" data-a="pin" title="sleipnir web reopens a pinned session, in a tab of its own, each time it starts, unless it needs your confirmation">' + (S.pinned ? 'Unpin: do not reopen at start' : 'Pin: reopen when sleipnir web starts') + '</button>' : '') + '<button role="menuitem" type="button" data-a="restart">Start the team again…</button><button role="menuitem" type="button" data-a="stop">Stop the run…</button><button role="menuitem" type="button" data-a="close" class="bad">Close this session…</button>');
-    app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); p.style.top = (r.bottom - ar.top + 4) + 'px'; p.style.left = Math.max(8, r.left - ar.left) + 'px'; $('button', p).focus();
+    const p = mk('div', { class: 'popover sessmenu', role: 'menu' }, '<button role="menuitem" type="button" data-a="rename">Rename…</button>' + (S && !S.readOnly ? '<button role="menuitem" type="button" data-a="pin" title="sleipnir web reopens a pinned session, in a tab of its own, each time it starts, unless it needs your confirmation">' + (S.pinned ? 'Unpin: do not reopen at start' : 'Pin: reopen when sleipnir web starts') + '</button>' : '') + '<button role="menuitem" type="button" data-a="restart">Start it again…</button>' +
+      /* what stops work stands apart from the rest, below a rule, so that a tap meant for Rename never lands on it */
+      '<hr role="separator" class="smsep"><div class="smdanger" role="group" aria-label="Stop or close"><button role="menuitem" type="button" data-a="stop" class="bad">Stop the run…</button><button role="menuitem" type="button" data-a="close" class="bad">Close this session…</button></div>');
+    app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); p.style.top = (r.bottom - ar.top + 4) + 'px'; p.style.left = Math.max(8, Math.min(r.left - ar.left, ar.width - p.offsetWidth - 8)) + 'px'; $('button', p).focus();   /* it stays inside the window */
     /* a press on the menu's own button is left to its click, which toggles: it does not close here and reopen there */
     const away = e => { if (!p.contains(e.target) && !(btn.contains && btn.contains(e.target))) closeMenu(false); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(true); } };
     MENU.cur = { p, btn, away, esck };
@@ -113,7 +125,7 @@
     p.addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (!a) return; closeMenu(false); const k = a.dataset.a;
       if (k === 'rename') ui.dialogs.rename(S);
       else if (k === 'pin') { const r2 = SL.act.pinSession(S.id); if (r2 && r2.ok === false) ui.toast(r2.why, 'warm'); }
-      else if (k === 'restart') ui.settingsPage('run');
+      else if (k === 'restart') ui.confirm({ title: 'Start it again', text: 'Start <b>' + esc(S.name) + '</b> again with the settings it has now (its agents policy, its model)? The conversation carries over.', ok: 'Start it again', run: () => { const r2 = SL.act.restart([]); if (r2 && r2.ok === false) ui.toast(r2.why, 'warm'); } });
       else if (k === 'stop') ui.confirm({ title: 'Stop the run', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S) + ' The session stays open and its log is kept.', ok: 'Stop the run', danger: true, run: () => { const r2 = SL.act.stopAll(); if (r2 && r2.ok === false) ui.toast(r2.why || 'nothing was running', 'warm'); } });
       else ui.closeSessionAsk(S);
     });

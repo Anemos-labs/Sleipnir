@@ -53,30 +53,18 @@ func clock(t time.Time) string {
 // buildIndex assembles the index of a tab's session.
 func (s *service) buildIndex(ctx context.Context, acc seam.SessionAccess, sess *session.Session) wire.WsIndex {
 	store := sess.Ckpt
-	logs := s.logOf(sess.Dir)
-	logs.refresh()
 	root := sess.Root()
 	list := store.List()
 
-	idx := wire.WsIndex{Root: root, Isolation: "none", Base: wire.WsBase{ID: "base", Label: "before the session"}, Cps: []wire.WsCheckpoint{}, Tree: []wire.WsFile{}}
-	if sess.WorktreeIsolation() {
-		idx.Isolation = "worktree"
-	}
+	idx := wire.WsIndex{Root: root, Base: wire.WsBase{ID: "base", Label: "before the session"}, Cps: []wire.WsCheckpoint{}, Tree: []wire.WsFile{}}
 	if len(list) > 0 {
 		idx.Base.Time = clock(list[0].Time)
 	}
 
-	// who wrote what, and on which task
-	writerTask := func(agent string, at time.Time) string {
-		if agent == "" || agent == checkpoint.PersonAgent {
-			return ""
-		}
-		return logs.taskAt(agent, at)
-	}
 	touched := map[string]bool{}
 	for _, info := range list {
 		cp := wire.WsCheckpoint{ID: uiID(info.ID), Time: clock(info.Time), At: info.Time.UnixMilli(), Label: info.Label,
-			Skipped: len(info.Files) == 0, Files: info.Files, Agents: info.Agents, Tasks: []string{}, Added: info.Added,
+			Skipped: len(info.Files) == 0, Files: info.Files, Agents: info.Agents, Added: info.Added,
 			Removed: info.Removed, NFiles: len(info.Files), Unsaved: info.Unsaved, Changes: []wire.WsChange{}}
 		for _, f := range info.Files {
 			touched[f] = true
@@ -84,14 +72,7 @@ func (s *service) buildIndex(ctx context.Context, acc seam.SessionAccess, sess *
 		if len(info.Files) > 0 {
 			changes, _ := store.Changes(info.ID)
 			for _, c := range changes {
-				wc := wire.WsChange{Path: c.Path, Status: c.Status, Added: c.Added, Removed: c.Removed, Agents: nonNil(c.Agents), Binary: c.Binary}
-				if a, at := lastWriteIn(store, c.Path, info.ID); a != "" {
-					wc.Task = writerTask(a, at)
-				}
-				if wc.Task != "" && !contains(cp.Tasks, wc.Task) {
-					cp.Tasks = append(cp.Tasks, wc.Task)
-				}
-				cp.Changes = append(cp.Changes, wc)
+				cp.Changes = append(cp.Changes, wire.WsChange{Path: c.Path, Status: c.Status, Added: c.Added, Removed: c.Removed, Agents: nonNil(c.Agents), Binary: c.Binary})
 			}
 		}
 		idx.Cps = append(idx.Cps, cp)
@@ -99,7 +80,7 @@ func (s *service) buildIndex(ctx context.Context, acc seam.SessionAccess, sess *
 	if rec := s.latestRestore(sess); rec != nil {
 		idx.Restore = &wire.WsRestore{To: rec.to, Files: rec.files, At: rec.at, Safety: rec.safety}
 		idx.Cps = append(idx.Cps, wire.WsCheckpoint{ID: rec.safety, Time: clock(rec.when), At: rec.when.UnixMilli(),
-			Label: "before restoring " + rec.to, Safety: true, Files: rec.files, Agents: []string{}, Tasks: []string{},
+			Label: "before restoring " + rec.to, Safety: true, Files: rec.files, Agents: []string{},
 			NFiles: len(rec.files), Changes: []wire.WsChange{}})
 		sort.SliceStable(idx.Cps, func(i, j int) bool { return idx.Cps[i].At < idx.Cps[j].At })
 	}
@@ -133,7 +114,6 @@ func (s *service) buildIndex(ctx context.Context, acc seam.SessionAccess, sess *
 			}
 		}
 	}
-	landed := s.landedOwners(sess)
 	for _, f := range all {
 		if hiddenPath(sess, f) {
 			continue
@@ -157,19 +137,9 @@ func (s *service) buildIndex(ctx context.Context, acc seam.SessionAccess, sess *
 		if !exists && row.Status == "-" {
 			continue // touched once, back to nothing: not part of the project at any point shown
 		}
-		if l, ok := landed[f]; ok {
-			// an isolated team's file: the agent whose merge last brought it
-			row.Owner, row.Task = l.agent, l.task
-			if a, cp, ok := store.LastWriter(f); ok && a == integrationAgent {
-				row.Cp = uiID(cp)
-			}
+		if a, cp, ok := store.LastWriter(f); ok {
+			row.Owner, row.Cp = a, uiID(cp) // a child's merged change is its own write (the tree writes through the checkpoint store)
 		}
-		if a, cp, ok := store.LastWriter(f); ok && (row.Owner == "" || a != integrationAgent) {
-			row.Owner, row.Cp = a, uiID(cp)
-			_, at := lastWriteIn(store, f, cp)
-			row.Task = writerTask(a, at)
-		}
-		row.Lease = s.leaseOf(sess, f)
 		c := s.classOf(sess, f)
 		row.Protected, row.Ask = c.protected, c.ask
 		idx.Tree = append(idx.Tree, row)
@@ -185,86 +155,12 @@ func version(idx wire.WsIndex) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// lastWriteIn is the agent and time of the last journaled write of path in a checkpoint.
-func lastWriteIn(store *checkpoint.Store, p, cp string) (string, time.Time) {
-	var agent string
-	var at time.Time
-	for _, w := range store.Writes(p) {
-		if w.Checkpoint == cp {
-			agent, at = w.Agent, w.At
-		}
-	}
-	return agent, at
-}
-
-// integrationAgent is the name the checkout's records give the application of an
-// isolated team's merged work.
-const integrationAgent = "integration"
-
-// owner is who landed a file in an isolated team's integration branch.
-type owner struct{ agent, task string }
-
-// landedOwners maps the files of an isolated team's merges to the last agent and task
-// that landed them (the merge queue's ledger).
-func (s *service) landedOwners(sess *session.Session) map[string]owner {
-	out := map[string]owner{}
-	q := sess.MergeQueue()
-	if q == nil {
-		return out
-	}
-	for _, l := range q.Status().Landed {
-		for _, f := range l.Files {
-			out[relToRoot(sess, f)] = owner{agent: l.Agent, task: taskID(l.Task)}
-		}
-	}
-	return out
-}
-
-// relToRoot turns a repository-relative path of an isolated team (git's view) into a
-// project path when the session works in a subdirectory of the repository.
-func relToRoot(sess *session.Session, repoRel string) string {
-	m := sess.Worktrees()
-	if m == nil || m.Repo == nil {
-		return repoRel
-	}
-	sub, err := filepath.Rel(m.Repo.Root(), resolved(sess.Root()))
-	if err != nil || sub == "." {
-		return repoRel
-	}
-	return strings.TrimPrefix(repoRel, filepath.ToSlash(sub)+"/")
-}
-
-// leaseOf is the write lease or task scope that covers a project path, if any.
-func (s *service) leaseOf(sess *session.Session, rel string) *wire.WsLease {
-	if sess.Swarm == nil || sess.Swarm.Leases == nil {
-		return nil
-	}
-	l := sess.Swarm.Leases
-	if c, ok := l.Covering(rel); ok {
-		return &wire.WsLease{Agent: c.Agent, Task: c.Task, Glob: c.Glob}
-	}
-	if holder, ok := l.Holder(filepath.Join(sess.Root(), filepath.FromSlash(rel))); ok {
-		return &wire.WsLease{Agent: holder, Glob: rel}
-	}
-	return nil
-}
-
 // dirOf is the directory part of a slash path ("" at the top).
 func dirOf(p string) string {
 	if i := strings.LastIndexByte(p, '/'); i >= 0 {
 		return p[:i]
 	}
 	return ""
-}
-
-// contains reports whether list holds s.
-func contains(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // nonNil gives an empty slice for nil, so the JSON is [] and not null.

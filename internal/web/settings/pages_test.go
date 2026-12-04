@@ -19,6 +19,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/gateway"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/skills/builtin"
+	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
@@ -89,7 +90,7 @@ func TestModelsPage(t *testing.T) {
 	if strings.Contains(string(body), "sk-canaryInError") || len(v.Errors) != 1 {
 		t.Errorf("the source's error is shown without its credential: %q", v.Errors)
 	}
-	if v.FetchedAt != at.UnixMilli() || len(v.Roles) < 8 || !slices.Contains(v.RoleOrder, "scout") || slices.Contains(v.RoleOrder, "manager") {
+	if v.FetchedAt != at.UnixMilli() || len(v.Roles) != 6 || !slices.Contains(v.RoleOrder, "judge") || slices.Contains(v.RoleOrder, "manager") || slices.Contains(v.RoleOrder, "scout") {
 		t.Errorf("fetchedAt %d roles %d order %v", v.FetchedAt, len(v.Roles), v.RoleOrder)
 	}
 	if v.Efforts[0] != "default" || len(v.Efforts) != 8 {
@@ -184,7 +185,7 @@ func TestPermissionsPageNamesTheOriginOfEveryRule(t *testing.T) {
 	if len(v.Session) != 1 || v.Session[0].Rule != "Bash(npm test)" {
 		t.Errorf("the session's own rules: %+v", v.Session)
 	}
-	if v.Mode != "default" || len(v.Modes) != 5 || len(v.Order) != 5 || v.ManagerWrites.Text != managerWritesText {
+	if v.Mode != "default" || len(v.Modes) != 5 || len(v.Order) != 5 || v.Children != childrenText {
 		t.Errorf("mode %q modes %d order %d", v.Mode, len(v.Modes), len(v.Order))
 	}
 	if !slices.Equal(v.TestsPreset.Rules, perm.TestsAllow) || v.TestsPreset.Name != "tests" {
@@ -630,5 +631,76 @@ func TestModelsOfAProviderWithoutAKeyAreNotOffered(t *testing.T) {
 	}
 	if v.Suggested != "heimdallm/meta-models/muse-spark-open-1" {
 		t.Errorf("the suggested model: %q", v.Suggested)
+	}
+}
+
+// The git mode: the Permissions page says the mode a new session reads (local by default) and where it is set; POST
+// /api/permissions/git keeps one as permissions.git in the user's file, and refuses anything but local, fork or github.
+func TestGitModeIsReadAndSaved(t *testing.T) {
+	e := newEnv(t, nil)
+	var v wire.PermissionsView
+	e.ok("GET", "/api/sessions/t1/permissions", nil, nil, &v)
+	if v.GitSaved != "local" || v.Git != "local" || v.GitFile != "" {
+		t.Fatalf("nothing set: %q %q %q", v.Git, v.GitSaved, v.GitFile)
+	}
+	var r wire.GitSaved
+	e.ok("POST", "/api/permissions/git", wire.GitSave{Mode: "fork"}, nil, &r)
+	if !r.OK || r.Saved != "fork" || r.Over != "" || r.File != "~/.sleipnir/config.json" {
+		t.Fatalf("saved: %+v", r)
+	}
+	cfg, _, err := config.Load(config.LoadOpts{Home: e.home, Cwd: e.home, UntrustedProject: true})
+	if err != nil || cfg.Permissions.Git != "fork" {
+		t.Fatalf("the file holds %q (%v)", cfg.Permissions.Git, err)
+	}
+	v = wire.PermissionsView{}
+	e.ok("GET", "/api/sessions/t1/permissions", nil, nil, &v)
+	if v.GitSaved != "fork" || v.GitFile != "~/.sleipnir/config.json" {
+		t.Fatalf("read back: %q %q", v.GitSaved, v.GitFile)
+	}
+	for _, bad := range []string{"", "gitlab", "push"} {
+		if rec := e.do("POST", "/api/permissions/git", wire.GitSave{Mode: bad}, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d", bad, rec.Code)
+		}
+	}
+}
+
+// The default permission mode: the Permissions page says the mode a new session starts in (default when nothing sets one); POST
+// /api/permissions/mode keeps one as permissions.mode in the user's file, and refuses a mode that asks nothing.
+func TestDefaultPermissionModeIsReadAndSaved(t *testing.T) {
+	e := newEnv(t, nil)
+	var v wire.PermissionsView
+	e.ok("GET", "/api/sessions/t1/permissions", nil, nil, &v)
+	if v.ModeSaved != "default" || v.ModeFile != "" {
+		t.Fatalf("nothing set: %q %q", v.ModeSaved, v.ModeFile)
+	}
+	var r wire.GitSaved
+	e.ok("POST", "/api/permissions/mode", wire.ModeSave{Mode: "accept-edits"}, nil, &r)
+	if !r.OK || r.Saved != "accept-edits" || r.Over != "" || r.File != "~/.sleipnir/config.json" {
+		t.Fatalf("saved: %+v", r)
+	}
+	v = wire.PermissionsView{}
+	e.ok("GET", "/api/sessions/t1/permissions", nil, nil, &v)
+	if v.ModeSaved != "accept-edits" || v.ModeFile != "~/.sleipnir/config.json" {
+		t.Fatalf("read back: %q %q", v.ModeSaved, v.ModeFile)
+	}
+	for _, bad := range []string{"", "sideways"} {
+		if rec := e.do("POST", "/api/permissions/mode", wire.ModeSave{Mode: bad}, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("%q: %d", bad, rec.Code)
+		}
+	}
+	// a mode that asks nothing is kept only with its confirmation, which names what it raises
+	for _, m := range []string{"bypass", "yolo"} {
+		rec := e.do("POST", "/api/permissions/mode", wire.ModeSave{Mode: m}, nil)
+		if rec.Code != http.StatusPreconditionRequired || rec.Header().Get("X-Confirm-Scope") != "mode.default:"+m || !strings.Contains(rec.Body.String(), "permission mode "+m) {
+			t.Fatalf("%s without a confirmation: %d %s", m, rec.Code, rec.Body.String())
+		}
+		r = wire.GitSaved{}
+		e.ok("POST", "/api/permissions/mode", wire.ModeSave{Mode: m}, map[string]string{web.ConfirmHeader: e.confirm("mode.default:" + m)}, &r)
+		if r.Saved != m {
+			t.Fatalf("%s confirmed: %+v", m, r)
+		}
+	}
+	if rec := e.do("POST", "/api/permissions/mode", wire.ModeSave{Mode: "bypass"}, map[string]string{web.ConfirmHeader: e.confirm("mode.default:yolo")}); rec.Code != http.StatusForbidden {
+		t.Errorf("a confirmation of another mode: %d", rec.Code)
 	}
 }

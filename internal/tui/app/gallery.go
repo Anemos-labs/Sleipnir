@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// viewChat is the View of a recording of the chat: it is not a screen of the cockpit but the chat program itself, played from a chat
+// viewChat is the View of a recording of the chat: it is not a view of watch or replay but the chat program itself, played from a chat
 // transcript (Recording.Source).
 const viewChat = "chat"
 
@@ -19,7 +19,7 @@ const viewChat = "chat"
 type Recording struct {
 	// Name is the file stem: Name.svg is the recording.
 	Name string `json:"name"`
-	// View is the screen (cockpit, cache, mail, board) and Agent the agent of the cache view. View "chat" is the chat program, played
+	// View is the screen (agents, cache) and Agent the agent of the cache view. View "chat" is the chat program, played
 	// from the transcript in Source (a path relative to the manifest) instead of from the showcase session's log.
 	View   string `json:"view"`
 	Agent  string `json:"agent,omitempty"`
@@ -151,7 +151,7 @@ func (r Recording) durations(from, length, hold *time.Duration) error {
 	return nil
 }
 
-// RenderGallery draws every recording of the manifest and returns the SVGs by file name (Name.svg): the cockpit's from the session log
+// RenderGallery draws every recording of the manifest and returns the SVGs by file name (Name.svg): the views' from the session log
 // at logPath, the chat's from the transcript each of them names.
 func RenderGallery(logPath string, recs []Recording) (map[string]string, error) {
 	out := make(map[string]string, len(recs))

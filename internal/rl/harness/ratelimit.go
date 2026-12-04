@@ -8,9 +8,9 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
-// RateLimit paces the requests of every rollout that shares it. A swarm's governor limits one swarm; with many
-// rollouts in flight each has its own, so the endpoint saw their sum, and a benchmark run at --concurrency 8 against a
-// limit of 600 a minute was a rate-limit test of the endpoint. One RateLimit given to the Harness is the whole run's.
+// RateLimit paces the requests of every rollout that shares it. With many rollouts in flight the endpoint sees the sum of
+// their requests, so a limit that each rollout kept on its own would let a run at --concurrency 8 send eight times the
+// limit. One RateLimit given to the Harness is the whole run's.
 type RateLimit struct {
 	mu       sync.Mutex
 	interval time.Duration

@@ -221,6 +221,9 @@ func running(b *Box, s string) bool {
 }
 
 func TestCloseRemovesTheContainer(t *testing.T) {
+	// what is tested is that Close removes the container, not how fast an engine shared with the rest of a test run does it
+	defer func(d time.Duration) { removeTimeout = d }(removeTimeout)
+	removeTimeout = 3 * time.Minute
 	dir := t.TempDir()
 	b := startBox(t, dir, false)
 	if err := b.Close(); err != nil {

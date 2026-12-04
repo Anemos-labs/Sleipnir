@@ -170,6 +170,15 @@ func Duration(d time.Duration) string {
 	return fmt.Sprintf("%dd%02dh", h/24, h%24)
 }
 
+// Elapsed formats how long a turn took, in whole seconds as the chat of both interfaces says it under a turn: "0s", "4s", "45s",
+// "2m05s", "1h03m".
+func Elapsed(d time.Duration) string {
+	if d = d.Round(time.Second); d < 10*time.Second && d >= 0 {
+		return strconv.Itoa(int(d/time.Second)) + "s"
+	}
+	return Duration(d)
+}
+
 // Tokens formats a token count with a unit: "812", "1.2k", "12.1k", "999.9k", "1.2M", "3.4B". Above 999 it always has one
 // decimal, so a column of counts keeps its shape. It rounds to the unit shown and carries (999,960 is "1.0M"). A negative
 // count is written with a leading "-".

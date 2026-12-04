@@ -46,6 +46,6 @@ Break the work into tracer-bullet slices:
 
 Group slices into milestones. Each milestone has acceptance criteria that someone who did not build it can check by observation: a command and its expected output, a page and what it must show, a test suite that must pass, a measured limit ("lists 10 000 rows in under 200 ms"). A milestone whose flows cross parts (a page that calls the API) is checked by an end-to-end run of the assembled program, with the real server, from a clean start ("signed out, sign in through the form, create a record, see it in the list with the values entered"), never by unit tests of each side alone. "Works well" or "is polished" is not a criterion; "every screen has loading, empty and error states, screenshotted at 375 and 1440 pixels in both themes" is.
 
-## In a team
+## With child agents
 
-The spec becomes the agreement of a planning task: interfaces and data shapes, ownership of each slice by role and files, acceptance criteria, and how the result is verified. The manager turns slices into tasks with the blocking edges as dependencies and copies the acceptance criteria into each task verbatim.
+The spec is what the agent that coordinates the work hands out: interfaces and data shapes, which files each slice owns, acceptance criteria, and how the result is verified. It starts a child agent for each slice with the agent tool once the slices that block it are merged, and copies the slice's acceptance criteria into the child's brief verbatim.

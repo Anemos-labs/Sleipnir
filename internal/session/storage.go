@@ -20,7 +20,7 @@ import (
 // Storage: what the harness keeps in its data directory, and the cleanup of it (docs/STORAGE.md).
 //
 // Everything the harness writes for itself is under one directory, <state> ($SLEIPNIR_HOME, else ~/.sleipnir): the settings and
-// credentials, the recorded sessions (each with its scratch directory, tmp/), the worktrees of isolated teams, the memories, the
+// credentials, the recorded sessions (each with its scratch directory, tmp/), the worktrees of child agents, the memories, the
 // launchers of plugins and the RL work directories. The worktrees and the scratch directories grow without end when nothing removes
 // them, and a session can do without them. The cleanup reclaims them, by itself at most once a day (AutoClean, run by `sleipnir web`)
 // and when asked (`sleipnir storage clean`):
@@ -75,7 +75,7 @@ func StorageUsage(home string) (areas []StorageArea, total int64) {
 			Bytes: scratch, Cleaned: true})
 	}
 	trees := WorktreesDir(home)
-	add(StorageArea{Key: "worktrees", Name: "worktrees", What: "isolated teams' worktrees", Path: trees, Bytes: DirSize(trees), Cleaned: true})
+	add(StorageArea{Key: "worktrees", Name: "worktrees", What: "child agents' worktrees", Path: trees, Bytes: DirSize(trees), Cleaned: true})
 	rl := filepath.Join(state, "rl-work")
 	add(StorageArea{Key: "rl-work", Name: "rl work", What: "RL episode workspaces (sleipnir rl)", Path: rl, Bytes: DirSize(rl)})
 	known := int64(0)
@@ -105,7 +105,7 @@ type CleanOptions struct {
 	Sessions  bool
 	OlderThan time.Duration
 	Keep      int
-	// TreesIdle is how long a stopped session must have gone unwritten for the trees of its team that hold nothing of their own to
+	// TreesIdle is how long a stopped session must have gone unwritten for its worktrees that hold nothing of their own to
 	// be removed; 0 leaves them.
 	TreesIdle time.Duration
 	// Live are the sessions this process hosts: never touched, and counted among the newest.
@@ -313,7 +313,7 @@ func reclaimIdleTrees(ctx context.Context, home string, now time.Time, o CleanOp
 		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() || !hasLog(dir) || now.Sub(lastWritten(dir)) < o.TreesIdle {
 			continue
 		}
-		record, _, err := readIsolation(dir)
+		record, err := readIsolation(dir)
 		if err != nil || record == nil || !exists(record.Dir) || DirSize(record.Dir) == 0 {
 			continue
 		}

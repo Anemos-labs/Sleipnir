@@ -1,22 +1,22 @@
 /* 85-ui-approvals.js: SL.ui.approvals, the approval question and the cross-session inbox.
  *
  * The question box names the agent, the operation and its scope, shows the command and why it asks, and offers the three real choices.
- * Security rule (product requirement): an answer is accepted only after the keyboard has been QUIET for ~0.8 s since the question was shown
- * or since the last key; until then the buttons are inert and the meter fills. Text typed ahead goes to the prompt and never answers.
- * The same rule governs the inbox, which can answer a question of a background session. Several questions are asked one at a time.
- * The server keeps its own floor (350 ms, `409 too_soon`): the meter re-arms when it refuses. The header says what the question is
+ * Security rule (product requirement): a key answers only on the question's own focused card, and only after the keyboard has been
+ * QUIET for ~0.8 s since the question was shown or since the last key elsewhere; the meter fills meanwhile. Text typed ahead goes to the
+ * prompt and never answers. A tap or a click is deliberate and answers at once. The same rule governs the inbox, which can answer a
+ * question of a background session. Several questions are asked one at a time. The server keeps its own floor (350 ms, `409 too_soon`):
+ * an answer it refuses for that is sent again once the floor has passed. The header says what the question is
  * about (a command, an edit, a fetch, project files or a tool server). A question that can offer it gets the TUI's fourth answer,
  * builds and tests for the session (on screen 3, on the wire choice 4; No is 4 and Esc). An edit, a write or a patch shows the change
  * it asks to make.
  * What a question shows is shown whole and stays in reach: the command, the change and the reason each scroll on their own with every
  * character wrapped, and a long one says how many lines and bytes it has and offers its end in one press (a dangerous last line is never
- * below the fold unannounced). Answer 2 names the exact rules it remembers. A key answers only a question that is on screen: with the
- * rail folded away, a question opens it, and a key press opens it instead of answering. The command, the rule, the path, the scope
+ * below the fold unannounced). Answer 2 names the exact rules it remembers. A key answers only a question that is on screen: while a
+ * page covers the conversation, a key press brings the conversation back instead of answering. The command, the rule, the path, the scope
  * and the reason are drawn left to right in the order they are written (CSS bidi override: a right-to-left word cannot trade places
  * with its neighbour), and every character that is not ASCII is marked with its code point (a look-alike letter is noticed).
- * A replay pauses answering and says so over the question, with Go live. A question the manager answered (`by: manager`) is never a
- * card: its decision joins one collapsed line of the manager's decisions. Needs you (the session strip, the left rail) says on every
- * view how many questions wait and how long the oldest has, and goto() brings that question forward; a browser notification (off by
+ * A replay never blocks an answer: it says so over the question, with Go live, and an answer takes the view live first. Needs you (the sidebar) says on every
+ * page how many questions wait and how long the oldest has, and goto() brings that question forward; a browser notification (off by
  * default) comes once per question that waits too long while the page is out of sight. */
 (function (SL) {
   'use strict';
@@ -59,7 +59,7 @@
   /** A character that is marked: anything outside printable ASCII, except a newline and a tab. */
   const marked = cp => cp > 0x7E || (cp < 0x20 && cp !== 0x0A && cp !== 0x09);
   const MARK_RUNS = 4000;
-  /** A directional formatting character: marked on its own, so its mark (an isolate, see 60-rail.css) holds its effect to nothing but itself. */
+  /** A directional formatting character: marked on its own, so its mark (an isolate, see 50-chat.css) holds its effect to nothing but itself. */
   const BIDI = cp => cp === 0x061C || cp === 0x200E || cp === 0x200F || (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069);
   /**
    * The markup of a text with every character outside printable ASCII marked: a run of them is one <mark class="nca"> whose title names
@@ -108,7 +108,7 @@
       case 'trust': return 'wants to use this project\'s files';
       case 'mcp': return 'wants to start a tool server';
       case 'read': return 'wants to read a file';
-      case 'other': return 'wants to use a tool';
+      case 'other': return q.tool === 'pentest-target' ? 'asks whether you may have this tested' : 'wants to use a tool';
       default: return 'wants to run a command';
     }
   }
@@ -151,57 +151,77 @@
   function openWhole(q) { ui.modal({ title: 'The change', kicker: String(q.agent) + (q.task ? ' · ' + q.task : ''), desc: (q.path || '') + ' · as the agent asks to make it', wide: true, color: 'var(--warm)', body: '<div class="diff">' + diffLines(q.change) + '</div>' }); }
   const roTitle = S => S && S.readOnly ? (S.follow ? 'watching ' + S.sid + ' · read-only · the run belongs to another process' : 'a recorded session is read-only') : '';
   /** The words of the meter once the keys answer: the keys this question takes. */
-  const readyText = q => { const k = ['1'].concat(offersTwo(q) ? ['2'] : [], ['3'], q.offersTests ? ['4'] : []); return 'ready: press ' + k.slice(0, -1).join(', ') + ' or ' + k[k.length - 1] + ' (esc is ' + (q.offersTests ? 4 : 3) + ')'; };
+  const readyText = q => { const k = ['1'].concat(offersTwo(q) ? ['2'] : [], ['3'], q.offersTests ? ['4'] : []); return 'tap, or with the question focused press ' + k.slice(0, -1).join(', ') + ' or ' + k[k.length - 1] + ' (esc is ' + (q.offersTests ? 4 : 3) + ')'; };
+  /** One answer button: its key, its words, and an accessible name that says both. */
+  const optBtn = (choice, key, words, cls, dis, extra) => '<button class="qopt' + (cls ? ' ' + cls : '') + '" type="button" data-choice="' + choice + '" aria-label="' + esc(words + ' (key ' + key + (choice === 3 ? ' or Esc' : '') + ')') + '"' + dis + '><kbd aria-hidden="true">' + key + '</kbd><span>' + esc(words) + (extra ? ' <small>' + esc(extra) + '</small>' : '') + '</span></button>';
   const opts = (q, pre, S) => { const ro = roTitle(S), dis = ro ? ' disabled title="' + esc(ro) + '"' : '', four = !!q.offersTests, two = offersTwo(q);
-    return '<div class="qopts" data-q="' + esc(q.id) + '">' +
-    '<button class="qopt" type="button" data-choice="1" aria-disabled="true"' + dis + '><kbd>1</kbd><span>Yes</span></button>' +
-    (two ? '<button class="qopt" type="button" data-choice="2" aria-disabled="true"' + dis + '><kbd>2</kbd><span>' + esc(choiceText(q, 2)) + '</span></button>' + ruleHtml(q) : '') +
-    (four ? '<button class="qopt" type="button" data-choice="4" aria-disabled="true"' + dis + '><kbd>3</kbd><span>' + esc(TESTS) + '</span></button>' : '') +
-    '<button class="qopt no" type="button" data-choice="3" aria-disabled="true"' + dis + '><kbd>' + (four ? 4 : 3) + '</kbd><span>No, and tell Sleipnir what to do instead <small>(esc)</small></span></button></div>' +
-    '<div class="qmeter" data-m="' + esc(q.id) + '" data-ready="' + esc(readyText(q)) + '"><span class="bar"><i></i></span><span class="qmt">your typing goes to the prompt until you pause</span></div>'; };
+    return '<div class="qopts" data-q="' + esc(q.id) + '" role="group" aria-label="Answer">' +
+    optBtn(1, 1, 'Yes', '', dis) +
+    (two ? optBtn(2, 2, choiceText(q, 2), '', dis) + ruleHtml(q) : '') +
+    (four ? optBtn(4, 3, TESTS, '', dis) : '') +
+    optBtn(3, four ? 4 : 3, 'No, and tell Sleipnir what to do instead', 'no', dis, '(esc)') + '</div>' +
+    '<div class="qmeter" data-m="' + esc(q.id) + '" data-ready="' + esc(readyText(q)) + '"><span class="bar"><i></i></span><span class="qmt">' + WAIT_TEXT + '</span></div>'; };
+  /** What the meter says while the keys wait: a tap or a click always answers. */
+  const WAIT_TEXT = 'tap or click to answer; keys answer once you stop typing';
 
   /** Is the answer UI of question qid armed (keyboard quiet for QUIET s since it appeared)? Returns {armed, frac}. */
   function arm(qid) {
     const T = SL.time.T, t0 = Math.max(shown[qid] == null ? T.wall : shown[qid], T.quietSince), frac = Math.min(1, (T.wall - t0) / 1000 / QUIET);
     return { armed: frac >= 1, frac };
   }
-  /** Is el laid out and visible (not inside a folded rail, a hidden pane or anything else that is display:none or hidden)? */
+  /** Is el laid out and visible (not under a page that covers the conversation, nor anything else that is display:none or hidden)? */
   function onScreen(el) { if (!el || !el.isConnected || !el.getClientRects().length) return false; const cs = getComputedStyle(el); return cs.visibility !== 'hidden' && cs.display !== 'none'; }
-  /** Bring the rail and its question on screen (the shell's own expand; on a phone, its pane). */
-  function openRail(pane) { if (!ui.rail) return; if (pane && ui.rail.open) ui.rail.open(); else if (ui.rail.expand) ui.rail.expand(); }
+  /** Bring the conversation and its question on screen (a page that covers it goes back to the conversation). */
+  function openRail(pane) { if (pane && SL.views && SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat'); }
   /** The question strip of the active session, when one is in the DOM. */
   const stripEl = () => $('#qSlot .qstrip');
+  /** The scope as a question shows it. A child works in a copy of the project that the harness made: where that lies does not help to
+   *  answer, and its path took five lines of the card; it is in the tooltip. */
+  function scopeHtml(scope) {
+    const m = /^([\s\S]*) \(in (\S+)'s worktree ([^()]+)\)$/.exec(String(scope));
+    return m ? mark(m[1]) + ' <span title="' + esc(m[3]) + '">(' + esc(m[2]) + '’s own copy of the project)</span>' : mark(scope);
+  }
   function paintMeters(scopeEl) {
     $$('.qmeter', scopeEl).forEach(mt => {
       const qid = mt.dataset.m; if (shown[qid] == null || !onScreen(mt)) shown[qid] = SL.time.T.wall; const a = arm(qid), S = SL.sessions.active, rep = S && S.replay;
-      const ok = a.armed && !rep; mt.classList.toggle('ready', ok); $('.bar i', mt).style.width = (a.frac * 100) + '%';
-      const t = rep ? 'replay: go live to answer' : ok ? (mt.dataset.ready || 'ready: press 1, 2 or 3 (esc is 3)') : 'your typing goes to the prompt until you pause'; const el = $('.qmt', mt); if (el.textContent !== t) el.textContent = t;
-      const box = mt.previousElementSibling; if (box && box.classList.contains('qopts')) $$('.qopt', box).forEach(b => b.setAttribute('aria-disabled', ok ? 'false' : 'true'));
-      /* the strip of the active session says over the question that a replay pauses answering, with the way back */
+      const ok = a.armed; mt.classList.toggle('ready', ok); $('.bar i', mt).style.width = (a.frac * 100) + '%';
+      const t = rep ? 'replay: answering takes the view live' : ok ? (mt.dataset.ready || 'tap, or press 1, 2 or 3 (esc is 3)') : WAIT_TEXT; const el = $('.qmt', mt); if (el.textContent !== t) el.textContent = t;
+      /* the strip of the active session says over the question that the view is a replay and that an answer takes it live */
       const st = mt.closest('.qstrip'), rb = st && $('.qreplay', st); if (rb && rb.hidden !== !rep) { rb.hidden = !rep; st.classList.toggle('replay', !!rep); }
     });
   }
-  /** Answer if armed; otherwise explain. choice 3 asks for the instruction first (in the strip or the inbox row). */
-  function answer(S, q, choice, boxEl) {
-    const rep = S === SL.sessions.active && S.replay; if (rep) { ui.toast('go live to answer: a replay never changes the session', 'warm'); return false; }
-    const a = arm(q.id); if (!a.armed) { ui.toast('the buttons wake up when the keyboard has been quiet for a moment', 'warm'); return false; }
+  /** Answer. A key (byKey) answers only once the keyboard has been quiet (arm); a tap or a click always answers. choice 3 asks for the
+   *  instruction first (in the strip or the inbox row). */
+  function answer(S, q, choice, boxEl, byKey) {
+    /* a question is live even while the view replays the past: answering it takes the view back to the live edge first */
+    if (S === SL.sessions.active && S.replay) { S.goLive(); S.touch(); ui.toast('back to live: the replay stopped so the answer reaches the run', 'ok'); }
+    if (byKey && !arm(q.id).armed) { ui.toast('keys answer once you have stopped typing for a moment; a tap or a click answers at once', 'warm'); return false; }
     if (S.readOnly) { ui.toast(roTitle(S), 'warm'); return false; }
     if (choice === 2 && !offersTwo(q)) return false;   /* nothing would be remembered: the question takes no answer 2 */
     if (choice === 3 && boxEl) { tellInstead(S, q, boxEl); return true; }
     const r = SL.act.answerQuestion(q.id, choice, undefined, S.id); if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); return false; } delete shown[q.id];
     ui.toast(choice === 3 ? 'told ' + q.agent + ' what to do instead' : 'answered ' + keyOf(q, choice) + ': ' + q.agent + (q.kind && q.kind !== 'command' ? ' goes ahead' : ' runs the command'), 'ok'); return true;
   }
+  /** The instruction being written for each question (by question id) and whether its box is open: a redraw of the strip or the
+   *  inbox puts both back, so nothing typed is lost, and an empty instruction is never sent in the person's name. */
+  const tells = {};
   function tellInstead(S, q, boxEl) {
     boxEl.innerHTML = '<div class="field" style="margin:0"><input class="tellIn" type="text" placeholder="tell Sleipnir what to do instead" aria-label="Tell Sleipnir what to do instead"></div><div class="row2"><button class="btn pri tellSend" type="button">Send to ' + esc(q.agent) + ' <kbd>⏎</kbd></button><button class="btn tellBack" type="button">Back <kbd>esc</kbd></button></div>';
-    const inp = $('.tellIn', boxEl); inp.focus();
-    const send = () => { delete boxEl.dataset.tell; SL.act.answerQuestion(q.id, 3, inp.value.trim() || 'don’t do that: find another way', S.id); delete shown[q.id]; ui.toast('told ' + q.agent + ' what to do instead', 'ok'); if (boxEl._afterTell) boxEl._afterTell(); };
-    $('.tellSend', boxEl).addEventListener('click', send);
-    inp.addEventListener('keydown', e => { SL.time.noteKey(); if (e.key === 'Enter') { e.preventDefault(); send(); } else if (e.key === 'Escape') { e.stopPropagation(); back(); } });
-    const back = () => { shown[q.id] = SL.time.T.wall; delete boxEl.dataset.tell; if (boxEl._back) boxEl._back(); if (boxEl._afterTell) boxEl._afterTell(); };
+    const inp = $('.tellIn', boxEl), sendB = $('.tellSend', boxEl); tells[q.id] = tells[q.id] || { text: '' }; inp.value = tells[q.id].text; inp.focus();
+    const sync = () => { tells[q.id].text = inp.value; sendB.setAttribute('aria-disabled', inp.value.trim() ? 'false' : 'true'); }; sync();
+    inp.addEventListener('input', sync);
+    const send = () => {
+      const text = inp.value.trim(); if (!text) { ui.toast('type what ' + q.agent + ' should do instead, or press Back', 'warm'); inp.focus(); return; }
+      const r = SL.act.answerQuestion(q.id, 3, text, S.id); if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); return; }
+      delete boxEl.dataset.tell; delete tells[q.id]; delete shown[q.id]; ui.toast('told ' + q.agent + ' what to do instead', 'ok'); if (boxEl._afterTell) boxEl._afterTell();
+    };
+    sendB.addEventListener('click', send);
+    inp.addEventListener('keydown', e => { SL.time.noteKey(); if (e.key === 'Enter' && !U.composing(e)) { e.preventDefault(); send(); } else if (e.key === 'Escape') { e.stopPropagation(); back(); } });
+    const back = () => { shown[q.id] = SL.time.T.wall; delete tells[q.id]; delete boxEl.dataset.tell; if (boxEl._back) boxEl._back(); if (boxEl._afterTell) boxEl._afterTell(); };
     $('.tellBack', boxEl).addEventListener('click', back); boxEl.dataset.tell = '1';
   }
 
-  /* ---------- the strip in the rail (active session) ---------- */
+  /* ---------- the strip under the conversation (active session) ---------- */
   /** The "+N waiting" line of a strip that stays as it is. */
   const moreText = n => n > 0 ? '+' + n + ' waiting: asked one at a time' : '';
   /** Say a new question once (role=alert), never the ticking parts of the strip. */
@@ -219,13 +239,7 @@
       let key = '', html = '';
       if (done) {
         const wall = SL.time.T.wall, t0 = shown['_d' + done.id] == null ? (shown['_d' + done.id] = wall) : shown['_d' + done.id], left = DONE_MS - (wall - t0);
-        if (left > 0 && done.by === 'manager') {
-          /* the manager answered: one collapsed line of its recent decisions, never a card the person has to read */
-          const recent = mgrRecent(m), tot = mgrRecentCount(m);
-          key = 'm' + done.id + '|' + recent.length + '|' + tot.n + '|' + (slot._mgrOpen ? 1 : 0);
-          html = recent.length ? mgrHtml(recent, !!slot._mgrOpen, 'qmgr qdone', tot) : '';
-          if (slot._k !== key) { clearTimeout(slot._t); const id = done.id; slot._t = setTimeout(() => { slot._t = 0; if (slot._mgrOpen) shown['_d' + id] = SL.time.T.wall; else shown['_d' + id] = -Infinity; const A = SL.sessions.active; if (A) render(A, A.wm); }, left + 50); }
-        } else if (left > 0) {
+        if (left > 0) {
           key = 'd' + done.id + done.answered;
           html = '<div class="qdone"><b>' + (done.by && done.by !== 'you' ? '⊘' : '✓') + '</b><span><b style="color:var(--fg)">' + (done.by && done.by !== 'you' ? esc(BY[done.by] || 'refused') : esc(String(keyOf(done, done.answered))) + ' ' + esc(choiceText(done, done.answered))) + '</b><br><span class="dim">' + esc(done.agent) + (done.task ? ' · ' + esc(done.task) : '') + ' · <span class="mono">' + esc(clip1(done.cmd, 160)) + '</span></span></span></div>';
           if (slot._k !== key) { clearTimeout(slot._t); const id = done.id; slot._t = setTimeout(() => { slot._t = 0; shown['_d' + id] = -Infinity; const A = SL.sessions.active; if (A) render(A, A.wm); }, left + 50); }
@@ -237,58 +251,49 @@
     const key = 'q' + q.id + '|' + S.id, waiting = calc.waiting(m) - 1, cur = $('.qstrip', slot);
     if (slot._k === key && cur) { if (slot._w !== waiting) { slot._w = waiting; let mo = $('.qmore', cur); if (!mo && waiting > 0) { mo = document.createElement('div'); mo.className = 'qmore'; $('.qhd', cur).after(mo); } if (mo) { mo.textContent = moreText(waiting); mo.hidden = !(waiting > 0); } } return; }
     slot._k = key; slot._w = waiting;
-    /* a question that arrives while the rail is folded away opens it: the full question is what the person answers */
-    const app = $('#app'); if (app && app.dataset.rail === 'min') openRail(false);   /* in a replay too: the banner over it says how to answer */
     announce(q.agent + ' asks: ' + clip1(q.cmd, 200) + (waiting > 0 ? ' (' + waiting + ' more waiting)' : ''));
     const A = m.ag[q.agent];
-    slot.innerHTML = '<section class="qstrip" tabindex="-1" role="group" aria-label="Approval question from ' + esc(q.agent) + '" aria-describedby="qWhy">' + REPLAY_HTML + '<div class="qhd"><div><span class="qk">' + esc(q.agent) + ' · ' + esc(A ? A.role : '') + (q.task ? ' · ' + esc(q.task) : '') + '</span><b>' + wants(q) + '</b></div><span class="qw">waiting for you: 0s</span></div>' + (waiting > 0 ? '<div class="qmore">' + moreText(waiting) + '</div>' : '') +
-      cmdHtml(q) + changeHtml(q) + (q.scope ? '<div class="qscope"><b>scope</b><span class="qsv">' + mark(q.scope) + '</span></div>' : '') + whyHtml(q, 'qWhy') + '<div class="qbox">' + opts(q, null, S) + '</div></section>';
-    const strip = $('.qstrip', slot), box = $('.qbox', strip), render2 = () => { box.innerHTML = opts(q, null, S); wire(); }; box._back = render2;
+    slot.innerHTML = '<section class="qstrip" tabindex="-1" role="group" aria-label="Approval question from ' + esc(q.agent) + '" aria-describedby="qWhy">' + REPLAY_HTML + '<div class="qhd"><div><span class="qk">' + esc(q.agent === 'main' ? 'main agent' : q.agent) + (A && A.work ? ' · ' + esc(A.work) : '') + '</span><b>' + wants(q) + '</b></div><span class="qw">waiting for you: 0s</span></div>' + (waiting > 0 ? '<div class="qmore">' + moreText(waiting) + '</div>' : '') +
+      cmdHtml(q) + changeHtml(q) + (q.scope ? '<div class="qscope"><b>scope</b><span class="qsv">' + scopeHtml(q.scope) + '</span></div>' : '') + whyHtml(q, 'qWhy') + '<div class="qbox">' + opts(q, null, S) + '</div></section>';
+    const strip = $('.qstrip', slot), box = $('.qbox', strip), render2 = () => { box.innerHTML = opts(q, null, S); wire(); }; box._back = () => { render2(); const no = $('.qopt.no', box); if (no) no.focus(); };   /* back from the instruction box: the keyboard is where it left the card */
     const wb = $('[data-whole]', strip); if (wb) wb.addEventListener('click', () => openWhole(q));
     function wire() { $$('.qopt', box).forEach(b => b.addEventListener('click', () => answer(S, q, +b.dataset.choice, box))); }
     wire(); shown[q.id] = shown[q.id] == null ? SL.time.T.wall : shown[q.id];
+    strip.addEventListener('keydown', e => cardKey(e, S, q, box));
+    if (tells[q.id]) tellInstead(S, q, box);   /* a redraw keeps an instruction being written */
   }
-  /** The banner over a question while the view is a replay: answering is paused until the view goes live (paintMeters shows it). */
-  const REPLAY_HTML = '<div class="qreplay" role="alert" hidden><b>Replay:</b> <span>answers are paused</span> <button class="btn sm pri" type="button" data-golive>Go live</button></div>';
-  /** The manager's decisions since the person last answered a question themselves (the tail of m.mgrDec). */
-  function mgrRecent(m) {
-    const mine = (m.qs || []).filter(x => x.answered && x.by !== 'manager').reduce((t, x) => Math.max(t, x.tAns == null ? -Infinity : x.tAns), -Infinity);
-    return (m.mgrDec || []).filter(d => d.t >= mine);
-  }
-  /** How many decisions mgrRecent stands for: {n, d (denied)}, counted as they came (its list keeps only the newest). */
-  function mgrRecentCount(m) { const k = m.decMark || { n: 0, d: 0 }; return { n: Math.max(0, (m.nMgrDec || 0) - k.n), d: Math.max(0, (m.nMgrDen || 0) - k.d) }; }
-  /** The words of a list of the manager's decisions: "the manager approved N actions", or with a denial "the manager answered N questions:
-   *  A approved, D denied". tot ({n, d}) is how many decisions the list stands for when it keeps only the newest of them. */
-  function mgrLabel(list, tot) {
-    const n = tot && tot.n >= list.length ? tot.n : list.length, d = tot && tot.n >= list.length ? tot.d : list.filter(x => !x.ok).length, a = n - d, pl = (k, w) => k + ' ' + w + (k === 1 ? '' : 's');
-    return d ? 'the manager answered ' + pl(n, 'question') + ': ' + a + ' approved, ' + d + ' denied' : 'the manager approved ' + pl(n, 'action');
-  }
-  /**
-   * The manager's decisions as one collapsed line ("the manager approved N actions ▸") that opens to the list: the agent, the command and
-   * approved or denied. cls is the class of the box (in the chat a row, in the rail a quiet line); tot ({n, d}) is how many decisions the
-   * list stands for when it keeps only the newest (mgrLabel). Every text is escaped.
-   */
-  function mgrHtml(list, open, cls, tot) {
-    const all = tot && tot.n >= list.length ? tot.n : list.length, shown = Math.min(60, list.length);
-    const rows = list.slice(-60).map(d => '<li><b style="color:' + U.agCol(d.agent) + '">' + esc(d.agent || '?') + '</b>' + (d.task ? ' <span class="dim">' + esc(d.task) + '</span>' : '') + ' <span class="mono">' + esc(clip1(d.cmd, 160)) + '</span> ' + (d.ok ? '<span class="ok">approved</span>' : '<span class="err">denied</span>') + '</li>').join('');
-    return '<div class="' + cls + '"><button class="qmgr-t" type="button" data-mgrtog aria-expanded="' + open + '"><span class="lg" aria-hidden="true">' + (list.some(d => !d.ok) ? '⊘' : '✓') + '</span><span>' + esc(mgrLabel(list, tot)) + '</span><span class="dx" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button><ol class="qmgr-l"' + (open ? '' : ' hidden') + '>' + (all > shown ? '<li class="dim">' + (all - shown) + ' earlier ones are in the log</li>' : '') + rows + '</ol></div>';
-  }
-  /** Who closed a question when it was not the person (the `by` of an answer event). */
-  const BY = { manager: 'answered by the manager', timeout: 'refused: nobody answered in time', canceled: 'refused: canceled (the turn stopped, or the question could not be shown)', closed: 'refused: the session closed', nobody: 'refused: no page was open to answer' };
-  /** The command: every line and every character of it, in a block of its own scroll; a long one has its length and its end above it. */
-  const cmdHtml = q => { const m = markNonAscii(q.cmd); return lenLine(q.cmd, 'the command') + '<div class="qcmd qblk"><i>' + mark(q.cwd || '.') + ' $</i> ' + m.html + '</div>' + markNote(m); };
+  /** The banner over a question while the view is a replay: an answer takes the view live (paintMeters shows it). */
+  const REPLAY_HTML = '<div class="qreplay" role="alert" hidden><b>Replay:</b> <span>the view shows the past; an answer takes it live</span> <button class="btn sm pri" type="button" data-golive>Go live</button></div>';
+  const BY = { timeout: 'refused: nobody answered in time', canceled: 'refused: canceled (the turn stopped, or the question could not be shown)', closed: 'refused: the session closed', nobody: 'refused: no page was open to answer' };
+  /** The command: every line and every character of it, in a block of its own scroll; a long one has its length and its end above it.
+   *  Only a command has a shell's prompt in front of it (its directory and $); any other request (a write, a fetch) is the tool's words. */
+  const cmdHtml = q => { const m = markNonAscii(q.cmd), sh = !q.kind || q.kind === 'command'; return lenLine(q.cmd, sh ? 'the command' : 'the request') + '<div class="qcmd qblk">' + (sh ? '<i>' + mark(q.cwd || '.') + ' $</i> ' : '') + m.html + '</div>' + markNote(m); };
   /** Why it asks, in a block of its own scroll (a reason can be as long as the command it explains). */
   const whyHtml = (q, id) => lenLine(q.why, 'the reason') + '<div class="qwhy qblk"' + (id ? ' id="' + id + '"' : '') + '><b>why it asks</b>' + mark(q.why) + '</div>';
-  ui.approvals = { render, arm, answer, paintMeters, shown, wants, choiceText, keyOf, choiceOfKey, offersTwo, diffLines, parseDiff, counts, ruleList, mgrHtml, mgrLabel, mgrRecent, mgrRecentCount, html: { cmd: cmdHtml, why: whyHtml, change: changeHtml, opts } };
+  ui.approvals = { render, arm, answer, paintMeters, shown, wants, choiceText, keyOf, choiceOfKey, offersTwo, diffLines, parseDiff, counts, ruleList, html: { cmd: cmdHtml, why: whyHtml, change: changeHtml, opts } };
   /**
-   * Keys 1/2/3 (4 with the fourth answer) and Esc answer the front question of the active session: only when it is on screen and armed.
-   * Returns true when the key answered, 'opened' when the question was not on screen (the rail was folded away or another pane was in
-   * front): the key then opens the rail and starts the quiet period again instead of answering; false when the key is not for a question.
+   * Keys 1/2/3 (4 with the fourth answer) and Esc answer a question whose card (or one of its buttons) has the focus, once the keyboard
+   * has been quiet (arm): a key typed in the message box never reaches a card, and one typed just before the focus moved there does not
+   * answer. Esc in the instruction box goes back instead. Returns true when the key was taken.
+   */
+  function cardKey(e, S, q, box) {
+    if (e.ctrlKey || e.altKey || e.metaKey || U.composing(e)) return false;
+    const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return false;
+    const k = e.key; if (!(k === '1' || (k === '2' && offersTwo(q)) || k === '3' || k === 'Escape' || (k === '4' && q.offersTests))) return false;
+    if (box.dataset.tell || q.answered) return false;
+    e.preventDefault(); e.stopPropagation();
+    return answer(S, q, k === 'Escape' ? 3 : choiceOfKey(q, +k), box, true);
+  }
+  ui.approvals.cardKey = cardKey;
+  /**
+   * The key answer of the front question of the active session (what cardKey does for a focused card, and what a test presses): only
+   * when it is on screen and armed.
+   * Returns true when the key answered, 'opened' when the question was not on screen (a page covered the conversation): the key then
+   * shows the conversation and starts the quiet period again instead of answering; false when the key is not for a question.
    */
   ui.approvals.tryKey = function (key) {
     const S = SL.sessions.active, q = S && S.wm ? calc.openQuestion(S.wm) : null; if (!q) return false;
     if (!(key === '1' || (key === '2' && offersTwo(q)) || key === '3' || key === 'Escape' || (key === '4' && q.offersTests))) return false;
-    if (S.replay) return false;
     if (!onScreen(stripEl())) { openRail(true); shown[q.id] = SL.time.T.wall; return 'opened'; }
     const a = arm(q.id); if (!a.armed) return false; const slot = $('#qSlot'), box = $('.qbox', slot); if (box && box.dataset.tell) return false;
     if (key === '1' || key === '2' || key === '3' || (key === '4' && q.offersTests)) { answer(S, q, choiceOfKey(q, +key), box); return true; } if (key === 'Escape') { answer(S, q, 3, box); return true; } return false;
@@ -302,7 +307,7 @@
     function html() {
       const nd = SL.sessions.needs();
       return '<div class="ibx-h"><b>Needs you</b><span class="dim">' + nd.length + ' open question' + (nd.length === 1 ? '' : 's') + ' · answering follows the same quiet-period rule</span><button class="btn sm" type="button" data-close>esc</button></div>' +
-        (nd.length ? nd.map(({ S, q, waiting }) => '<div class="ibx" data-sid="' + esc(S.id) + '" data-qid="' + esc(q.id) + '"><div class="ibx-t"><b style="color:var(--c-mgr)">' + esc(S.name) + '</b> <span class="dim">› ' + esc(q.agent) + (q.task ? ' · ' + esc(q.task) : '') + '</span>' + (waiting > 1 ? '<span class="tag warm">+' + (waiting - 1) + ' waiting</span>' : '') + '<button class="btn sm" type="button" data-open>Open session</button></div>' + cmdHtml(q) + changeHtml(q) + (q.scope ? '<div class="qscope"><b>scope</b><span class="qsv">' + mark(q.scope) + '</span></div>' : '') + whyHtml(q) + '<div class="qbox">' + opts(q, null, S) + '</div></div>').join('') : '<p class="stubnote" style="padding:14px 12px;margin:0">Nothing waits for you. A question in any session, background ones included, shows up here with a badge on its tab.</p>') +
+        (nd.length ? nd.map(({ S, q, waiting }) => '<div class="ibx" data-sid="' + esc(S.id) + '" data-qid="' + esc(q.id) + '"><div class="ibx-t"><b>' + esc(S.name) + '</b> <span class="dim">› ' + esc(q.agent) + (q.task ? ' · ' + esc(q.task) : '') + '</span>' + (waiting > 1 ? '<span class="tag warm">+' + (waiting - 1) + ' waiting</span>' : '') + '<button class="btn sm" type="button" data-open>Open session</button></div>' + cmdHtml(q) + changeHtml(q) + (q.scope ? '<div class="qscope"><b>scope</b><span class="qsv">' + scopeHtml(q.scope) + '</span></div>' : '') + whyHtml(q) + '<div class="qbox">' + opts(q, null, S) + '</div></div>').join('') : '<p class="stubnote" style="padding:14px 12px;margin:0">Nothing waits for you. A question in any session, background ones included, shows up here with a badge on its tab.</p>') +
         '<p class="ibx-f">Headless runs never ask: an action that needs approval is refused, with --ask-timeout shown.</p>';
     }
     /** Redraw the inbox, unless an instruction is being written in it: then only once that is sent or put back (needs-changed meanwhile
@@ -310,7 +315,8 @@
     function draw() {
       if (!pop) return; if (pop.querySelector('.qbox[data-tell]')) { pop._dirty = true; return; } pop._dirty = false; pop.innerHTML = html();
       $$('.ibx', pop).forEach(row => { const S = SL.sessions.get(row.dataset.sid), q = S && S.wm.qs.find(x => x.id === row.dataset.qid && !x.answered); if (!q) return; const box = $('.qbox', row);
-        const rr = () => { box.innerHTML = opts(q, null, S); w(); }; box._back = rr; box._afterTell = () => { if (pop && pop._dirty) sc.timeout(draw, 0); }; const wb = $('[data-whole]', row); if (wb) wb.addEventListener('click', () => openWhole(q)); const w = () => $$('.qopt', box).forEach(b => b.addEventListener('click', () => { const ok = answer(S, q, +b.dataset.choice, box); if (ok && +b.dataset.choice !== 3) sc.timeout(draw, 60); })); w(); shown[q.id] = SL.time.T.wall;
+        const rr = () => { box.innerHTML = opts(q, null, S); w(); }; box._back = () => { rr(); const no = $('.qopt.no', box); if (no) no.focus(); }; box._afterTell = () => { if (pop && pop._dirty) sc.timeout(draw, 0); }; const wb = $('[data-whole]', row); if (wb) wb.addEventListener('click', () => openWhole(q)); const w = () => $$('.qopt', box).forEach(b => b.addEventListener('click', () => { const ok = answer(S, q, +b.dataset.choice, box); if (ok && +b.dataset.choice !== 3) sc.timeout(draw, 60); })); w(); shown[q.id] = SL.time.T.wall; if (tells[q.id]) tellInstead(S, q, box);
+        row.tabIndex = -1; row.addEventListener('keydown', e => { if (cardKey(e, S, q, box) && e.key !== '3' && e.key !== 'Escape') sc.timeout(draw, 60); });
         $('[data-open]', row).addEventListener('click', () => { close(); SL.act.switchSession(S.id); }); });
       $('[data-close]', pop).addEventListener('click', close);
     }
@@ -327,13 +333,10 @@
     sc.listen(document, 'pointerdown', e => { if (pop && !pop.contains(e.target) && !e.target.closest('.inboxbtn')) close(); });
     sc.frame(() => { const SA = SL.sessions.active; if (SA && SA.wm) render(SA, SA.wm); if (pop) paintMeters(pop); paintMeters($('#qSlot')); const q = ui.approvals.pending(); const w = $('#qSlot .qw'); if (q && w) { const S = SL.sessions.active, s = Math.max(0, Math.floor(S.wt - q.t0)) + 1, t = 'waiting for you: ' + (s < 60 ? s + 's' : Math.floor(s / 60) + 'm ' + (s % 60) + 's'); if (w.textContent !== t) w.textContent = t; } });
     ui.inbox = { toggle, close, isOpen: () => !!pop };
-    /* the replay banner's Go live, and the manager's collapsed decisions (in the rail and in the chat) open and close in place */
+    /* the replay banner's Go live over a question */
     sc.listen(document, 'click', e => {
       const t = e.target && e.target.closest ? e.target : null; if (!t) return;
-      if (t.closest('[data-golive]')) { const S = SL.sessions.active; if (S && S.replay) { S.goLive(); S.touch(); paintMeters($('#qSlot')); const st = stripEl(); if (st) st.focus({ preventScroll: true }); } return; }
-      const mt = t.closest('[data-mgrtog]'); if (!mt) return; const open = mt.getAttribute('aria-expanded') !== 'true', l = mt.nextElementSibling;
-      mt.setAttribute('aria-expanded', String(open)); if (l) l.hidden = !open; const dx = $('.dx', mt); if (dx) dx.textContent = open ? '▾' : '▸';
-      const slot = $('#qSlot'); if (slot && slot.contains(mt)) slot._mgrOpen = open;
+      if (t.closest('[data-golive]')) { const S = SL.sessions.active; if (S && S.replay) { S.goLive(); S.touch(); paintMeters($('#qSlot')); const st = stripEl(); if (st) st.focus({ preventScroll: true }); } }
     });
     /* how long the oldest question has waited, on every Needs-you badge, and the browser notification of one that waits too long */
     sc.interval(() => { paintAges(); notifyDue(); notifyDone(); }, 1000);
@@ -345,10 +348,10 @@
   const waitOf = (S, q) => Math.max(0, (S.wt || 0) - (q.t0 || 0));
   /** The oldest open question of any session as {S, q, waited} (seconds), or null. */
   function oldest() { const nd = SL.sessions.needs(); if (!nd.length) return null; let best = null; nd.forEach(x => { const w = waitOf(x.S, x.q); if (!best || w > best.waited) best = { S: x.S, q: x.q, waited: w }; }); return best; }
-  /** Write the wait of the oldest question into every [data-needage] (the session strip's and the left rail's Needs-you badges). */
+  /** Write the wait of the oldest question into every [data-needage] (the sidebar's Needs-you button). */
   function paintAges() { const o = oldest(), t = o ? waitTxt(o.waited) : ''; $$('[data-needage]').forEach(el => { if (el.textContent !== t) el.textContent = t; }); }
   /**
-   * Bring a question to the person: its session becomes the active one, the Radio rail opens (on a phone, its pane) and the question's
+   * Bring a question to the person: its session becomes the active one, the conversation shows and the question's
    * card takes the focus. Without arguments it is the question that has waited longest. Returns false when nothing waits.
    */
   function goto(sid, qid) {
@@ -381,8 +384,8 @@
       n.onclick = () => { try { window.focus(); } catch (e) { /* the browser decides */ } goto(sid, qid); try { n.close(); } catch (e) { /* gone */ } delete NOTE.open[qid]; };
     });
   }
-  /** Whether a worker of the session's team is still at work: the manager's turn ended, the team's work did not. */
-  const teamBusy = S => { const ag = S.wm && S.wm.ag; return !!ag && Object.keys(ag).some(k => k !== 'mgr' && ag[k] && ['think', 'tool', 'edit', 'wait'].includes(ag[k].state)); };
+  /** Whether a child agent of the session is still at work: the main agent's turn ended, its children's work did not. */
+  const teamBusy = S => !!(S.wm && SL.calc.active(S.wm) > 0);
   /** Whether each session ran a turn at the last look (meta.running), so that the end of one is seen once. */
   const RAN = Object.create(null);
   /** One notification when a session's turn ends (its goal met, or it waits for the next message) while the page is out of sight; a
@@ -392,7 +395,7 @@
     SL.sessions.list.forEach(S => {
       const run = S.meta.running === true, was = RAN[S.id];
       if (!on || !was || run || S.meta.headless || S.replay || S.placeholder || asking.has(S)) { RAN[S.id] = run; return; }
-      if (teamBusy(S)) return;   // the lead is done but the team works: told once the team is idle too
+      if (teamBusy(S)) return;   // the main agent is done but a child works: told once every agent is idle
       RAN[S.id] = false;
       const g = S.wm && S.wm.goal ? S.wm.goal.state : '', body = g === 'met' ? 'the goal is met' : g === 'paused' ? 'the goal is paused' : 'the turn is over: it waits for your next message';
       let n; try { n = new N('Sleipnir · ' + S.name + ' finished', { body, tag: 'sleipnir-done-' + S.id }); } catch (e) { return; }

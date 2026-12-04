@@ -69,15 +69,18 @@ func (v Variant) apply(tools []core.ToolSpec) []core.ToolSpec {
 }
 
 // Build is the prompt case c sends: its recorded prompt, or base with its goal, board and turns, under variant v's
-// descriptions of the tools it has. base is the prompt of c's role (Base); it is not changed.
+// descriptions of the tools it has. base is the main agent's prompt (Base); it is not changed. A case without a recorded
+// prompt is played as the main agent: Base has no other agent's prompt.
 func Build(base *core.Prompt, c Case, v Variant) (*core.Prompt, error) {
 	var p core.Prompt
 	switch {
 	case c.Prompt != nil:
 		p = *c.Prompt
 		p.Messages = append([]core.Message(nil), c.Prompt.Messages...)
+	case roleOf(c) != Main:
+		return nil, fmt.Errorf("case %s: role %s has no base prompt: only the %s agent's prompt is built, another agent's must be recorded", c.ID, c.Role, Main)
 	case base == nil:
-		return nil, fmt.Errorf("case %s: no base prompt for role %s", c.ID, roleOf(c))
+		return nil, fmt.Errorf("case %s: no base prompt for the %s agent", c.ID, Main)
 	default:
 		p = *base
 		msgs, err := play(base.Messages, c)
@@ -91,10 +94,13 @@ func Build(base *core.Prompt, c Case, v Variant) (*core.Prompt, error) {
 	return &p, nil
 }
 
-// roleOf is the role c is played as.
+// Main is the role of the session's main agent, the one the person talks to.
+const Main = "main"
+
+// roleOf is the role c is played as: Main for none, or for "solo", the older spelling of a session with no team.
 func roleOf(c Case) string {
-	if c.Role == "" {
-		return "manager"
+	if c.Role == "" || c.Role == "solo" {
+		return Main
 	}
 	return c.Role
 }

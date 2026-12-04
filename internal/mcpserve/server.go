@@ -27,15 +27,14 @@ var Modes = []string{"plan", "default", "accept-edits", "bypass", "yolo"}
 
 // Defaults of a Config.
 const (
-	DefaultMaxJobs  = 4
-	DefaultMode     = "bypass" // what an unattended `sleipnir run` uses when nothing else is configured
-	maxKeptJobs     = 64       // finished jobs beyond this are forgotten, oldest first
-	maxGoalBytes    = 1 << 20
-	defaultEvents   = 20
-	maxEvents       = 200
-	defaultWait     = 300 * time.Second
-	maxWait         = 1800 * time.Second
-	minSwarmWorkers = 8
+	DefaultMaxJobs = 4
+	DefaultMode    = "bypass" // what an unattended `sleipnir run` uses when nothing else is configured
+	maxKeptJobs    = 64       // finished jobs beyond this are forgotten, oldest first
+	maxGoalBytes   = 1 << 20
+	defaultEvents  = 20
+	maxEvents      = 200
+	defaultWait    = 300 * time.Second
+	maxWait        = 1800 * time.Second
 )
 
 // Config is what the person decided when they configured the server. Nothing a
@@ -327,7 +326,7 @@ func (s *Server) call(ctx context.Context, name string, raw json.RawMessage) (an
 		if !j.cancel() {
 			return nil, fmt.Errorf("job %s is not running (%s)", j.ID, j.status(0, 0).State)
 		}
-		return map[string]any{"job": j.ID, "state": "cancelling", "note": "the run is ending as Ctrl-C ends it; work a team verified is applied first. sleipnir_wait reports when it has ended."}, nil
+		return map[string]any{"job": j.ID, "state": "cancelling", "note": "the run is ending as Ctrl-C ends it. sleipnir_wait reports when it has ended."}, nil
 	case "sleipnir_jobs":
 		if err := strictDecode(raw, &struct{}{}); err != nil {
 			return nil, err
@@ -365,11 +364,7 @@ type StartArgs struct {
 	Cwd       string   `json:"cwd,omitempty"`
 	Create    bool     `json:"create,omitempty"`
 	Model     string   `json:"model,omitempty"`
-	Workers   int      `json:"workers,omitempty"`
-	Team      string   `json:"team,omitempty"`
 	Mode      string   `json:"mode,omitempty"`
-	Verify    string   `json:"verify,omitempty"`
-	Isolation string   `json:"isolation,omitempty"`
 	BudgetUSD float64  `json:"budget_usd,omitempty"`
 	Resume    string   `json:"resume,omitempty"`
 	RoleModel []string `json:"role_models,omitempty"`
@@ -416,16 +411,10 @@ func Args(cfg Config, a StartArgs) (args []string, dir string, err error) {
 		}
 		mode = a.Mode
 	}
-	for _, v := range []struct{ name, value string }{{"model", a.Model}, {"team", a.Team}, {"verify", a.Verify}, {"isolation", a.Isolation}, {"resume", a.Resume}} {
+	for _, v := range []struct{ name, value string }{{"model", a.Model}, {"resume", a.Resume}} {
 		if strings.ContainsAny(v.value, "\x00\n\r") {
 			return nil, "", fmt.Errorf("%s holds a control character", v.name)
 		}
-	}
-	if a.Isolation != "" && a.Isolation != "none" && a.Isolation != "worktree" {
-		return nil, "", fmt.Errorf("isolation is none or worktree, not %q", a.Isolation)
-	}
-	if a.Workers != 0 && a.Workers < minSwarmWorkers {
-		return nil, "", fmt.Errorf("workers is 0 (one agent) or %d or more (a manager and one worker of each role)", minSwarmWorkers)
 	}
 	if a.BudgetUSD < 0 {
 		return nil, "", errors.New("budget_usd is negative")
@@ -440,23 +429,11 @@ func Args(cfg Config, a StartArgs) (args []string, dir string, err error) {
 	if a.Model != "" {
 		args = append(args, "--model", a.Model)
 	}
-	if a.Workers > 0 {
-		args = append(args, "--swarm", strconv.Itoa(a.Workers))
-	}
-	if a.Team != "" {
-		args = append(args, "--team", a.Team)
-	}
 	for _, rm := range a.RoleModel {
 		if rm == "" || strings.ContainsAny(rm, "\x00\n\r") {
 			return nil, "", errors.New("role_models holds an empty value or a control character")
 		}
 		args = append(args, "--role-model", rm)
-	}
-	if a.Verify != "" {
-		args = append(args, "--verify", a.Verify)
-	}
-	if a.Isolation != "" {
-		args = append(args, "--isolation", a.Isolation)
 	}
 	if a.BudgetUSD > 0 {
 		args = append(args, "--budget-usd", strconv.FormatFloat(a.BudgetUSD, 'f', -1, 64))
@@ -605,14 +582,8 @@ func (s *Server) start(a StartArgs) (any, error) {
 	s.jobs[j.ID] = j
 	s.order = append(s.order, j.ID)
 	s.forget()
-	what := "one agent"
-	if a.Workers > 0 {
-		what = fmt.Sprintf("a manager and %d workers", a.Workers)
-	} else if a.Team != "" {
-		what = "the saved team " + a.Team
-	}
 	return map[string]any{
-		"job": j.ID, "state": StateRunning, "dir": dir, "runs": what,
+		"job": j.ID, "state": StateRunning, "dir": dir,
 		"next": "sleipnir_wait (blocks up to timeout_seconds) or sleipnir_status; pass after=last_seq to see only new activity",
 	}, nil
 }

@@ -107,7 +107,8 @@
     s = s.replace(/\[([^\][]+)\]\(\s*([^()\s\u0000]+)(?:\s+&quot;[^&]*&quot;)?\s*\)/g, (m, lab, href) => hold(linkHtml(lab, href, o)));
     s = s.replace(/&lt;((?:https?:\/\/|mailto:)[^\s&\u0000]+)&gt;/g, (m, u) => hold(linkHtml(u, u, o)));
     s = s.replace(/(^|[\s(])(https?:\/\/[^\s<\u0000]+[^\s<.,;:!?)'"\u0000])/g, (m, pre, u) => pre + hold(linkHtml(u, u, o)));
-    s = s.replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '<strong>$2</strong>').replace(/(^|[^*\w])\*(?=\S)([^*]*?\S)\*(?!\*)/g, '$1<em>$2</em>').replace(/(^|[^_\w])_(?=\S)([^_]*?\S)_(?!\w)/g, '$1<em>$2</em>').replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
+    // underscores inside a word are part of it (CommonMark): mcp__demo__add_note is a name, not "mcp", bold "demo" and "add_note"
+    s = s.replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, '<strong>$1</strong>').replace(/(^|[^_\w])__(?=\S)([\s\S]*?\S)__(?![\w_])/g, '$1<strong>$2</strong>').replace(/(^|[^*\w])\*(?=\S)([^*]*?\S)\*(?!\*)/g, '$1<em>$2</em>').replace(/(^|[^_\w])_(?=\S)([^_]*?\S)_(?!\w)/g, '$1<em>$2</em>').replace(/~~(?=\S)([\s\S]*?\S)~~/g, '<del>$1</del>');
     s = s.replace(/( {2,}|\\)\n/g, '<br>');
     return s.replace(/\u0000(\d+)\u0000/g, (m, i) => keep[+i]).replace(/\u0000(\d+)\u0000/g, (m, i) => keep[+i]);
   }

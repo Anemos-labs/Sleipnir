@@ -111,7 +111,7 @@ func TestReportsFitAnEightyColumnTerminal(t *testing.T) {
 		code int
 		want string
 	}{
-		{[]string{"config"}, 0, "swarm.isolation"},
+		{[]string{"config"}, 0, "agents (default)"},
 		{[]string{"init"}, 1, "already exists"}, // an error that names a long path
 		{[]string{"schedule", "list"}, 0, "no scheduled jobs"},
 		{[]string{"sessions"}, 0, "Fix the failing test"},

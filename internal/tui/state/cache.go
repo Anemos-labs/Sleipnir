@@ -87,7 +87,6 @@ func (s *State) onAnomaly(e events.Event, t time.Time) {
 		}
 		a.anoms.push(an)
 		a.mark(MarkAnomaly, e.Seq, an.Kind+" "+an.Layer)
-		a.row.markAt(t, ActAnomaly)
 		a.active(t)
 	}
 	s.anoms.push(an)
@@ -170,7 +169,7 @@ func (s *State) onCompactReject(e events.Event, t time.Time) {
 		a.active(t)
 		if fallback {
 			// Routine, and harmless: the mechanical compaction that follows says so on its own line, with this reason, rather than
-			// a warning of its own (a long team run filled the manager's rail with them).
+			// a warning of its own (a long run would fill the feed with them).
 			a.fallback, a.fallbackOf = true, clean(p.Reason, textShort)
 			return
 		}
@@ -237,7 +236,6 @@ func (s *State) onCompactCommit(e events.Event, t time.Time) {
 		a.Compactions++
 		c.At = a.mark(MarkCompaction, e.Seq, fmtTok(c.Before)+" → "+fmtTok(c.After))
 		a.compacts.push(c)
-		a.row.markAt(t, ActCompact)
 		a.active(t)
 	}
 	text := "compacted " + fmtTok(c.Before) + " → " + fmtTok(c.After)

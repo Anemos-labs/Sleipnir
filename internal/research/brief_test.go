@@ -5,16 +5,16 @@ import (
 	"testing"
 )
 
-// A research-first run does not hold the whole team: its goal and its brief put the free workers on the groundwork no finding
-// can change, and its pages are written one writer each, by any free worker.
-func TestKickoffKeepsTheFreeWorkersBuilding(t *testing.T) {
+// A research-first run does not hold up the build: its goal and its brief start children on the groundwork no finding can
+// change, and its pages are written one child each.
+func TestKickoffKeepsTheBuildersBuilding(t *testing.T) {
 	r := &Run{Slug: "app", Question: "An app", Project: "Build an app.", Mode: ModeKickoff, Depth: "quick"}
 	goal := Objective(r, "Build an app.", "")
-	if !strings.Contains(goal, "The workers the research leaves free start at once") {
-		t.Errorf("the goal holds the team for the research:\n%s", goal)
+	if !strings.Contains(goal, "Child agents the research does not need start at once") {
+		t.Errorf("the goal holds the build for the research:\n%s", goal)
 	}
 	brief := Brief(r)
-	for _, want := range []string{"**Builders**", "one writer per page: any free worker can write one"} {
+	for _, want := range []string{"**Builders**", "one writer per page: start a child for each page"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
@@ -22,6 +22,18 @@ func TestKickoffKeepsTheFreeWorkersBuilding(t *testing.T) {
 	r.Mode = ModeReport
 	if b := Brief(r); strings.Contains(b, "**Builders**") {
 		t.Error("a report run has builders")
+	}
+}
+
+// Every page goes through the research tool: no agent of a report run is started on a kind of work that gives it a worktree, whose
+// files would be merged into the project and which the harness sends back to work when it changed none.
+func TestReportAgentsAreNotGivenWritingWork(t *testing.T) {
+	r := &Run{Slug: "q", Question: "A question", Mode: ModeReport, Depth: "standard"}
+	b := Brief(r)
+	for _, kind := range []string{"`docs`", "`code`", "`test`"} {
+		if strings.Contains(b, kind) {
+			t.Errorf("the brief starts agents on %s:\n%s", kind, b)
+		}
 	}
 }
 
@@ -45,7 +57,7 @@ func TestQuickResearchHasNoFactCheckRound(t *testing.T) {
 }
 
 // A report run's goal names its run, so the harness judges it from the ledger; a kickoff run's goal is also the project's and names
-// none. Its brief says the bars end the run and that workers left without a listed problem stay idle.
+// none. Its brief says the bars end the run and that no child is started without a listed problem.
 func TestReportGoalNamesItsRunAndTheBriefEndsAtTheBars(t *testing.T) {
 	r := &Run{Slug: "agent-memory", Question: "How do agents remember?", Mode: ModeReport, Depth: "standard"}
 	for _, spec := range []string{"", "/work/app/.sleipnir/research/agent-memory/BRIEF.md"} {
@@ -54,7 +66,7 @@ func TestReportGoalNamesItsRunAndTheBriefEndsAtTheBars(t *testing.T) {
 		}
 	}
 	brief := Brief(r)
-	for _, want := range []string{"## When the run ends", "the other workers stay idle", "The ledger decides"} {
+	for _, want := range []string{"## When the run ends", "start no more and give the others no new turn", "The ledger decides"} {
 		if !strings.Contains(brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}

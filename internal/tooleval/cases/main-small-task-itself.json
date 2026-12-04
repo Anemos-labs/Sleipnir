@@ -1,0 +1,38 @@
+{
+  "id": "main-small-task-itself",
+  "source": "runs/2026-10-26-ravenwatch-small, friction 7 (a team run; re-expressed for the main agent and its agent tool)",
+  "failure": "Small, single-owner work (the scaffold of a small Go CLI) was handed to a group of agents instead of one, and the rest of the work waited behind their coordination. The main agent does such work itself rather than starting children.",
+  "goal": "Build ledgerly, a small command-line ledger in Go: add, list and report subcommands over a JSON file. Keep it small.",
+  "turns": [
+    {
+      "assistant": "Let me see what the project holds before I start.",
+      "calls": [
+        {
+          "tool": "ls",
+          "args": {
+            "path": "."
+          }
+        }
+      ]
+    },
+    {
+      "results": [
+        {
+          "text": "README.md"
+        }
+      ]
+    }
+  ],
+  "expect": {
+    "min_calls": 1,
+    "none": [
+      {
+        "tool": "agent",
+        "args": {
+          "action": "^spawn$"
+        },
+        "why": "a small CLI in an empty project is focused work for one agent: the main agent writes it itself"
+      }
+    ]
+  }
+}

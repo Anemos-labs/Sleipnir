@@ -54,7 +54,7 @@ function parseSelector(sel) {
   const fail = () => { throw new Error('the fake DOM does not understand the selector ' + JSON.stringify(sel)); };
   const ident = () => { const m = /^[\w-]+/.exec(s.slice(i)); if (!m) fail(); i += m[0].length; return m[0]; };
   function compound() {
-    const c = { tag: null, id: null, cls: [], attrs: [], not: [] }; let any = false;
+    const c = { tag: null, id: null, cls: [], attrs: [], not: [], first: false }; let any = false;
     if (s[i] === '*') { i++; any = true; } else if (/\w/.test(s[i] || '')) { c.tag = ident().toLowerCase(); any = true; }
     for (;;) {
       const ch = s[i];
@@ -67,7 +67,8 @@ function parseSelector(sel) {
         }
         if (s[i] !== ']') fail(); i++; c.attrs.push({ name, op, val }); any = true;
       } else if (ch === ':') {
-        i++; if (ident() !== 'not' || s[i] !== '(') fail(); i++; c.not.push(compound()); if (s[i] !== ')') fail(); i++; any = true;
+        i++; const pc = ident(); if (pc === 'first-child') { c.first = true; any = true; continue; }
+        if (pc !== 'not' || s[i] !== '(') fail(); i++; c.not.push(compound()); if (s[i] !== ')') fail(); i++; any = true;
       } else break;
     }
     if (!any) fail();
@@ -95,6 +96,7 @@ function matchCompound(el, c) {
     const v = el.getAttribute(a.name); if (v == null) return false;
     if ((a.op === '=' && v !== a.val) || (a.op === '^=' && !v.startsWith(a.val)) || (a.op === '$=' && !v.endsWith(a.val)) || (a.op === '*=' && !v.includes(a.val))) return false;
   }
+  if (c.first && (!el.parentElement || el.parentElement.children[0] !== el)) return false;
   return !c.not.some(n => matchCompound(el, n));
 }
 function matchComplex(el, cx, k = cx.parts.length - 1) {
@@ -201,7 +203,7 @@ class El extends Target {
   remove() { if (this.parentNode) this.parentNode.removeChild(this); }
   contains(n) { for (let x = n; x; x = x.parentNode) if (x === this) return true; return false; }
   getAttribute(n) { n = String(n).toLowerCase(); return this._attrs.has(n) ? this._attrs.get(n) : null; }
-  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); if (this._attrs.get(n) !== v) { this._attrs.set(n, v); if (n === 'value' && /^(input|textarea)$/.test(this.localName)) this._value = v; this._log('attr ' + n); } }
+  setAttribute(n, v) { n = String(n).toLowerCase(); v = String(v); if (this._attrs.get(n) !== v) { this._attrs.set(n, v); if (n === 'value' && /^(input|textarea)$/.test(this.localName)) this._value = v; if (n === 'checked' && this.localName === 'input') this._checked = true; this._log('attr ' + n); } }
   removeAttribute(n) { n = String(n).toLowerCase(); if (this._attrs.delete(n)) this._log('attr ' + n); }
   hasAttribute(n) { return this._attrs.has(String(n).toLowerCase()); }
   getAttributeNames() { return Array.from(this._attrs.keys()); }
@@ -287,12 +289,12 @@ const SCRIPTS = FILES.map((f, i) => new vm.Script(SOURCES[i], { filename: f }));
 export const PATCH = {};
 const ev = (seq, t, k, f) => Object.assign({ seq, t, k }, f || {});
 const ROSTER = [
-  { id: 'mgr', role: 'manager', code: 'mgr', nth: 0, k: 0, leg: -1, scope: '-', ro: false, model: 'm', spawn: 0 },
-  { id: 'be-1', role: 'backend', code: 'be', nth: 1, k: 1, leg: 0, scope: 'api/**', ro: false, model: 'm', spawn: 1 },
-  { id: 'fe-1', role: 'frontend', code: 'fe', nth: 2, k: 2, leg: 1, scope: 'web/**', ro: false, model: 'm', spawn: 1 },
+  { id: 'main', depth: 0, model: 'm', spawn: 0 },
+  { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'm', isolation: 'worktree', spawn: 1 },
+  { id: 'fe-1', parent: 'main', depth: 1, name: 'fe-1', work: 'code', model: 'm', isolation: 'worktree', spawn: 1 },
 ];
-const snapshot = (id, order, seq) => ({ tab: { id, sid: 's-' + id, name: id, cwd: '/p/' + id, gen: 1, order }, gen: 1, seq, now: 10, meta: { model: 'm', mode: 'default', startedAt: 1760000000000, swarm: 2 }, roster: ROSTER,
-  keyframe: [ev(0, 1, 'use', { id: 'be-1', rd: 10, un: 5, out: 1 })], events: [ev(1, 2, 'say', { who: 'you', text: 'hi' }), ev(2, 3, 'state', { id: 'be-1', s: 'edit', doing: 'Edit x', task: 'T1' })], hist: ['earlier line', 'a later line'], questions: [] });
+const snapshot = (id, order, seq) => ({ tab: { id, sid: 's-' + id, name: id, cwd: '/p/' + id, gen: 1, order }, gen: 1, seq, now: 10, meta: { model: 'm', mode: 'default', startedAt: 1760000000000 }, roster: ROSTER,
+  keyframe: [ev(0, 1, 'use', { id: 'be-1', rd: 10, un: 5, out: 1 })], events: [ev(1, 2, 'say', { who: 'you', text: 'hi' }), ev(2, 3, 'state', { id: 'be-1', s: 'edit', doing: 'Edit x' })], hist: ['earlier line', 'a later line'], questions: [] });
 
 /** A page, booted and idle. `two` gives it a second session tab; `storage` is what localStorage holds at the start (key -> string);
  *  `automation: false` makes it a browser that no test drives (navigator.webdriver is false); `globals` adds names to its window. */
@@ -331,7 +333,7 @@ export async function boot(o) {
     Promise, TextEncoder, AbortController, DOMException, URLSearchParams, URL, crypto: webcrypto, performance, document: doc, fetch, EventSource: ES, Event: FakeEvent, CustomEvent: FakeEvent,
     location: { reload() {}, search: '', href: 'http://127.0.0.1:7777/', host: '127.0.0.1:7777', hash: '' },
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
-    navigator: { clipboard: { writeText: () => Promise.resolve() }, webdriver: o.automation !== false }, /* a page driven by a test: the guided tour does not start by itself, unless automation is false */ requestAnimationFrame: () => 1, cancelAnimationFrame() {}, innerWidth: 1280, innerHeight: 800,
+    navigator: { clipboard: { writeText: () => Promise.resolve() }, webdriver: o.automation !== false }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, innerWidth: 1280, innerHeight: 800,
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }), getComputedStyle: el => ({ display: el._hid ? 'none' : 'block', visibility: 'visible' }),
     getSelection: () => ({ toString: () => '' }), CSS: { escape: s => String(s).replace(/[^\w-]/g, c => '\\' + c) },
     addEventListener: (...a) => win.addEventListener(...a), removeEventListener: (...a) => win.removeEventListener(...a), confirm: () => false,

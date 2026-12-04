@@ -31,7 +31,7 @@ func TestDoctorEndpointsNameTheKeyVariableNotTheKey(t *testing.T) {
 	eps := decode[struct {
 		Endpoints []wire.DoctorEndpoint `json:"endpoints"`
 	}](t, w).Endpoints
-	if len(eps) != 3 || eps[0].Ref != "acme/m-1" || eps[1].Ref != "acme/m-3" || eps[2].Ref != "acme/m-2" || !strings.Contains(eps[0].Where, "$"+name) {
+	if len(eps) != 3 || eps[0].Ref != "acme/m-1" || eps[1].Ref != "acme/m-3" || eps[2].Ref != "acme/m-2" || !strings.Contains(eps[0].Where, "key stored by sleipnir login as "+name) {
 		t.Errorf("endpoints %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), key) {

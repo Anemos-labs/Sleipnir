@@ -179,7 +179,7 @@ func messageText(raw json.RawMessage) string {
 
 // normalize converts the wire usage to core.Usage. Every counter is clamped to
 // 0..MaxUsageTokens (a negative or absurd one must not reach the agent's or the
-// swarm's spend), the reasoning share cannot exceed the output, and a cost that
+// session's spend), the reasoning share cannot exceed the output, and a cost that
 // cannot be the charge of one request (NaN, infinite, negative, above
 // MaxRequestCostUSD) is dropped from u itself, so nothing that reads u.Cost
 // afterwards sees it: the request is then priced from its token counts.

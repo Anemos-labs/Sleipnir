@@ -35,7 +35,7 @@ const rlUsage = `usage: sleipnir rl <command> [flags] [args]
 The harness is an RL environment: it runs a policy on tasks, verifies the result
 in a clean checkout, scores it, and writes trainer-ready data (docs/TRAINING-DATA.md).
 
-  taskgen    make tasks from git history, compose swarm tasks, generate recall tasks or mutations
+  taskgen    make tasks from git history, compose multi-part tasks, generate recall tasks or mutations
   tasks      validate, filter, split and check task files
   rollout    run G samples per task with a policy and write a run directory
   branch     continue a finished long rollout from its savepoints, K times each
@@ -113,7 +113,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	statsPath := fs.String("stats", "", "also write the export statistics as JSON to this file")
 	method := fs.String("advantage", "", "grpo | rloo | broadcast | anchor | none (default: grpo for steps, tokens and groups; none for the rest)")
 	groupBy := fs.String("group-by", adv.GroupByTaskPolicy, "advantage baseline group: task | task+policy | group")
-	roles := fs.String("roles", "", "comma-separated roles to keep (worker, manager, reviewer, compactor, mailman); empty keeps all")
+	roles := fs.String("roles", "", "comma-separated roles to keep (worker: the main agent and writing child agents, readonly: read-only child agents, compactor); empty keeps all")
 	minReward := fs.Float64("min-reward", 0, "sft, dpo and kto: smallest episode reward that counts as a positive example")
 	topK := fs.Int("top-k", 0, "sft: keep the K best episodes per task (0 keeps all that qualify); with --select best, per group (0 means 1)")
 	selectEp := fs.String("select", export.SelectAll, "sft: all (every verified episode, --top-k by reward) | best (the best verified episode of each group by the best-of-n ranking)")
@@ -134,7 +134,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	var drops, excludes, roleTeachers multiFlag
 	fs.Var(&drops, "drop", "drop rule for the training formats, repeatable: a preset (ds-frontend: the steps a deepseek model wrote doing front-end work) or conditions such as 'name=N;models=GLOB,...;roles=R,...;edits-ui', also tags, task-ids and providers (docs/TRAINING-DATA.md)")
 	fs.Var(&excludes, "exclude", "file of rollouts to leave out of every format, one per line (a sample directory, or its path from the run directory's parent or from the run directory, e.g. job/task/3), repeatable")
-	fs.Var(&roleTeachers, "role-teacher", "ROLE=MODEL[,MODEL...]: steps of that role, and the compactor and mailman calls of its agents, may only come from these models (globs), trainable or not; repeatable")
+	fs.Var(&roleTeachers, "role-teacher", "ROLE=MODEL[,MODEL...]: steps of that role, and the compactor calls of its agents, may only come from these models (globs), trainable or not; repeatable")
 	tasksFile := fs.String("tasks", "", "tasks file whose tags are given to episodes that recorded none (older runs); without it, each rollout's task.json")
 	maxSamples := fs.Int("max-samples", 0, "stop after this many records (0: no limit)")
 	split := fs.String("split", "", "assign whole repositories to splits, e.g. train:0.9,val:0.1")

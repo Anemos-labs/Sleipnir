@@ -27,7 +27,7 @@ func TestSessionStartAndEnd(t *testing.T) {
 
 	s := sn.Session
 	want := Session{ID: "test", Version: "1.2.3", Model: "m", Provider: "prov", Dialect: "openai-chat", Cwd: "/work/proj/sub", Root: "/work/proj",
-		Renderer: "sleipnir-kv/2", Swarm: true, Schema: 1, ReconTokens: 25, SharedHash: "0123456789ab", Started: startAt,
+		Renderer: "sleipnir-kv/2", Schema: 1, ReconTokens: 25, SharedHash: "0123456789ab", Started: startAt,
 		Ended: true, EndedAt: endAt, EndReason: "completed", EndCostUSD: 1.25, Goal: "fix the bug [31m now"}
 	if js(s) != js(want) {
 		t.Errorf("session:\n%s\nwant:\n%s", js(s), js(want))
@@ -77,39 +77,138 @@ func TestAResumedSessionIsNotOver(t *testing.T) {
 	}
 }
 
-// A team that was killed left its workers "running" in the log: nothing ended their runs. The session is picked up in another process, and the
-// manager that is brought back says so; the workers are not coming back, and the page must not show them working.
-func TestWorkersOfAKilledSessionAreNotWorkingOnceItIsResumed(t *testing.T) {
+// A session that was killed left its child agents "running" in the log: nothing ended their runs. The session is picked up in another
+// process, and the main agent that is brought back says so; the children are not coming back, and the page must not show them working.
+func TestChildrenOfAKilledSessionAreNotWorkingOnceItIsResumed(t *testing.T) {
 	b := newB()
 	st := New()
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
-	apply(t, st, b.Spawn("w-1", "scout", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "research"), b.TreeState("w-1", "running", 1, "", 0, ""))
 	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared())) // in flight when the process was killed
 	if !agentOf(t, st.Snapshot(), "w-1").Status.Active() {
-		t.Fatalf("the test needs a worker that is working: %s", agentOf(t, st.Snapshot(), "w-1").Status)
+		t.Fatalf("the test needs a child that is working: %s", agentOf(t, st.Snapshot(), "w-1").Status)
 	}
-	apply(t, st, b.Emit("mgr", events.TypeAgentRestore, map[string]any{"turns": 14, "requests": 7}))
-	if s := agentOf(t, st.Snapshot(), "w-1").Status; s.Active() {
-		t.Errorf("a worker of the run before is %s after the manager was restored", s)
+	apply(t, st, b.Emit("main", events.TypeAgentRestore, map[string]any{"turns": 14, "requests": 7}))
+	if a := agentOf(t, st.Snapshot(), "w-1"); a.Status.Active() || a.State.Working() {
+		t.Errorf("a child of the run before is %s (%s) after the main agent was restored", a.Status, a.State)
 	}
 }
 
-func TestSingleAgentSessionIsNotASwarm(t *testing.T) {
+// A restore brings the agent back between turns: one restored from a conversation with no turn (a rewind to before the first message)
+// waits at the prompt, and so does one whose run the killed process cut short; the next message starts its run.
+func TestARestoredAgentWaitsForItsNextTurn(t *testing.T) {
 	b := newB()
-	b.Emit("", events.TypeSessionStart, startPayload(map[string]any{"swarm": false}))
-	b.Request("main", "main.1", "m", "pk", secShared())
-	sn := fold(t, b.Events()...).Snapshot()
-	if sn.Session.Swarm {
-		t.Error("a session that says swarm:false and has no agent.spawn is a single agent")
+	st := New()
+	apply(t, st, b.Emit("main", events.TypeAgentRestore, map[string]any{"turns": 0, "requests": 0, "model": "m"}))
+	if a := agentOf(t, st.Snapshot(), "main"); a.Status != StatusIdle || a.Model != "m" {
+		t.Errorf("an agent restored from an empty conversation: %s %q", a.Status, a.Model)
 	}
-	if got := sn.Main(); got != "main" {
-		t.Errorf("Main = %q", got)
+	st2 := New()
+	apply(t, st2, b.Emit("", events.TypeSessionStart, startPayload(nil)))
+	apply(t, st2, b.Request("main", "main.1", "m", "pk", secShared())) // in flight when the process was killed
+	apply(t, st2, b.Emit("main", events.TypeAgentRestore, map[string]any{"turns": 3, "requests": 1}))
+	if a := agentOf(t, st2.Snapshot(), "main"); a.Status != StatusIdle {
+		t.Errorf("an agent restored after a cut run is %s", a.Status)
 	}
-	// The first agent.spawn makes it a swarm, whatever session.start said.
-	st := fold(t, b.Events()...)
-	apply(t, st, b.Spawn("be-1", "backend", "T1", "mgr"))
-	if !st.Snapshot().Session.Swarm {
-		t.Error("an agent.spawn means a swarm")
+	apply(t, st2, b.Request("main", "main.2", "m", "pk", secShared()))
+	if a := agentOf(t, st2.Snapshot(), "main"); !a.Status.Active() {
+		t.Errorf("its next request does not show it working: %s", a.Status)
+	}
+}
+
+// The tree's events give each child its place (parent, name, work, model, isolation, depth), its life (queued, running with its turn,
+// idle with its report, failed with its error, cancelled, closed), its merge and its worktree; the feed says when one starts, ends and
+// is merged.
+func TestTheTreeEventsMakeTheAgentTree(t *testing.T) {
+	b := newB()
+	st := New()
+	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
+	apply(t, st, b.Request("main", "main.1", "m", "pk", secShared()))
+	apply(t, st, b.Spawn("auth-1", "main", "code"))
+	a := agentOf(t, st.Snapshot(), "auth-1")
+	if a.Parent != "main" || a.Work != "code" || a.Model != "m" || a.Isolation != "worktree" || a.Depth != 1 || a.State != TreeQueued ||
+		a.Status != StatusStarting || a.Prompt != "do the code work" || a.Line != "do the code work" {
+		t.Fatalf("after the spawn: %s", js(a))
+	}
+	apply(t, st, b.Emit("auth-1", TypeAgentWorktree, map[string]any{"id": "auth-1", "dir": "/w/trees/auth-1", "base": "abc123"}))
+	apply(t, st, b.TreeState("auth-1", "running", 1, "", 0, ""))
+	apply(t, st, b.Spawn("tests-2", "auth-1", "test"), b.Spawn("look-3", "main", "review"))
+	apply(t, st, b.Call("auth-1", "c1", "bash", map[string]any{"command": "go test ./auth"}))
+	sn := st.Snapshot()
+	if got := strings.Join(agentIDs(sn), " "); got != "main auth-1 tests-2 look-3" {
+		t.Errorf("tree order: %s", got)
+	}
+	for id, d := range map[string]int{"main": 0, "auth-1": 1, "tests-2": 2, "look-3": 1} {
+		if a := agentOf(t, sn, id); a.Depth != d {
+			t.Errorf("%s at depth %d, want %d", id, a.Depth, d)
+		}
+	}
+	a = agentOf(t, sn, "auth-1")
+	if a.State != TreeRunning || a.Turns != 1 || a.Status != StatusTool || a.Line != "bash go test ./auth" || a.Worktree != "/w/trees/auth-1" || a.Base != "abc123" {
+		t.Errorf("running: %s", js(a))
+	}
+	if c := sn.Tree(); c != (TreeCounts{Total: 3, Working: 3, Queued: 2, Running: 1}) {
+		t.Errorf("counts %+v", c)
+	}
+	if kids := sn.Children("main"); len(kids) != 2 || kids[0].ID != "auth-1" || kids[1].ID != "look-3" {
+		t.Errorf("children of main: %v", kids)
+	}
+	if look := agentOf(t, sn, "look-3"); look.Isolation != "readonly" {
+		t.Errorf("a review is read-only: %q", look.Isolation)
+	}
+
+	// Its turn ends with a report, its worktree is merged, a second turn fails, then it is closed.
+	apply(t, st, b.Result("auth-1", "c1", "bash", false, 30))
+	apply(t, st, b.Emit("auth-1", TypeAgentMerge, map[string]any{"id": "auth-1", "applied": []string{"auth/a.go", "auth/b.go"}, "conflicts": []string(nil), "into": "main"}))
+	apply(t, st, b.TreeState("auth-1", "idle", 1, "Added token refresh; tests pass.", 0.42, ""))
+	sn = st.Snapshot()
+	a = agentOf(t, sn, "auth-1")
+	if a.State != TreeIdle || a.Status != StatusIdle || a.Report != "Added token refresh; tests pass." || a.Line != a.Report || a.CostUSD != 0.42 || a.Stop != "end_turn" {
+		t.Errorf("idle: %s", js(a))
+	}
+	if a.Merge == nil || !a.Merge.Clean() || a.Merge.Files != 2 || a.Merge.Into != "main" || len(a.Merge.Applied) != 2 {
+		t.Errorf("merge: %s", js(a.Merge))
+	}
+	if !feedHas(sn, FeedSpawn, "auth-1", "started auth-1 (code, m)") || !feedHas(sn, FeedMerge, "auth-1", "merged 2 files of auth-1 into main") ||
+		!feedHas(sn, FeedEnd, "auth-1", "auth-1 finished") || !feedHas(sn, FeedSpawn, "tests-2", "for auth-1") {
+		t.Errorf("feed: %s", js(sn.Feed))
+	}
+	apply(t, st, b.TreeState("auth-1", "running", 2, "", 0, ""))
+	if a := agentOf(t, st.Snapshot(), "auth-1"); a.State != TreeRunning || a.Turns != 2 || a.Status != StatusStarting {
+		t.Errorf("a second turn: %s %s %d", a.State, a.Status, a.Turns)
+	}
+	apply(t, st, b.TreeState("auth-1", "failed", 2, "", 0.5, "provider: the endpoint went away"))
+	a = agentOf(t, st.Snapshot(), "auth-1")
+	if a.State != TreeFailed || a.Status != StatusError || a.Error != "provider: the endpoint went away" || a.Report != "Added token refresh; tests pass." || a.CostUSD != 0.5 {
+		t.Errorf("failed: %s", js(a))
+	}
+	apply(t, st, b.Emit("auth-1", TypeAgentMerge, map[string]any{"id": "auth-1", "applied": []string{"a.go"}, "conflicts": []string{"b.go"}, "into": "main"}))
+	if m := agentOf(t, st.Snapshot(), "auth-1").Merge; m.Clean() || m.Conflicted != 1 {
+		t.Errorf("a merge with a conflict: %s", js(m))
+	}
+	apply(t, st, b.TreeState("auth-1", "closed", 0, "", 0, ""), b.TreeState("look-3", "cancelled", 1, "", 0, ""))
+	sn = st.Snapshot()
+	if a := agentOf(t, sn, "auth-1"); a.State != TreeClosed || a.Status != StatusDone {
+		t.Errorf("closed: %s %s", a.State, a.Status)
+	}
+	if a := agentOf(t, sn, "look-3"); a.State != TreeCancelled || a.Status != StatusIdle {
+		t.Errorf("cancelled: %s %s", a.State, a.Status)
+	}
+	if c := sn.Tree(); c != (TreeCounts{Total: 3, Working: 1, Queued: 1, Cancelled: 1, Closed: 1}) {
+		t.Errorf("counts %+v", c)
+	}
+	// The cost an agent.state reports for an agent whose requests are not in the log (an external agent) is its cost; responses that
+	// add up to more win.
+	apply(t, st, b.Request("tests-2", "t.1", "m", "pk", secShared()), b.Response("tests-2", "t.1", "m", 10, 0, 0, 5, 0.75))
+	apply(t, st, b.TreeState("tests-2", "idle", 1, "ok", 0.25, ""))
+	if a := agentOf(t, st.Snapshot(), "tests-2"); a.CostUSD != 0.75 {
+		t.Errorf("cost %v", a.CostUSD)
+	}
+	if lite, ok := st.AgentLite("auth-1"); !ok || lite.CostUSD != 0.5 || lite.Merge == nil || lite.Depth != 1 {
+		t.Errorf("AgentLite: %s", js(lite))
+	}
+	if r := st.Roster(); len(r) != 4 || r[2].ID != "tests-2" || r[2].Depth != 2 {
+		t.Errorf("Roster: %s", js(r))
 	}
 }
 
@@ -127,7 +226,7 @@ func TestAgentStatusFollowsTheEvents(t *testing.T) {
 	}
 	step := func(e events.Event) { t.Helper(); apply(t, st, e) }
 
-	step(b.Spawn("be-1", "backend", "T1", "mgr"))
+	step(b.Spawn("be-1", "main", "code"))
 	status(StatusStarting)
 	step(b.Request("be-1", "be-1.1", "m", "pk", secShared()))
 	status(StatusThinking)
@@ -151,24 +250,33 @@ func TestAgentStatusFollowsTheEvents(t *testing.T) {
 	b.Advance(ms(1200))
 	step(b.Result("be-1", "c1", "bash", false, 1200))
 	status(StatusThinking) // nothing runs: the results are being turned into the next request
-	step(b.Call("be-1", "c3", "wait", map[string]any{"timeout_sec": 30}))
+	step(b.Call("be-1", "c3", "agent", map[string]any{"action": "wait", "ids": []string{"x-1"}}))
 	status(StatusWaiting)
-	step(b.Result("be-1", "c3", "wait", false, 400))
+	if a := agentOf(t, st.Snapshot(), "be-1"); a.ToolSummary != "wait x-1" {
+		t.Errorf("summary of a wait: %q", a.ToolSummary)
+	}
+	step(b.Result("be-1", "c3", "agent", false, 400))
 	status(StatusThinking)
+	step(b.Call("be-1", "c4", "agent", map[string]any{"action": "spawn", "work": "test", "name": "auth-tests", "prompt": "cover the errors"}))
+	status(StatusTool)
+	if a := agentOf(t, st.Snapshot(), "be-1"); a.ToolSummary != "spawn test auth-tests: cover the errors" {
+		t.Errorf("summary of a spawn: %q", a.ToolSummary)
+	}
+	step(b.Result("be-1", "c4", "agent", false, 4))
 
-	// The swarm's own word about it.
-	step(b.Emit("be-1", events.TypeAgentState, map[string]any{"id": "be-1", "state": "idle", "line": "", "task": "T1"}))
+	// The tree's own word about it.
+	step(b.TreeState("be-1", "idle", 1, "done", 0, ""))
 	status(StatusIdle)
 	step(b.Request("be-1", "be-1.2", "m", "pk", secShared()))
 	status(StatusThinking) // work again: what said it had stopped is out of date
-	step(b.Emit("be-1", events.TypeAgentState, map[string]any{"id": "be-1", "state": "failed", "line": "budget limit reached", "task": "T1"}))
+	step(b.TreeState("be-1", "failed", 1, "", 0, "budget limit reached"))
 	status(StatusError)
 	if a := agentOf(t, st.Snapshot(), "be-1"); a.Line != "budget limit reached" {
 		t.Errorf("Line = %q", a.Line)
 	}
-	step(b.Emit("be-1", events.TypeAgentState, map[string]any{"id": "be-1", "state": "running", "line": "starting", "task": "T1"}))
+	step(b.TreeState("be-1", "running", 2, "", 0, ""))
 	status(StatusStarting)
-	step(b.Emit("be-1", events.TypeAgentState, map[string]any{"id": "be-1", "state": "done", "line": ""}))
+	step(b.TreeState("be-1", "closed", 0, "", 0, ""))
 	status(StatusDone)
 }
 
@@ -176,7 +284,7 @@ func TestAStuckAgentShowsItUntilACallSucceeds(t *testing.T) {
 	b := newB()
 	st := New()
 	step := func(e events.Event) { t.Helper(); apply(t, st, e) }
-	step(b.Spawn("w-1", "backend", "T1", "mgr"))
+	step(b.Spawn("w-1", "main", "code"))
 	step(b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 	for i := 0; i < 4; i++ {
 		id := fmt.Sprintf("c%d", i)
@@ -217,16 +325,13 @@ func TestAStuckAgentShowsItUntilACallSucceeds(t *testing.T) {
 	if a.Status != StatusStuck || a.Stuck.Stops != 1 || a.Stuck.Phase != "stop" {
 		t.Errorf("after the stop: %s %+v", a.Status, a.Stuck)
 	}
-	step(b.Emit("w-1", events.TypeAgentEnd, map[string]any{"id": "w-1", "state": "failed", "evidence": "edited 0 files"}))
+	step(b.TreeState("w-1", "failed", 1, "", 0, "agent stuck"))
 	a = agentOf(t, st.Snapshot(), "w-1")
-	if a.Status != StatusError || a.Stuck.Active || a.EndState != "failed" || a.Evidence != "edited 0 files" {
-		t.Errorf("after the end: %s %+v %q %q", a.Status, a.Stuck, a.EndState, a.Evidence)
+	if a.Status != StatusError || a.Stuck.Active || a.Error != "agent stuck" {
+		t.Errorf("after the end: %s %+v %q", a.Status, a.Stuck, a.Error)
 	}
-	// It shows on the gantt and in the feed.
+	// It shows in the feed.
 	sn := st.Snapshot()
-	if !anyMark(rowOf(t, sn, "w-1"), ActStuck) {
-		t.Errorf("no stuck marker on the gantt: %+v", rowOf(t, sn, "w-1").Marks)
-	}
 	if !feedHas(sn, FeedStuck, "w-1", "stuck") {
 		t.Errorf("no stuck line in the feed: %v", sn.Feed)
 	}
@@ -238,7 +343,7 @@ func TestAnAnswerSentBackIsNotAStuckAgent(t *testing.T) {
 	for phase, want := range map[string]string{"plan": "plan", "verify": "tests", "leak": "tool call", "steps": "wrap up"} {
 		b := newB()
 		st := New()
-		apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+		apply(t, st, b.Spawn("w-1", "main", "code"))
 		apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 		apply(t, st, b.Emit("w-1", events.TypeAgentStuck, map[string]any{"phase": phase, "note": "[harness] sent back"}))
 		sn := st.Snapshot()
@@ -261,7 +366,7 @@ func TestAnAnswerSentBackEndsAStuckState(t *testing.T) {
 	for phase, active := range map[string]bool{"plan": false, "verify": false, "leak": false, "steps": true} {
 		b := newB()
 		st := New()
-		apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+		apply(t, st, b.Spawn("w-1", "main", "code"))
 		apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 		apply(t, st, b.Emit("w-1", events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": "repeat", "note": "the same call failed 4 times"}))
 		if a := agentOf(t, st.Snapshot(), "w-1"); !a.Stuck.Active {
@@ -274,62 +379,22 @@ func TestAnAnswerSentBackEndsAStuckState(t *testing.T) {
 	}
 }
 
-func TestAWorkerIsDoneWhenItsTaskIsAcceptedInEitherOrder(t *testing.T) {
-	for _, acceptFirst := range []bool{false, true} {
-		t.Run(fmt.Sprintf("acceptFirst=%v", acceptFirst), func(t *testing.T) {
-			b := newB()
-			st := New()
-			apply(t, st, b.Spawn("w-1", "scout", "T1", "mgr"))
-			apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("create", "T1", "todo", "", 1, map[string]any{"title": "Survey"})))
-			apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("assign", "T1", "doing", "w-1", 2, nil)))
-			apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
-			accept := func() events.Event {
-				return b.Emit("mgr", events.TypeBoardOp, taskOp("finish", "T1", "done", "w-1", 3, nil))
-			}
-			end := func() events.Event {
-				return b.Emit("w-1", events.TypeAgentState, map[string]any{"id": "w-1", "state": "idle", "line": "", "task": ""})
-			}
-			if acceptFirst {
-				apply(t, st, accept(), end())
-			} else {
-				apply(t, st, end(), accept())
-			}
-			if s := agentOf(t, st.Snapshot(), "w-1").Status; s != StatusDone {
-				t.Errorf("status = %s, want done: its task was accepted", s)
-			}
-			// A worker whose task was not accepted is idle, not done.
-			apply(t, st, b.Spawn("w-2", "scout", "T2", "mgr"))
-			apply(t, st, b.Emit("w-2", events.TypeAgentState, map[string]any{"id": "w-2", "state": "idle"}))
-			if s := agentOf(t, st.Snapshot(), "w-2").Status; s != StatusIdle {
-				t.Errorf("w-2 status = %s", s)
-			}
-		})
-	}
-}
-
-// The manager is quicker than a worker's closing message: its task is accepted and the session ends while the worker is still in
-// the last request of its run (which is then cancelled). The worker is done, not idle and not failed, whichever order the last
-// events come in.
-func TestAWorkerThatWasStillFinishingWhenTheSessionEndedIsDone(t *testing.T) {
+// A child that was still in a request when the session ended is idle, and its request is then reported cancelled, as the harness does:
+// not a failure of the child.
+func TestAChildThatWasStillWorkingWhenTheSessionEndedIsIdle(t *testing.T) {
 	b := newB()
 	st := New()
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
-	apply(t, st, b.Spawn("w-1", "scout", "T1", "mgr"))
-	apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("create", "T1", "todo", "", 1, map[string]any{"title": "Survey"})))
-	apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("assign", "T1", "doing", "w-1", 2, nil)))
+	apply(t, st, b.Spawn("w-1", "main", "research"), b.TreeState("w-1", "running", 1, "", 0, ""))
 	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
-	apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("finish", "T1", "done", "w-1", 3, nil)))
-	apply(t, st, b.Request("w-1", "w-1.2", "m", "pk", secShared())) // its closing message, in flight when everything stops
-	apply(t, st, b.Emit("mgr", events.TypeSessionEnd, map[string]any{"cost_usd": 0.5, "reason": "other"}))
-	if a := agentOf(t, st.Snapshot(), "w-1"); a.Status != StatusDone || a.InFlight != 0 {
-		t.Errorf("status %s with %d requests in flight", a.Status, a.InFlight)
+	apply(t, st, b.Emit("main", events.TypeSessionEnd, map[string]any{"cost_usd": 0.5, "reason": "other"}))
+	if a := agentOf(t, st.Snapshot(), "w-1"); a.Status != StatusIdle || a.State != TreeIdle || a.InFlight != 0 {
+		t.Errorf("status %s, state %s, %d requests in flight", a.Status, a.State, a.InFlight)
 	}
-	// Its request is then reported cancelled, as the harness does: not a failure of the worker.
-	apply(t, st, b.Emit("w-1", events.TypeModelError, map[string]any{"req": "w-1.2", "error": "context canceled"}))
-	apply(t, st, b.Emit("w-1", events.TypeAgentEnd, map[string]any{"id": "w-1", "state": "idle", "evidence": "no files edited"}))
+	apply(t, st, b.Emit("w-1", events.TypeModelError, map[string]any{"req": "w-1.1", "error": "context canceled"}))
 	sn := st.Snapshot()
-	if a := agentOf(t, sn, "w-1"); a.Status != StatusDone || a.Errors != 0 || sn.Totals.Errors != 0 || sn.Totals.Cancelled != 1 {
-		t.Errorf("status %s, %d errors, totals %+v", a.Status, a.Errors, sn.Totals)
+	if a := agentOf(t, sn, "w-1"); a.Errors != 0 || sn.Totals.Errors != 0 || sn.Totals.Cancelled != 1 {
+		t.Errorf("%d errors, totals %+v", a.Errors, sn.Totals)
 	}
 	if !feedHas(sn, FeedNote, "w-1", "cancelled") || feedHas(sn, FeedError, "w-1", "") {
 		t.Error("a cancelled request is a note in the feed, not an error")
@@ -340,7 +405,7 @@ func TestAgentCounters(t *testing.T) {
 	b := newB()
 	st := New()
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
-	apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "code"))
 	b.Advance(sec(1))
 	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 	b.Advance(sec(2))
@@ -395,31 +460,39 @@ func TestAgentCounters(t *testing.T) {
 	}
 }
 
-func TestAgentsAreOrderedManagerFirstThenByIDThenServices(t *testing.T) {
+// The agents are in tree order: the main agent (never spawned) first, each agent followed by its children, siblings in the order
+// they were started; an agent whose parent is not tracked is a root after the main agent.
+func TestAgentsAreInTreeOrder(t *testing.T) {
 	b := newB()
 	st := New()
-	for _, id := range []string{"be-10", "be-2", "fe-1", "be-1", "sc-3"} {
-		apply(t, st, b.Spawn(id, strings.TrimSuffix(strings.Split(id, "-")[0], "x"), "", "mgr"))
-	}
-	apply(t, st, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": "mm-1", "role": "mailman", "service": true}))
-	apply(t, st, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": "mgr", "role": "manager"}))
+	apply(t, st, b.Spawn("be-10", "main", "code"), b.Spawn("be-2", "main", "code"), b.Spawn("fe-1", "be-10", "code"),
+		b.Spawn("orphan-1", "gone-9", "test"), b.Spawn("be-1", "be-10", "test"))
+	apply(t, st, b.Request("main", "main.1", "m", "pk", secShared()))
 	sn := st.Snapshot()
-	want := []string{"mgr", "be-1", "be-2", "be-10", "fe-1", "sc-3", "mm-1"}
+	want := []string{"main", "be-10", "fe-1", "be-1", "be-2", "orphan-1"}
 	if got := agentIDs(sn); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("order %v, want %v", got, want)
 	}
-	if got := st.Agents(); len(got) != len(want) || got[0].ID != "mgr" {
+	for id, d := range map[string]int{"main": 0, "be-10": 1, "fe-1": 2, "be-1": 2, "be-2": 1, "orphan-1": 0} {
+		if a := agentOf(t, sn, id); a.Depth != d {
+			t.Errorf("%s at depth %d, want %d", id, a.Depth, d)
+		}
+	}
+	if got := st.Agents(); len(got) != len(want) || got[0].ID != "main" {
 		t.Errorf("State.Agents = %v", got)
 	}
-	if st.Main() != "mgr" || sn.Main() != "mgr" {
+	if ids := st.AgentIDs(); strings.Join(ids, " ") != strings.Join(want, " ") {
+		t.Errorf("AgentIDs = %v", ids)
+	}
+	if st.Main() != "main" || sn.Main() != "main" {
 		t.Errorf("Main = %q %q", st.Main(), sn.Main())
 	}
-	// Focus: an unknown id falls back to the main agent; cycling skips the service agents and wraps.
+	// Focus: an unknown id falls back to the main agent; cycling follows the tree and wraps.
 	for _, c := range []struct {
 		focus string
 		delta int
 		want  string
-	}{{"", 0, "mgr"}, {"nobody", 0, "mgr"}, {"be-2", 0, "be-2"}, {"mgr", 1, "be-1"}, {"sc-3", 1, "mgr"}, {"mgr", -1, "sc-3"}, {"be-2", -2, "mgr"}, {"mgr", 11, "sc-3"}, {"mgr", 12, "mgr"}, {"mm-1", 1, "be-1"}} {
+	}{{"", 0, "main"}, {"nobody", 0, "main"}, {"be-2", 0, "be-2"}, {"main", 1, "be-10"}, {"orphan-1", 1, "main"}, {"main", -1, "orphan-1"}, {"be-2", -4, "main"}, {"main", 6, "main"}} {
 		if got := sn.Cycle(c.focus, c.delta); got != c.want {
 			t.Errorf("Cycle(%q, %d) = %q, want %q", c.focus, c.delta, got, c.want)
 		}
@@ -427,15 +500,14 @@ func TestAgentsAreOrderedManagerFirstThenByIDThenServices(t *testing.T) {
 	if got := sn.Resolve("be-10"); got != "be-10" {
 		t.Errorf("Resolve = %q", got)
 	}
-	if a, ok := sn.Focused("zzz"); !ok || a.ID != "mgr" {
+	if a, ok := sn.Focused("zzz"); !ok || a.ID != "main" {
 		t.Errorf("Focused = %v %v", a.ID, ok)
 	}
-	// With no manager, the first agent by id is main; with only a service agent there is none.
-	only := fold(t, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": "mm-1", "service": true})).Snapshot()
-	if only.Main() != "" || only.Cycle("", 1) != "" {
-		t.Errorf("a snapshot with only a service agent has no main agent: %q", only.Main())
+	// Without the main agent the earliest spawned root is main.
+	if only := fold(t, b.Spawn("x-1", "gone", "code")).Snapshot(); only.Main() != "x-1" {
+		t.Errorf("Main = %q", only.Main())
 	}
-	if (&Snapshot{}).Main() != "" {
+	if (&Snapshot{}).Main() != "" || (&Snapshot{}).Cycle("", 1) != "" {
 		t.Error("the empty snapshot has no main agent")
 	}
 }
@@ -448,7 +520,7 @@ func TestContextFillIsThePromptOverTheWindowOfTheAgentsModel(t *testing.T) {
 	models := map[string]any{"m": map[string]any{"source": "given", "context": 20000, "input_per_m": 4.0, "output_per_m": 20.0,
 		"cache_read_per_m": 0.4, "cache_write_5m_per_m": 5.0, "cache_write_1h_per_m": 8.0, "ttl_s": 300}}
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(map[string]any{"models": models})))
-	apply(t, st, b.Spawn("a", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("a", "main", "code"))
 	fill := func(id string) (float64, bool) {
 		sn := st.Snapshot()
 		return sn.ContextFill(agentOf(t, sn, id))
@@ -486,22 +558,26 @@ func TestContextFillIsThePromptOverTheWindowOfTheAgentsModel(t *testing.T) {
 }
 
 func TestAnAgentIsCreatedOnFirstSightAndLaterEventsFillItIn(t *testing.T) {
-	// The real log writes an agent's first board and state events before its agent.spawn (seq 3 and 4, then 5 in the demo log).
+	// An agent's state may be logged before its agent.spawn: it is created then, and the spawn fills it in.
 	b := newB()
 	st := New()
-	apply(t, st, b.Emit("mgr", events.TypeBoardOp, map[string]any{"op": "agent", "agent": "mgr", "role": "manager", "state": "running", "task": "", "line": "", "ctx_tokens": 1234, "version": 1}))
-	apply(t, st, b.Emit("mgr", events.TypeAgentState, map[string]any{"id": "mgr", "state": "running", "line": "planning", "task": ""}))
-	a := agentOf(t, st.Snapshot(), "mgr")
-	if a.Role != "manager" || a.Status != StatusStarting || a.Line != "planning" || a.CtxTokens != 1234 {
+	apply(t, st, b.TreeState("w-1", "queued", 0, "", 0, ""))
+	a := agentOf(t, st.Snapshot(), "w-1")
+	if a.State != TreeQueued || a.Status != StatusStarting || a.Parent != "" {
 		t.Fatalf("before the spawn: %+v", a)
 	}
-	apply(t, st, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": "mgr", "role": "manager", "model": "big-model"}))
-	a = agentOf(t, st.Snapshot(), "mgr")
-	if a.Model != "big-model" || a.SpawnSeq != 3 || a.Spawned.IsZero() || a.Parent != "" {
+	apply(t, st, b.Emit("w-1", events.TypeAgentSpawn, map[string]any{"id": "w-1", "parent": "main", "work": "docs", "model": "big-model", "depth": 1}))
+	a = agentOf(t, st.Snapshot(), "w-1")
+	if a.Model != "big-model" || a.SpawnSeq != 2 || a.Spawned.IsZero() || a.Parent != "main" || a.Work != "docs" {
 		t.Errorf("after the spawn: %+v", a)
 	}
 	if len(st.Agents()) != 1 {
 		t.Errorf("one agent, got %v", agentIDs(st.Snapshot()))
+	}
+	// A spawn that names no one is bad, and a spawn of the harness's own name makes no agent.
+	apply(t, st, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"parent": "main"}))
+	if st.Stats().Bad != 1 || len(st.Agents()) != 1 {
+		t.Errorf("bad %d, agents %v", st.Stats().Bad, agentIDs(st.Snapshot()))
 	}
 }
 
@@ -510,13 +586,13 @@ func TestAgentsAreCappedAndTheOldestFinishedOneMakesRoom(t *testing.T) {
 	st := New()
 	for i := 0; i < MaxAgents; i++ {
 		b.Advance(ms(1))
-		apply(t, st, b.Spawn(fmt.Sprintf("w-%d", i), "backend", "", "mgr"))
+		apply(t, st, b.Spawn(fmt.Sprintf("w-%d", i), "main", "code"))
 	}
 	if n := len(st.Agents()); n != MaxAgents {
 		t.Fatalf("%d agents", n)
 	}
 	// All of them are active (starting): a new one does not fit and is dropped, counted.
-	apply(t, st, b.Spawn("late-1", "backend", "", "mgr"))
+	apply(t, st, b.Spawn("late-1", "main", "code"))
 	if n := len(st.Agents()); n != MaxAgents || st.Stats().Dropped != 1 {
 		t.Fatalf("%d agents, %d dropped", n, st.Stats().Dropped)
 	}
@@ -529,7 +605,7 @@ func TestAgentsAreCappedAndTheOldestFinishedOneMakesRoom(t *testing.T) {
 	b.Advance(sec(1))
 	apply(t, st, b.Emit("w-7", events.TypeAgentState, map[string]any{"id": "w-7", "state": "idle"}))
 	b.Advance(sec(1))
-	apply(t, st, b.Spawn("late-2", "backend", "", "mgr"))
+	apply(t, st, b.Spawn("late-2", "main", "code"))
 	sn := st.Snapshot()
 	if len(sn.Agents) != MaxAgents {
 		t.Fatalf("%d agents", len(sn.Agents))
@@ -609,7 +685,7 @@ func TestTheToolThatRanIsTheOneShownWhenAModelsNameWasRepaired(t *testing.T) {
 func TestTheStateSaysSinceWhenARequestWentUnanswered(t *testing.T) {
 	b := newB()
 	st := New()
-	apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "code"))
 	sent := b.Now()
 	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 	b.Advance(90 * time.Second)
@@ -646,5 +722,35 @@ func TestAnAgentShowsTheModelItRunsOnNow(t *testing.T) {
 	apply(t, st, b.Emit("w-1", events.TypeAgentRestore, map[string]any{"turns": 3, "requests": 2}))
 	if m := agentOf(t, st.Snapshot(), "w-1").Model; m != "restarted" {
 		t.Errorf("a restore that names no model changed it to %q", m)
+	}
+}
+
+// A provider that does not answer is the agent's outage from the first failed attempt until the endpoint answers again (or the request
+// is over), so that a person sees what happens, since when and when the next try is.
+func TestAnOutageLastsUntilTheProviderAnswers(t *testing.T) {
+	b := newB()
+	st := New()
+	apply(t, st, b.Spawn("w-1", "main", "code"))
+	apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
+	fail := func(n int) {
+		apply(t, st, b.Emit("w-1", events.TypeModelError, map[string]any{"req": "w-1.1", "kind": "server", "status": 503, "attempt": n, "delay_ms": 4000}))
+	}
+	since := b.Now()
+	fail(1)
+	b.Advance(5 * time.Second)
+	last := b.Now()
+	fail(2)
+	o := agentOf(t, st.Snapshot(), "w-1").Outage
+	if !o.Since.Equal(since) || !o.Next.Equal(last.Add(4*time.Second)) || o.Attempts != 2 || o.Reason() != "fails with HTTP 503" {
+		t.Fatalf("the outage is %+v (%s)", o, o.Reason())
+	}
+	apply(t, st, b.Emit("w-1", events.TypeModelRecover, map[string]any{"req": "w-1.1", "attempts": 2}))
+	if agentOf(t, st.Snapshot(), "w-1").Outage.Active() {
+		t.Error("the outage outlasts the answer")
+	}
+	fail(3)
+	apply(t, st, b.Response("w-1", "w-1.1", "m", 100, 0, 0, 10, 0.001))
+	if agentOf(t, st.Snapshot(), "w-1").Outage.Active() {
+		t.Error("the outage outlasts its request")
 	}
 }

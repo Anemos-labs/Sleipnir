@@ -2,52 +2,42 @@ package plugin
 
 // Built-in plugin ids that other packages switch on.
 const (
-	FS              = "fs"
-	Shell           = "shell"
-	Web             = "web"
-	Recall          = "recall"
-	SkillTool       = "skill"
-	MemoryTool      = "memory"
-	PlanTool        = "plan"
-	Harness         = "harness"
-	MCP             = "mcp"
-	Skills          = "skills"
-	BuiltinSkills   = "builtin-skills"
-	Commands        = "commands"
-	Agents          = "agents"
-	Hooks           = "hooks"
-	Instructions    = "instructions"
-	Swarm           = "swarm"
-	Mailman         = "mailman"
-	AutoDocs        = "auto-docs"
-	ManagerApproves = "manager-approves"
-	PushProgress    = "push-progress"
-	Goal            = "goal"
-	Lessons         = "lessons"
-	Delivery        = "delivery"
-	Checkpoints     = "checkpoints"
-	Recon           = "recon"
-	UpdateCheck     = "update-check"
-	Research        = "research"
-	Scan            = "scan"
-	Pentest         = "pentest"
-	RolePrefix      = "role:"
-	ViewPrefix      = "view:"
+	FS            = "fs"
+	Shell         = "shell"
+	Web           = "web"
+	Browser       = "browser"
+	Recall        = "recall"
+	SkillTool     = "skill"
+	MemoryTool    = "memory"
+	PlanTool      = "plan"
+	Harness       = "harness"
+	MCP           = "mcp"
+	Skills        = "skills"
+	BuiltinSkills = "builtin-skills"
+	Commands      = "commands"
+	Agents        = "agents"
+	Hooks         = "hooks"
+	Instructions  = "instructions"
+	Goal          = "goal"
+	Lessons       = "lessons"
+	Delivery      = "delivery"
+	Checkpoints   = "checkpoints"
+	Recon         = "recon"
+	UpdateCheck   = "update-check"
+	Research      = "research"
+	Scan          = "scan"
+	Pentest       = "pentest"
+	ViewPrefix    = "view:"
 )
 
-// WorkerRoles are the built-in worker roles, each a plugin "role:<name>".
-var WorkerRoles = []string{"architect", "scout", "backend", "frontend", "devops", "tester", "docs", "reviewer"}
-
 // WebViews are the web page's views that are plugins, "view:<name>", with the
-// rail entries they own. Settings is core.
+// rail entries they own. Settings is core; Research, Deep scan and the
+// conversation belong to their own plugins or to none; Doctor, Schedule and
+// the command runner are part of Tools.
 var WebViews = []struct{ Name, Title, Description string }{
-	{"cockpit", "Cockpit", "the team at a glance: who works on what, the task board, the merge queue, mail and rate limits"},
-	{"workspace", "Workspace", "the project's files, the changes, the checkpoints and the merge queue"},
+	{"workspace", "Workspace", "the project's files, the changes and the checkpoints"},
 	{"cache", "Cache", "how much of each prompt was read from the provider's cache, and what it cost"},
-	{"mail", "Mail", "the messages the team members send each other"},
-	{"board", "Board", "the team's tasks by state"},
-	{"replay", "Replay", "play a recorded session back"},
-	{"sessions", "Sessions", "recorded sessions: resume, inspect, prune"},
+	{"sessions", "Sessions", "recorded sessions: resume, replay, watch, prune"},
 	{"tools", "Tools", "every sleipnir command, with a form and its output; doctor and schedule"},
 	{"plugins", "Plugins", "switch plugins on and off and change their settings"},
 	{"memory", "Memory", "the agents' notes, the instruction files and the lessons, to read and edit"},
@@ -68,6 +58,8 @@ func Builtin() []Manifest {
 		tool(FS, "Files", "read, write, edit and search the project's files", "read", "write", "edit", "apply_patch", "ls", "glob", "grep"),
 		tool(Shell, "Shell", "run commands in the project, in the foreground or the background", "bash", "bash_output", "bash_kill"),
 		tool(Web, "Web", "fetch pages and, with a search key, search the web", "web_fetch", "web_search"),
+		{ID: Browser, Title: "Browser", Description: "a headless Chrome the agents open pages in, look at and use; you watch it and point at it", Category: CatTools,
+			Contributes: []Contribution{{KindTool, "browser"}, {KindSlash, "browser"}}},
 		tool(Recall, "Recall", "read back tool output that was folded out of the conversation", "recall"),
 		tool(SkillTool, "Skill tool", "load a skill's instructions on demand", "skill"),
 		tool(MemoryTool, "Memory notes", "save short notes for later sessions (~/.sleipnir/MEMORY.md), after you approve them", "memory"),
@@ -82,57 +74,38 @@ func Builtin() []Manifest {
 			Requires: []string{Skills}, Contributes: []Contribution{{KindSkill, "built-in"}}},
 		{ID: Commands, Title: "Custom commands", Description: "slash commands from markdown templates in your commands directories", Category: CatExtensions,
 			Contributes: []Contribution{{KindSlash, "*"}}},
-		{ID: Agents, Title: "Agent definitions", Description: "role definitions from markdown files in your agents directories", Category: CatExtensions,
-			Contributes: []Contribution{{KindRole, "*"}, {KindSlash, "agents"}}},
 		{ID: Hooks, Title: "Hooks", Description: "commands that run around tool calls and session events (the hooks key)", Category: CatExtensions,
 			Contributes: []Contribution{{KindHook, "*"}, {KindSlash, "hooks"}}},
 		{ID: Instructions, Title: "Instruction files", Description: "AGENTS.md, CLAUDE.md and SLEIPNIR.md in the shared prompt", Category: CatExtensions,
 			Contributes: []Contribution{{KindPrompt, "instructions"}, {KindSlash, "memory"}}},
 
-		{ID: Swarm, Title: "Team", Description: "a manager and workers that share one prompt cache; off, every session is a single agent", Category: CatTeam,
-			Contributes: []Contribution{{KindRole, "manager"}, {KindSlash, "swarm"}, {KindPanel, "cockpit"}}},
-		{ID: Mailman, Title: "Mailman", Description: "a small agent that turns bursts of worker mail into short digests", Category: CatTeam, Off: true,
-			Requires: []string{Swarm}, Contributes: []Contribution{{KindRole, "mailman"}}},
-		{ID: AutoDocs, Title: "Docs on autopilot", Description: "the docs worker catches up after every accepted task without being asked", Category: CatTeam,
-			Requires: []string{Swarm, RolePrefix + "docs"}},
-		{ID: ManagerApproves, Title: "Manager approves", Description: "a worker's routine permission question goes to the manager before you", Category: CatTeam,
-			Requires: []string{Swarm}},
-		{ID: PushProgress, Title: "Push progress", Description: "with worktree isolation, push the integration branch to your remote after every merge; anyone who can read the remote then sees the work, task titles included", Category: CatTeam, Off: true,
-			Requires: []string{Swarm}},
-		{ID: Goal, Title: "Standing goals", Description: "/goal: work until a goal is met, judged on evidence", Category: CatTeam,
+		{ID: Agents, Title: "Child agents", Description: "agents may start child agents for parts of a job (internal/tree)", Category: CatAgents,
+			Contributes: []Contribution{{KindTool, "agent"}, {KindRole, "*"}, {KindSlash, "agents"}}},
+		{ID: Goal, Title: "Standing goals", Description: "/goal: work until a goal is met, judged on evidence", Category: CatAgents,
 			Contributes: []Contribution{{KindSlash, "goal"}, {KindEvent, "goal"}}},
-		{ID: Lessons, Title: "Lesson memory", Description: "what earlier goals taught, recalled at a goal's start by keyword, and by meaning with an embedder model (--role-model embedder=M)", Category: CatTeam,
+		{ID: Lessons, Title: "Lesson memory", Description: "what earlier goals taught, recalled at a goal's start by keyword, and by meaning with an embedder model (--role-model embedder=M)", Category: CatAgents,
 			Requires: []string{Goal}, Contributes: []Contribution{{KindPrompt, "lessons"}}},
-		{ID: Delivery, Title: "GitHub delivery", Description: "Auto-fix CI & reviews and Auto-merge for each objective (needs gh)", Category: CatTeam,
+		{ID: Delivery, Title: "GitHub delivery", Description: "Auto-fix CI & reviews and Auto-merge for each objective (needs gh)", Category: CatAgents,
 			Contributes: []Contribution{{KindSlash, "delivery"}}},
 		{ID: Checkpoints, Title: "Checkpoints", Description: "snapshots of the files before each change, for /rewind", Category: CatCore,
 			Core: true, CoreReason: "every edit is recorded through it: the write guard, worktree merges and the Workspace views read it",
 			Contributes: []Contribution{{KindSlash, "rewind"}}},
-		{ID: Recon, Title: "Project survey", Description: "a short survey of the project (layout, build and test commands) in the shared prompt", Category: CatTeam,
+		{ID: Recon, Title: "Project survey", Description: "a short survey of the project (layout, build and test commands) in the shared prompt", Category: CatAgents,
 			Contributes: []Contribution{{KindPrompt, "recon"}, {KindSlash, "recon"}}},
-		{ID: Research, Title: "Deep research", Description: "/research: a team researches a question on the web, every quote checked on its page, and publishes a wiki; /goal --research researches before building",
-			Category: CatTeam, Requires: []string{Web, Goal},
+		{ID: Research, Title: "Deep research", Description: "/research: the agents research a question on the web, every quote checked on its page, and publish a wiki; /goal --research researches before building",
+			Category: CatAgents, Requires: []string{Web, Goal},
 			Contributes: []Contribution{{KindTool, "research"}, {KindSlash, "research"}, {KindCLI, "research"}, {KindView, "research"}, {KindNav, "research"}, {KindPrompt, "research context"}}},
-		{ID: Scan, Title: "Deep scan", Description: "/scan: a team maps a whole repository at a pinned commit, hunts it for holes, and reports only what verifiers confirmed and the sandbox reproduced",
-			Category: CatTeam, Off: true, Requires: []string{Goal},
+		{ID: Scan, Title: "Deep scan", Description: "/scan: the agents map a whole repository at a pinned commit, hunt it for holes, and report only what verifiers confirmed and the sandbox reproduced",
+			Category: CatAgents, Off: true, Requires: []string{Goal},
 			Contributes: []Contribution{{KindTool, "scan"}, {KindSlash, "scan"}, {KindCLI, "scan"}}},
-		{ID: Pentest, Title: "Penetration test", Description: "/pentest: a team attacks a live target over the network, records every exchange through its own proxy, and reports only the holes it confirmed",
-			Category: CatTeam, Off: true, Requires: []string{Goal},
+		{ID: Pentest, Title: "Penetration test", Description: "/pentest: the agents attack a live target over the network, record every exchange through its own proxy, and report only the holes they confirmed",
+			Category: CatAgents, Off: true, Requires: []string{Goal},
 			Contributes: []Contribution{{KindTool, "pentest"}, {KindSlash, "pentest"}, {KindCLI, "pentest"}, {KindView, "pentest"}, {KindNav, "pentest"}}},
-		{ID: UpdateCheck, Title: "Update check", Description: "say in the chat when a newer release is out", Category: CatTeam},
-	}
-	for _, r := range WorkerRoles {
-		ms = append(ms, Manifest{ID: RolePrefix + r, Title: "Role: " + r, Description: roleDesc[r], Category: CatTeam,
-			Requires: []string{Swarm}, Contributes: []Contribution{{KindRole, r}}})
+		{ID: UpdateCheck, Title: "Update check", Description: "say in the chat when a newer release is out", Category: CatAgents},
 	}
 	for _, v := range WebViews {
-		m := Manifest{ID: ViewPrefix + v.Name, Title: v.Title, Description: v.Description, Category: CatInterface,
-			Contributes: []Contribution{{KindView, v.Name}, {KindNav, v.Name}}}
-		if v.Name == "cockpit" {
-			m.Requires = []string{Swarm}
-			m.Contributes = append(m.Contributes, Contribution{KindCard, "*"})
-		}
-		ms = append(ms, m)
+		ms = append(ms, Manifest{ID: ViewPrefix + v.Name, Title: v.Title, Description: v.Description, Category: CatInterface,
+			Contributes: []Contribution{{KindView, v.Name}, {KindNav, v.Name}}})
 	}
 	ms = append(ms,
 		Manifest{ID: "core:kernel", Title: "Plugin kernel", Description: "loads, orders and switches the plugins", Category: CatCore, Core: true,
@@ -153,18 +126,6 @@ func Builtin() []Manifest {
 	}
 	sortManifests(ms)
 	return ms
-}
-
-// roleDesc says in one line what each built-in worker role does.
-var roleDesc = map[string]string{
-	"architect": "plans interfaces, data shapes and acceptance criteria; writes no code",
-	"scout":     "maps the code and outside sources",
-	"backend":   "APIs, data, services and their tests",
-	"frontend":  "screens, state, styling and their tests",
-	"devops":    "build, CI, dependencies, configuration",
-	"tester":    "tests against the agreement and exact bug reports",
-	"docs":      "README, docs/ and examples that match the code",
-	"reviewer":  "reviews each handed-in task",
 }
 
 // Profile is a named starting point: which plugins are on before a person's
@@ -188,7 +149,6 @@ func Profiles() []Profile {
 		{ID: "standard", Title: "Standard", Description: "everything Sleipnir does by default"},
 		{ID: "minimal", Title: "Minimal", Description: "one agent with the file and shell tools: nothing else in the prompt",
 			Only: []string{FS, Shell, PlanTool, ViewPrefix + "workspace", ViewPrefix + "sessions", ViewPrefix + "tools", ViewPrefix + "plugins"}},
-		{ID: "team", Title: "Team", Description: "standard, with the mailman digesting worker mail", On: []string{Mailman}},
 		{ID: "headless", Title: "Headless", Description: "standard without the web views, for scripts and CI",
 			Off: viewIDs()},
 	}

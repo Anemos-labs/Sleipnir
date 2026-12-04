@@ -108,7 +108,7 @@ func (p *Prover) Prove(ctx context.Context, root string, r *Run, lead, by, scrip
 	}
 	pr := Proof{By: by, Script: script, Exit: exit, Network: p.Network, Seconds: int(time.Since(start).Round(time.Second) / time.Second),
 		At: time.Now().UTC().Format(time.RFC3339)}
-	text := string(out)
+	text := relativeTo(string(out), dir)
 	pr.Ready = hasMarker(text, MarkerReady)
 	pr.Exercised = hasMarker(text, MarkerExercised)
 	switch {
@@ -124,6 +124,15 @@ func (p *Prover) Prove(ctx context.Context, root string, r *Run, lead, by, scrip
 		pr.Output += fmt.Sprintf("\n[stopped after %s]", timeout)
 	}
 	return pr, nil
+}
+
+// relativeTo is a proof's output with the copy's absolute path, where the script ran, written as ".": the output goes into
+// reports and issues that leave the machine, and the path names the person's folders.
+func relativeTo(out, dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		out = strings.ReplaceAll(out, real, ".")
+	}
+	return strings.ReplaceAll(out, dir, ".")
 }
 
 // hasMarker reports whether a line of the output starts with the marker, as a word of its own (a note may follow it, after a colon or not).

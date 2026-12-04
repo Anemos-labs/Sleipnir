@@ -25,8 +25,6 @@ type Config struct {
 	Publish func(wire.Frame)
 	Now     func() time.Time
 	Limits  Limits
-	// Verify returns the session's --verify command and whether the team is isolated (queue texts).
-	Verify func() (cmd string, isolated bool)
 }
 
 // Limits bound the journal and the sink queue; the zero value means the defaults.
@@ -88,8 +86,7 @@ type Translator struct {
 	started time.Time
 	j       *journal
 	st      *state.State
-	chA     []string // what the log event being applied touched (state.OnChange)
-	chT     []string
+	chA     []string // the agents the log event being applied touched (state.OnChange)
 
 	d deriveState
 }
@@ -120,9 +117,9 @@ func newTranslator(cfg Config) *Translator {
 	t.sq = newSinkQueue(lim.SinkQueue, sinkQueueBytes, t.wake)
 	t.j = newJournal(lim.JournalEvents, lim.JournalBytes)
 	t.st = state.New()
-	t.st.OnChange(func(agents, tasks []string) { t.chA, t.chT = append(t.chA, agents...), append(t.chT, tasks...) })
+	t.st.OnChange(func(agents []string) { t.chA = append(t.chA, agents...) })
 	t.d.init()
-	t.ensureRoster("mgr")
+	t.ensureRoster(mainID)
 	return t
 }
 
@@ -239,7 +236,7 @@ func (t *Translator) Answered(a wire.Answer) {
 	t.answered(a, t.now())
 }
 
-// Roster is the tab's roster now: the manager first, then the workers in the order they started.
+// Roster is the tab's roster now: the main agent first, then the agent tree depth first, siblings in the order they started.
 func (t *Translator) Roster() []wire.RosterEntry {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -291,7 +288,6 @@ func (t *Translator) Close() {
 		if !t.closed {
 			ts := t.sessT(t.now())
 			t.endAll(ts)
-			t.flushPairs(ts, true)
 		}
 		t.closed = true
 		stop := t.d.stopFollow

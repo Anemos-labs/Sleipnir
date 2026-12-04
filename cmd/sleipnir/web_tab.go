@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"math"
 	"net/http"
 	"path/filepath"
@@ -31,7 +30,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 	"github.com/anemos-labs/sleipnir/internal/tui/app"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
@@ -93,16 +92,20 @@ type webTab struct {
 	detach     func()
 	startedAt  time.Time
 	starting   bool
-	startErr   string // why the last start failed ("" while a start runs and once one succeeded)
+	startErr   string     // why the last start failed ("" while a start runs and once one succeeded)
+	origin     originLine // what the next start says the conversation is a fork or a rewind of, no text for neither (setOrigin)
 	restarting bool
 	closed     bool
 	args       []string // the chat arguments of the current generation
 	staged     wire.LaunchPatch
-	teamBudget *float64 // a budget set for a team, applied when it starts again
+	startCwd   string // the folder the tab was added for: what it shows until its flags and its session say one (addTab)
+	// agents is the delegation policy the page gave the session (the New session dialog, or one staged for its next start); nil
+	// leaves the configuration's, with the server's own --agents-* flags over it.
+	agents     *tree.Policy
 	queue      []queued
 	nq         int
 	active     bool
-	goalTurn   bool                   // the running turn reads the person's messages as steering (Send steers it): the goal's (its start, a resume or a continuation), or any run of a team's manager, which lasts while its members work
+	goalTurn   bool                   // the running turn reads the person's messages as steering (Send steers it): the goal's (its start, a resume or a continuation), or a turn on another session's message or a child's report
 	turning    bool                   // a turn of the agent runs (the person's, the goal's or one on another session's message): a peer's message joins it
 	parent     string                 // the tab whose agent started this one (sessions op spawn; "" when the person did)
 	peerSent   map[string]int         // messages sent to each other tab since the person last wrote (peerSendLimit)
@@ -121,6 +124,7 @@ type webTab struct {
 	trusted    *trust.Footprint // the project files the person confirmed for trustedDir, which the session uses (nil: none)
 	trustedDir string
 	pinned     bool   // the tab's session is pinned (web_pins.go); pinMu covers a change of it with the pin list's
+	runKind    string // research, scan or pentest: the first such run started in the tab (wire.TabSummary.Run), "" for none
 	pinnedSID  string // the session pinned was last read or set for
 	lastMeta   wire.MetaPatch
 	lastRoster []wire.RosterEntry
@@ -182,11 +186,25 @@ func (t *webTab) Summary() wire.TabSummary {
 // summaryLocked is Summary under the lock.
 func (t *webTab) summaryLocked() wire.TabSummary {
 	sum := wire.TabSummary{ID: t.id, Name: t.name, Gen: t.gen, CreatedAt: t.createdAt, Order: t.order, Cwd: t.cwdLocked(), Headless: t.base.AskTimeout > 0,
-		Pinned: t.pinned}
+		Pinned: t.pinned, Run: t.runKind}
 	if t.s != nil && !t.starting {
 		sum.SID = t.s.ID // a tab is ready, and takes requests, once its start is over
 	}
 	return sum
+}
+
+// markRun records that a run of kind (research, scan or pentest) started in the tab, when none did before, and tells every page:
+// the sidebar marks the session with it.
+func (t *webTab) markRun(kind string) {
+	t.mu.Lock()
+	first := t.runKind == ""
+	if first {
+		t.runKind = kind
+	}
+	t.mu.Unlock()
+	if first {
+		t.h.Publish(wire.Frame{Type: "tab", Data: wire.TabFrame{Op: "update", Tab: t.Summary()}, Critical: true})
+	}
 }
 
 // sessionIDs are the session directories the tab holds, or is about to hold: its session's, and while it starts or restarts the one
@@ -217,6 +235,9 @@ func (t *webTab) cwdLocked() string {
 	}
 	if f, err := parseChatFlags(t.args); err == nil && f.cwd != "" {
 		return f.cwd
+	}
+	if t.startCwd != "" {
+		return t.startCwd
 	}
 	return t.h.d.Cwd
 }
@@ -270,9 +291,9 @@ func (t *webTab) emit(evs ...wire.Event) {
 	}
 }
 
-// sys emits a sys row of the manager's channel.
+// sys emits a sys row of the main agent's channel.
 func (t *webTab) sys(glyph, text string) {
-	t.emit(&wire.Sys{Ch: "mgr", Glyph: glyph, Text: clip(text, 2000)})
+	t.emit(&wire.Sys{Ch: session.RootAgent, Glyph: glyph, Text: clip(text, 2000)})
 }
 
 // note emits a host status line in the transcript.
@@ -463,13 +484,11 @@ func (t *webTab) run(ctx context.Context, it queued) {
 // tab is idle (t.ends).
 func (t *webTab) turn(ctx context.Context, s *session.Session, prompt, display string, echo bool) {
 	if echo {
-		t.emit(&wire.Say{Who: "you", Text: clip(display, 16<<10)})
+		t.emit(&wire.Say{Who: "you", Text: clip(display, 16<<10), Point: logPoint(s)})
 		t.addHist(display)
 	}
 	t.mu.Lock()
-	// A team's manager runs for as long as its members work, hours on a big goal: a message queued behind that run went
-	// unanswered for all of it. It steers the run instead, as a goal's continuation does.
-	t.goalTurn, t.turning = !echo || s.Swarm != nil, true
+	t.goalTurn, t.turning = !echo, true
 	if echo {
 		t.peerSent = nil // the person wrote: the sessions this one writes to may hear from it again (peerSendLimit)
 	}
@@ -575,17 +594,13 @@ func (t *webTab) budgetStopped(s *session.Session, res *session.Result) string {
 	if res != nil {
 		spent = " (" + cost.Dollars(res.CostUSD) + " spent)"
 	}
-	hint := "raise it with --budget-usd"
-	if s.Swarm != nil {
-		hint = "raise it with --budget-usd or swarm.budget_usd (0 removes the cap)"
-	}
-	return fmt.Sprintf("stopped: the budget of %s is exhausted%s; %s", cost.Dollars(budget), spent, hint)
+	return fmt.Sprintf("stopped: the budget of %s is exhausted%s; raise it with --budget-usd", cost.Dollars(budget), spent)
 }
 
 // hintRow is a warning row that, when it is about a provider's key or a model, names the Settings page that sets it ("providers" or
 // "models", the page's "open" field: a button that opens it).
 func hintRow(text string, err error) *wire.Sys {
-	return &wire.Sys{Ch: "mgr", Glyph: "⚠", Text: clip(text, 2000), Open: settingsFor(err)}
+	return &wire.Sys{Ch: session.RootAgent, Glyph: "⚠", Text: clip(text, 2000), Open: settingsFor(err)}
 }
 
 // settingsFor is the Settings page that fixes an error of a provider or of the model ("" for any other error).
@@ -643,9 +658,6 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	if t.startFailed() {
 		return wire.SendResult{}, t.noSession() // nothing would ever run it: the tab has no session until it starts again
 	}
-	if line, ok := t.stopAsked(req.Text, display); ok {
-		return wire.SendResult{Steered: true, Stopped: line}, nil
-	}
 	if t.steersContinuation(ctx, req) {
 		return wire.SendResult{Steered: true}, nil
 	}
@@ -660,10 +672,9 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	return wire.SendResult{Queued: true, Position: pos, ID: id}, nil
 }
 
-// steersContinuation delivers a message as a steer when the running turn is the goal's own or a team manager's: the next turn may
-// be hours away (a team's manager runs while its members work), and the goal yields to the person only between turns. A message
-// that changes delivery or is too long for a steer, one sent while the judge rules, and one sent during a single agent's turn on the
-// person's message, waits in the queue as before.
+// steersContinuation delivers a message as a steer when the running turn is the goal's own (or a turn on another session's message or
+// a child's report): the goal yields to the person only between turns. A message that changes delivery or is too long for a steer,
+// one sent while the judge rules, and one sent during a turn on the person's own message, waits in the queue as before.
 func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest) bool {
 	if req.AutoFix || req.AutoMerge || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
 		return false
@@ -804,6 +815,8 @@ func isLookLine(line string) bool {
 	switch f[0] {
 	case "/cost", "/stats", "/context", "/agents", "/help", "/?", "/skills", "/recon", "/status", "/permissions", "/trust", "/allow", "/steer", "/jobs", "/effort", "/queue":
 		return true
+	case "/browser": // a look, or the person's own use of the browser; a pointing waits for the turn like any message
+		return len(f) < 2 || strings.ToLower(f[1]) != "point"
 	case "/mode", "/mcp":
 		return len(f) == 1
 	}
@@ -855,7 +868,7 @@ func isGoalStop(line string) bool {
 }
 
 // isImmediateLine reports whether a slash line acts at once, beside a running turn, instead of waiting for it: a mode it names (as the
-// mode menu does) and the restart family (which ends the running turn, as Run settings do; /team load is one). These are the lines that can raise
+// mode menu does) and the restart family (which ends the running turn, as Run settings do), and /pentest, whose goal waits for the turn by itself. These are the lines that can raise
 // privilege, so they are confirmed by the request that sent them and never run later on its behalf.
 func isImmediateLine(line string) bool {
 	f := strings.Fields(line)
@@ -863,12 +876,10 @@ func isImmediateLine(line string) bool {
 		return false
 	}
 	switch f[0] {
-	case "/restart", "/swarm", "/new", "/clear", "/resume":
+	case "/restart", "/new", "/clear", "/resume", "/pentest":
 		return true
 	case "/mode":
 		return len(f) > 1
-	case "/team":
-		return len(f) > 1 && (strings.EqualFold(f[1], "load") || strings.EqualFold(f[1], "use"))
 	}
 	return false
 }
@@ -980,6 +991,7 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 		if _, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: goalText}, false); err != nil {
 			return failed(err, msg)
 		}
+		t.markRun("research")
 		return res, nil
 	case "/scan":
 		goalText, msg := s.ScanCommand(ctx, arg)
@@ -990,9 +1002,13 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 		if _, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: goalText}, false); err != nil {
 			return failed(err, msg)
 		}
+		t.markRun("scan")
 		return res, nil
 	case "/pentest":
-		goalText, msg := s.PentestCommand(ctx, arg)
+		goalText, msg, err := s.PentestCommand(ctx, arg, t.confirmPentest)
+		if err != nil {
+			return failed(err, "test not started: ")
+		}
 		res.Output = msg
 		if goalText == "" {
 			return res, nil
@@ -1000,6 +1016,7 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 		if _, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: goalText}, false); err != nil {
 			return failed(err, msg)
 		}
+		t.markRun("pentest")
 		return res, nil
 	case "/new", "/clear":
 		if err := t.Restart(ctx, wire.RestartRequest{Kind: "new", Fresh: true}); err != nil {
@@ -1019,54 +1036,23 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 			return failed(err, "")
 		}
 		return res, nil
-	case "/restart", "/swarm":
-		rest := splitArgs(arg)
-		if f[0] == "/swarm" {
-			if len(rest) == 0 {
-				res.Output = "usage: /swarm <workers> [flags]: start again as a manager and up to that many workers, e.g. /swarm 8 --verify \"go test {dirs}\" --isolation worktree"
-				return res, nil
-			}
-			n, err := strconv.Atoi(rest[0])
-			if err != nil || n < 0 {
-				res.Output = "/swarm: the number of workers is a number, got " + clip(rest[0], 40)
-				return res, nil
-			}
-			if err := t.Restart(ctx, wire.RestartRequest{Kind: "swarm", Swarm: &n, Flags: rest[1:]}); err != nil {
-				return failed(err, "")
-			}
-			return res, nil
-		}
-		if err := t.Restart(ctx, wire.RestartRequest{Kind: "restart", Flags: rest}); err != nil {
-			return failed(err, "")
-		}
-		return res, nil
-	case "/team":
-		ld := teamSlash(s.Cwd(), s.Home(), func() ([]session.TeamSlot, map[string]string) {
-			t.sessMu.Lock()
-			defer t.sessMu.Unlock()
-			return s.Loadout()
-		}, s.WorkersAtWork, arg, &out)
-		res.Output = out.String()
-		if ld == nil {
-			return res, nil
-		}
-		if err := t.restart(ctx, "team", ld.typed, ld.fresh); err != nil {
+	case "/restart":
+		if err := t.Restart(ctx, wire.RestartRequest{Kind: "restart", Flags: splitArgs(arg)}); err != nil {
 			return failed(err, "")
 		}
 		return res, nil
 	case "/roles":
 		if len(f) > 1 {
-			// As the terminal does: every role checked, then one restart that carries them all (--role-model role=model each; the
-			// manager's too, which changes the manager alone).
+			// As the terminal does: every role checked, then one restart that carries them all (--role-model role=model each).
 			rm := map[string]string{}
 			for _, kv := range f[1:] {
 				role, ref, ok := strings.Cut(kv, "=")
 				if !ok || role == "" || ref == "" {
-					res.Output = "usage: /roles [role=provider/model ...]: show the table, or change roles (e.g. /roles manager=provider/model compactor=provider/model)"
+					res.Output = "usage: /roles [role=provider/model ...]: show the table, or change service roles (e.g. /roles compactor=provider/model judge=provider/model)"
 					return res, nil
 				}
-				if s.Swarm == nil && !session.ServiceRole(role) {
-					res.Output = "roles: a single agent runs on one model (/model); a team has roles: /swarm 8 first. Only the compactor, the judge, the embedder and the reranker can differ here: /roles compactor=" + ref
+				if !session.ServiceRole(role) {
+					res.Output = "roles: " + clip(role, 40) + " is not a service role: the main agent's model is /model's, child agents' the delegation policy's (Settings › Agents); the service roles are " + strings.Join(serviceRoles, ", ")
 					return res, nil
 				}
 				if _, err := s.CheckModel(ref); err != nil {
@@ -1080,7 +1066,7 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 			}
 			return res, nil
 		}
-		fmt.Fprintln(&out, "who runs on which model:")
+		fmt.Fprintln(&out, "which model each service role runs on:")
 		t.sessMu.Lock()
 		roles := s.RoleModels()
 		t.sessMu.Unlock()
@@ -1125,7 +1111,7 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 		}
 	case "/effort":
 		if len(f) > 1 {
-			if _, err := t.SetEffort(ctx, wire.EffortRequest{Level: f[1]}); err != nil {
+			if _, err := t.SetEffort(ctx, wire.EffortRequest{Level: arg}); err != nil {
 				return failed(err, "")
 			}
 			return res, nil
@@ -1148,10 +1134,28 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 		return res, nil
 	case "/rewind":
 		if len(f) > 1 {
-			// a restore puts files back as they were: the Workspace's restore route asks for the same confirmation
-			if err := authorize(ctx, "restore:"+t.id+":"+f[1], []string{"restore the files of checkpoint " + clip(f[1], 40)}); err != nil {
+			// A restore puts files back as they were, so it needs the confirmation the Workspace's restore route asks for. That names
+			// every file, so it stands for the terminal's /rewind yes.
+			scope, why, plan := "restore.undo:"+t.id, []string{"undo the last restore of files"}, ""
+			if f[1] != "undo" {
+				scope, why = "restore:"+t.id+":"+f[1], []string{"restore the files of checkpoint " + clip(f[1], 40)}
+				if lines, _, _, err := filesPlan(s, f[1]); err == nil && len(lines) > 0 {
+					plan = strings.Join(lines, "\n")
+					scope, why = scope+":"+d16(lines), append(why, lines...)
+				}
+			}
+			if err := authorize(ctx, scope, why); err != nil {
 				return failed(err, "")
 			}
+			t.sessMu.Lock()
+			if f[1] == "undo" {
+				undoRewind(&out, s)
+			} else {
+				rewindFiles(&out, s, f[1], f[1:], plan)
+			}
+			t.sessMu.Unlock()
+			res.Output = out.String()
+			return res, nil
 		}
 	case "/compact":
 		r, err := t.compact(ctx, s, arg)
@@ -1183,7 +1187,7 @@ func goalCommandStatus(s *session.Session, g *goal.State, out io.Writer) {
 	goalCommandTo(context.Background(), s, &gp, "", out)
 }
 
-// Steer tells the running turn of the manager something without stopping it.
+// Steer tells the running turn of the main agent something without stopping it.
 func (t *webTab) Steer(ctx context.Context, text string) error { return t.steer(ctx, text, "") }
 
 // steer is Steer with what the transcript shows when it differs from the text the agent reads (a message's display: a paste chip).
@@ -1197,9 +1201,6 @@ func (t *webTab) steer(ctx context.Context, text, display string) error {
 		return werr(http.StatusBadRequest, "empty", "/steer needs text: what the agent should read with its next step")
 	case utf8.RuneCountInString(text) > maxSteerLen:
 		return werr(http.StatusBadRequest, "empty", "the steer is longer than 4,000 characters")
-	}
-	if _, ok := t.stopAsked(text, display); ok {
-		return nil
 	}
 	t.mu.Lock()
 	running, s := t.active && t.cancel != nil, t.s
@@ -1217,40 +1218,17 @@ func (t *webTab) steer(ctx context.Context, text, display string) error {
 		return werr(http.StatusConflict, "idle", "no turn is running: send it as a message")
 	}
 	_, _ = s.Log.Emit("", "user.steer", map[string]any{"text": text})
-	t.emit(&wire.Steer{To: "mgr", Text: clip(display, maxSteerLen)})
+	t.emit(&wire.Steer{To: session.RootAgent, Text: clip(display, maxSteerLen)})
 	return nil
 }
 
-// stopAsked stops the whole team at once when a message of the person's asks for it (session.StopRequest), instead of queueing the
-// message behind the running turn or handing it to the manager: the manager's turn ends, every worker stops, the open tasks are
-// canceled and nothing starts until the person writes again (swarm.StopAll). The message is shown as the person's, and the stop
-// as the row of its swarm.stop event. It returns the line that says what was stopped, and whether it stopped the team.
-func (t *webTab) stopAsked(text, display string) (string, bool) {
-	t.mu.Lock()
-	s := t.s
-	t.mu.Unlock()
-	if s == nil || s.Swarm == nil || !session.StopRequest(text) {
-		return "", false
-	}
-	if strings.TrimSpace(display) == "" {
-		display = text
-	}
-	t.emit(&wire.Steer{To: "mgr", Text: clip(display, maxSteerLen)})
-	return s.StopTeam(text)
-}
-
 // mainAgent is the harness id of the agent the person talks to.
-func mainAgent(s *session.Session) string {
-	if s != nil && s.Swarm != nil {
-		return s.Swarm.ManagerID()
-	}
-	return "main"
-}
+func mainAgent(*session.Session) string { return session.RootAgent }
 
 // Interrupt cancels the running turn (target "turn"), refuses the questions of the agent the person talks to, and with them a
 // compaction that runs; the goal pauses ("you interrupted it").
 func (t *webTab) Interrupt(ctx context.Context, target string) error {
-	if target != "" && target != "turn" && target != "mgr" {
+	if target != "" && target != "turn" && target != session.RootAgent {
 		return werr(http.StatusBadRequest, "bad_request", "only the turn can be interrupted")
 	}
 	t.mu.Lock()
@@ -1273,22 +1251,27 @@ func (t *webTab) Interrupt(ctx context.Context, target string) error {
 	return nil
 }
 
-// StopAll stops the run of the tab (POST /api/sessions/{id}/stop). A team is stopped as a whole (session.StopTeam): the manager's
-// turn ends, every worker stops, the open tasks are canceled and nothing starts until the person writes again, whether or not a turn
-// was running (the workers of an idle manager are a run too). It returns the line that says what was stopped. A single agent's turn
-// is interrupted, as Interrupt does; with nothing running that is 409 idle.
+// StopAll stops the run of the tab (POST /api/sessions/{id}/stop): the main agent's turn, when one runs, and every child agent that
+// works, with everything below it. It returns the line that says what was stopped; with nothing running that is 409 idle.
 func (t *webTab) StopAll(ctx context.Context) (string, error) {
 	t.mu.Lock()
 	s, running := t.s, t.active && t.cancel != nil
 	t.mu.Unlock()
-	if s == nil || s.Swarm == nil {
-		return "", t.Interrupt(ctx, "turn")
-	}
-	line, _ := s.StopTeam("")
+	stopped := stopChildren(s)
 	if running {
-		t.h.bridge.CancelAgent(t.id, mainAgent(s), approvals.ByCanceled) // the manager's questions go with its turn, as on an interrupt
+		if err := t.Interrupt(ctx, "turn"); err != nil {
+			return "", err
+		}
 	}
-	return line, nil
+	switch {
+	case len(stopped) > 0 && running:
+		return "stopped the turn and " + plural(len(stopped), "a child agent", fmt.Sprintf("%d child agents", len(stopped))), nil
+	case len(stopped) > 0:
+		return "stopped " + plural(len(stopped), "a child agent", fmt.Sprintf("%d child agents", len(stopped))), nil
+	case running:
+		return "stopped the turn", nil
+	}
+	return "", werr(http.StatusConflict, "idle", "nothing is running to stop")
 }
 
 // ---- exclusive sections ----------------------------------------------------------------------------------------------------
@@ -1304,10 +1287,10 @@ func (t *webTab) startFailed() bool {
 	return t.s == nil && !t.starting && !t.restarting && !t.closed
 }
 
-// errStarting is the refusal of a request that waited startWait for a start still under way: a resumed team restores every agent's
-// conversation and checkout first, which took six minutes for an eighteen-agent session after a container restart. The request is
+// errStarting is the refusal of a request that waited startWait for a start still under way: a resumed session restores every
+// agent's conversation and checkout first, which can take minutes for a session of many agents. The request is
 // worth sending again; "did not start" sent a client that resumed the goal on that answer, and the person reading it, the wrong way.
-var errStarting = werr(http.StatusServiceUnavailable, "starting", "the session is still starting (a resumed team restores every agent first, which can take minutes): send this again shortly")
+var errStarting = werr(http.StatusServiceUnavailable, "starting", "the session is still starting (a resumed session restores its conversation and tool servers first, which can take minutes): send this again shortly")
 
 // noSession is errNoSession with the reason the last start failed, when the tab has one, or errStarting while a start is still
 // under way.
@@ -1324,26 +1307,26 @@ func (t *webTab) noSession() error {
 	return werr(http.StatusConflict, "no_session", clip("the session did not start: "+why, 600))
 }
 
-// restartFailed starts again, on the models named (role to model; "" or "manager" is the team's model, a single agent's own), a tab
+// restartFailed starts again, on the models named (role to model; "" is the main agent's model, any other a service role's), a tab
 // whose last start failed: a session that could not start for want of a model, or on one it could not use, is given one this way
 // instead of being refused as "starting" for good. The models are checked by the start itself, which says in a row why it fails.
-func (t *webTab) restartFailed(ctx context.Context, roles map[string]string, slots []wire.TeamSlot) (bool, error) {
+func (t *webTab) restartFailed(ctx context.Context, roles map[string]string) (bool, error) {
 	if !t.startFailed() {
 		return false, werr(http.StatusConflict, "busy", "the session is starting: try again in a moment")
 	}
-	req := wire.RestartRequest{Kind: "model", RoleModels: map[string]string{}, Team: slots}
+	req := wire.RestartRequest{Kind: "model", RoleModels: map[string]string{}}
 	for role, ref := range roles {
 		role, ref = strings.TrimSpace(role), strings.TrimSpace(ref)
 		if ref == "" || len(ref) > 300 {
-			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+firstNonEmpty(role, "manager")+": provider/model")
+			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+firstNonEmpty(role, "the session")+": provider/model")
 		}
-		if role == "" || role == "manager" {
+		if role == "" {
 			req.Model = ref
 		} else {
 			req.RoleModels[role] = ref
 		}
 	}
-	if len(req.RoleModels) > 0 || len(slots) > 0 {
+	if len(req.RoleModels) > 0 {
 		req.Kind = "roles"
 	} else if req.Model == "" {
 		return false, werr(http.StatusUnprocessableEntity, "model", "name a model: provider/model")
@@ -1462,6 +1445,12 @@ func (t *webTab) goalState() string {
 // goalAction does a goal request (set, pause, resume or clear; wire.GoalRequest) and reports whether it waits to run. pause and clear
 // interrupt the running turn first and take effect when it has stopped; set and resume start a turn as the tab's next item.
 func (t *webTab) goalAction(ctx context.Context, s *session.Session, req wire.GoalRequest, fromRoute bool) (waits bool, err error) {
+	return t.goalActionShown(ctx, s, req, fromRoute, "")
+}
+
+// goalActionShown is goalAction whose set shows shown as the person's message instead of "/goal TEXT": the first goal of the New
+// session dialog is shown as the words the person typed, since they typed no command.
+func (t *webTab) goalActionShown(ctx context.Context, s *session.Session, req wire.GoalRequest, fromRoute bool, shown string) (waits bool, err error) {
 	if msg, off := s.SlashOff("/goal"); off && req.Action == "set" {
 		return false, werr(http.StatusConflict, "plugin_off", msg)
 	}
@@ -1491,7 +1480,11 @@ func (t *webTab) goalAction(ctx context.Context, s *session.Session, req wire.Go
 				s.SetDelivery(req.AutoFix, req.AutoMerge)
 			}
 			webAction(s, "goal", "set")
-			t.emit(&wire.Say{Who: "you", Text: clip("/goal "+text, 16<<10)})
+			said := "/goal " + text
+			if shown != "" {
+				said = shown
+			}
+			t.emit(&wire.Say{Who: "you", Text: clip(said, 16<<10), Point: logPoint(s)})
 			t.addHist("/goal " + text)
 			t.emit(goalWire(t.goals.State()))
 			t.emit(&wire.Say{Who: "sys", Glyph: "◇", Text: "goal set; plan:", Plan: true})
@@ -1598,7 +1591,7 @@ func (t *webTab) SetMode(ctx context.Context, req wire.ModeRequest) error {
 			return err
 		}
 	}
-	s.Perm.SetMode(m)
+	s.SetMode(m)
 	webAction(s, "mode", string(m))
 	g, text := modeText(m)
 	t.sys(g, text)
@@ -1606,35 +1599,32 @@ func (t *webTab) SetMode(ctx context.Context, req wire.ModeRequest) error {
 	return nil
 }
 
-// SetModel changes the manager's model or a role's: a single agent moves its conversation; a team, or a role, starts again with it.
+// SetModel changes the main agent's model, which moves its conversation, or a service role's, with which the session starts again.
 func (t *webTab) SetModel(ctx context.Context, req wire.ModelRequest) error {
 	_, err := t.setModel(ctx, req)
 	return err
 }
 
-// setModel is SetModel, reporting whether the team starts again.
+// setModel is SetModel, reporting whether the session starts again.
 func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, error) {
-	if len(req.Roles) > 0 || len(req.Team) > 0 {
-		return t.setModels(ctx, req.Roles, req.Team)
-	}
 	ref := strings.TrimSpace(req.Ref)
 	if ref == "" || len(ref) > 300 {
 		return false, werr(http.StatusUnprocessableEntity, "model", "name a model: provider/model")
 	}
 	s := t.session()
 	if s == nil {
-		return t.restartFailed(ctx, map[string]string{req.Role: ref}, nil)
+		return t.restartFailed(ctx, map[string]string{req.Role: ref})
 	}
-	role := req.Role
-	if role == "manager" && s.Swarm == nil {
+	role := strings.TrimSpace(req.Role)
+	if role == "default" {
 		role = ""
 	}
 	if _, err := s.CheckModel(ref); err != nil {
 		return false, werr(http.StatusUnprocessableEntity, "model", clip(err.Error(), 400))
 	}
 	switch {
-	case role == "" && s.Swarm == nil:
-		_, err := t.whenIdle(ctx, "/model "+ref, func(ctx context.Context, s *session.Session) {
+	case role == "":
+		switched := func(ctx context.Context, s *session.Session) {
 			t.sessMu.Lock()
 			got, err := s.SwitchModel(ctx, ref)
 			unpriced, plan := false, false
@@ -1662,123 +1652,63 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 			t.sys("◇", text)
 			t.publishMeta()
 			t.publishRoster()
-		})
+		}
+		if req.Now && t.switchNow("/model "+ref, switched) {
+			return false, nil
+		}
+		_, err := t.whenIdle(ctx, "/model "+ref, switched)
 		return false, err
-	case role == "":
-		return true, t.Restart(ctx, wire.RestartRequest{Kind: "model", Model: ref}) // the team's model: every role without its own
-	case s.Swarm == nil && !session.ServiceRole(role):
-		return false, werr(http.StatusUnprocessableEntity, "model", "a single agent runs on one model; a team has roles: start a team first (/swarm 8). Only the compactor, the judge, the embedder and the reranker can differ here")
+	case !session.ServiceRole(role):
+		return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
 	}
 	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", RoleModels: map[string]string{role: ref}})
 }
 
-// maxModelChanges bounds the roles one request may change.
-const maxModelChanges = 64
+// goOnPrompt is what the agent is told when its turn was stopped to move it to another model.
+const goOnPrompt = "The turn was stopped to move this conversation to another model, because the last one's provider did not answer. Go on with what you were doing."
 
-// setModels changes several models at once (role to model; "manager" is the team's model, a single agent's own): every model is checked
-// first, then one restart carries them all, so a team starts again once however many roles change. A single agent whose own model is
-// all that changes switches it in place, as SetModel does. slots, when there are any, is the whole team to go on with (teamSlots).
-func (t *webTab) setModels(ctx context.Context, roles map[string]string, slots []wire.TeamSlot) (bool, error) {
-	if len(roles) > maxModelChanges {
-		return false, werr(http.StatusUnprocessableEntity, "model", fmt.Sprintf("at most %d roles change at once", maxModelChanges))
+// switchNow stops the running turn, runs op (the switch of the model, shown as text in the queue) as the next thing, and has the agent
+// go on: its goal, when it has one, else the turn it was in. It reports false, having done nothing, when no turn runs.
+func (t *webTab) switchNow(text string, op func(context.Context, *session.Session)) bool {
+	t.mu.Lock()
+	cancel, running, s := t.cancel, t.active && t.cancel != nil, t.s
+	t.mu.Unlock()
+	if !running {
+		return false
 	}
-	s := t.session()
-	if s == nil {
-		return t.restartFailed(ctx, roles, slots)
-	}
-	names := slices.Sorted(maps.Keys(roles))
-	team, rm := "", map[string]string{}
-	for _, role := range names {
-		ref := strings.TrimSpace(roles[role])
-		if role = strings.TrimSpace(role); len(role) > 64 || strings.ContainsAny(role, "= \t") {
-			return false, werr(http.StatusUnprocessableEntity, "model", "a role is a name: "+clip(role, 64))
+	g := t.goals.State()
+	resume := g != nil && g.Paused == ""
+	t.enqueueFront(queued{text: text, op: func(ctx context.Context, s *session.Session) {
+		op(ctx, s)
+		if resume && t.resumeGoal("") == nil {
+			return
 		}
-		if ref == "" || len(ref) > 300 {
-			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+firstNonEmpty(role, "manager")+": provider/model")
-		}
-		if _, err := s.CheckModel(ref); err != nil {
-			return false, werr(http.StatusUnprocessableEntity, "model", firstNonEmpty(role, "manager")+": "+clip(err.Error(), 400))
-		}
-		switch {
-		case role == "" || role == "manager":
-			team = ref
-		case s.Swarm == nil && !session.ServiceRole(role):
-			return false, werr(http.StatusUnprocessableEntity, "model", "a single agent runs on one model; a team has roles: start a team first (/swarm 8). Only the compactor, the judge, the embedder and the reranker can differ here")
-		default:
-			rm[role] = ref
-		}
-	}
-	if len(slots) > 0 {
-		next, err := teamSlots(s, slots, rm)
-		if err != nil {
-			return false, err
-		}
-		return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", Model: team, RoleModels: rm, Team: next})
-	}
-	if len(rm) == 0 {
-		return t.setModel(ctx, wire.ModelRequest{Ref: team})
-	}
-	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", Model: team, RoleModels: rm})
-}
-
-// hasRole reports whether roles has one named name.
-func hasRole(roles swarm.Roles, name string) bool {
-	_, ok := roles[name]
-	return ok
-}
-
-// maxTeamSlots bounds the slots of a team one model request may name (swarm.max_workers, checked when the team starts, may be lower).
-const maxTeamSlots = 256
-
-// teamSlots checks the team a model request names and returns it as the restart takes it: every slot a worker role of the session,
-// between session.MinTeamWorkers and maxTeamSlots slots, every role one the session has, and every model one the session can use. A slot without a model takes
-// the one roles gives its role in the same request, else the one the session gave the role when it started (--role-model role=model),
-// since the restart replaces those with the team. The worker roles are then taken out of roles; service roles (the compactor, the
-// mailman ...) stay in it.
-func teamSlots(s *session.Session, slots []wire.TeamSlot, roles map[string]string) ([]wire.TeamSlot, error) {
-	if len(slots) < session.MinTeamWorkers || len(slots) > maxTeamSlots {
-		return nil, werr(http.StatusUnprocessableEntity, "team", fmt.Sprintf("a team has %d to %d workers; this one has %d", session.MinTeamWorkers, maxTeamSlots, len(slots)))
-	}
-	started := s.Options().RoleModels
-	out := make([]wire.TeamSlot, 0, len(slots))
-	for _, ts := range slots {
-		role, ref := strings.TrimSpace(ts.Role), strings.TrimSpace(ts.Model)
-		switch {
-		case role == "" || len(role) > 64 || strings.ContainsAny(role, "= \t"):
-			return nil, werr(http.StatusUnprocessableEntity, "team", "a role is a name: "+clip(role, 64))
-		case serviceRole(role):
-			return nil, werr(http.StatusUnprocessableEntity, "team", role+" is not a worker of the team")
-		case len(s.Roles) > 0 && !hasRole(s.Roles, role):
-			return nil, werr(http.StatusUnprocessableEntity, "team", "no worker role named "+clip(role, 64)+" in this session")
-		case len(ref) > 300:
-			return nil, werr(http.StatusUnprocessableEntity, "model", "a model is provider/model")
-		}
-		if ref == "" {
-			ref = firstNonEmpty(roles[role], started[role])
-		}
-		if ref != "" {
-			if _, err := s.CheckModel(ref); err != nil {
-				return nil, werr(http.StatusUnprocessableEntity, "model", role+": "+clip(err.Error(), 400))
-			}
-		}
-		out = append(out, wire.TeamSlot{Role: role, Model: ref})
-	}
-	for role := range roles {
-		if !serviceRole(role) {
-			delete(roles, role) // the team carries the worker roles' models: an entry of its own would be read as one more slot
-		}
-	}
-	return out, nil
+		t.turn(ctx, s, goOnPrompt, "", false)
+	}})
+	cancel()
+	t.h.bridge.CancelAgent(t.id, mainAgent(s), approvals.ByCanceled)
+	t.emit(&wire.Interrupt{ID: "turn"})
+	return true
 }
 
 // effortLevels are the levels of /effort.
 var effortLevels = []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
+// effortLevelsText is what a level that is none of effortLevels is refused with, in the chat and on the page.
+const effortLevelsText = "the level is default, none, minimal, low, medium, high, xhigh or max"
+
+// effortLevel reports whether a word names a reasoning effort: one of effortLevels, or a spelling provider.NormalizeEffort reads as one
+// (off, min, ultra).
+func effortLevel(word string) bool {
+	lv := strings.ToLower(strings.TrimSpace(word))
+	return slices.Contains(effortLevels, lv) || provider.NormalizeEffort(lv) != ""
+}
+
 // SetEffort changes the reasoning effort for the requests that follow.
 func (t *webTab) SetEffort(ctx context.Context, req wire.EffortRequest) (wire.EffortResult, error) {
 	lv := strings.ToLower(strings.TrimSpace(req.Level))
-	if !slices.Contains(effortLevels, lv) {
-		return wire.EffortResult{}, werr(http.StatusBadRequest, "bad_level", "the level is default, none, minimal, low, medium, high, xhigh or max")
+	if !effortLevel(lv) {
+		return wire.EffortResult{}, werr(http.StatusBadRequest, "bad_level", effortLevelsText)
 	}
 	s := t.readySession(ctx)
 	if s == nil {
@@ -1796,12 +1726,12 @@ func (t *webTab) SetEffort(ctx context.Context, req wire.EffortRequest) (wire.Ef
 		applied = "provider default"
 	}
 	webAction(s, "effort", wanted)
-	t.sys("◇", "reasoning effort: "+wanted+" (this model: "+applied+"; each role uses its closest supported level)")
+	t.sys("◇", "reasoning effort: "+wanted+" (this model: "+applied+"; child agents use their closest supported level)")
 	t.publishMeta()
 	return wire.EffortResult{Requested: wanted, Applied: applied}, nil
 }
 
-// SetBudget changes the budget: a single agent's for the turns from now on; a team's when it starts again.
+// SetBudget changes the budget of the session, child agents included, for the turns from now on.
 func (t *webTab) SetBudget(ctx context.Context, req wire.BudgetRequest) error {
 	_, err := t.budgetRoute(ctx, req)
 	return err
@@ -1825,39 +1755,20 @@ func (t *webTab) setBudget(ctx context.Context, usd float64) (bool, error) {
 	if s == nil {
 		return false, werr(http.StatusConflict, "busy", "the session is starting: try again in a moment")
 	}
-	if s.Swarm != nil {
-		// A team takes its budget when it starts again, from --budget-usd; 0 there leaves it to swarm.budget_usd, so "none" can be
-		// kept only where the configuration sets none.
-		if cfg := configuredTeamBudget(s); usd == 0 && cfg > 0 {
-			return false, werr(http.StatusConflict, "budget_configured", fmt.Sprintf("a team's budget cannot be turned off here: when the team starts again it takes swarm.budget_usd of the configuration ($%.2f); set a larger budget, or set swarm.budget_usd to 0 for no limit", cfg))
-		}
-		t.mu.Lock()
-		t.teamBudget = &usd
-		t.mu.Unlock()
-		if usd == 0 {
-			t.sys("◇", "budget: none for the team (applies when the team starts again)")
-		} else {
-			t.sys("◇", fmt.Sprintf("budget: $%.2f for the team (applies when the team starts again)", usd))
-		}
-	}
 	t.sessMu.Lock()
-	var err error
-	if s.Swarm == nil {
-		if err = s.SetBudget(usd); err == nil {
-			t.refreshView(s)
-		}
+	err := s.SetBudget(usd)
+	if err == nil {
+		t.refreshView(s)
 	}
 	spent := s.Cost()
 	t.sessMu.Unlock()
-	if s.Swarm == nil {
-		switch {
-		case err != nil:
-			return false, werr(http.StatusBadRequest, "bad_budget", clip(err.Error(), 300))
-		case usd == 0:
-			t.sys("◇", "budget: removed")
-		default:
-			t.sys("◇", fmt.Sprintf("budget: $%.2f for the turns from now on (spent so far $%.4f)", usd, spent))
-		}
+	switch {
+	case err != nil:
+		return false, werr(http.StatusBadRequest, "bad_budget", clip(err.Error(), 300))
+	case usd == 0:
+		t.sys("◇", "budget: removed")
+	default:
+		t.sys("◇", fmt.Sprintf("budget: $%.2f for the turns from now on (spent so far $%.4f)", usd, spent))
 	}
 	webAction(s, "budget", strconv.FormatFloat(usd, 'f', 2, 64))
 	paused := false
@@ -1872,24 +1783,7 @@ func (t *webTab) setBudget(ctx context.Context, usd float64) (bool, error) {
 	return paused, nil
 }
 
-// configuredTeamBudget is the budget a team starts with when --budget-usd sets none: swarm.budget_usd of its configuration (the
-// built-in cap when the configuration cannot be read), none for a session started with no cap.
-func configuredTeamBudget(s *session.Session) float64 {
-	o := s.Options()
-	if o.NoBudget {
-		return 0
-	}
-	if o.Config != nil {
-		return o.Config.Swarm.BudgetUSD
-	}
-	cfg, _, err := config.Load(config.LoadOpts{Cwd: o.Cwd, Root: o.Root, Home: o.Home, UntrustedProject: !o.TrustProject})
-	if err != nil {
-		return config.DefaultSwarmBudgetUSD
-	}
-	return cfg.Swarm.BudgetUSD
-}
-
-// Compact folds the manager's thread now.
+// Compact folds the main agent's thread now.
 func (t *webTab) Compact(ctx context.Context, req wire.CompactRequest) error {
 	_, _, err := t.CompactNow(ctx, req.Focus)
 	return err
@@ -1941,28 +1835,34 @@ func (t *webTab) compact(ctx context.Context, s *session.Session, focus string) 
 	return rep, nil
 }
 
-// StageLaunch stages flags for the next start of the team.
+// StageLaunch stages settings for the next start of the session: --no-mcp, --trust-project and the delegation policy.
 func (t *webTab) StageLaunch(ctx context.Context, p wire.LaunchPatch) error {
-	if p.Isolation != nil && *p.Isolation != "none" && *p.Isolation != "worktree" {
-		return werr(http.StatusBadRequest, "bad_isolation", "isolation is none or worktree")
+	if p.Agents != nil {
+		if err := treePolicyOf(*p.Agents).Validate(); err != nil {
+			return werr(http.StatusBadRequest, "bad_agents", clip(err.Error(), 400))
+		}
 	}
-	if p.Verify != nil && len(*p.Verify) > 2000 {
-		return werr(http.StatusBadRequest, "bad_flags", "the verify command is too long")
+	if p.Git != nil {
+		g, err := perm.NormalGitMode(*p.Git)
+		if err != nil {
+			return werr(http.StatusBadRequest, "bad_flags", clip(err.Error(), 400))
+		}
+		p.Git = &g
 	}
 	t.mu.Lock()
-	if p.Isolation != nil {
-		v := *p.Isolation
-		t.staged.Isolation = &v
-	}
-	if p.Verify != nil {
-		v := *p.Verify
-		t.staged.Verify = &v
-	}
-	for _, pair := range []struct{ from, to **bool }{{&p.Commit, &t.staged.Commit}, {&p.Mailman, &t.staged.Mailman}, {&p.AutoDocs, &t.staged.AutoDocs}, {&p.ManagerApproves, &t.staged.ManagerApproves}, {&p.NoMcp, &t.staged.NoMcp}, {&p.TrustProject, &t.staged.TrustProject}} {
+	for _, pair := range []struct{ from, to **bool }{{&p.NoMcp, &t.staged.NoMcp}, {&p.TrustProject, &t.staged.TrustProject}} {
 		if *pair.from != nil {
 			v := **pair.from
 			*pair.to = &v
 		}
+	}
+	if p.Agents != nil {
+		a := wirePolicyOf(treePolicyOf(*p.Agents))
+		t.staged.Agents = &a
+	}
+	if p.Git != nil {
+		g := *p.Git
+		t.staged.Git = &g
 	}
 	s := t.s
 	t.mu.Unlock()
@@ -1973,60 +1873,35 @@ func (t *webTab) StageLaunch(ctx context.Context, p wire.LaunchPatch) error {
 		return "off"
 	}
 	switch {
-	case p.Isolation != nil:
-		t.sys("◇", "--isolation "+*p.Isolation+" (applies when the team starts again)")
-	case p.Verify != nil:
-		t.sys("◇", "--verify \""+clip(*p.Verify, 300)+"\" (applies when the team starts again)")
-	case p.Commit != nil:
-		t.sys("◇", "--commit "+onOff(*p.Commit)+" (applies when the team starts again)")
-	case p.Mailman != nil:
-		t.sys("◇", "--mailman "+onOff(*p.Mailman)+" (applies when the team starts again)")
-	case p.AutoDocs != nil:
-		t.sys("◇", "--auto-docs "+onOff(*p.AutoDocs)+" (applies when the team starts again)")
-	case p.ManagerApproves != nil:
-		t.sys("◇", "--manager-approves "+onOff(*p.ManagerApproves)+" (applies when the team starts again)")
 	case p.NoMcp != nil:
-		t.sys("◇", "--no-mcp "+onOff(*p.NoMcp)+" (applies when the team starts again)")
+		t.sys("◇", "--no-mcp "+onOff(*p.NoMcp)+" (applies when the session starts again)")
 	case p.TrustProject != nil:
-		t.sys("◇", "--trust-project "+onOff(*p.TrustProject)+" (applies when the team starts again)")
+		t.sys("◇", "--trust-project "+onOff(*p.TrustProject)+" (applies when the session starts again)")
+	case p.Agents != nil:
+		t.sys("◇", "delegation policy: "+clip(policyLine(treePolicyOf(*p.Agents)), 600)+" (applies when the session starts again)")
+	case p.Git != nil:
+		t.sys("◇", "--git "+*p.Git+" (applies when the session starts again)")
 	}
 	webAction(s, "launch", "staged")
 	t.publishMeta()
 	return nil
 }
 
-// stagedFlags are the staged launch settings as chat flags.
+// stagedFlags are the staged launch settings that are chat flags (the staged delegation policy is not: it is the tab's policy from
+// the next start on).
 func (t *webTab) stagedFlags() []string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var f []string
 	st := t.staged
-	if st.Isolation != nil {
-		f = append(f, "--isolation", *st.Isolation)
-	}
-	if st.Verify != nil {
-		f = append(f, "--verify", *st.Verify)
-	}
-	if st.Commit != nil {
-		f = append(f, "--commit="+strconv.FormatBool(*st.Commit))
-	}
-	if st.Mailman != nil {
-		f = append(f, "--mailman="+strconv.FormatBool(*st.Mailman))
-	}
-	if st.AutoDocs != nil {
-		f = append(f, "--auto-docs="+strconv.FormatBool(*st.AutoDocs))
-	}
-	if st.ManagerApproves != nil {
-		f = append(f, "--manager-approves="+strconv.FormatBool(*st.ManagerApproves))
-	}
 	if st.NoMcp != nil {
 		f = append(f, "--no-mcp="+strconv.FormatBool(*st.NoMcp))
 	}
 	if st.TrustProject != nil {
 		f = append(f, "--trust-project="+strconv.FormatBool(*st.TrustProject))
 	}
-	if t.teamBudget != nil {
-		f = append(f, "--budget-usd", strconv.FormatFloat(*t.teamBudget, 'f', -1, 64))
+	if st.Git != nil {
+		f = append(f, "--git="+*st.Git)
 	}
 	return f
 }
@@ -2330,7 +2205,7 @@ func (t *webTab) refreshView(s *session.Session) {
 func (t *webTab) meta() wire.MetaPatch {
 	t.mu.Lock()
 	s, args, startedAt, running := t.s, append([]string(nil), t.args...), t.startedAt, t.active
-	staged, teamBudget, view := t.staged, t.teamBudget, t.view
+	staged, agents, view := t.staged, t.agents, t.view
 	queue := make([]wire.QueuedLine, 0, len(t.queue))
 	for _, q := range t.queue {
 		queue = append(queue, wire.QueuedLine{ID: q.id, Text: clip(q.text, 300), Kind: q.kind()})
@@ -2353,78 +2228,55 @@ func (t *webTab) meta() wire.MetaPatch {
 		m.Mode = ptr(string(s.Perm.Mode()))
 		m.Effort = ptr(view.effort)
 		m.Budget = ptr(view.budget)
-		workers := 0
-		if s.Swarm != nil {
-			workers = s.Swarm.MaxWorkers()
-		}
-		m.Swarm = ptr(workers)
-		iso := "none"
-		if s.WorktreeIsolation() {
-			iso = "worktree"
-		}
-		m.Isolation = ptr(iso)
 		m.Rules = ptr(t.rulesOf(s))
 		m.Jobs = ptr(webJobs(s))
 	} else {
 		m.Model, m.Mode = ptr(o.Model), ptr(string(o.Mode))
-		m.Swarm = ptr(o.Workers)
 		m.Budget = ptr(o.BudgetUSD)
-		m.Isolation = ptr(o.Isolation)
 		m.Rules = ptr([]wire.Rule{})
 	}
 	m.Cwd = ptr(o.Cwd)
 	if s != nil {
 		m.SessionDir = ptr(s.Dir) // /status's session directory
 	}
-	m.Verify = ptr(o.Verify)
-	m.Commit = ptr(o.Commit)
-	m.Mailman = ptr(o.Mailman != nil && *o.Mailman)
-	m.AutoDocs = ptr(o.AutoDocs == nil || *o.AutoDocs)
-	m.ManagerApproves = ptr(o.ManagerApproves == nil || *o.ManagerApproves)
-	if s != nil && s.Swarm != nil {
-		m.ManagerApproves = ptr(s.ManagerApproves()) // the session's own answer: the configuration may have turned it off
+	var pol tree.Policy
+	switch {
+	case s != nil && s.Tree != nil:
+		pol = s.Tree.Policy()
+	case agents != nil:
+		pol = o.AgentLimits.Apply(*agents)
+	default:
+		pol = o.AgentLimits.Apply(tree.Policy{})
 	}
-	team := []wire.TeamSlot{}
-	if s != nil && s.Swarm != nil {
-		for _, ts := range s.Team() {
-			team = append(team, wire.TeamSlot{Role: ts.Role, Model: ts.Model})
-		}
-	}
-	m.Team = &team
+	ap := wirePolicyOf(pol)
+	m.Agents = &ap
 	m.TrustProject = ptr(o.TrustProject)
 	m.NoMcp = ptr(o.NoMCP)
 	m.NoMemory = ptr(o.NoMemory)
+	gm := o.Git // the git mode the session runs with (a staged one applies at its next start)
+	if s != nil {
+		gm = s.Perm.GitMode()
+	}
+	if g, err := perm.NormalGitMode(gm); err == nil {
+		m.Git, m.NextGit = ptr(g), ptr(g)
+	}
+	if staged.Git != nil {
+		m.NextGit = ptr(*staged.Git)
+	}
 	rm := map[string]string{}
 	for k, v := range o.RoleModels {
 		rm[k] = v
 	}
 	m.RoleModels = &rm
-	if staged.Isolation != nil {
-		m.Isolation = ptr(*staged.Isolation)
-	}
-	if staged.Verify != nil {
-		m.Verify = ptr(*staged.Verify)
-	}
-	if staged.Commit != nil {
-		m.Commit = ptr(*staged.Commit)
-	}
-	if staged.Mailman != nil {
-		m.Mailman = ptr(*staged.Mailman)
-	}
-	if staged.AutoDocs != nil {
-		m.AutoDocs = ptr(*staged.AutoDocs)
-	}
-	if staged.ManagerApproves != nil {
-		m.ManagerApproves = ptr(*staged.ManagerApproves)
+	if staged.Agents != nil {
+		a := *staged.Agents
+		m.Agents = &a
 	}
 	if staged.NoMcp != nil {
 		m.NoMcp = ptr(*staged.NoMcp)
 	}
 	if staged.TrustProject != nil {
 		m.TrustProject = ptr(*staged.TrustProject)
-	}
-	if teamBudget != nil {
-		m.Budget = ptr(*teamBudget)
 	}
 	goalText := ""
 	if g := t.goals.State(); g != nil {
@@ -2444,7 +2296,7 @@ func (t *webTab) meta() wire.MetaPatch {
 }
 
 // launchArgs are the chat arguments of a generation with the staged flags and without the resume of its own session: the command
-// line that starts the same team again.
+// line that starts the same session again.
 func launchArgs(args, staged []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -2561,7 +2413,7 @@ func (t *webTab) publishGen(f wire.Frame) {
 	t.h.Publish(f)
 }
 
-// busy says whether a turn runs or an agent of the team is working.
+// busy says whether a turn runs or a child agent is working.
 func (t *webTab) busy() bool {
 	t.mu.Lock()
 	active, s := t.active, t.s
@@ -2569,14 +2421,7 @@ func (t *webTab) busy() bool {
 	if active {
 		return true
 	}
-	if s != nil && s.Swarm != nil {
-		for _, a := range s.Swarm.Board.Snapshot().Agents {
-			if a.State == "running" {
-				return true
-			}
-		}
-	}
-	return false
+	return s != nil && s.Tree != nil && s.Tree.Running("") > 0
 }
 
 // ---- the session access of the route packages ------------------------------------------------------------------------------
@@ -2590,7 +2435,7 @@ func (a tabAccess) TabID() string { return a.t.id }
 // Session returns the current harness session (nil while the tab restarts).
 func (a tabAccess) Session() *session.Session { return a.t.session() }
 
-// Busy says whether a turn runs or any agent of the team is working.
+// Busy says whether a turn runs or any child agent is working.
 func (a tabAccess) Busy() bool { return a.t.busy() }
 
 // Exclusive runs fn while no turn starts and no command of the tab runs; it fails with busy when a turn is running.
@@ -2619,18 +2464,6 @@ func (a tabAccess) Meta(p wire.MetaPatch) {
 }
 
 // ---- helpers ---------------------------------------------------------------------------------------------------------------
-
-// integrationText is what the end of an isolated run says ("" when it was not one).
-func integrationText(rep *swarm.IntegrationReport) string {
-	if rep == nil {
-		return ""
-	}
-	text := "integration: " + rep.Message
-	if !rep.Applied && rep.Hint != "" {
-		text += " (" + rep.Hint + ")"
-	}
-	return text
-}
 
 // firstDuration is the first duration that is not zero.
 func firstDuration(ds ...time.Duration) time.Duration {

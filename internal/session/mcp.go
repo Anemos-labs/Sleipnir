@@ -88,9 +88,13 @@ func (s *Session) startMCP(ctx context.Context, reg *tools.Registry) {
 		Approve:  s.mcpApprove,
 		OnChange: s.mcpChanged,
 		Logf: func(format string, args ...any) {
-			s.Log.Emit("", "notice", map[string]any{"level": "info", "msg": "mcp: " + fmt.Sprintf(format, args...)})
+			// Routine server status (connected, reconnected) is recorded, not shown: the manager's lines carry their own prefix.
+			s.Log.Emit("", TypeMCPStatus, map[string]any{"msg": fmt.Sprintf(format, args...)})
 		},
 		ClientName: "sleipnir", ClientVersion: Version,
+		// A server's images (a browser screenshot, a rendered figure) reach the model as the read tool's do: the agent keeps the
+		// newest attached, scales what is too large and describes the rest, and a model without image input gets descriptions.
+		AttachMedia: true,
 	})
 	sctx, cancel := context.WithTimeout(ctx, mcpStartup)
 	defer cancel()
@@ -103,7 +107,9 @@ func (s *Session) startMCP(ctx context.Context, reg *tools.Registry) {
 			}
 			sort.Strings(names)
 			for _, n := range names {
-				s.notice("", fmt.Sprintf("mcp: server %q did not start: %v", n, se.Failed[n]))
+				// the error names the server already; the notice names it once, and says what is lost and where to look
+				why := strings.TrimPrefix(fmt.Sprint(se.Failed[n]), fmt.Sprintf("server %q: ", n))
+				s.notice("", fmt.Sprintf("mcp: server %q did not start (%s): its tools are not in this session; `sleipnir mcp test %s` shows why, and a new session tries it again", n, why, n))
 			}
 		} else {
 			s.notice("", "mcp: "+err.Error())
@@ -115,9 +121,14 @@ func (s *Session) startMCP(ctx context.Context, reg *tools.Registry) {
 		s.notice("", "mcp: "+w)
 	}
 	for _, n := range st.snap.Notes() {
-		s.noticeInfo("", "mcp: "+n)
+		// Tools that load on demand are the designed path for a large server, not a problem: recorded, not shown.
+		s.Log.Emit("", TypeMCPStatus, map[string]any{"msg": "mcp: " + n})
 	}
 }
+
+// TypeMCPStatus records routine MCP status (a server connected, its tools load on demand) in the log without showing it as a
+// notice in either interface; problems stay notices.
+const TypeMCPStatus = "mcp.status"
 
 // commandLineServersKept reports a server the command line names that the session would leave out: the parser
 // reads the first mcp.MaxServers entries of a scope by name and the manager fails any server past mcp.MaxServers

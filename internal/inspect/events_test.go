@@ -13,7 +13,7 @@ import (
 )
 
 func TestEventsPagingAcrossIndexBoundaries(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 3, Steps: 45})
+	dir, _ := synthDir(t, synthCfg{Children: 3, Steps: 45})
 	s := mustLoad(t, dir)
 	last := s.Log().LastSeq
 	if last < 3*indexEvery {
@@ -78,7 +78,7 @@ func TestEventsPagingAcrossIndexBoundaries(t *testing.T) {
 }
 
 func TestEventsFiltersElisionAndValidity(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 2, Steps: 12})
+	dir, _ := synthDir(t, synthCfg{Children: 2, Steps: 12})
 	// A tool call with an enormous input, as an edit of a big file would log.
 	log, err := events.Open(dir, "synth-session")
 	if err != nil {
@@ -361,7 +361,7 @@ func TestLayerTextIsCut(t *testing.T) {
 }
 
 func TestMissingBlobsAreTolerated(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 1, Steps: 12, NoBlobs: true})
+	dir, _ := synthDir(t, synthCfg{Children: 1, Steps: 12, NoBlobs: true})
 	s := mustLoad(t, dir)
 	sum := s.Summary()
 	if sum.Log.Blobs {
@@ -391,7 +391,7 @@ func TestMissingBlobsAreTolerated(t *testing.T) {
 		t.Errorf("notes = %v, want G0's missing size explained", rep.Notes)
 	}
 	// Partial loss: one layer blob deleted.
-	dir2, _ := synthDir(t, synthCfg{Workers: 1, Steps: 12})
+	dir2, _ := synthDir(t, synthCfg{Children: 1, Steps: 12})
 	s2 := mustLoad(t, dir2)
 	r2 := s2.Requests(RequestQuery{Tail: true, Limit: 100, Kind: "main"}).Requests
 	rep2, _ := s2.Layers(r2[len(r2)-1].ID, false)

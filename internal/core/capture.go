@@ -24,7 +24,7 @@ func (t *TokenTrace) Consistent() bool {
 	return t != nil && len(t.CompletionIDs) > 0 && (len(t.Logprobs) == 0 || len(t.Logprobs) == len(t.CompletionIDs))
 }
 
-// Manifest stores one request's prompt as content hashes, so a swarm whose
+// Manifest stores one request's prompt as content hashes, so a session whose
 // agents share a large prefix logs that prefix once and each request costs a few
 // dozen bytes. Messages are delta-encoded against the same agent's previous
 // request: prompts are append-only between declared rebases, so a request is

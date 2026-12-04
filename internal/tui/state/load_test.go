@@ -123,7 +123,7 @@ func replayLog(t testing.TB) (string, []events.Event) {
 	b := statetest.NewBuilder()
 	S := statetest.Epoch
 	at := func(d time.Duration) *statetest.Builder { return b.At(S.Add(d)) }
-	at(0).Spawn("a", "backend", "T1", "mgr")
+	at(0).Spawn("a", "main", "code")
 	at(0).Request("a", "a.1", "m", "pk", secShared())
 	at(sec(1)).Response("a", "a.1", "m", 100, 900, 0, 10, 0.01)
 	at(sec(1)+ms(500)).Call("a", "c1", "bash", map[string]any{"command": "x"})

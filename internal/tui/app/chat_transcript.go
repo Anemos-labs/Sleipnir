@@ -18,7 +18,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/input"
 )
 
-// A chat transcript is the recording of one chat session that the README's chat picture is made from (docs/media/chat). The swarm's
+// A chat transcript is the recording of one chat session that the README's chat picture is made from (docs/media/chat). The views'
 // pictures are functions of an event log; the chat is not, because most of what it shows never reaches the log: the words of the
 // answer as they stream, what each tool printed, the questions, the keys. So the transcript holds everything the chat program was
 // given while it ran, in the order it got it and with the time it arrived: the keys (what the person typed and pressed), what the

@@ -2,9 +2,8 @@ package main
 
 // Pinned sessions of `sleipnir web`: a person pins a tab's session (PUT /api/sessions/{id}/pin) and the server opens it again, in a
 // tab of its own, each time it starts (internal/session/pins.go keeps the list). A pinned session reopens the way the Resume dialog
-// resumes it: with the server's own flags, the team its last start had and the verify command it ran with. What the person
-// confirmed for the tab when they pinned it is all a reopen may use: a verify command other than the pinned one, or trust in a
-// folder other than the server's, is left for the person to confirm from the page, and the session is not reopened by itself.
+// resumes it: with the server's own flags. What the person confirmed for the tab when they pinned it is all a reopen may use: trust
+// in a folder other than the server's is left for the person to confirm from the page, and the session is not reopened by itself.
 
 import (
 	"context"
@@ -45,13 +44,9 @@ func pinHome() string {
 	return home
 }
 
-// pinOfLocked is the pin of the tab's session as it runs now: its id, its name, its folder and its verify command. Under t.mu.
+// pinOfLocked is the pin of the tab's session as it runs now: its id, its name and its folder. Under t.mu.
 func (t *webTab) pinOfLocked(s *session.Session) session.Pin {
-	p := session.Pin{ID: s.ID, Name: t.name, Cwd: t.cwdLocked(), At: time.Now().UTC()}
-	if f, err := parseChatFlags(t.args); err == nil {
-		p.Verify = f.verify
-	}
-	return p
+	return session.Pin{ID: s.ID, Name: t.name, Cwd: t.cwdLocked(), At: time.Now().UTC()}
 }
 
 // SetPinned pins the tab's session (on) or unpins it. The tab's session must have started; the change is announced to the pages.
@@ -151,11 +146,12 @@ func (h *webHostImpl) reopenPinned() {
 		h.logf("the pinned sessions could not be read: %s", clip(err.Error(), 300))
 		return
 	}
-	for _, p := range pins {
+	for i, p := range pins {
 		if h.ctx.Err() != nil {
 			return
 		}
-		if why := h.reopenPin(home, p); why != "" {
+		// the pinned sessions are listed first, in the order they were pinned, ahead of the fresh tab the server started with
+		if why := h.reopenPin(home, p, i-len(pins)); why != "" {
 			label := p.ID
 			if n := strings.TrimSpace(p.Name); n != "" && validName(n) == nil {
 				label = n + " (" + p.ID + ")"
@@ -167,7 +163,7 @@ func (h *webHostImpl) reopenPinned() {
 
 // reopenPin opens one pinned session in a new tab and starts it; it returns why it did not ("" when it did, or when a tab holds the
 // session already).
-func (h *webHostImpl) reopenPin(home string, p session.Pin) string {
+func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
 	dir := filepath.Join(session.SessionsDir(home), p.ID)
 	if !fileExists(eventsPath(dir)) {
 		_, _ = session.Unpin(home, p.ID)
@@ -190,13 +186,6 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin) string {
 	}
 	d := h.d
 	d.Cwd = cwd
-	last := session.LatestStart(dir)
-	if last.Verify != "" {
-		d.Verify = last.Verify
-	}
-	if len(last.Team) > 0 {
-		d.Team, d.Workers = last.Team, len(last.Team)
-	}
 	if d.TrustProject && cleanDir(cwd) != cleanDir(h.d.Cwd) {
 		// --trust-project is for the server's folder: in another one the session goes by what the person remembered trusting
 		d.TrustProject = false
@@ -207,9 +196,6 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin) string {
 		return clip(err.Error(), 300)
 	}
 	pv := raised(f, h.serverBaseline(), cleanDir(cwd))
-	if pv.Verify != "" && pv.Verify == p.Verify {
-		pv.Verify = "" // the person ran it with this verify command when they pinned it
-	}
 	if reasons := pv.reasons(); len(reasons) > 0 {
 		return "it needs your confirmation (" + clip(strings.Join(reasons, "; "), 300) + "): resume it from the page"
 	}
@@ -217,7 +203,7 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin) string {
 	if validName(name) != nil {
 		name = ""
 	}
-	t, err := h.addTab(name, cwd, h.base)
+	t, err := h.addTabAt(name, cwd, h.base, &order)
 	if err != nil {
 		return clip(err.Error(), 300)
 	}

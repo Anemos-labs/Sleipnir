@@ -34,11 +34,6 @@ func (t *Translator) response(e events.Event, ts float64, at int64) {
 	if t.d.history {
 		return
 	}
-	if t.agentOutOf(uiID(hid)).service {
-		t.noteSvc(hid) // a service agent has no row; what it used is added to the totals
-		t.sendSvc(ts, false)
-		return
-	}
 	if !side {
 		c := func(v int64) int64 { return max(v, 0) }
 		prompt := c(p.Usage.Input) + c(p.Usage.Read) + c(p.Usage.Write5m) + c(p.Usage.Write1h)
@@ -49,9 +44,6 @@ func (t *Translator) response(e events.Event, ts float64, at int64) {
 		t.put(&ReqX{Req: wire.Req{ID: uiID(hid), Ratio: ratio, P: prompt, O: c(p.Usage.Output)}, Mark: t.markOfResponse(hid)}, ts, 0, nil)
 	}
 	t.sendUse(hid, ts, false)
-	if a, ok := t.st.AgentLite(hid); ok && a.Task != "" {
-		t.syncTask(a.Task, ts, false) // the task it holds paid for the request
-	}
 	if !side {
 		t.sendLayers(hid, ts, false)
 		t.sendWarm(hid)
@@ -145,8 +137,8 @@ func (t *Translator) checkGov(now time.Time, ts float64) {
 }
 
 // tick is the translator's clock: the streamed text that waited 100 ms, the held-back states and checkpoint updates, the notice
-// gate's count, the governor, the feed rows that waited for a notice, the holds of the sink that the log did not confirm, the waiting
-// log-only tool rows and, once a second, a pass over every agent (what changes with no event of its own, such as the manager waiting for its team).
+// gate's count, the governor, the holds of the sink that the log did not confirm, the waiting log-only tool rows and, once a second,
+// a pass over every agent (what changes with no event of its own).
 func (t *Translator) tick(now time.Time) {
 	ts := t.sessT(now)
 	t.flushMessages(ts)
@@ -158,14 +150,13 @@ func (t *Translator) tick(now time.Time) {
 	}
 	t.checkGov(now, ts)
 	t.expireTwins(ts)
-	t.flushPairs(ts, false)
 	if t.d.logOnly {
 		t.flushPend(now, false)
 	}
 	for _, uid := range sortedKeys(t.d.hold) {
 		if h := t.d.hold[uid]; ts-h.since >= 2 {
 			delete(t.d.hold, uid)
-			t.refreshAgent(t.harnessID(uid), ts, false)
+			t.refreshAgent(uid, ts, false)
 		}
 	}
 	if ts-t.d.full >= 1 {
@@ -180,19 +171,22 @@ func (t *Translator) tick(now time.Time) {
 }
 
 // hostEvent journals an event of the host: the person's messages and actions, the goal loop, turns. It ends
-// the manager's open message at a turn's end, sends a goal or verdict state once whichever of the host and the log says it, and
+// the main agent's open message at a turn's end, sends a goal or verdict state once whichever of the host and the log says it, and
 // cleans the text it carries.
 func (t *Translator) hostEvent(e wire.Event, ts float64) {
 	switch v := e.(type) {
 	case *wire.Turn:
 		if v.S == "end" {
-			t.endMsg("mgr", ts, false)
+			t.endMsg(mainID, ts, false)
 		}
 		if v.S == "start" {
 			t.d.turnOpen = true
 		}
 	case *wire.Final:
-		t.endMsg("mgr", ts, false)
+		t.endMsg(mainID, ts, false)
+		if v.Spent == nil {
+			v.Spent = t.spentNow()
+		}
 	case *wire.Goal:
 		v.Objective, v.Paused, v.Reason = line(v.Objective, capReason), line(v.Paused, capReason), line(v.Reason, capReason)
 		k := goalKey(v)
@@ -215,11 +209,12 @@ func (t *Translator) hostEvent(e wire.Event, ts float64) {
 		t.d.verdKey = k
 	case *wire.Say:
 		v.Text = text(v.Text, capEvent)
+		v.Who = uiID(v.Who)
 	case *wire.Sys:
 		v.Text = line(v.Text, capReason)
-		v.Ch, v.Ag = uiIDOr(v.Ch, "mgr"), uiIDOr(v.Ag, "")
+		v.Ch, v.Ag = uiIDOr(v.Ch, mainID), uiIDOr(v.Ag, "")
 	case *wire.Steer:
-		v.To, v.Text = uiIDOr(v.To, "mgr"), line(v.Text, capReason)
+		v.To, v.Text = uiIDOr(v.To, mainID), line(v.Text, capReason)
 	case *wire.Interrupt:
 		if v.ID != "turn" {
 			v.ID = uiID(v.ID)
@@ -263,4 +258,14 @@ func uiIDOr(id, dflt string) string {
 		return dflt
 	}
 	return uiID(id)
+}
+
+// spentNow is what the session has spent so far, by the responses the translator has read (nil when nothing yet): the figure a
+// turn's line says when the turn ends.
+func (t *Translator) spentNow() *wire.Spent {
+	tot := t.st.Totals()
+	if tot.CostUSD <= 0 && tot.ListUSD <= 0 {
+		return nil
+	}
+	return &wire.Spent{Cost: tot.CostUSD, List: tot.ListUSD, Plan: tot.Plan}
 }

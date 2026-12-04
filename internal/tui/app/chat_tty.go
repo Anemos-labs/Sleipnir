@@ -22,11 +22,12 @@ type ChatTTYOptions struct {
 	// NoAnim turns the motion off, as --no-anim does; it is off as well when the terminal does not want it (NO_COLOR, REDUCE_MOTION,
 	// SLEIPNIR_ANIM=0).
 	NoAnim bool
-	// Verbose, MainAgent, History, CancelStart are ChatConfig's.
+	// Verbose, MainAgent, History, Draft, CancelStart are ChatConfig's.
 	Verbose     bool
 	RestartTo   *[]string
 	MainAgent   string
 	History     *input.History
+	Draft       string
 	CancelStart func()
 }
 
@@ -100,7 +101,7 @@ func RunChatTTY(ctx context.Context, link *ChatLink, attach <-chan ChatAttach, o
 	}
 	return RunChat(ctx, ChatConfig{
 		Bell: bell, Screen: scr, Keys: keys, Sizes: sizes, Tick: ticker.C, Attach: attach, Link: link, Now: time.Now,
-		Look: look, MainAgent: o.MainAgent, Verbose: o.Verbose, History: o.History, CancelStart: o.CancelStart, RestartTo: o.RestartTo, AnimAllowed: caps.Anim,
+		Look: look, MainAgent: o.MainAgent, Verbose: o.Verbose, History: o.History, Draft: o.Draft, CancelStart: o.CancelStart, RestartTo: o.RestartTo, AnimAllowed: caps.Anim,
 		ReadCurrent: currentText,
 	})
 }

@@ -44,7 +44,7 @@ func TestReplayGalleryDrawsTheChatFromItsTranscript(t *testing.T) {
 	}
 
 	// and the files it writes are the ones that are committed, byte for byte, which is what the script's --check says too
-	for _, name := range []string{"chat.svg", "swarm.svg", "cache.svg", "fold.svg"} {
+	for _, name := range []string{"chat.svg", "agents.svg", "cache.svg", "fold.svg"} {
 		got, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			t.Errorf("%v", err)

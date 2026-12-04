@@ -9,12 +9,12 @@ changes; `scripts/gen-cli-docs.sh --check` fails when this page is stale). The p
 a setting also exists in a config file, `docs/CONFIGURATION.md` says which wins; extension files, hooks and sessions are
 in `docs/EXTENDING.md`.
 
-**Conventions.** Flags may be written `-flag` or `--flag`, with `--flag value` or `--flag=value`. `run`, `swarm`, `inspect`
-and every `rl` command accept flags after positional arguments (`sleipnir swarm 8 "goal" --verify "make test"`); a lone
+**Conventions.** Flags may be written `-flag` or `--flag`, with `--flag value` or `--flag=value`. `run`, `inspect`
+and every `rl` command accept flags after positional arguments (`sleipnir run "goal" --agents-max 8`); a lone
 `--` ends flags. For the others (`chat`, `doctor`, `models`, `init`, `config`, `sessions`, `recon`, `demo`, `mock`,
 `sim`) put flags first. `-h` or `--help` after a command prints its flags and exits 0.
 
-**Trust.** `--trust-project` (on `chat`, `run`, `swarm`, `config`, `doctor`) makes a session read what a repository
+**Trust.** `--trust-project` (on `chat`, `run`, `web`, `config`, `doctor`) makes a session read what a repository
 brings: sensitive keys of its config file, its instruction files, skills, commands, agent definitions and hooks. Without
 it none of that is used, unless you said yes to exactly those files before: `chat` asks at its start (and offers to
 remember the answer), `sleipnir trust add` says it without a session, and the answer holds until any of the files changes
@@ -30,25 +30,34 @@ remember the answer), `sleipnir trust add` says it without a session, and the an
 | `storage` | what the data directory holds, area by area; `storage clean` removes what is old |
 | `chat` | interactive session with slash commands |
 | `web` | the interface in a browser, on this machine: sessions, workspace and settings |
-| `run` | run one goal (a single agent, or a manager with workers) |
-| `swarm` | shorthand for `run --swarm` |
+| `run` | run one goal: the main agent and the child agents it starts |
 | `recon` | print the project survey that seeds the shared prompt layer |
 | `inspect` | the cache inspector: a read-only dashboard over a recorded session |
 | `council` | score screenshots with a council of vision models against references, round after round |
 | `tooleval` | measure how models use the tools in situations models got wrong in real runs, under variants of the tool descriptions |
 | `doctor` | probe an endpoint: streaming, tools, prefix-cache behaviour, warm-up needs |
 | `models` | list models and prices from a marketplace catalogue |
-| `demo` | a scripted team on a mock endpoint, no key needed |
+| `demo` | scripted agents on a mock endpoint, no key needed |
 | `mock` | run the built-in mock provider |
 | `sim` | simulate cache policies |
 | `rl` | the RL environment: tasks, rollouts, rewards, export |
+| `login`, `logout` | store or remove a provider key, or sign in with a ChatGPT plan |
+| `update` | install the latest release over this binary |
+| `trust` | show, remember or forget your answer about a project's own files |
+| `plugins` | switch plugins on and off, choose a profile, install or remove a plugin |
+| `mcp` | tool servers (Model Context Protocol): list, approve, revoke, test |
+| `acp` | serve Sleipnir as an Agent Client Protocol agent (`acp serve`); list the registry's agents (`acp list`) |
+| `schedule`, `daemon` | goals run on a cron schedule: add, list, pause, resume, remove; the daemon that runs them |
+| `watch`, `replay` | a session's agent tree and caches, live or played back from its log |
+| `friction` | rank what slowed recorded sessions down |
+| `research`, `scan`, `pentest` | the project's deep research runs, deep scans and penetration tests: list, status, reports |
 | `version` | print `sleipnir <version> (<commit>)` (also `--version`, `-v`) |
 
 ### `sleipnir init`
 
 Never overwrites: if the file exists it stops and points you to `sleipnir config`.
 
-* Project (default): `.sleipnir/config.json` with `deny` rules for `./.env` and `./secrets/**` and a `swarm` block,
+* Project (default): `.sleipnir/config.json` with `deny` rules for `./.env` and `./secrets/**`,
   a starter `AGENTS.md` (only if absent), and the line `.sleipnir/config.local.json` appended to `.gitignore`. A project
   starts with a model only when you pass `--model`, because the model you would detect depends on whose keys are in
   your shell.
@@ -89,7 +98,7 @@ Usage of config:
 
 ### `sleipnir sessions`
 
-Lists recorded sessions newest first: id, model, cost, first prompt. `↺` marks one that `--resume` can continue.
+Lists recorded sessions newest first: id, model, cost, and the first prompt, after the name a session was given on the web when it has one. `↺` marks one that `--resume` can continue.
 
 <!-- flags: sessions -->
 ```text
@@ -133,7 +142,7 @@ flags:
 
 Shows where the data directory is and the room each part of it takes. The state the harness keeps is in that one directory,
 `$SLEIPNIR_HOME`, else `~/.sleipnir` (`docs/STORAGE.md`): the recorded sessions, their scratch directories (each session's
-`$TMPDIR`), the worktrees of isolated teams, the RL work directories and the rest. Your settings, credentials, notes, teams and
+`$TMPDIR`), the worktrees of child agents, the RL work directories and the rest. Your settings, credentials, notes and
 plugins are always read from `~/.sleipnir`, whatever `SLEIPNIR_HOME` says. The
 worktrees that earlier versions kept in the cache directory are listed too while any are left. It also says whether the automatic
 cleanup is on; that cleanup never deletes a session.
@@ -143,8 +152,8 @@ cleanup is on; that cleanup never deletes a session.
 usage: sleipnir storage [clean [flags]]
 
 Shows where the harness keeps its data ($SLEIPNIR_HOME, else ~/.sleipnir) and the room each part of it takes: the recorded
-sessions, their scratch directories, the worktrees of isolated teams, the RL work directories and the rest. Settings, credentials,
-notes, teams and plugins are always in ~/.sleipnir. `storage clean` removes what is old; sleipnir web does that by itself once a day unless storage.clean is "off".
+sessions, their scratch directories, the worktrees of child agents, the RL work directories and the rest. Settings, credentials,
+notes and plugins are always in ~/.sleipnir. `storage clean` removes what is old; sleipnir web does that by itself once a day unless storage.clean is "off".
 ```
 <!-- /flags -->
 
@@ -220,15 +229,17 @@ this server's roots, mode ceiling, allow rules and job limit. See `docs/ACP.md`.
 usage: sleipnir acp serve [flags]
 
 Serves Sleipnir over the Agent Client Protocol (ACP) on stdin and stdout, so
-that an editor or another coding harness can run Sleipnir agents and teams as
-normal ACP sessions. Each turn runs as 'sleipnir run --json --delegated'.
+that an editor or another coding harness can run Sleipnir agents, with the child
+agents they start, as normal ACP sessions. Each turn runs as 'sleipnir run --json --delegated'.
 The flags are the limits of every turn; an ACP client cannot widen them.
 
-The client names the folder, goal, model, permission mode and team size of a
-session. Its MCP servers are handed to each turn through a private config file.
+The client names the folder, goal, model and permission mode of a session. Its MCP servers are handed to each turn through a private config file.
 
 commands:
   serve [flags]       be an ACP agent on stdio (docs/ACP.md)
+  list [--offline]    the agents of the public ACP registry, and how each would start here
+                      (installed: its program is on PATH; npx or uvx: fetched on first use);
+                      allow one as a child agent with --agent-model acp:ID=WORK or agents.models
 ```
 <!-- /flags -->
 
@@ -277,7 +288,7 @@ the files you saw: a hash of them is written to `trust.json` in your state direc
 started in that directory uses them without asking until one is edited, added or removed, when it says which and asks again.
 `sleipnir trust` shows what the project has and where you stand; `add` says yes after showing the files and asking; `forget`
 takes it back; `list` shows every directory you said yes to and whether its files still are the ones you saw. `chat` asks at its
-start and offers the same answer; `run`, `swarm` and `rl rollout` have no one to ask and use it. The answer covers what the harness
+start and offers the same answer; `run` and `rl rollout` have no one to ask and use it. The answer covers what the harness
 reads, not the repository's code (`docs/SECURITY.md`, "Trusting a project").
 
 <!-- flags: trust -->
@@ -288,7 +299,7 @@ A project can say things to the harness of its own: instruction files (AGENTS.md
 servers, skills, commands and agents. None of it is used until you trust the project, for one run
 with --trust-project or, with this command, until any of those files changes: the answer is kept
 for exactly the files you saw (a hash of them), in your own state directory, never in the project.
-A chat asks at its start. A run, a swarm and a rollout have no one to ask, and use the answer.
+A chat asks at its start. A run and a rollout have no one to ask, and use the answer.
 
 commands:
   (none)             what in this directory's project trust would unlock, and whether you said yes to exactly that
@@ -309,26 +320,26 @@ not covered, and running it (go test, make, a hook's script) is what every appro
 ### `sleipnir plugins`
 
 Lists and switches the plugins (`docs/PLUGINS.md`). Every capability is a plugin: the tools, the skills, commands, agent
-definitions and hooks, the team and each of its roles, standing goals, GitHub delivery and every view of the web page. A
+definitions and hooks, child agents, standing goals, GitHub delivery and every view of the web page. A
 few core pieces are always on. `list` shows each plugin's state (on, off, pending: waiting for a plugin it needs, error)
 and the layer that decided it; `enable`, `disable` and `reset` write a minimal difference from the profile to your user
-configuration (`--project` or `--local` for the project's); `profile` chooses a starting point (standard, minimal, team,
+configuration (`--project` or `--local` for the project's); `profile` chooses a starting point (standard, minimal,
 headless); `set` changes a plugin's settings; `add` installs a plugin directory or git repository into
-`~/.sleipnir/plugins` (it stays off until enabled) and `remove` uninstalls it. A running session takes a change when its
-team starts again; `/plugins` in the chat and the Plugins page of `sleipnir web` do the same.
+`~/.sleipnir/plugins` (it stays off until enabled) and `remove` uninstalls it. A running session takes a change when it
+starts again (`/restart`); `/plugins` in the chat and the Plugins page of `sleipnir web` do the same.
 
 <!-- flags: plugins -->
 ```text
 usage: sleipnir plugins [command] [flags]
 
 Everything Sleipnir does is a plugin that can be switched on and off: the tools, skills, commands,
-hooks, the team and its roles, standing goals, GitHub delivery and every view of the web page. A
+hooks, child agents, standing goals, GitHub delivery and every view of the web page. A
 plugin that is on but needs one that is off is "pending". A few core pieces are always on.
 
 Choices are written to your user configuration (~/.sleipnir/config.json), or with --project to the
 project's (.sleipnir/config.json) or with --local to .sleipnir/config.local.json, as a minimal
 difference from the profile. They take effect when a session starts (in a running chat or page:
-when its team starts again).
+when it starts again).
 
 commands:
   (none), list         every plugin: state, category, which layer decided, what it adds
@@ -336,7 +347,7 @@ commands:
   enable ID...         turn plugins on
   disable ID...        turn plugins off
   reset ID...          back to what the profile says
-  profile [NAME]       show the profiles, or choose one (standard, minimal, team, headless)
+  profile [NAME]       show the profiles, or choose one (standard, minimal, headless)
   set ID KEY=VALUE...  change a plugin's settings (KEY= removes a setting)
   add PATH|GIT-URL     install a plugin directory into ~/.sleipnir/plugins (it stays off until enabled)
   remove ID            uninstall a plugin from ~/.sleipnir/plugins
@@ -357,16 +368,34 @@ flags:
 
 ### `sleipnir chat`
 
-Interactive session. On a terminal chat without `--swarm` is a team of a manager and eight workers, one of each role (kept under `swarm.max_workers`); the manager plans, delegates and reviews, and handles small direct requests itself. `--swarm N` sets the number of workers (at least 8), `--role-model` given once per worker names a team of your own (`--role-model backend --role-model backend ...`), `--swarm 0` is a single agent, and the line chat (a pipe, `--plain`) is a single agent too. On a terminal that can be drawn on (stdin and stdout are terminals and `TERM` is not `dumb`) the chat is a
+Interactive session with the main agent (id `main`). The main agent does small requests itself and starts child agents with
+its `agent` tool for the parts of a job that can run apart; a child may start children of its own. What children may do is the
+session's delegation policy (`docs/AGENT-TREE.md`): the `agents` section of the configuration (`docs/CONFIGURATION.md`), with the
+flags over it field by field. `--agents-max N` is the most children running at once in the session (0: `agents.max_concurrent`,
+else 64); `--agents-depth N` is how deep delegation goes, the main agent being depth 0 (0: `agents.max_depth`, else 3);
+`--agent-model MODEL=WORK[,WORK...]`, repeatable, names a model children may run on and the kinds of work it may do (`plan`,
+`code`, `test`, `review`, `research`, `docs`, `any`; `MODEL` alone is `any`), in order of preference, and the models given replace
+`agents.models` (an external ACP agent, `acp:ID`, starts as the public ACP registry describes it, `sleipnir acp list`; one with a
+command of its own is named in the configuration); `--no-agents` turns
+delegation off, so the `agent` tool refuses every start. A child that finishes while the main agent is idle wakes it: the main
+agent takes a turn on the child's report, in the terminal chat, the line chat and the web alike. On a terminal that can be drawn on (stdin and stdout are terminals and `TERM` is not `dumb`) the chat is a
 program: what is said goes into the terminal's own scrollback (so copy, search, tmux and SSH work on it), and the last few rows,
 the live region, are redrawn in place: a status line (what the agent is doing, for how long, tokens, cost, `esc to interrupt`), the
-input box, and a footer with the permission mode, the keys of the pages (`ctrl+t` stats, `ctrl+g` cockpit for a team) and the model and
+input box, and a footer with the permission mode, the keys of the pages (`ctrl+t` stats, `ctrl+g` agents) and the model and
 the session (`docs/UX.md` describes each). The page carries no statistic: cost, cache hit and what the cache saved are on the stats page. From a pipe or a file, with `TERM=dumb`, or with
 `--plain`, it is the line chat: no colour, no redrawing, a prompt `› `, a goal per line until the input ends, and an action that
-needs approval is refused (with `--plain` on a terminal it asks, listing the answers with the numbers the chat's dialog gives them: `1`
+needs approval is refused (with `--plain` on a terminal it asks, showing first the change a write, an edit or a patch would make as a
+diff, at most 5000 lines as in the chat's dialog, then listing the answers with the numbers the chat's dialog gives them: `1`
 yes, `2` don't ask again when that can be remembered, `3` the builds and tests when offered, then no (`4` when `3` is offered, else `3`; the numbers do not shift when `2` is absent); the letters `y`, `a`, `t` and `n`
-work too, and any other text is a no with what to do instead). `--resume
-ID|latest` and `--continue` continue an earlier session, a team's included (`docs/EXTENDING.md` section 6). Slash commands are listed below.
+work too, and any other text is a no with what to do instead; the line a tool call leaves gives the time the tool worked, without
+the time its question waited for the answer). `--resume
+ID|latest` and `--continue` continue an earlier session (`docs/EXTENDING.md` section 6; the child agents of the earlier session come back idle, with their conversations). Slash commands are listed below.
+
+`--git` is what the agents may do on a code host: `local` (the default) lets nothing leave the computer, `fork` pushes branches to
+your own fork only, and `github` allows pushes, pull requests and issues as the permission mode allows; `--auto-fix` and
+`--auto-merge` need `github` (`permissions.git` in `docs/CONFIGURATION.md`, `docs/GITHUB-DELIVERY.md`). `--review` is the review
+changed code needs before the main agent answers (`docs/AGENT-TREE.md`, Review). `--sandbox docker` runs every shell command in a
+container (`docs/SECURITY.md` section 3).
 
 A question rings the terminal's bell once as it appears (`SLEIPNIR_BELL=0` silences it), so that a person in another window sees it in the tab.
 `NO_COLOR` takes the colours away and keeps the program (bold, dim and reverse say what a colour would). `--no-anim`,
@@ -377,7 +406,7 @@ UTF-8 and ASCII otherwise.
 **Keys.** Enter sends; a line that ends in `\`, `alt+enter` and `ctrl+j` continue it on the next. A paste of many lines is a chip
 (`[pasted text #1 +50 lines]`) that is sent whole. Up, Down and `ctrl+r` recall the history, which is kept in `history.jsonl` in the
 state directory. `/` opens the palette of commands, `@` completes a path, `shift+tab` steps through the permission modes (never into
-`bypass`), `ctrl+t` writes the stats page into the scrollback (the same as `/stats`), `ctrl+g` the cockpit of a team (the horse, the agents, the board and the rest on a screen of its own, over the prompt; `/agents` writes the table into the scrollback), and `ctrl+o` writes the whole of the newest output
+`bypass`), `ctrl+t` writes the stats page into the scrollback (the same as `/stats`), `ctrl+g` the agents page (the tree of child agents with each one's work, model, state and cost, on a screen of its own, over the prompt; `/agents` writes the tree into the scrollback), and `ctrl+o` writes the whole of the newest output
 that was shown collapsed (a tool's long output is its first and last lines).
 
 **Approvals.** A tool that needs approval puts a box in the live region: the command, or the change as a diff, and why it asks.
@@ -385,7 +414,7 @@ that was shown collapsed (a tool's long output is its first and last lines).
 to do instead (the numbers are the web page's); the arrows and Tab with Enter choose too, and `esc` is no. Letters never answer. A question takes keys only after
 the keyboard has been quiet for a moment since it appeared, and says so ("your typing goes to the prompt until you pause"), so a
 sentence that is half typed when the question appears, or a line typed ahead, cannot approve anything. Ctrl-D at a question is no
-answer: a refusal that says so. Questions that arrive together (agents of a swarm) are asked one at a time, each after the same
+answer: a refusal that says so. Questions that arrive together (from several child agents) are asked one at a time, each after the same
 pause, and the one in front says how many wait. A project's tool server that asks whether it may start is asked the same way,
 while the session is made.
 
@@ -395,12 +424,13 @@ prompt; if it was the start of the session there is no chat to go on with, and i
 (SIGTERM then ends it with 143). At the prompt a first Ctrl-C does not quit: it discards what was typed on the line (as a shell
 does), says how to quit, and a second Ctrl-C within two seconds, with nothing typed in between, quits. Ctrl-D on an empty line and
 `/exit` quit at once. SIGTERM cancels the running turn and ends the chat. A chat that ends by `/exit` or Ctrl-D is recorded as
-`exit`, one that ends by a second Ctrl-C or by SIGTERM as `interrupted` (`SessionEnd` in `docs/EXTENDING.md`), and all of them exit
-with status 0. The other commands (`run`, `swarm`, `inspect`, ...) keep one meaning for Ctrl-C: it cancels the command.
+`exit`, one that ends by a second Ctrl-C, by SIGTERM or because its terminal went away (the window closed, the connection lost) as
+`interrupted` (`SessionEnd` in `docs/EXTENDING.md`), and all of them exit
+with status 0. The other commands (`run`, `inspect`, ...) keep one meaning for Ctrl-C: it cancels the command.
 
 **Typing ahead.** A line typed while a turn runs is kept, with the ones after it, for the next prompt, where it is a goal (the
 program shows the first of them under the status line as `⏎ queued: ...`; the program answers the slash commands that only look, `/cost`,
-`/context`, `/agents`, `/help`, `/skills`, `/recon`, `/status`, `/permissions`, `/trust`, `/jobs`, and `/mode` and `/mcp` without an argument, at once, beside the turn). The attached TUI also handles `/effort [level]` immediately: it changes subsequent requests while the current request finishes. Other typed lines remain queued. A queued line is never the answer to an approval question: in the
+`/context`, `/agents`, `/help`, `/skills`, `/recon`, `/status`, `/permissions`, `/trust`, `/jobs`, `/browser` (but for a pointing, which is a message), and `/mode` and `/mcp` without an argument, at once, beside the turn). The attached TUI also handles `/effort [level]` immediately: it changes subsequent requests while the current request finishes. Other typed lines remain queued. A queued line is never the answer to an approval question: in the
 program a question takes only keys pressed after it has been quiet for a moment, as above; in the line chat it takes the first
 line typed after it was shown, so a `y` that was typed for something else cannot approve an action, and a line typed ahead is not
 lost to a question either. A question that Ctrl-C cancels takes nothing; what is typed next goes to the prompt. A line that is
@@ -415,38 +445,34 @@ and `/queue` answers the same way.
 <!-- flags: chat -->
 ```text
 Usage of chat:
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
+  -agents-depth int
+        how deep delegation goes: the main agent is depth 0 and an agent at this depth starts no child (0: config agents.max_depth, else 3)
+  -agents-max int
+        the most child agents running at once in the session (0: config agents.max_concurrent, else 64)
   -allow value
         a permission rule that needs no question in this run, repeatable: 'Bash(go test:*)', 'Edit(docs/**)'; the name tests stands for the build and test commands of most projects (go, cargo, npm, pnpm, yarn, node, pytest, unittest, mvn, gradle, dotnet and make: test, build, check, lint, format and vet, go mod init and tidy; ruff, mypy, pyright, tsc and eslint checks of the workspace; a Python virtual environment in the workspace (create it, install into it from the package index, test with it); curl or wget to this machine only (127.0.0.1, localhost, [::1]); no other install or download); more in docs/CONFIGURATION.md
-  -auto-docs
-        swarm: the team's docs worker keeps README, docs/ and AGENTS.md current after every accepted task without being asked (default: config swarm.auto_docs, true; --auto-docs=false makes docs a role the manager assigns)
   -auto-fix
         repair CI and PR review findings for the next objective
   -auto-merge
         merge the next objective PR when checks and repository requirements pass
   -budget-usd float
-        stop when spend reaches this many US dollars
-  -commit
-        swarm with --isolation worktree: commit the verified result onto your branch instead of leaving uncommitted edits (needs a clean checkout on a branch)
+        stop when spend reaches this many US dollars, child agents included
   -compact-at int
         start compacting an agent's conversation when it fills this percentage of its model's context window, from 10 to 90: higher keeps more of what it read in view and costs more per request (default: config cache.compact_at_percent, else 25)
   -continue
         continue this project's newest session (same as --resume latest)
   -cwd string
         working directory
-  -isolation string
-        swarm: none | worktree (default: config swarm.isolation). worktree gives every writer a git worktree of its own; finished work is merged and verified through a queue and applied to your checkout at the end
-  -mailman
-        swarm: route worker mail through a mailman agent that digests bursts (default: config swarm.mailman; --mailman=false turns it off for this run). Its model: --role-model mailman=<model>
-  -manager-answers-after duration
-        swarm: a worker's question the person has not answered in this long is answered by the manager for them, if it is no more dangerous than --manager-answers-up-to; the person's question is withdrawn and says who answered (default: config permissions.manager_answers_after; 0 waits for the person, whatever the configuration says)
-  -manager-answers-up-to string
-        swarm: the most dangerous question the manager answers after --manager-answers-after: low (routine: inside the workspace, nothing guarded), medium (also the network, files outside the workspace, commands that cannot be checked beforehand) or high (also the high-risk class, guarded paths and your ask rules) (default: config permissions.manager_answers_up_to, else medium)
-  -manager-approves
-        swarm: a worker's routine permission question (a command inside its own tree that no rule covers, nothing protected, no network but this machine, or an install into a virtual environment of the workspace from the package index) goes to the manager before you; unanswered in a minute it comes to you (default: config permissions.manager_approves, true; --manager-approves=false asks you directly)
+  -git string
+        GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -mode string
         permissions: default | accept-edits | plan | bypass | yolo
   -model string
         model: provider/model or a bare id for the default provider
+  -no-agents
+        delegation off: the agent tool refuses to start child agents
   -no-anim
         no animation: the spinner stands still, and nothing sweeps, folds or flashes (also SLEIPNIR_ANIM=0, REDUCE_MOTION=1 and NO_COLOR)
   -no-mcp
@@ -456,25 +482,21 @@ Usage of chat:
   -plain
         plain lines, as when the input or the output is not a terminal: no colour, no status line, no redrawing, approvals answered by the dialog's numbers or by y, a, t or n
   -resume string
-        continue an earlier session, of one agent or of a team (its manager and its board): its id, its directory, or 'latest' (this project's newest)
+        continue an earlier session (the main agent's conversation, and its child agents, idle): its id, its directory, or 'latest' (this project's newest)
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -role-model value
-        role=model, repeatable: the model a role runs on (manager=heimdallm/x, mailman=heimdallm/small, compactor=…, judge=…, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries, fallback=… takes the requests of a model whose endpoint has been out for a minute). Give a worker role more than once, or alone, and the values are the team instead: one worker slot each, e.g. --role-model backend --role-model backend=heimdallm/x --role-model tester … (at least 8; the default team is one worker of each role)
+        role=model, repeatable: the model a service role runs on (compactor=… writes compactions, judge=… judges a standing goal, fallback=… takes the requests of a model whose endpoint has been out for a minute, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries)
   -sandbox string
         run every shell command of the session inside a container of its own: docker (an image for the project's language: golang for a go.mod, rust, node, python, ruby, a JDK, else buildpack-deps:bookworm; a Go module's dependencies are fetched before the network goes off) or docker=IMAGE. The project is mounted at its own path, the network is off, capabilities are dropped and the harness, its keys and the rest of the machine stay outside; edits are still made by the agents' file tools
   -sandbox-network
         with --sandbox: let commands in the container use the network (to install dependencies); it is off otherwise
-  -swarm int
-        chat as a team of a manager and N workers (config swarm.max_workers is the ceiling); on a terminal the default is 8 workers (a --team brings its own), --swarm 0 is a single agent
-  -team NAME
-        a saved team: NAME (.sleipnir/teams/NAME.json in the project of --cwd, else ~/.sleipnir/teams/NAME.json) or a path to such a file: {"slots": ["backend=provider/model", "backend", "frontend", ...], "models": {"manager": "provider/model"}}; its slots are the team (at least 8), and --role-model values given with it add to them
   -training-logs
         keep the full record a trajectory export reads (every prompt manifest and completion, the layer texts, every snapshot); off, the session keeps what a resume needs, each agent's newest snapshot among it
   -trust-project
         trust this project: apply its security-sensitive config (hooks, allow rules, providers, MCP servers) and read its AGENTS.md, skills, commands and agent definitions; only for repositories you trust
   -verbose
         print notices and tool errors
-  -verify string
-        swarm: command the harness runs before a worker's task may leave 'doing' (with --isolation worktree, also on every merge). {dirs} in it stands for the directories the task may touch (./... without a scope), so that each task is verified on its own work: 'go test {dirs}'
 ```
 <!-- /flags -->
 
@@ -499,12 +521,12 @@ application/json`. `GET /healthz` answers without a token and says nothing but `
 the confirmation protocol and the event stream the page uses are listed in [Web API](WEB-API.md); that interface is the page's and
 may change between releases.
 
-The chat flags (`--model`, `--mode`, `--swarm`, `--budget-usd`, `--isolation`, `--verify`, `--commit`, `--mailman`, `--role-model`,
-`--allow`, `--trust-project`, `--no-mcp`, `--resume`, `--continue`) and `--cwd` are the defaults of the sessions started in the
-page, and mean what they mean in `chat`; without `--swarm` a new session is a manager and eight workers, as in the chat on a
-terminal. A team has no upper size but `swarm.max_workers` when the configuration sets one: a team of 32, four of each role, is
-`--role-model` given once per slot, and each slot can name its own model (`--role-model backend=a/x --role-model backend=b/y ...`),
-as the New session dialog sends it. The page loads nothing from the network: its scripts, styles and fonts are in the binary. Sessions run in this
+The chat flags (`--model`, `--mode`, `--budget-usd`, `--role-model`, `--allow`, `--trust-project`, `--no-mcp`, `--no-memory`,
+`--compact-at`, `--resume`, `--continue`, and the delegation flags `--agents-max`, `--agents-depth`, `--agent-model` and
+`--no-agents`) and `--cwd` are the defaults of the sessions started in the page, and mean what they mean in `chat`: each session
+is the main agent and the child agents it starts. The delegation policy a new session starts with is the configuration's `agents`
+section with the `--agents-*` flags over it; the New session dialog shows it and may change it for that session, and Run settings
+stage a change for the session's next start (`docs/AGENT-TREE.md`, [Web API](WEB-API.md)). The page loads nothing from the network: its scripts, styles and fonts are in the binary. Sessions run in this
 process with the same permissions as in the terminal, and with your rights; read `docs/SECURITY.md` section 5 before pointing
 anything but a browser on this machine at it. To use it from another machine, forward the port with SSH
 (`ssh -L 6969:127.0.0.1:6969 host`) and open the address there.
@@ -512,12 +534,12 @@ anything but a browser on this machine at it. To use it from another machine, fo
 The first session starts once the server holds its address, in `--cwd` with those defaults, as `sleipnir chat` would start
 (`--resume` and `--continue` included); when no model is configured and the terminal can ask, the chat's first-run setup runs
 before the address is printed. A run that cannot bind its address starts no session and changes nothing. Ctrl-C closes every
-session, waiting for the closes already under way (an isolated team's verified work is applied first), and records them as
+session, waiting for the closes already under way, and records them as
 interrupted, as the terminal chat does. A first session that cannot start is reported on standard error, and the page opens with no
-session and offers a new one. Every session of the page runs in this one process; a restart (`/new`, `/clear`, `/swarm N`,
-`/restart`, a team's model or role change, Run settings Apply) closes the session first, an isolated team's verified work being
-applied to the checkout as at the end of a chat, and starts the next in the same tab. `/swarm N`, Apply and "run it again" carry
-the manager's conversation, as in the chat; `/new` and `/clear` start empty. A new session starts in any folder that exists, or that the page makes: a folder that is not one of the projects (`--cwd`,
+session and offers a new one. Every session of the page runs in this one process; a restart (`/new`, `/clear`, `/restart`, a
+service role's model change, Run settings Apply) closes the session first and starts the next in the same tab; the main agent's
+own model changes in place, without a restart. `/restart`, Apply and "run it again" carry the main agent's conversation, as in
+the chat; `/new` and `/clear` start empty. Child agents are not carried into the next session. A new session starts in any folder that exists, or that the page makes: a folder that is not one of the projects (`--cwd`,
 each `--project`, the folders of the open sessions, of the recorded sessions and of the trust ledger) is confirmed first, and a new or
 empty folder can be made a git repository with an empty first commit, which the confirmation lists as well.
 Asking for `--trust-project` on a project whose files are not trusted shows them first and records the answer, as `sleipnir
@@ -525,8 +547,7 @@ trust add` does.
 
 What raises a session's privilege is checked where it takes effect, on what will take effect: the final arguments of a new
 session or a restart (the flags staged in Run settings included), the mode, the rules, whichever control or slash line asks for it.
-A dangerous mode (`bypass`, `yolo`), trusting a project's own files, an allow rule the session does not have yet, a `--verify`
-command and taking back a deny or ask rule each need a confirmation: the request is answered `428 confirm_required` with the scope
+A dangerous mode (`bypass`, `yolo`), trusting a project's own files, an allow rule the session does not have yet and taking back a deny or ask rule each need a confirmation: the request is answered `428 confirm_required` with the scope
 in `X-Confirm-Scope` and in `detail.scope` (with `detail.reasons`), and is repeated with an id for that scope (`POST /api/confirm`)
 in `X-Confirm`. An id is good once, for one minute, for exactly what it was asked for. Any signed-in client can obtain one: the
 confirmation stops forged, replayed and stale requests and is where the page shows the person what is raised; it is not a second
@@ -558,8 +579,9 @@ approved and the session starts again.
 ```text
 usage: sleipnir web [flags]
 
-Serves the interface in a browser, on this machine: chat sessions with a
-manager and workers, approvals, the workspace and the settings. The first line
+Serves the interface in a browser, on this machine: chat sessions with the
+main agent and the child agents it starts, approvals, the workspace and the
+settings. The first line
 printed on standard output is the address to open. It carries a token that is
 valid for this run only; the page exchanges it for a session cookie and
 removes it from the address bar.
@@ -574,38 +596,32 @@ The chat flags are the defaults of the sessions started in the page.
 flags:
   -addr string
         listen address; only a loopback address is accepted (127.0.0.1:0 picks a free port) (default "127.0.0.1:6969")
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
+  -agents-depth int
+        how deep delegation goes: the main agent is depth 0 and an agent at this depth starts no child (0: config agents.max_depth, else 3)
+  -agents-max int
+        the most child agents running at once in the session (0: config agents.max_concurrent, else 64)
   -allow value
         a permission rule that needs no question in this run, repeatable: 'Bash(go test:*)', 'Edit(docs/**)'; the name tests stands for the build and test commands of most projects (go, cargo, npm, pnpm, yarn, node, pytest, unittest, mvn, gradle, dotnet and make: test, build, check, lint, format and vet, go mod init and tidy; ruff, mypy, pyright, tsc and eslint checks of the workspace; a Python virtual environment in the workspace (create it, install into it from the package index, test with it); curl or wget to this machine only (127.0.0.1, localhost, [::1]); no other install or download); more in docs/CONFIGURATION.md
   -ask-grace duration
         refuse the open questions when no page has had the interface open for this long (0, the default, never refuses for that: a question waits for its answer)
   -ask-timeout duration
         refuse a question that nobody answered in this long, as a run with nobody to ask would (0 waits for an answer)
-  -auto-docs
-        swarm: the team's docs worker keeps README, docs/ and AGENTS.md current after every accepted task without being asked (default: config swarm.auto_docs, true; --auto-docs=false makes docs a role the manager assigns)
   -budget-usd float
         default spending limit of new sessions, in US dollars
-  -commit
-        swarm with --isolation worktree: commit the verified result onto your branch instead of leaving uncommitted edits (needs a clean checkout on a branch)
   -compact-at int
         default compaction share of new sessions: an agent's conversation is compacted when it fills this percentage of its model's context window, from 10 to 90 (default: config cache.compact_at_percent, else 25)
   -continue
         continue this project's newest session (same as --resume latest)
   -cwd string
         working directory of the sessions started in the page (default: the current directory)
-  -isolation string
-        swarm: none | worktree (default: config swarm.isolation). worktree gives every writer a git worktree of its own; finished work is merged and verified through a queue and applied to your checkout at the end
-  -mailman
-        swarm: route worker mail through a mailman agent that digests bursts (default: config swarm.mailman; --mailman=false turns it off for this run). Its model: --role-model mailman=<model>
-  -manager-answers-after duration
-        swarm: a worker's question the person has not answered in this long is answered by the manager for them, if it is no more dangerous than --manager-answers-up-to; the person's question is withdrawn and says who answered (default: config permissions.manager_answers_after; 0 waits for the person, whatever the configuration says)
-  -manager-answers-up-to string
-        swarm: the most dangerous question the manager answers after --manager-answers-after: low (routine: inside the workspace, nothing guarded), medium (also the network, files outside the workspace, commands that cannot be checked beforehand) or high (also the high-risk class, guarded paths and your ask rules) (default: config permissions.manager_answers_up_to, else medium)
-  -manager-approves
-        swarm: a worker's routine permission question (a command inside its own tree that no rule covers, nothing protected, no network but this machine, or an install into a virtual environment of the workspace from the package index) goes to the manager before you; unanswered in a minute it comes to you (default: config permissions.manager_approves, true; --manager-approves=false asks you directly)
   -mode string
         default permissions of new sessions: default | accept-edits | plan | bypass | yolo
   -model string
         default model of new sessions: provider/model or a bare id for the default provider
+  -no-agents
+        delegation off: the agent tool refuses to start child agents
   -no-mcp
         start no MCP tool servers in new sessions
   -no-memory
@@ -615,19 +631,15 @@ flags:
   -project value
         a directory a new session may also start in, repeatable (the page offers --cwd, the open sessions' and the recorded ones')
   -resume string
-        continue an earlier session, of one agent or of a team (its manager and its board): its id, its directory, or 'latest' (this project's newest)
+        continue an earlier session (the main agent's conversation, and its child agents, idle): its id, its directory, or 'latest' (this project's newest)
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -role-model value
-        for new sessions: role=model, repeatable: the model a role runs on (manager=heimdallm/x, mailman=heimdallm/small, compactor=…, judge=…, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries, fallback=… takes the requests of a model whose endpoint has been out for a minute). Give a worker role more than once, or alone, and the values are the team instead: one worker slot each, e.g. --role-model backend --role-model backend=heimdallm/x --role-model tester … (at least 8; the default team is one worker of each role)
-  -swarm int
-        new sessions are a team of a manager and N workers (config swarm.max_workers is the ceiling); the default is 8 workers (a --team brings its own), --swarm 0 is a single agent
-  -team NAME
-        for new sessions: a saved team: NAME (.sleipnir/teams/NAME.json in the project of --cwd, else ~/.sleipnir/teams/NAME.json) or a path to such a file: {"slots": ["backend=provider/model", "backend", "frontend", ...], "models": {"manager": "provider/model"}}; its slots are the team (at least 8), and --role-model values given with it add to them
+        for new sessions: role=model, repeatable: the model a service role runs on (compactor=… writes compactions, judge=… judges a standing goal, fallback=… takes the requests of a model whose endpoint has been out for a minute, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries)
   -training-logs
         new sessions keep training logs: keep the full record a trajectory export reads (every prompt manifest and completion, the layer texts, every snapshot); off, the session keeps what a resume needs, each agent's newest snapshot among it
   -trust-project
         trust this project: apply its security-sensitive config (hooks, allow rules, providers, MCP servers) and read its AGENTS.md, skills, commands and agent definitions; only for repositories you trust
-  -verify string
-        swarm: command the harness runs before a worker's task may leave 'doing' (see sleipnir chat -h); {dirs} stands for the directories the task may touch
 ```
 <!-- /flags -->
 
@@ -645,52 +657,55 @@ goes to stdout, a one-line summary (time, steps, cost, cache hit ratio, compacti
 (`output` is the whole output up to 64 KiB, `error` the tool's own verdict, `failed` whether the call did not do what it
 was asked, which includes a command that exited with a status other than 0 or ran out of time, and `exit_code` for a
 command), `response`, `notice`, and a final `{"type":"result", ...}` with `text`, `steps`, `cost_usd`, `usage`, `hit_ratio`,
-`compactions`, `stop`, `session`, `dir`, `elapsed_ms`, `error` and, for a swarm that stopped with work left, `unfinished`
-(and the status is 3); a session on a ChatGPT plan adds `list_usd` (its usage at the API list price, which the plan does not
+`compactions`, `stop`, `session`, `dir`, `elapsed_ms`, `error` and, for a run whose main agent ended its turn with child agents
+still running or queued, `unfinished` (and the status is 3); a session on a ChatGPT plan adds `list_usd` (its usage at the API list price, which the plan does not
 bill) and `"plan": true`, and its summary line shows that figure as `≈$0.0123 plan`. `--cwd` must name a directory that exists. Unattended (stdin not a terminal) nothing can be
 approved, so a run with no `--mode` and no `--allow` rule whose mode would be `default` uses
 `bypass` and says so before it starts (on stderr, or as the stream's first `notice` with `--json`). In a mode that was chosen an
 action that needs approval is refused; in the default mode the run says so before it starts, and a run that the refusals end
-says in its error which flag lets the work through. Slash commands are not expanded in `run`. `swarm` and `run --swarm`
-are the same command.
+says in its error which flag lets the work through. Slash commands are not expanded in `run`.
 
-Ctrl-C (or SIGTERM) ends a run: it prints `sleipnir: interrupted` and exits with 130 (143 for SIGTERM); work that passed
-verification in an isolated swarm is still applied first, and a second Ctrl-C quits at once, with no end in the log. A run has no time
-limit of its own: an endpoint that is down is waited for, and a swarm that nothing can move stays up with its workers `stuck` (its
-spend is the only thing `--budget-usd` bounds, and nothing is spent). An unattended run takes the shell's: `timeout 2h sleipnir swarm
-...` is SIGTERM when the time is up, which ends it as above, work that was verified applied first. A question to the person waits for
-them, however long (a worker held at one is shown as such, and the watchdog names the question at ten minutes); `--ask-timeout 10m`
-refuses a question that nobody has answered in that time, and tells the worker so in words it can act on (nothing was approved: use an
+The main agent of a run starts child agents within the same delegation policy as a chat: the `agents` section of the
+configuration with `--agents-max`, `--agents-depth`, `--agent-model` and `--no-agents` over it (see `sleipnir chat` and
+`docs/AGENT-TREE.md`). Before the main agent ends its turn with children still working or reports it has not read, the harness
+sends it back to wait for them or cancel them; the run ends when the main agent's turn does. A child that writes works in a git
+worktree of its own and its changes are merged into the checkout when its turn ends well; a merge never commits.
+`--budget-usd` caps the whole tree: once it is spent, no child starts.
+
+Ctrl-C (or SIGTERM) ends a run: it prints `sleipnir: interrupted` and exits with 130 (143 for SIGTERM), cancelling every child agent; a second Ctrl-C quits at
+once, with no end in the log. A run has no time limit of its own: an endpoint that is down is waited for (its spend is the only
+thing `--budget-usd` bounds, and nothing is spent). An unattended run takes the shell's: `timeout 2h sleipnir run ...` is SIGTERM
+when the time is up, which ends it as above (the same signal again within two seconds, as `timeout` also sends it to the process
+group, is the same request; one later quits at once). A question to the person is asked as the line chat asks it (`sleipnir chat`), on stderr, and waits for them, however long; `--ask-timeout 10m`
+refuses a question that nobody has answered in that time, and tells the agent that asked so in words it can act on (nothing was approved: use an
 action that is allowed, or finish and say which permission was needed), which is what a run that is left alone wants.
-
-`sleipnir swarm N "goal" [flags]` is `sleipnir run --swarm N "goal" [flags]`: a manager and up to N workers. N counts
-workers, comes first and must be 8 or more, one of each role (anything else is an error that shows an example); the flags are `run`'s, and
-`sleipnir swarm -h` prints them under swarm's own usage line. `swarm.max_workers` in the configuration is the ceiling: a
-request for more workers than it allows is refused before anything starts.
 
 <!-- flags: run -->
 ```text
 usage: sleipnir run [flags] <prompt | ->
 
-Runs one goal through the harness. The prompt may be '-' to read stdin.
+Runs one goal through the harness: the main agent, and the child agents it starts within the delegation policy.
+The prompt may be '-' to read stdin.
 
 flags:
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
+  -agents-depth int
+        how deep delegation goes: the main agent is depth 0 and an agent at this depth starts no child (0: config agents.max_depth, else 3)
+  -agents-max int
+        the most child agents running at once in the session (0: config agents.max_concurrent, else 64)
   -allow value
         a permission rule that needs no question in this run, repeatable: 'Bash(go test:*)', 'Edit(docs/**)'; the name tests stands for the build and test commands of most projects (go, cargo, npm, pnpm, yarn, node, pytest, unittest, mvn, gradle, dotnet and make: test, build, check, lint, format and vet, go mod init and tidy; ruff, mypy, pyright, tsc and eslint checks of the workspace; a Python virtual environment in the workspace (create it, install into it from the package index, test with it); curl or wget to this machine only (127.0.0.1, localhost, [::1]); no other install or download); more in docs/CONFIGURATION.md
   -ask-timeout duration
-        refuse a question to the person that nobody answers within this time, and tell the worker (default: wait for the person); for a run that is left alone
-  -auto-docs
-        swarm: the team's docs worker keeps README, docs/ and AGENTS.md current after every accepted task without being asked (default: config swarm.auto_docs, true; --auto-docs=false makes docs a role the manager assigns)
+        refuse a question to the person that nobody answers within this time, and tell the agent that asked (default: wait for the person); for a run that is left alone
   -auto-fix
         repair CI and PR review findings for this objective
   -auto-merge
         merge this objective PR after checks and repository requirements pass
   -budget-usd float
-        stop when spend reaches this many US dollars
+        stop when spend reaches this many US dollars, child agents included
   -capture
         ask the endpoint for token ids and logprobs (self-hosted policy servers; RL data); keeps training logs, as --training-logs does
-  -commit
-        swarm with --isolation worktree: commit the verified result onto your branch instead of leaving uncommitted edits (needs a clean checkout on a branch)
   -context-window int
         override the model's context window (small values force frequent compaction)
   -continue
@@ -698,25 +713,23 @@ flags:
   -cwd string
         working directory (default: current)
   -delegated
-        another program chose this run's goal, --verify and --resume (sleipnir mcp serve sets it): --verify is judged as a shell command of the run, and a resume brings back no recorded allow rules and no wider mode
+        another program chose this run's goal and --resume (sleipnir mcp serve sets it): a resume brings back no recorded allow rules and no wider mode
   -effort string
         reasoning effort of the requests: default | none | minimal | low | medium | high | xhigh | max; each model uses its closest supported level, as /effort does (unset: the provider's own default, or what a resumed session had)
-  -isolation string
-        swarm: none | worktree (default: config swarm.isolation). worktree gives every writer a git worktree of its own; finished work is merged and verified through a queue and applied to your checkout at the end
+  -git string
+        GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -json
         stream events as JSON lines on stdout
-  -mailman
-        swarm: route worker mail through a mailman agent that digests bursts (default: config swarm.mailman; --mailman=false turns it off for this run). Its model: --role-model mailman=<model>
-  -manager-approves
-        swarm: a worker's routine permission question (a command inside its own tree that no rule covers, nothing protected, no network but this machine, or an install into a virtual environment of the workspace from the package index) goes to the manager before you; unanswered in a minute it comes to you (default: config permissions.manager_approves, true; --manager-approves=false asks you directly)
   -max-steps int
-        step cap of a single agent's run, which also keeps team roles at theirs (unset: windows of 200 steps that go on while the agent keeps editing)
+        step cap of the main agent's run (unset: windows of 200 steps that go on while the agent keeps editing)
   -mcp-config value
         a JSON file of MCP servers this run starts beside the configured ones, repeatable: {"mcpServers": {"name": {...}}} as .mcp.json writes it, or the configuration's mcp section; trusted like your user configuration, and an entry replaces a configured server of the same name
   -mode string
         permissions: default | accept-edits | plan | bypass | yolo (default: config, then default)
   -model string
         model: provider/model or a bare id for the default provider (default: config models.default)
+  -no-agents
+        delegation off: the agent tool refuses to start child agents
   -no-mcp
         start no MCP tool servers
   -no-memory
@@ -728,27 +741,23 @@ flags:
   -quiet
         print only the final answer
   -resume string
-        continue an earlier session, of one agent or of a team (its manager and its board): its id, its directory, or 'latest' (this project's newest)
+        continue an earlier session (the main agent's conversation, and its child agents, idle): its id, its directory, or 'latest' (this project's newest)
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -role-model value
-        role=model, repeatable: the model a role runs on (manager=heimdallm/x, mailman=heimdallm/small, compactor=…, judge=…, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries, fallback=… takes the requests of a model whose endpoint has been out for a minute). Give a worker role more than once, or alone, and the values are the team instead: one worker slot each, e.g. --role-model backend --role-model backend=heimdallm/x --role-model tester … (at least 8; the default team is one worker of each role)
+        role=model, repeatable: the model a service role runs on (compactor=… writes compactions, judge=… judges a standing goal, fallback=… takes the requests of a model whose endpoint has been out for a minute, embedder=… adds search by meaning to the lesson memory, reranker=… orders what it finds, vision=… describes the images a request no longer carries)
   -sandbox string
         run every shell command of the session inside a container of its own: docker (an image for the project's language: golang for a go.mod, rust, node, python, ruby, a JDK, else buildpack-deps:bookworm; a Go module's dependencies are fetched before the network goes off) or docker=IMAGE. The project is mounted at its own path, the network is off, capabilities are dropped and the harness, its keys and the rest of the machine stay outside; edits are still made by the agents' file tools
   -sandbox-network
         with --sandbox: let commands in the container use the network (to install dependencies); it is off otherwise
   -session-dir string
         directory for this run's recording (events.jsonl, blobs/, checkpoints/); default <state>/sessions/<id>, <state> being $SLEIPNIR_HOME or ~/.sleipnir
-  -swarm int
-        run a manager and N workers instead of a single agent (config swarm.max_workers is the ceiling)
-  -team NAME
-        a saved team: NAME (.sleipnir/teams/NAME.json in the project of --cwd, else ~/.sleipnir/teams/NAME.json) or a path to such a file: {"slots": ["backend=provider/model", "backend", "frontend", ...], "models": {"manager": "provider/model"}}; its slots are the team (at least 8), and --role-model values given with it add to them
   -training-logs
         keep the full record a trajectory export reads (every prompt manifest and completion, the layer texts, every snapshot); off, the session keeps what a resume needs, each agent's newest snapshot among it
   -trust-project
         trust this project: apply its security-sensitive config (hooks, allow rules, providers, MCP servers) and read its AGENTS.md, skills, commands and agent definitions; only for repositories you trust
   -verbose
         print notices and tool errors
-  -verify string
-        swarm: command the harness runs before a worker's task may leave 'doing' (with --isolation worktree, also on every merge). {dirs} in it stands for the directories the task may touch (./... without a scope), so that each task is verified on its own work: 'go test {dirs}'
 ```
 <!-- /flags -->
 
@@ -808,22 +817,22 @@ the web page with `/scan` (`docs/SCAN.md`).
 usage: sleipnir scan [SCAN] [flags]
 
 The deep scans of a project (docs/SCAN.md). A scan is started in the chat or the web page:
-/scan [survey|standard|deep] [DIR] has a team map the repository at HEAD, hunt it for holes, and report
+/scan [survey|standard|deep] [DIR] has the agents map the repository at HEAD, hunt it for holes, and report
 only what verifiers confirmed and, from the depth's bar up, a reproducer showed in the sandbox
 (start the session with --sandbox docker). Each scan keeps its ledger and its report under
 .sleipnir/scan/SCAN.
 
 Without SCAN it lists the scans, newest first; with SCAN it shows where the scan stands. --start creates a
-scan of HEAD (of DIR, the positional, when given) and prints the goal that drives it, for a headless team:
-  sleipnir swarm 12 --sandbox docker "$(sleipnir scan --start)"
+scan of HEAD (of DIR, the positional, when given) and prints the goal that drives it, for a headless run:
+  sleipnir run --sandbox docker "$(sleipnir scan --start)"
 --start --diff BASE reviews a change instead: the files HEAD changed since BASE (a commit or a branch, from
 their merge base), with leads only where a step of the trace is on a line the change wrote:
-  sleipnir swarm 8 --sandbox docker "$(sleipnir scan --start --diff origin/main)"
+  sleipnir run --sandbox docker "$(sleipnir scan --start --diff origin/main)"
 SCAN --rerun creates a new scan of what SCAN scanned (the same depth and focus, or the same base for a
 review) at HEAD, and prints its goal; --pull fast-forwards the branch from its upstream first. SCAN
 --compare says which findings are new, fixed and unchanged since the scan SCAN reruns, the newest earlier
 scan of the same code, or the scan --since names:
-  sleipnir swarm 12 --sandbox docker "$(sleipnir scan SCAN --rerun --pull)"
+  sleipnir run --sandbox docker "$(sleipnir scan SCAN --rerun --pull)"
   sleipnir scan NEW --compare
 
 flags:
@@ -861,13 +870,15 @@ one run stands. `--report` rewrites the run's report (`REPORT.md`, `findings.jso
 usage: sleipnir pentest [RUN] [flags]
 
 The penetration tests of a project (docs/PENTEST.md). A run is started in the chat or the web page:
-/pentest [quick|standard|deep] TARGET [GOAL] has a team attack a live target over the network, record
+/pentest [quick|standard|deep] TARGET [GOAL] has the agents attack a live target over the network, record
 every exchange through the run's own recording proxy, and report only the holes it confirmed. Each run
 keeps its ledger, its captured traffic and its report under .sleipnir/pentest/RUN.
 
 Without RUN it lists the runs, newest first; with RUN it shows where the run stands. --start creates a run
-against TARGET and prints the goal that drives it, for a headless team:
-  sleipnir swarm 6 "$(sleipnir pentest --start --depth standard https://staging.example.com)"
+against TARGET and prints the goal that drives it, for a headless run:
+  sleipnir run "$(sleipnir pentest --start --depth standard https://staging.example.com)"
+A target that is not this machine is tested only once you say, at the terminal, that you own it or have
+permission to test it; without a terminal --start refuses it.
 
 RUN --report rewrites the report files (REPORT.md, findings.json, findings.sarif, findings.csv,
 report.html, map.json) from the ledger and prints where they are. RUN --proxy prints the run's recording
@@ -900,9 +911,9 @@ the page moves into a cookie). `--json` prints the summary and exits instead.
 ```text
 usage: sleipnir inspect [flags] [SESSION | DIR]
 
-Serves a read-only web dashboard for the cache engine and the swarm, built from
-the session's event log: hit ratios, prompt layers per request, compactions,
-cache anomalies, swarm coordination and cost against a no-cache and a naive
+Serves a read-only web dashboard for the cache engine and the agent tree, built
+from the session's event log: hit ratios, prompt layers per request, compactions,
+cache anomalies, the child agents and cost against a no-cache and a naive
 baseline. With nothing named it is the newest session; a SESSION is an id (or the start of one), as "sleipnir replay" takes. A DIR is a session directory (events.jsonl and blobs/), or a directory of
 sessions to browse, such as the output of `sleipnir rl rollout`. While the session
 is still writing, the page follows the log live.
@@ -934,25 +945,24 @@ flags:
 
 ### `sleipnir watch`
 
-`sleipnir watch [SESSION]` is the terminal's view of a session that is being written: the swarm cockpit (the agents and what each is
-doing, the horse and the prefix it carries, the gantt, the task board, the merge queue, mail, the governor and the live feed), the
-cache of each agent (the layers of its prompt and how much of it was read from the cache, the clock of the cache, the hit ratio of
-every request with its breaks and compactions marked, the fold of a compaction, the anomalies), the mail and the board. It is drawn
+`sleipnir watch [SESSION]` is the terminal's view of a session that is being written: the agents view (the session's tree of
+agents: how each stands, what it does, what it cost and what came of its merge) and the cache view of one agent (the layers of its
+prompt and how much of it was read from the cache, the clock of the cache, the hit ratio of every request with its breaks and
+compactions marked, the fold of a compaction, the anomalies). It is drawn
 from the session's event log and nothing else, so it can be opened in a second terminal or a tmux pane beside a run and closed
 without touching it. SESSION is a session id (or the start of one), a session directory, an `events.jsonl`, or `latest` (the
 default). It needs a terminal; `sleipnir replay SESSION --final` prints the screen as text and `sleipnir inspect` serves a web page.
 
-Keys: `o` `c` `m` `b` (or `1`-`4`, or Tab) choose the cockpit, cache, mail or board; the arrows choose the agent the cache view is about
-(by default it follows the agent that was answered last); space pauses; `a` turns the animation off; `?` lists the keys; `q` or
+Keys: `g` `c` (or `1` `2`, or Tab) choose the agents or the cache view, and Esc goes back to the agents view; the arrows choose the
+agent the cache view is about (by default it follows the agent that was answered last, and `f` follows it again); space pauses; `a` turns the animation off; `?` lists the keys; `q` or
 Ctrl-C leaves, and the terminal is put back as it was, on every way out.
 
 <!-- flags: watch -->
 ```text
 usage: sleipnir watch [flags] [SESSION]
 
-Shows a session as it is written: the swarm cockpit, the cache of each agent, the
-mail and the task board, drawn from the session's event log and nothing else, so it
-can be opened in a second terminal beside a run (or tmux pane) and closed again
+Shows a session as it is written: the agent tree and the cache of each agent,
+drawn from the session's event log and nothing else, so it can be opened in a second terminal beside a run (or tmux pane) and closed again
 without touching it. SESSION is a session id (or the start of one), a session
 directory, an events.jsonl, or latest (the default).
 
@@ -968,7 +978,7 @@ flags:
   -poll duration
         how often the log is looked at for new events (default 250ms)
   -view string
-        the screen to start on: cockpit, cache, mail or board (the keys o c m b change it) (default "cockpit")
+        the screen to start on: agents or cache (the keys g and c change it) (default "agents")
 ```
 <!-- /flags -->
 
@@ -979,7 +989,7 @@ ten seconds (shift: a minute), `+` and `-` change the speed, Home and End go to 
 the replay as an animated SVG (CSS only, no script: it plays in a README and in any browser), and `--final` prints the last screen
 as plain text; neither needs a terminal. The recording is a function of the log and the options, so it can be made again and
 compared (`scripts/record-demo.sh --check`). `--gallery docs/media/gallery.json --out DIR` draws every recording the manifest lists:
-the cockpit's from the log, and the chat's from the transcript the manifest names (a log does not say what the person typed, so the
+the agents view's from the log, and the chat's from the transcript the manifest names (a log does not say what the person typed, so the
 chat is the program itself, played from a transcript of a session; docs/media/README.md); for each still the manifest asks for it
 prints a line, which is how `scripts/record-demo.sh` knows what to take them of.
 
@@ -987,8 +997,8 @@ prints a line, which is how `scripts/record-demo.sh` knows what to take them of.
 ```text
 usage: sleipnir replay [flags] [SESSION]
 
-Plays a recorded session back the way the cockpit showed it: the swarm, its cache
-and its mail, drawn from the session's event log and nothing else. SESSION is a
+Plays a recorded session back the way the agents page showed it: the agent tree
+and its caches, drawn from the session's event log and nothing else. SESSION is a
 session id (or the start of one), a session directory, an events.jsonl, or latest
 (the default).
 
@@ -1027,7 +1037,7 @@ flags:
   -until uint
         stop after the event with this seq (0: the whole log)
   -view string
-        the screen to start on: cockpit, cache, mail or board (the keys o c m b change it) (default "cockpit")
+        the screen to start on: agents or cache (the keys g and c change it) (default "agents")
 ```
 <!-- /flags -->
 
@@ -1160,10 +1170,18 @@ An environment variable of the key's usual name (HEIMDALLM_API_KEY) still takes 
 ### `sleipnir schedule`
 
 Goals to run on a schedule, kept in `~/.sleipnir/schedule.json` (`$SLEIPNIR_HOME/schedule.json`). `sleipnir schedule` lists them with the next and
-the last run; `schedule rm <id>` removes one. `--cron` takes five fields (minute hour day-of-month month day-of-week; `*`, lists, ranges, `/step`, Sunday is 0 or 7)
-or `@hourly`, `@daily`, `@weekly`, in the local time zone. A run is a headless `sleipnir run` in `--cwd` with the job's model, mode and budget (US$1 by default);
+the last run; `schedule pause <id>` keeps a job listed while the daemon skips it, `schedule resume <id>` lets it run again (a time
+it missed while paused starts it once, at the daemon's next look), and `schedule rm <id>` removes one. `--cron` takes five fields (minute hour day-of-month month day-of-week; `*`, lists, ranges, `/step`, Sunday is 0 or 7)
+or `@hourly`, `@daily`, `@weekly`, in the local time zone. A run is a headless `sleipnir run` in `--cwd` with the job's model, mode, git mode, sandbox and budget (US$1 by default);
 nobody is there to answer a question, so the default mode refuses what needs a yes: give a job `--mode accept-edits` (or an `--allow` rule in the project's settings)
 for the changes it may make.
+
+`--git` is what the runs may publish (docs/CONFIGURATION.md, `permissions.git`); a job that names none runs with the configuration's mode
+when it starts, as every job written before jobs kept one. `--sandbox` runs each run's commands in a container, as `sleipnir run --sandbox`.
+A job never runs looser than the session that adds it: the `sleipnir` tool gives a job the git mode and the sandbox of the session it is
+used in, and `schedule add` run by a command of a session takes that session's git mode when it names none and refuses a looser one. Only
+the person, in their own terminal or on the web page's Schedule, chooses a job's mode freely. `sleipnir schedule` lists what each job runs
+with (`RUNS WITH`: the permission mode, the git mode, the sandbox).
 
 `--check CMD` gives a job a change check: before each due run the daemon runs `CMD` by the shell in the job's folder (no model, no provider key,
 one minute at most, with the environment a hook gets) and compares the first MiB it prints on standard output with what it printed before the
@@ -1178,6 +1196,8 @@ issues, the modification time of an inbox file. A run started by hand (the page'
 ```text
 usage: sleipnir schedule [list]
        sleipnir schedule add --cron EXPR [flags] <goal>
+       sleipnir schedule pause <id>
+       sleipnir schedule resume <id>
        sleipnir schedule rm <id>
 
 flags of add:
@@ -1189,17 +1209,24 @@ flags of add:
         when: five fields "minute hour day-of-month month day-of-week", or @hourly, @daily, @weekly (required)
   -cwd string
         working directory of the run (default: the current directory)
+  -git string
+        what the runs may publish to a code host: local | fork | github (default: config permissions.git when a run starts; in a command of a session, that session's mode, and never a looser one)
   -mode string
         permissions of the run: default | accept-edits | plan | bypass | yolo. The default refuses whatever needs a person to say yes, since nobody is there
   -model string
         model for the run (default: your configured default)
+  -sandbox string
+        run the commands of each run in a container: docker or docker=IMAGE, as sleipnir run --sandbox
+  -sandbox-network
+        with --sandbox: let commands in the container use the network (to install dependencies); it is off otherwise
 ```
 <!-- /flags -->
 
 ### `sleipnir daemon`
 
 Starts the scheduled goals that are due, one at a time, looking every half minute until it is stopped; `--once` starts what is due now, waits for it and exits, for
-cron or a systemd timer. Each run's output is in `~/.sleipnir/schedule-logs/<job>-<time>.log` and its end (`ok`, an error, `timed out after 1h0m0s`) is shown by
+cron or a systemd timer. Each run's output is in `~/.sleipnir/schedule-logs/<job>-<time>.log`: each tool call it made, its answer, and
+the closing line with its cost and the session `sleipnir chat --resume` continues. Its end (`ok`, an error, `timed out after 1h0m0s`) is shown by
 `sleipnir schedule`. A daemon that was down starts an overdue job once, not once per missed slot. Its runs use the provider keys of the daemon's own environment or the ones stored by `sleipnir login`.
 
 <!-- flags: daemon -->
@@ -1214,23 +1241,25 @@ Usage of daemon:
 
 ### `sleipnir demo`
 
-Runs a scripted team through the real harness against the built-in mock endpoint: no key, no network. The model is a script;
-everything around it is real. It writes a workspace and a recorded session to a temporary directory (or `--dir`) that you can open
-with `sleipnir inspect`, `sleipnir replay` (the swarm, its cache, its mail and its board, played back on a terminal) or
+Runs a scripted session through the real harness against the built-in mock endpoint: no key, no network. The model is a
+script: the main agent splits the work and starts child agents with the `agent` tool; everything around it (the agent tree, the
+worktrees and their merges, the compaction planner, the cost accounting) is real. It writes a workspace and a recorded session to a temporary directory (or `--dir`) that you can open
+with `sleipnir inspect`, `sleipnir replay` (the agent tree and its caches, played back on a terminal) or
 `sleipnir watch`.
 
-**On a terminal it is shown**: the team is watched in the live cockpit, the same program as `sleipnir watch` (the keys `o c m b`
-change the screen, the arrows choose the agent, `space` holds the picture, `?` lists the keys), following the session as the harness
-writes it. When the team is done the last screen stays, and the other screens can be looked at, until you press `q`; then the
-report is printed on the normal screen. A `q` before the end stops the team and says where what it did is kept. `--plain` (or a
+**On a terminal it is shown**: the session is watched live, in the same program as `sleipnir watch` (the keys `g c` change the
+view, the arrows choose the agent, `space` holds the picture, `?` lists the keys), following the session as the harness writes
+it. When the agents are done the last screen stays, and the other view can be looked at, until you press `q`; then the report is
+printed on the normal screen. A `q` before the end stops the agents and says where what they did is kept. `--plain` (or a
 pipe, or `TERM=dumb`) prints the report and draws nothing.
 
-Two scenarios. `handbook` (a second or two, the default when nothing is watching): a manager, scouts and writers survey a handbook
-and summarise it, to show the shared prefix and the bill. `shop` (about twenty seconds, needs `git` and `sh`, the default on a
-terminal when both are there): nine agents (the manager and eight workers: three scouts, four writers and a reviewer, all on the team
-while the pieces are built) build a small shop in git worktrees through the verifying merge queue, with worker mail,
-a worker that repeats a failing check until the harness says so, a compaction at a warm moment and one at a cold moment, the
-provider losing its cache for a few seconds, and a merge that is sent back; its cache lives 25 seconds instead of minutes so that it
+Two scenarios. `handbook` (a second or two, the default when nothing is watching): the main agent starts read-only scouts, writers
+and a reviewer that survey a handbook and summarise it, to show the shared prefix and the bill. `shop` (about twenty seconds, needs
+`git` and `sh`, the default on a terminal when both are there): the main agent and eight children (three read-only scouts, four
+writers and a reviewer) build a small shop, each writer in a git worktree of its own that is merged into the checkout when it
+reports, with a writer that repeats a failing check until the harness says so, a compaction at a warm moment and one at a cold
+moment, the provider losing its cache for a few seconds, and a merged result whose check fails, so that the main agent sends one
+writer back to fix it; its cache lives 25 seconds instead of minutes so that it
 can be watched cooling. The recordings in the README are made from a session of it.
 
 <!-- flags: demo -->
@@ -1239,17 +1268,17 @@ Usage of demo:
   -dir string
         where to put the workspace and the recorded session, in new subdirectories (default: a temporary directory)
   -no-anim
-        with the cockpit: no animation, the horse stands
+        with the live view: no animation, the horse stands
   -plain
-        no cockpit, even on a terminal: print the report as text when the team is done
+        no live view, even on a terminal: print the report as text when the agents are done
   -scale float
         shop: stretch (above 1) or squeeze (below 1) the time it takes, and the lifetime of its cache with it (default 1)
   -scenario string
-        what the team does: handbook (survey a handbook and summarise it, a second or two) | shop (build a small shop in git worktrees: mail, a cache that goes cold, a stuck agent, a cache break, a merge that is sent back; about twenty seconds; needs git and sh) (default: shop with the live cockpit on a terminal, handbook otherwise)
+        what the agents do: handbook (survey a handbook and summarise it, a second or two) | shop (the main agent and its children build a small shop in git worktrees of their own, merged back as each finishes, with a cache that goes cold and a cache break; about twenty seconds; needs git and sh) (default: shop watched live on a terminal, handbook otherwise)
   -topics int
         handbook: documents to survey and summarise (an even number, 2-32) (default 8)
   -view string
-        with the cockpit: the screen to start on: cockpit, cache, mail or board (the keys o c m b change it) (default "cockpit")
+        with the live view: the screen to start on: agents or cache (the keys g and c change it) (default "agents")
 ```
 <!-- /flags -->
 
@@ -1270,14 +1299,14 @@ Usage of mock:
 
 ### `sleipnir sim`
 
-Replays a synthetic swarm workload under a plain harness and under the layered policy against an explicit model of the
+Replays a synthetic multi-agent workload under a plain harness and under the layered policy against an explicit model of the
 provider's cache. The numbers are a model with printed assumptions, not a benchmark (`docs/CACHE-DESIGN.md`).
 
 <!-- flags: sim -->
 ```text
 usage: sleipnir sim [flags]
 
-Replays one synthetic swarm workload under a plain harness (whole history, and
+Replays one synthetic multi-agent workload under a plain harness (whole history, and
 with summary compaction) and under Sleipnir's layered policy, pricing every
 request against an explicit model of the provider's cache.
 
@@ -1285,11 +1314,11 @@ modes:
   compare    the policies and Sleipnir's ablations on one workload
   scenarios  the standard sensitivity cases (short/long tasks, cold launches, small repo, bloated pins, ...)
   pins       sweep the pin size against a fixed orientation budget: where does pinning stop paying?
-  agents     how the advantage scales with swarm size
+  agents     how the advantage scales with the number of agents
 
 flags:
   -agents int
-        concurrent workers (default 20)
+        concurrent agents (default 20)
   -engines int
         engines behind a marketplace provider (default 3)
   -json
@@ -1317,7 +1346,7 @@ Members are not told the target or the names of the products. Each product is sh
 every round. With `--staged`, members are asked in the order given, and each only once every member before it gave the target
 in every category, so that a fast model does the early rounds. Each round is appended to `--ledger`
 (`.sleipnir/council/rounds.jsonl`), and the report starts with the climb so far. The exit status is 0 when the round passed,
-3 when it did not, and 1 when it could not be judged. A goal's `--verify` command can therefore hill-climb on it.
+3 when it did not, and 1 when it could not be judged. A script or a standing goal's check can therefore hill-climb on it.
 
 <!-- flags: council -->
 ```text
@@ -1361,8 +1390,8 @@ flags:
 ### `sleipnir tooleval`
 
 `sleipnir tooleval --model M [--model M...]` measures how well models use the harness's tools in situations where models went
-wrong before. A case starts from the actual first prompt of a role in a team session of this build (its system text, every tool
-spec and the team card, with the case's goal and live board in place), plays what had happened (the agent's calls, what the
+wrong before. A case starts from the actual first prompt of the main agent in a session of this build (its system text and every
+tool spec, with the case's goal in place), plays what had happened (the agent's calls, what the
 tools answered, the harness's notices), and states what the next response must do: a call it must make (`any`, `all`) or must
 not make (`none`), matched by tool and by regular expressions over the arguments. A call to a tool the prompt does not have, or
 with arguments its schema refuses, fails a case whatever its rules say. The suite shipped with the build holds failures of real
@@ -1384,8 +1413,8 @@ call not to be repeated as it was. These expectations are a draft, to sharpen wi
 usage: sleipnir tooleval [flags]
 
 Measures how well models use the harness's tools in situations where models went wrong in real runs. Each case is the actual
-first prompt of a role in a team session of this build (its system text and every tool spec), then what had happened, and a rule
-for the next response: the call it must make, or must not. Every case is asked --samples times of each --model under each
+first prompt of the main agent in a session of this build (its system text and every tool spec), then what had happened, and a
+rule for the next response: the call it must make, or must not. Every case is asked --samples times of each --model under each
 variant of the tool descriptions (--variants), and the report gives each variant's pass rate beside the size of its
 descriptions, so a description can be rewritten or cut and the change kept when the pass rate holds. Without --cases it runs the
 suite shipped with this build, whose cases name the run they came from. Exit status 0 means every model passed at --min-pass or
@@ -1462,7 +1491,7 @@ Project provider settings are never read by `rl`; configure the policy in your u
 and `--api-key-env`. `sleipnir rl <command> -h` prints a command's flags and exits 0.
 
 ```text
-sleipnir rl taskgen <generator>    make tasks from history, chains of merged pull requests, authored fixtures, mutations, recall questions or libraries rebuilt from their specification, or compose swarm tasks
+sleipnir rl taskgen <generator>    make tasks from history, chains of merged pull requests, authored fixtures, mutations, recall questions or libraries rebuilt from their specification, or compose multi-part tasks
 sleipnir rl tasks <command> FILE   validate, filter, split and check task files
 sleipnir rl rollout                run G samples per task with a policy and write a run directory
 sleipnir rl branch                 continue a finished long rollout from its savepoints, K times each
@@ -1509,7 +1538,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -commits string
         mine exactly these changes instead of scanning history: a file with one per line, a commit id or a JSON object {commit, parent, issue: {ref, title, body}, source} whose issue becomes the prompt
   -concurrency int
@@ -1613,7 +1642,7 @@ flags:
 
 ### `sleipnir rl taskgen chain`
 
-Make one long swarm task of each chain of 3 to 8 pull requests merged one after another on first-parent history: the
+Make one long multi-part task (`team.mode` `swarm`) of each chain of 3 to 8 pull requests merged one after another on first-parent history: the
 task starts before the first and asks for all of them, in order, as milestones. A line of the `--chains` file is
 
 ```json
@@ -1638,7 +1667,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -chains string
         the chains to mine, one JSON object per line: {id, commits: [3 to 8 merge or squash commits, oldest first], issues: [an issue text per commit, optional], source: {provenance}}
   -concurrency int
@@ -1730,7 +1759,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -concurrency int
         rollouts in flight (default 1)
   -confine string
@@ -1820,7 +1849,7 @@ flags:
 
 ### `sleipnir rl taskgen composite`
 
-Combine independent tasks of one repository into swarm tasks for a manager and workers.
+Combine independent tasks of one repository into multi-part tasks (`team.mode` `swarm`) whose parts the agent can delegate to child agents.
 
 <!-- flags: rl taskgen composite -->
 ```text
@@ -1828,7 +1857,7 @@ usage: sleipnir rl taskgen composite -k K [flags] TASKS
 
 flags:
   -k int
-        independent tasks combined into one swarm task (default 3)
+        independent tasks combined into one task (default 3)
   -max int
         stop after this many composite tasks (0: all)
   -o string
@@ -1913,7 +1942,7 @@ flags:
 
 ### `sleipnir rl taskgen rebuild`
 
-Make one long swarm task of rebuilding a library from its specification: the packages of `--scope` at `--commit` (Go
+Make one long multi-part task (`team.mode` `swarm`) of rebuilding a library from its specification: the packages of `--scope` at `--commit` (Go
 package directories relative to the repository, `dir/...` with every package below it, or Python package names) are
 reduced to stubs (`--tier stubs`: declarations, signatures, types, constants and documentation kept, function bodies
 `panic("not implemented")` or `raise NotImplementedError`) or removed and documented in `API.md` (`--tier spec`). Their
@@ -1933,7 +1962,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -commit string
         the reference version: the revision whose sources are rebuilt (default HEAD)
   -concurrency int
@@ -2096,7 +2125,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -calibrate string
         write the tasks to this file with verifier.baseline_score set to the start's measured score; a task whose recorded score differs is then not a failure
   -concurrency int
@@ -2184,8 +2213,8 @@ Budgets and cost accounting, for runs against a real endpoint:
 * `--budget-usd`, `--max-steps`, `--max-requests` bound **one rollout** whose task sets no budget of its own (a task's
   `budget` block wins, field by field). `--max-requests` counts the requests the endpoint **answered**: one it refused
   (429, 5xx, a dropped connection) is repeated by the agent and does not count, or an endpoint that is busy now and then
-  would end rollouts as `budget` for requests that produced nothing. A single agent has no dollar cap unless one is given
-  here; a swarm has the session's default of US$50.
+  would end rollouts as `budget` for requests that produced nothing. A rollout has no dollar cap unless one is given
+  here or by its task; the cap covers the agent and every child agent it starts.
 * `--max-spend-usd` bounds **the run**: what every attempt cost, failed ones and earlier invocations into the same `--out`
   included. When it is reached no further rollout starts (those are reported `capped`); rollouts already running finish, so
   it is overshot by at most what they may still spend. Without `--budget-usd` each rollout is held to a share of the cap.
@@ -2197,11 +2226,12 @@ Budgets and cost accounting, for runs against a real endpoint:
   (`--max-wall`, a task's `wall_s`) stops meanwhile. An attempt whose outages add up to `--max-outage-pause` (default 3h)
   ends as an infra failure and is not retried; a rerun into the same `--out` runs it again. An outage that lasts half a
   minute is announced on stderr when it starts and when it ends. Details in docs/TRAINING-DATA.md, section 3.3.
-* `--rpm` paces the policy requests of **all** rollouts to one rate; a swarm's governor limits one swarm, so without it
+* `--rpm` paces the policy requests of **all** rollouts to one rate, a rollout's child agents included; without it
   `--concurrency` multiplies the endpoint's limit.
-* `--mode single` runs every task as one agent, swarm tasks too (the baseline a swarm is compared with); `--mode swarm:N`
-  is `--swarm N`. N counts workers; the manager comes on top.
-* Rerunning into an `--out` that holds a run of another policy, seed, team or verifier is refused (`--force` starts over):
+* Every task is given to one agent, which starts child agents on the policy model as it sees fit. A task's `team.agents`,
+  when set, bounds the child agents of a rollout running at once (else the default of the agent tree, 64); `team.mode`
+  `swarm` marks a task of several independent parts and changes nothing else.
+* Rerunning into an `--out` that holds a run of another policy, seed or verifier is refused (`--force` starts over):
   finished rollouts are resumed, and mixing them with new ones reports two experiments as one.
 
 <!-- flags: rl rollout -->
@@ -2209,6 +2239,8 @@ Budgets and cost accounting, for runs against a real endpoint:
 usage: sleipnir rl rollout --tasks tasks.jsonl --model MODEL --group G --out RUN_DIR [flags]
 
 flags:
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
   -allow string
         permission allow rules replacing the built-in set (comma-separated, e.g. 'Bash(go:*),Bash(git status:*)'; none for no rules)
   -allow-insecure-http
@@ -2220,7 +2252,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -capture
         ask the endpoint for token ids and logprobs (needed for the tokens export; self-hosted vLLM/SGLang-style servers)
   -concurrency int
@@ -2259,12 +2291,12 @@ flags:
         completion limit per request (overrides --sampling)
   -max-wall duration
         wall-clock cap of a rollout whose task sets none, not counting the time the policy endpoint is down (see --max-outage-pause) (default 1h)
-  -mode string
-        who works: single (every task as one agent, swarm tasks too: the baseline a swarm is compared with) | swarm:N (a manager and N workers, the same as --swarm N) | empty: what each task's team says
   -model string
         the policy: provider/model or a bare id for the default provider (default: config models.default)
   -n int
         run a deterministic subset of this many tasks
+  -no-agents
+        delegation off: each rollout's agent works alone, the baseline a run with child agents is compared with
   -no-net-isolation
         do not isolate the network of tasks that do not need it
   -out string
@@ -2281,12 +2313,14 @@ flags:
         progress mode: tests of each unit a savepoint's score runs, passed to the verifier as SUITE_SAMPLE (default 20)
   -require-net-isolation
         refuse to run where network isolation is unavailable
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -rewards string
         rewards.json with weights, caps and detectors (default: the documented defaults)
   -role-model value
-        role=model override for a swarm role, repeatable (e.g. worker=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
+        role=model override for a service role, repeatable (e.g. judge=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
   -rpm int
-        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); swarm governors are per rollout, so --concurrency multiplies their limits
+        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); a rollout's child agents count too
   -sampling string
         sampling parameters as a JSON object, e.g. {"temperature":1,"top_p":0.95,"max_tokens":4096}
   -savepoint-every duration
@@ -2297,8 +2331,6 @@ flags:
         run seed; each rollout's sampling seed derives from it
   -set-env value
         NAME=value forced into the agent's and verifier's environment, repeatable (e.g. GOCACHE=/shared/cache: faster, less isolated)
-  -swarm int
-        run a manager and N workers instead of a single agent (default: what the task's team says)
   -tag string
         comma-separated tags a task must carry (prefix a tag with ! to exclude it)
   -target-price string
@@ -2343,6 +2375,8 @@ state. Details in docs/TRAINING-DATA.md, section 3.3.
 usage: sleipnir rl branch --tasks tasks.jsonl --from RUN/TASK/SAMPLE --at sp:N[,M] --k 4 --model MODEL --out RUN_DIR [flags]
 
 flags:
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
   -allow string
         permission allow rules replacing the built-in set (comma-separated, e.g. 'Bash(go:*),Bash(git status:*)'; none for no rules)
   -allow-insecure-http
@@ -2356,7 +2390,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -capture
         ask the endpoint for token ids and logprobs (needed for the tokens export; self-hosted vLLM/SGLang-style servers)
   -compact-first
@@ -2397,10 +2431,10 @@ flags:
         completion limit per request (overrides --sampling)
   -max-wall duration
         wall-clock cap of a rollout whose task sets none, not counting the time the policy endpoint is down (see --max-outage-pause) (default 1h)
-  -mode string
-        who works: single (every task as one agent, swarm tasks too: the baseline a swarm is compared with) | swarm:N (a manager and N workers, the same as --swarm N) | empty: what each task's team says
   -model string
         the policy: provider/model or a bare id for the default provider (default: config models.default)
+  -no-agents
+        delegation off: each rollout's agent works alone, the baseline a run with child agents is compared with
   -no-net-isolation
         do not isolate the network of tasks that do not need it
   -out string
@@ -2417,12 +2451,14 @@ flags:
         progress mode: tests of each unit a savepoint's score runs, passed to the verifier as SUITE_SAMPLE (default 20)
   -require-net-isolation
         refuse to run where network isolation is unavailable
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -rewards string
         rewards.json with weights, caps and detectors (default: the documented defaults)
   -role-model value
-        role=model override for a swarm role, repeatable (e.g. worker=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
+        role=model override for a service role, repeatable (e.g. judge=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
   -rpm int
-        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); swarm governors are per rollout, so --concurrency multiplies their limits
+        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); a rollout's child agents count too
   -sampling string
         sampling parameters as a JSON object, e.g. {"temperature":1,"top_p":0.95,"max_tokens":4096}
   -savepoint-every duration
@@ -2433,8 +2469,6 @@ flags:
         run seed; each rollout's sampling seed derives from it
   -set-env value
         NAME=value forced into the agent's and verifier's environment, repeatable (e.g. GOCACHE=/shared/cache: faster, less isolated)
-  -swarm int
-        run a manager and N workers instead of a single agent (default: what the task's team says)
   -target-price string
         price and cache model rollouts are repriced under (see: sleipnir rl reward -list-targets)
   -tasks string
@@ -2463,6 +2497,8 @@ flags:
 usage: sleipnir rl eval --tasks holdout.jsonl --model MODEL [flags]
 
 flags:
+  -agent-model value
+        MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models
   -allow string
         permission allow rules replacing the built-in set (comma-separated, e.g. 'Bash(go:*),Bash(git status:*)'; none for no rules)
   -allow-insecure-http
@@ -2476,7 +2512,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -capture
         ask the endpoint for token ids and logprobs (needed for the tokens export; self-hosted vLLM/SGLang-style servers)
   -concurrency int
@@ -2513,12 +2549,12 @@ flags:
         completion limit per request (overrides --sampling)
   -max-wall duration
         wall-clock cap of a rollout whose task sets none, not counting the time the policy endpoint is down (see --max-outage-pause) (default 1h)
-  -mode string
-        who works: single (every task as one agent, swarm tasks too: the baseline a swarm is compared with) | swarm:N (a manager and N workers, the same as --swarm N) | empty: what each task's team says
   -model string
         the policy: provider/model or a bare id for the default provider (default: config models.default)
   -n int
         run a deterministic subset of this many tasks
+  -no-agents
+        delegation off: each rollout's agent works alone, the baseline a run with child agents is compared with
   -no-net-isolation
         do not isolate the network of tasks that do not need it
   -out string
@@ -2535,12 +2571,14 @@ flags:
         progress mode: tests of each unit a savepoint's score runs, passed to the verifier as SUITE_SAMPLE (default 20)
   -require-net-isolation
         refuse to run where network isolation is unavailable
+  -review string
+        the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)
   -rewards string
         rewards.json with weights, caps and detectors (default: the documented defaults)
   -role-model value
-        role=model override for a swarm role, repeatable (e.g. worker=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
+        role=model override for a service role, repeatable (e.g. judge=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model
   -rpm int
-        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); swarm governors are per rollout, so --concurrency multiplies their limits
+        pace the policy requests of ALL rollouts to this many per minute (0: no pacing); a rollout's child agents count too
   -samples int
         samples per task (pass^k needs k or more) (default 1)
   -sampling string
@@ -2553,8 +2591,6 @@ flags:
         run seed; each rollout's sampling seed derives from it
   -set-env value
         NAME=value forced into the agent's and verifier's environment, repeatable (e.g. GOCACHE=/shared/cache: faster, less isolated)
-  -swarm int
-        run a manager and N workers instead of a single agent (default: what the task's team says)
   -tag string
         comma-separated tags a task must carry (prefix a tag with ! to exclude it)
   -target-price string
@@ -2594,7 +2630,7 @@ flags:
   -blobs string
         blob store holding the tasks' hidden verifier files (default: blobs/ next to the tasks file)
   -budget-usd float
-        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)
+        spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)
   -concurrency int
         rollouts in flight (default 1)
   -confine string
@@ -2860,9 +2896,9 @@ flags:
   -redact-salt string
         salt of the redaction tokens; equal secrets get equal tokens per salt
   -role-teacher value
-        ROLE=MODEL[,MODEL...]: steps of that role, and the compactor and mailman calls of its agents, may only come from these models (globs), trainable or not; repeatable
+        ROLE=MODEL[,MODEL...]: steps of that role, and the compactor calls of its agents, may only come from these models (globs), trainable or not; repeatable
   -roles string
-        comma-separated roles to keep (worker, manager, reviewer, compactor, mailman); empty keeps all
+        comma-separated roles to keep (worker: the main agent and writing child agents, readonly: read-only child agents, compactor); empty keeps all
   -seed int
         salt of the split assignment
   -select string
@@ -2927,15 +2963,21 @@ flags:
 | Command | What it does |
 |---|---|
 | `/help` (also `/?`) | this list, your custom commands, and a pointer to the skills |
+| `/goal [text\|pause\|resume\|clear]` | with text, set a standing goal and start on it: the agents keep working until a judge finds it met on evidence (`--research=DEPTH` researches first); alone, where the goal stands and its plan (`docs/UX.md`) |
+| `/delivery [fix\|merge\|both\|off\|resume]` | GitHub automation for the next objective: repair CI and review findings, merge when the checks pass, or both; needs full GitHub access (`--git github`) (`docs/GITHUB-DELIVERY.md`) |
+| `/plugins [enable\|disable\|reset ID]` | the session's plugins and their state, or switch one on or off for the next start (`docs/PLUGINS.md`) |
+| `/mcp` | the tool servers of the session: state and tools (`docs/MCP.md`) |
 | `/status` | model, mode, session and its directory, budget, and the cost so far |
-| `/permissions` | the mode and every rule in force (deny, ask, allow), among them what you allowed with "don't ask again" |
+| `/permissions` | the mode, the GitHub access (Off, Fork only or Full) and every rule in force (deny, ask, allow), among them what you allowed with "don't ask again" |
 | `/trust` | what the project's own instructions and settings are, and whether you trusted them (`sleipnir trust` does the same, and can add or forget) |
 | `/cost` | tokens (uncached, cached-read, cache-write, output), cache hit ratio and cost so far |
 | `/stats` | the stats page (`ctrl+t`): cost, tokens, cache hit, what the cache saved at list price, the prompt layer by layer |
-| `/context` | token size of each prompt layer: constitution, shared pin, role pin, notes, spine, verbatim thread |
+| `/context` | token size of each prompt layer, estimated from its text: tool definitions, constitution, shared pin, role pin, notes, spine, verbatim thread, and their total |
 | `/compact [focus]` | fold the older thread now; the optional text says what to keep in view (a declared, priced rebase; `docs/EXTENDING.md` section 7) |
-| `/agents [stop ID\|all]` | the team's agents and tasks written into the scrollback (`ctrl+g` is the cockpit); in a single-agent session it says so. `/agents stop ID` stops a worker that is stuck: its run ends, the tasks it held go back to `todo` with the attempt counted, the harness does not restart it on them, and the manager is told. The web interface has the same command and a ■ Stop button in a working agent's drawer; the manager's own turn is interrupted instead (Esc, or Stop). `/agents stop all` stops the whole team: the manager's turn ends, every worker stops, the open tasks are canceled, and nothing starts until you write again (the web interface's ■ Stop all and Stop the run do the same; so does a message that only asks the team to stop, such as `stop all your agents`) |
-| `/model [ref]` | show the model; with a reference (`provider/model`), move this conversation to it (a menu of every model of your providers opens after `/model `, typing filters it). A team starts again on the new model, with the manager's conversation (the workers start again) and the roles that name their own model kept; the reference is checked first, so a typo or a provider without a key ends nothing. `/roles role=model` checks its references the same way |
+| `/steer TEXT` | tell the running turn something without stopping it: the agent reads it with its next step (`alt+s` sends the prompt's text the same way) |
+| `/queue [drop N\|clear]` | the lines typed while a turn runs, sent when it is over: list them, drop one, or clear them |
+| `/agents [stop ID\|stop all]` | the child agents of the session written into the scrollback as a tree, one line each, indented by depth: id, kind of work, state, model and last activity (`ctrl+g` is the agents page). `/agents stop ID` cancels that child's turn and everything below it (a queued turn is dropped; its parent is told when it next looks); `/agents stop all` cancels every child of the main agent that is working or queued, with everything below them. The main agent's own turn is interrupted with Esc. The web interface has the same command, and its Stop the run stops the main agent's turn and every child |
+| `/model [ref]` | show the model; with a reference (`provider/model`), move the main agent's conversation to it in place (a menu of every model of your providers opens after `/model `, typing filters it); the prompt cache starts over. Child agents run on the models of the delegation policy, not on this one unless the policy names none. The reference is checked first, so a typo or a provider without a key changes nothing. `/roles role=model` checks its references the same way |
 | `/effort [level]` | inspect or change reasoning effort for subsequent agent requests without restarting; each model uses its closest supported level. `default` restores the provider default. The preference survives session resume; changing it may invalidate the message cache. A run left alone sets it with `sleipnir run --effort <level>` |
 | `/plan [prompt]` | switch to read-only mode; with a prompt, submit it for planning immediately. Bare `/plan` changes mode without sending a request. Delegated planning work is also instructed to remain read-only. Use `/mode accept-edits` when ready to implement |
 | `/fav [ref]` | star a model, or unstar it (the session's own when none is named): a starred model comes first in the `/model` menu and in `sleipnir models`, and is kept as `models.favorites` in your own configuration |
@@ -2943,32 +2985,33 @@ flags:
 | `/allow <rule>` | allow for the rest of the session what would otherwise ask: `tests`, `Bash(go test:*)`, `Edit(src/**)` |
 | `/verbose [on\|off]` · `/anim [on\|off]` | show or hide notices and tool errors · turn the motion on or off |
 | `/jobs [stop ID \| log ID]` | the background jobs the agents started (`bash` with `run_in_background`: a dev server, a watcher, a long test run), running ones first, each with the local addresses its output named (`http://localhost:5173/`; a wildcard host is shown as `localhost`, at most four per job), then the strays: process groups an agent's finished command left running (`server &` inside an ordinary command), each with its live processes; `/jobs stop ID` ends a job and everything it started, or a stray; `/jobs log ID` prints a job's whole command and the end of its output (64 KiB at most). It answers at once, beside a running turn |
+| `/browser [shot [TAB] \| open URL \| back \| forward \| reload \| tab ID \| point X Y [W H] NOTE]` | the session's browser (`docs/BROWSER.md`): whether it runs, each tab with its address, title, size and the agent (or `you`) that acted in it last, and the newest screenshot an agent took saved to `browser/last.png` in the session's directory, with the path to open. `shot` saves a picture of the page now (`browser/shot.jpg`); `open`, `back`, `forward`, `reload` and `tab` drive it as the person; `point` sends the main agent the page, the spot or box (CSS pixels of the viewport), the element there and the note, with a crop of the page attached, as the web page's Browser tab does. It answers at once, beside a running turn, but for `point` |
 | `/sessions` · `/cwd` | the newest sessions (resume one with `sleipnir --resume <id>`) · the directory the session works in |
 | `/new` · `/resume [id]` | start the conversation again, empty · continue an earlier session (the newest of this project, or the id `/sessions` shows) |
-| `/restart [flags]` | start the chat again with other flags; the model, mode and the flags the session started with (a team stays a team) stay, and the conversation comes along (a single agent's, or a team's manager and its board; not into git worktrees) |
-| `/login [provider]` | add a key, or sign in with your ChatGPT plan (`/login chatgpt`), without leaving for another terminal: the chat ends, `sleipnir login` runs on the terminal (the key is typed hidden, a browser sign-in prints its address), and the chat comes back where you were (a team's manager and its board too). A name that is not a provider ends nothing |
-| `/roles [role=model]` | which model each role runs on and where it came from; name one to change it (restarts, keeping the rest). A menu opens after `/roles ` with the roles and what each runs on, and after the `=` of one the models, typing filters them |
-| `/swarm <n> [flags]` | start again as a manager and up to `n` workers: `/swarm 8 --verify "go test {dirs}" --isolation worktree` |
-| `/team [list\|save NAME\|load NAME\|show NAME\|rm NAME]` | the saved teams (loadouts) of the project and your own, the files `--team NAME` reads. `/team` lists them; `/team save NAME` saves the running team, every slot with the model it runs on and the models of the manager and of the other roles that name one (`--project`: in the project's `.sleipnir/teams`, else `~/.sleipnir/teams`; `--force` replaces one of that name); `/team load NAME` starts the team again as the saved one, keeping the conversation and the board (a team with fewer slots of a role than that role has workers at work is refused with the reason; `--fresh` starts it with an empty conversation); `/team show NAME` prints the file, to share; `/team rm NAME` removes it. The web interface has the same as Saved teams, in the New session dialog and in Settings › Team & run |
+| `/restart [flags]` | start the chat again with other flags (`/restart --agents-max 8`, `/restart --no-agents`, `/restart --no-mcp`); the model, the mode and the flags the session started with stay unless the line names them (an `--agent-model` on the line replaces the whole list), and the main agent's conversation comes along. Child agents are not carried over |
+| `/login [provider]` | add a key, or sign in with your ChatGPT plan (`/login chatgpt`), without leaving for another terminal: the chat ends, `sleipnir login` runs on the terminal (the key is typed hidden, a browser sign-in prints its address), and the chat comes back where you were. A name that is not a provider ends nothing |
+| `/roles [role=model]` | which model each service role runs on (`compactor`, `judge`, `fallback`, `embedder`, `reranker`, `vision`) and where it came from; name one to change it (the chat restarts with it, keeping the rest). A menu opens after `/roles ` with the roles and what each runs on, and after the `=` of one the models, typing filters them. The models of child agents are the delegation policy's (`--agent-model`, `agents.models`) |
 | `/mode [m]` | show the permission mode, or set `default`, `accept-edits`, `plan`, `bypass` or `yolo` |
-| `/plan` | shorthand for `/mode plan` (read-only) |
-| `/rewind [id]` | list checkpoints; with an id, restore files to how they were before that turn |
-| `/diff <id>` | show what changed since a checkpoint |
+| `/rewind [N both\|conversation\|code \| id \| yes \| undo]` | go back to before one of your messages (`N`, as the menu after `/rewind ` numbers them): `code` restores the files from the first checkpoint after it, `conversation` starts the chat again on the session's log up to it (the session left behind stays recorded, so `/resume` reaches it), `both` does both. Alone, it lists the checkpoints that changed files; with a checkpoint id, it shows what restoring the files to how they were before that turn changes, `yes` does it and `undo` takes it back. The line chat (`--plain`) takes checkpoint ids only |
+| `/diff [id]` | show what changed in the newest checkpoint that changed a file, or in checkpoint `<id>` |
 | `/recon` | print the project map, instruction files and skills listing pinned in the shared layer |
-| `/research [quick\|standard\|deep] QUESTION` | a team researches the question on the web and publishes a wiki of cited, fact-checked pages (`docs/RESEARCH.md`); alone, the project's runs; `status`, `build` and `open [RUN]`, `export RUN DIR`. `/goal --research=DEPTH GOAL` researches before it builds |
+| `/memory [list\|add\|remove\|search\|migrate] [user\|project\|session\|code] [TEXT]` | the agents' notes by scope: alone or with a scope, list them numbered with their files; `add [scope] TEXT` saves one (scope user by default); `remove [scope] N\|WORDS` removes one by its number or by words only it contains; `search [scope\|code] QUERY` searches the notes and lessons, or with `code` the project's code, as the memory tool does; `migrate` moves the project's `.sleipnir/MEMORY.local.md` of an earlier version into the project's notes, `migrate skip` leaves it out (docs/EXTENDING.md) |
+| `/research [quick\|standard\|deep] QUESTION` | the agents research the question on the web and publishes a wiki of cited, fact-checked pages (`docs/RESEARCH.md`); alone, the project's runs; `status`, `build` and `open [RUN]`, `export RUN DIR`. `/goal --research=DEPTH GOAL` researches before it builds |
+| `/scan [survey\|standard\|deep] [DIR]` | the agents map the repository at HEAD, hunt it for holes and report what they proved; alone, the project's scans; `status`, `report`, `rerun`, `compare SCAN` (`docs/SCAN.md`; the `scan` plugin, off by default) |
+| `/pentest [quick\|standard\|deep] TARGET [GOAL]` | the agents test a live target over the network and report what they confirmed; alone, the project's runs (`docs/PENTEST.md`; the `pentest` plugin, off by default) |
 | `/skills` | list the skills the model can load (`(you only)` marks those only you can invoke) |
 | `/exit` (also `/quit`) | quit; Ctrl-D does the same, and so does Ctrl-C twice at the prompt |
 | `/<name> [args]` | a custom command from `commands/`, or a skill; `docs/EXTENDING.md` sections 2 and 3 |
 
 A line that starts with `/` and matches nothing prints `unknown command /x; try /help`. `/clear` is the same as `/new`. Reserved
-names that are not implemented (`/config`, `/doctor`, `/hooks`, `/init`, `/logout`, `/memory`, `/skill`, `/usage`) cannot be used
+names that are not implemented (`/config`, `/doctor`, `/hooks`, `/init`, `/logout`, `/skill`, `/usage`) cannot be used
 for custom commands and answer `unknown command`.
 
 ### Inside the chat: every starting flag
 
 Every flag you can start `sleipnir chat` with can be changed from inside it, so nobody leaves the window to change a setting. A flag that is
-a setting of the running session changes it at once; a flag that decides the *shape* of a session (a swarm, tool servers, trust) restarts the
-chat with it, which keeps the conversation when it is a single agent.
+a setting of the running session changes it at once; a flag that decides the *shape* of a session (the delegation policy, a service role's model, tool servers, trust) restarts the
+chat with it, which keeps the main agent's conversation.
 
 | flag | inside the chat |
 |---|---|
@@ -2979,19 +3022,22 @@ chat with it, which keeps the conversation when it is a single agent.
 | `--verbose` · `--no-anim` | `/verbose` · `/anim` |
 | `--resume`, `--continue` | `/sessions` lists them; `/resume [id]` |
 | `--cwd` | `/cwd` shows it; `/restart --cwd DIR` |
-| `--swarm`, `--verify`, `--isolation`, `--commit`, `--mailman`, `--role-model` | `/swarm <n> [flags]`, `/restart [flags]` |
+| `--agents-max`, `--agents-depth`, `--agent-model`, `--no-agents` | `/restart [flags]` (`/agents` shows the children) |
+| `--role-model` | `/roles role=model`, `/restart --role-model role=model` |
 | `--trust-project`, `--no-mcp` | `/restart --trust-project`, `/restart --no-mcp` (`/trust` and `/mcp` show what they cover) |
+| `--git`, `--review`, `--sandbox`, `--sandbox-network`, `--no-memory`, `--compact-at`, `--training-logs` | `/restart --git github` and the like (`/permissions` shows the GitHub access) |
+| `--auto-fix`, `--auto-merge` | `/delivery fix\|merge\|both` |
 | `--plain` | none: it is how a pipe is served, not a setting of the terminal chat |
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | success; also `-h`/`--help` of every command (`sleipnir --help` and `help` print to stdout), `version`, and a `chat` that the person ends (`/exit`, Ctrl-D, Ctrl-C twice at the prompt) or that SIGTERM ends |
+| `0` | success; also `-h`/`--help` of every command (`sleipnir --help` and `help` print to stdout), `version`, and a `chat` that the person ends (`/exit`, Ctrl-D, Ctrl-C twice at the prompt) or that SIGTERM or a hang-up (SIGHUP: the terminal closed, the connection lost) ends |
 | `1` | the command failed: any error the command returns is printed as `sleipnir: <error>` on stderr. This includes an unreadable or invalid configuration, a stopped budget (`stopped: the budget of $50.00 is exhausted ...`, which says how to raise it), a reached step limit, an agent that repeated one failing call until the harness stopped it (`agent stuck`), a prompt blocked by a hook, and a failed `doctor` probe |
 | `2` | usage: no command, an unknown command, or an unknown or malformed flag (`sleipnir chat --bogus`) |
-| `3` | unfinished: a swarm's manager stopped with work left undone (running workers, submissions nobody judged, tasks nobody finished); what was done is in place, and `run --json` names what was left in `unfinished` |
-| `130`, `143` | interrupted: the command was ended by Ctrl-C (SIGINT) or by SIGTERM (128 plus the signal, the shell's convention) and printed `sleipnir: interrupted`; for a `chat`, only while its session was still being made |
+| `3` | unfinished: a `run` whose main agent ended its turn with child agents still working or queued; what was done is in place, and `run --json` says how many in `unfinished` |
+| `130`, `143`, `129` | interrupted: the command was ended by Ctrl-C (SIGINT), by SIGTERM or by a hang-up (SIGHUP; a process started with hang-ups ignored, as `nohup` starts it, keeps ignoring them) (128 plus the signal, the shell's convention) and printed `sleipnir: interrupted`; for a `chat`, only while its session was still being made. A hang-up stops what the command started, as SIGTERM does |
 | `75` | try again later (`EX_TEMPFAIL`): `rl rollout` or `rl eval` in which **no** rollout completed (the endpoint was down, every attempt failed, or the spend cap was reached). Rerunning into the same `--out` resumes; a benchmark script loops on this status. A run in which some rollouts completed exits 0 and reports its infrastructure failures in the summary; a run in which every rollout was skipped for missing tools exits 1, since rerunning does not help |
 
 A model that ends its turn normally is a success (`0`) whatever the task's outcome; check the result (`run --json`, the

@@ -39,7 +39,7 @@ const schema = `{"type":"object","properties":{
 "turns":{"type":"string","description":"turn range from a history line, e.g. t12-t19"},
 "handle":{"type":"string","description":"handle of truncated output, e.g. out_ab12cd34"},
 "query":{"type":"string","description":"search words in your archived turns"},
-"agent":{"type":"string","description":"another agent's id, to read its turns instead of yours (e.g. bk-2)"},
+"agent":{"type":"string","description":"another agent's id, to read its turns instead of yours (e.g. a child agent's, auth-tests-1)"},
 "session":{"type":"string","description":"an earlier session of this project: last, or its id; all (with query) searches every recent one"},
 "offset":{"type":"integer","description":"character offset when paging a handle"},
 "limit":{"type":"integer","description":"max characters to return"}}}`
@@ -51,7 +51,7 @@ func (t *Tool) Spec() core.ToolSpec {
 		Description: "Retrieve context that was folded out of your prompt. Use turns=\"t12-t19\" to reopen a range " +
 			"listed in <history>; handle=\"out_…\" to page through truncated tool output; query=\"words\" to search " +
 			"your archived turns. Output is capped; narrow the range or page with offset/limit. " +
-			"To ask what another agent found or decided, add agent=\"bk-2\" (a teammate in this session) or session=\"last\" " +
+			"To ask what another agent found or decided, add agent=\"auth-tests-1\" (another agent of this session, such as a child you started) or session=\"last\" " +
 			"(an earlier session of this project; agent defaults to the one the person talked to) to turns or query. " +
 			"session=\"all\" with query searches the recent earlier sessions of this project together, for what was " +
 			"decided or tried before when you do not know which session it was in.",
@@ -158,7 +158,7 @@ func (t *Tool) source(env *tools.Env, in input) (source, *tools.Result) {
 		return source{ar: t.Archive, agent: env.Agent}, nil
 	}
 	if t.Archive.Len(agent) == 0 {
-		return source{}, tools.Errorf("no archived turns of an agent %q in this session: use a teammate's id as the board or live view shows it", cleanID(agent))
+		return source{}, tools.Errorf("no archived turns of an agent %q in this session: use an agent's id as the agent tool's status or your live view shows it", cleanID(agent))
 	}
 	return source{ar: t.Archive, agent: agent, args: fmt.Sprintf(", agent=%q", agent)}, nil
 }

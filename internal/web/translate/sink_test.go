@@ -52,7 +52,7 @@ func TestSinkMapping(t *testing.T) {
 
 	evs := h.decoded()
 	says, streams, mores := ofKind(evs, "say"), ofKind(evs, "stream"), ofKind(evs, "more")
-	if len(says) != 4 || says[0]["who"] != "mgr" || says[0]["stream"] != true || says[0]["rate"] != 240.0 {
+	if len(says) != 4 || says[0]["who"] != "main" || says[0]["stream"] != true || says[0]["rate"] != 240.0 {
 		t.Fatalf("says: %v", says)
 	}
 	if says[0]["mid"] != "m"+jsNum(says[0]["seq"]) {
@@ -121,11 +121,12 @@ func TestToolRows(t *testing.T) {
 		{"web_fetch", map[string]any{"url": "https://example.com/docs/a?b=c"}, &tools.Result{Text: "page"}, "WebFetch", "example.com/docs/a"},
 		{"web_search", map[string]any{"query": "go generics"}, &tools.Result{Text: "results"}, "WebSearch", "go generics"},
 		{"plan", map[string]any{"items": []map[string]any{{"step": "a"}, {"step": "b"}}}, &tools.Result{Text: "ok"}, "Plan", "2 steps"},
-		{"task", map[string]any{"action": "claim", "id": "T4"}, &tools.Result{Text: "claimed"}, "TaskBoard", "claim T4"},
-		{"spawn", map[string]any{"role": "backend", "task": "T4"}, &tools.Result{Text: "be-3 started; it will report through the board"}, "Spawn", "be-3"},
-		{"mail", map[string]any{"to": "main", "text": "hi"}, &tools.Result{Text: "sent"}, "Mail", "→ mgr"},
+		{"agent", map[string]any{"action": "spawn", "name": "cart", "work": "code", "prompt": "x"},
+			&tools.Result{Text: "Started cart-2 (code work on m1, in a worktree of its own).", Meta: map[string]any{"id": "cart-2"}}, "Agent", "spawn cart-2 (code)"},
+		{"agent", map[string]any{"action": "send", "id": "cart-2", "prompt": "again"}, &tools.Result{Text: "Sent cart-2 another turn"}, "Agent", "send cart-2"},
+		{"agent", map[string]any{"action": "wait", "ids": []string{"cart-2", "docs"}}, &tools.Result{Text: "cart-2 finished"}, "Agent", "wait cart-2 docs"},
+		{"agent", map[string]any{"action": "status"}, &tools.Result{Text: "You have no child agents."}, "Agent", "status"},
 		{"note", map[string]any{"text": "x"}, &tools.Result{Text: "noted"}, "Notes", "append"},
-		{"wait", map[string]any{"until": []string{"T4"}}, &tools.Result{Text: "T4 merged"}, "Wait", "T4"},
 		{"recall", map[string]any{"handle": "h7"}, &tools.Result{Text: "..."}, "Recall", "h7"},
 		{"skill", map[string]any{"name": "release"}, &tools.Result{Text: "..."}, "Skill", "release"},
 		{"mcp__github__search_issues", map[string]any{"query": "bug"}, &tools.Result{Text: "..."}, "github.search_issues", "bug"},
@@ -232,7 +233,7 @@ func TestSinkCallsOfAgentsThatShareCallIDsStaySeparate(t *testing.T) {
 		t.Errorf("after be-1's write ended, the streams that ended are %v; be-1's is %s and be-2's %s", ended, streams["be-1"], streams["be-2"])
 	}
 
-	s.ToolEnd("be-2", writeB, done, 6*time.Second)
+	s.ToolEnd("be-2", writeB, done, time.Second) // the agent gives the time the tool worked: 6 s, 5 of them waiting for the answer
 	h.drain()
 	rows := map[string]map[string]any{}
 	for _, e := range ofKind(h.decoded(), "tool") {
@@ -242,7 +243,7 @@ func TestSinkCallsOfAgentsThatShareCallIDsStaySeparate(t *testing.T) {
 		t.Errorf("be-1's write ran 6 s and waited for nobody: %v", a)
 	}
 	if b := rows["be-2"]; b == nil || b["ms"] != 1000.0 || b["waited"] != 5000.0 {
-		t.Errorf("be-2's write ran 6 s, 5 of them waiting for the answer: %v", b)
+		t.Errorf("be-2's write worked 1 s and waited 5 s for the answer: %v", b)
 	}
 }
 

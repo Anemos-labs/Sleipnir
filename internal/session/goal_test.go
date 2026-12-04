@@ -19,7 +19,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 )
 
 // A standing goal is judged on evidence and sent on with what is missing: the agent says it is done having run nothing, the judge says that is
@@ -830,104 +829,4 @@ func TestAJudgeModelsDoneIsConfirmedOnTheSessionsModel(t *testing.T) {
 // pushedBack says a judge call is the harness asking a judge to search before its verdict of continue stands.
 func pushedBack(c *mock.Call) bool {
 	return strings.Contains(c.LastUser(), "Your verdict came before any evidence request")
-}
-
-// A team's goal paused on an unjudged turn while its board still has unfinished tasks is sent on without asking the judge: it could
-// not find the goal met (a goal is not met while the board has unfinished work), and in a team trial the judge spent eight minutes of
-// evidence reads on such a resume before the manager could go on. The continuation names the open tasks, not the stale verdict.
-func TestResumingATeamGoalWithUnfinishedTasksSkipsTheJudge(t *testing.T) {
-	calls := 0
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		if strings.Contains(c.System, "You judge whether a coding agent") {
-			calls++
-			return mock.Reply{Text: `{"verdict":"continue","reason":"judged","left":[]}`}
-		}
-		return mock.Reply{Text: "planning"}
-	})
-	o := opts(t, newRepo(t), client, model)
-	o.Swarm = true
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	g := goal.New("build the API")
-	s.SaveGoal(g)
-	if _, err := s.Swarm.Board.CreateTask("mgr", swarm.TaskSpec{Title: "plan the contracts", Role: "architect"}); err != nil {
-		t.Fatal(err)
-	}
-	g.Reason = "a verdict from before the pause"
-	g.Paused, g.Unjudged = "the chat was restarted", true
-	note, next, j := s.GoalResume(context.Background(), g)
-	if calls != 0 || j.Judged {
-		t.Fatalf("the judge was asked %d times (judged=%v)", calls, j.Judged)
-	}
-	if g.Paused != "" || g.Unjudged || g.Done {
-		t.Fatalf("the goal after the resume: %+v", g)
-	}
-	if !strings.Contains(note, "unfinished tasks (T1)") || !strings.Contains(next, "Not met yet: the board still has unfinished tasks (T1)\n") || strings.Contains(next, "before the pause") {
-		t.Fatalf("the resume: note %q next %q", note, next)
-	}
-}
-
-// A team interrupted before its manager made any task (a restart during the first plan) is sent on without asking the judge: there is
-// no work for it to read, and in a team trial each such resume held the manager for two minutes of evidence reads of an empty repository.
-func TestResumingATeamGoalBeforeAnyTaskSkipsTheJudge(t *testing.T) {
-	calls := 0
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		if strings.Contains(c.System, "You judge whether a coding agent") {
-			calls++
-			return mock.Reply{Text: `{"verdict":"continue","reason":"judged","left":[]}`}
-		}
-		return mock.Reply{Text: "planning"}
-	})
-	o := opts(t, newRepo(t), client, model)
-	o.Swarm = true
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	g := goal.New("build the API")
-	s.SaveGoal(g)
-	g.Paused, g.Unjudged = "the chat was restarted", true
-	note, next, j := s.GoalResume(context.Background(), g)
-	if calls != 0 || j.Judged || g.Paused != "" || g.Unjudged || g.Done {
-		t.Fatalf("judge calls %d (judged=%v), goal %+v", calls, j.Judged, g)
-	}
-	if !strings.Contains(note, "no tasks yet") || !strings.Contains(next, "Not met yet: the team has no tasks yet") {
-		t.Fatalf("the resume: note %q next %q", note, next)
-	}
-}
-
-// A stop that comes while the judge runs pauses the goal: a continuation would start a manager run, and that would lift the
-// person's stop.
-func TestAStopWhileTheJudgeRunsPausesTheGoal(t *testing.T) {
-	var s *session.Session
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		if strings.Contains(c.System, "You judge whether a coding agent") {
-			s.Swarm.StopAll("stop all your agents") // the person stops the team while the judge reads
-			return mock.Reply{Text: `{"verdict":"continue","reason":"the API has no tests","left":["write the tests"]}`}
-		}
-		return mock.Reply{Text: "planning"}
-	})
-	o := opts(t, newRepo(t), client, model)
-	o.Swarm = true
-	var err error
-	if s, err = session.New(context.Background(), o); err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	g := goal.New("build the API")
-	s.SaveGoal(g)
-	if _, err := s.Run(context.Background(), goal.Start(g)); err != nil {
-		t.Fatal(err)
-	}
-	note, next, _ := s.GoalJudged(context.Background(), g, nil)
-	if next != "" || g.Paused != "you stopped the team" || !strings.Contains(note, "goal paused") {
-		t.Fatalf("a stop during the judge: note %q, next %q, paused %q", note, next, g.Paused)
-	}
-	if !s.Swarm.Stopped() {
-		t.Fatal("the stop was lifted")
-	}
 }

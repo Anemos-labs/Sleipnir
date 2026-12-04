@@ -132,7 +132,7 @@ func FetchEntries(ctx context.Context, home string, sources []Source) (all []Ent
 				es, err = gateway.Fetch(cctx, &http.Client{Timeout: 30 * time.Second}, src.Base)
 			}
 			errs[i] = err
-			rows[i] = entriesOf(src, es)
+			rows[i] = entriesOf(src, withListPrices(src, es, session.LoadPriceList(cctx, stateCache(home), false)))
 		}()
 	}
 	wg.Wait()
@@ -298,6 +298,7 @@ func FetchResult(ctx context.Context, o Options) Result {
 		}()
 	}
 	wg.Wait()
+	pl := session.LoadPriceList(ctx, dir, o.Offline)
 	out := Result{AsOf: now()}
 	for i, src := range sources {
 		if res[i].err != nil {
@@ -311,7 +312,7 @@ func FetchResult(ctx context.Context, o Options) Result {
 		if !res[i].at.IsZero() && res[i].at.Before(out.AsOf) {
 			out.AsOf = res[i].at
 		}
-		for _, e := range entriesOf(src, res[i].es) {
+		for _, e := range entriesOf(src, withListPrices(src, res[i].es, pl)) {
 			out.Entries = append(out.Entries, e)
 			out.Rows = append(out.Rows, RowOf(e))
 		}

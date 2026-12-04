@@ -7,7 +7,7 @@
 // mid-escape, mid-UTF-8 sequence) can be put through the decoder on purpose. It
 // records what the caller can observe (the events and the outcome), and it states
 // the contract every adapter owes its caller whatever the endpoint sends: the
-// properties Check asserts are the ones the agent, the swarm's warm gate and the
+// properties Check asserts are the ones the agent, a warm gate and the
 // event log rely on.
 package providertest
 

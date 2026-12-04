@@ -13,10 +13,13 @@ import (
 
 // researchAction is POST /api/sessions/{id}/research: start a run (the goal /research sets, queued like any goal) or export a
 // run's wiki into a directory of the project.
-func (t *webTab) researchAction(ctx context.Context, req wire.ResearchRequest) (map[string]any, error) {
+func (t *webTab) researchAction(ctx context.Context, req wire.ResearchRequest) (_ map[string]any, err error) {
 	s := t.readySession(ctx)
 	if s == nil {
 		return nil, t.noSession()
+	}
+	if req.Action == "start" {
+		defer func() { notStarted(s, "research", err) }()
 	}
 	if msg, off := s.SlashOff("/research"); off {
 		return nil, werr(http.StatusConflict, "plugin_off", msg)
@@ -27,10 +30,11 @@ func (t *webTab) researchAction(ctx context.Context, req wire.ResearchRequest) (
 		if err != nil {
 			return nil, werr(http.StatusBadRequest, "bad_research", err.Error())
 		}
-		queued, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true)
+		queued, err := t.goalActionShown(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true, strings.TrimSpace(req.Question))
 		if err != nil {
 			return nil, err
 		}
+		t.markRun("research")
 		return map[string]any{"ok": true, "queued": queued}, nil
 	case "export":
 		dst, err := s.ResearchExport(req.Slug, req.Dir)

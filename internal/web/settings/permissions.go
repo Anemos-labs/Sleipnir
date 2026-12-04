@@ -7,7 +7,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
@@ -27,9 +27,12 @@ var permOrder = []string{
 	"the mode's defaults",
 }
 
-// managerWritesText and managerWritesNote share the runtime's manager policy text.
-const managerWritesText = swarm.ManagerAuthorityText
-const managerWritesNote = swarm.ManagerAuthorityNote
+// childrenText says how child agents' permissions relate to the session's (internal/session agents.go: a writing child is confined to
+// its own worktree, a read-only child runs in plan mode).
+const childrenText = "Child agents are judged by the same rules and mode as the main agent, and their questions come to you the same way. " +
+	"A child with a worktree of its own may write only there; its changes reach the project when they are merged into its parent's " +
+	"directory. A read-only child (plan, review and research work, unless its parent chose otherwise) runs in plan mode: it reads, and " +
+	"anything that writes is refused."
 
 // Origins of configuration rules, as the Permissions page names them.
 var layerOrigin = map[string]string{
@@ -44,8 +47,8 @@ const (
 	noteFlag         = "given when the session started (--allow)"
 )
 
-// handlePermissions is GET /api/sessions/{id}/permissions: the mode, the modes, the order rules are judged in, the manager's
-// refusal, the tests preset, the rules in force grouped by effect with the origin of each (configuration layers and their files,
+// handlePermissions is GET /api/sessions/{id}/permissions: the mode, the modes, the order rules are judged in, how child agents'
+// permissions relate to the session's, the tests preset, the rules in force grouped by effect with the origin of each (configuration layers and their files,
 // built-in protections, the session's --allow flag) and the session's own rules.
 func (s *service) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	tc, err := s.tabOf(r)
@@ -55,13 +58,34 @@ func (s *service) handlePermissions(w http.ResponseWriter, r *http.Request) {
 	}
 	v := wire.PermissionsView{
 		Mode: string(perm.ModeDefault), Modes: permModes, Order: permOrder,
-		ManagerWrites: wire.ManagerWrites{Text: managerWritesText, Note: managerWritesNote},
-		TestsPreset:   wire.TestsPreset{Name: config.TestsPreset, Summary: config.TestsPresetSummary, Rules: append([]string(nil), perm.TestsAllow...)},
-		Rules:         map[string][]wire.Rule{"allow": {}, "deny": {}, "ask": {}},
-		Session:       []wire.Rule{},
+		Children:    childrenText,
+		TestsPreset: wire.TestsPreset{Name: config.TestsPreset, Summary: config.TestsPresetSummary, Rules: append([]string(nil), perm.TestsAllow...)},
+		Rules:       map[string][]wire.Rule{"allow": {}, "deny": {}, "ask": {}},
+		Session:     []wire.Rule{},
 	}
 	if tc.info.Mode != "" {
 		v.Mode = string(tc.info.Mode)
+	}
+	v.Git, v.GitSaved = perm.GitLocal, perm.GitLocal
+	if cfg, rep, lerr := config.Load(s.loadOpts(tc)); lerr == nil {
+		if g, gerr := perm.NormalGitMode(cfg.Permissions.Git); gerr == nil {
+			v.Git, v.GitSaved = g, g
+		}
+		if src := sourceOf(rep, "permissions.git"); src != "" && !strings.HasPrefix(src, "env:") {
+			v.GitFile = s.display(src)
+		}
+		v.ModeSaved = firstNonEmpty(cfg.Permissions.Mode, string(perm.ModeDefault))
+		if src := sourceOf(rep, "permissions.mode"); src != "" && !strings.HasPrefix(src, "env:") {
+			v.ModeFile = s.display(src)
+		}
+	}
+	if v.ModeSaved == "" {
+		v.ModeSaved = string(perm.ModeDefault)
+	}
+	if tc.sess != nil && tc.sess.Perm != nil {
+		if g, gerr := perm.NormalGitMode(tc.sess.Perm.GitMode()); gerr == nil {
+			v.Git = g
+		}
 	}
 	origins, err := config.RuleOrigins(s.loadOpts(tc))
 	if err != nil {
@@ -148,4 +172,99 @@ func (s *service) fallbackOrigins(tc *tabCtx) []config.RuleOrigin {
 		}
 	}
 	return out
+}
+
+// handleGitSave is POST /api/permissions/git: keep a git mode (local, fork, github) as permissions.git in the user's configuration, for
+// the sessions started afterwards. A running session keeps its mode until it starts again (the page stages the mode for that start
+// with PATCH .../launch). Over names a layer above the user's file that still sets another mode.
+func (s *service) handleGitSave(w http.ResponseWriter, r *http.Request) {
+	var req wire.GitSave
+	if !web.DecodeJSON(w, r, &req) {
+		return
+	}
+	g, err := perm.NormalGitMode(req.Mode)
+	if err != nil || strings.TrimSpace(req.Mode) == "" {
+		reply(w, nil, fail(http.StatusBadRequest, "bad_request", "a git mode is local, fork or github"))
+		return
+	}
+	note := s.commentsNote()
+	path := config.UserConfigPath(s.o.Home)
+	if err := config.Save(path, map[string]any{"permissions": map[string]any{"git": g}}); err != nil {
+		web.Logf(r, "git mode not saved")
+		reply(w, nil, fail(http.StatusUnprocessableEntity, "rejected", "your configuration file could not be changed (it does not load: see `sleipnir config`)"))
+		return
+	}
+	web.Logf(r, "git mode saved")
+	if s.commentsNote() != "" {
+		note = ""
+	}
+	out := wire.GitSaved{OK: true, File: s.display(path), Saved: g, Note: note}
+	var tc *tabCtx
+	if s.host != nil && s.host.Active() != "" {
+		tc, _ = s.tabByID(s.host.Active())
+	}
+	if cfg, rep, err := s.savedLoad(tc); err == nil {
+		if now, nerr := perm.NormalGitMode(cfg.Permissions.Git); nerr == nil && now != g {
+			out.Saved = now
+			src := sourceOf(rep, "permissions.git")
+			if !strings.HasPrefix(src, "env:") {
+				src = s.display(src)
+			}
+			out.Over = "saved, but " + firstNonEmpty(src, "another layer") + " sets permissions.git to " + now + ", and it wins over your file: change or remove it there"
+		}
+	}
+	reply(w, out, nil)
+}
+
+// handleModeSave is POST /api/permissions/mode: the permission mode a new session starts in, kept as permissions.mode in the user's
+// configuration. bypass and yolo, which ask nothing, are kept only with a confirmation (mode.default:<mode>), as a session's own
+// change to them is; a new session then starts in that mode without asking again.
+func (s *service) handleModeSave(w http.ResponseWriter, r *http.Request) {
+	var req wire.ModeSave
+	if !web.DecodeJSON(w, r, &req) {
+		return
+	}
+	m := strings.TrimSpace(req.Mode)
+	path := config.UserConfigPath(s.o.Home)
+	switch perm.Mode(m) {
+	case perm.ModeDefault, perm.ModeAcceptEdits, perm.ModePlan:
+	case perm.ModeBypass, perm.ModeYolo:
+		scope := "mode.default:" + m
+		if r.Header.Get(web.ConfirmHeader) == "" {
+			w.Header().Set("X-Confirm-Scope", scope)
+			web.ErrorDetail(w, http.StatusPreconditionRequired, "confirm_required", "this action needs a confirmation: obtain an id for the scope and send it as X-Confirm",
+				map[string]any{"scope": scope, "reasons": []string{"permission mode " + m, "the default of every new session, kept as permissions.mode in " + s.display(path)}})
+			return
+		}
+		if !s.srv.RequireConfirm(w, r, scope) {
+			return
+		}
+	default:
+		reply(w, nil, fail(http.StatusBadRequest, "bad_request", "the default mode is default, accept-edits, plan, bypass or yolo"))
+		return
+	}
+	note := s.commentsNote()
+	if err := config.Save(path, map[string]any{"permissions": map[string]any{"mode": m}}); err != nil {
+		web.Logf(r, "permission mode not saved")
+		reply(w, nil, fail(http.StatusUnprocessableEntity, "rejected", "your configuration file could not be changed (it does not load: see `sleipnir config`)"))
+		return
+	}
+	web.Logf(r, "permission mode saved")
+	if s.commentsNote() != "" {
+		note = ""
+	}
+	out := wire.GitSaved{OK: true, File: s.display(path), Saved: m, Note: note}
+	var tc *tabCtx
+	if s.host != nil && s.host.Active() != "" {
+		tc, _ = s.tabByID(s.host.Active())
+	}
+	if cfg, rep, err := s.savedLoad(tc); err == nil && cfg.Permissions.Mode != "" && cfg.Permissions.Mode != m {
+		out.Saved = cfg.Permissions.Mode
+		src := sourceOf(rep, "permissions.mode")
+		if !strings.HasPrefix(src, "env:") {
+			src = s.display(src)
+		}
+		out.Over = "saved, but " + firstNonEmpty(src, "another layer") + " sets permissions.mode to " + cfg.Permissions.Mode + ", and it wins over your file: change or remove it there"
+	}
+	reply(w, out, nil)
 }

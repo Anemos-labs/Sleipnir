@@ -3,7 +3,7 @@
 
 import { parseHash, buildHash, store } from './lib.js';
 
-export const VIEWS = ['timeline', 'layers', 'compaction', 'swarm', 'cost', 'anomalies', 'events'];
+export const VIEWS = ['timeline', 'layers', 'compaction', 'agents', 'cost', 'anomalies', 'events'];
 
 export const S = {
   mode: 'single',

@@ -1,7 +1,7 @@
 // queued-lines.test.mjs: the lines that wait for the turn (meta.queued) in the composer of the shipped page. A message has Send now
 // (it goes to the running turn as a steer), Edit (it leaves the queue and comes back into the message box) and ×; a slash line has
 // Edit and ×; an action of the session (a goal change) has no buttons. While a turn runs, the hint under the box says what Enter and
-// Ctrl+Enter do (in a team, Enter reaches the manager at once), Ctrl+Enter steers instead of queueing, and Up in an empty box takes the last queued line back, as in the terminal.
+// Ctrl+Enter do, Ctrl+Enter steers instead of queueing, and Up in an empty box takes the last queued line back, as in the terminal.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, FakeEvent } from './pagedom.mjs';
@@ -46,12 +46,7 @@ test('each queued line has the buttons its kind allows, and the hint says what E
   assert.deepEqual(buttons(r[0]), ['now', 'edit', 'drop'], 'a message');
   assert.deepEqual(buttons(r[1]), ['edit', 'drop'], 'a slash line cannot steer');
   assert.deepEqual(buttons(r[2]), [], 'an action of the session stays');
-  // the page's session is a team: its manager runs while the members work, and Enter reaches it at once
-  assert.equal(L.$('#cHint').textContent, 'Enter tells the manager now');
-  assert.match(L.$('#cHint').title, /answers it first/);
-  const S = L.SL.sessions.active; S.roster = S.roster.filter(x => x.id === 'mgr');
-  await L.frame('meta', { tab: 'a', patch: { swarm: 0 } }); await L.step(0.1);
-  assert.equal(L.$('#cHint').textContent, 'Enter queues · Ctrl+Enter steers', 'a single agent');
+  assert.equal(L.$('#cHint').textContent, 'Enter queues · Ctrl+Enter steers', 'while a turn runs');
   assert.equal(L.$('#cHint').title, 'Enter queues for after this turn · Ctrl+Enter sends now (steer)');
   await L.frame('meta', { tab: 'a', patch: { running: false, queued: [] } }); await L.step(0.1);
   assert.equal(L.$('#cHint').textContent, '/ commands', 'the idle hint comes back');
@@ -95,4 +90,28 @@ test('Up in an empty message box takes the last queued line that can be edited b
   assert.equal(L.$('#input').value, '/budget 3');
   L.press('up'); await L.settle();
   assert.equal(L.calls.length, 1, 'with text in the box Up is the history');
+});
+
+test('what is typed in the message box outlives a reload, by session, until it is sent', async () => {
+  const L = await boot();
+  await L.type('half a thought'); await L.step(0.1);
+  assert.equal(L.store.get('sleipnir.web.draft.s-a'), 'half a thought', 'kept in this browser');
+  const R = await boot({ storage: Object.fromEntries(L.store) }); await R.step(0.1);
+  assert.equal(R.$('#input').value, 'half a thought', 'the page loaded again shows it');
+  R.focus('#input'); R.press('enter'); await R.settle(); await R.step(0.1);
+  assert.ok(R.posts.some(p => /\/messages$/.test(p.path) && p.body.text === 'half a thought'), 'it is sent');
+  assert.equal(R.store.has('sleipnir.web.draft.s-a'), false, 'sent: nothing is kept');
+});
+
+test('a slash command run from the list leaves no draft behind: it does not come back in the box, nor after a reload', async () => {
+  const L = await boot({ route: (m, p) => m === 'GET' && p === '/api/sessions/a/slash' ? { slash: [{ cmd: '/mcp', desc: 'tool servers' }] } : undefined });
+  const pages = []; L.SL.ui.settingsPage = p => pages.push(p);
+  await L.SL.data.load('slash'); await L.settle();
+  await L.type('/mcp'); await L.step(0.1);
+  L.press('enter'); await L.settle(); await L.step(0.1);
+  L.$('#input').blur(); await L.frame('meta', { tab: 'a', patch: { running: false } }); await L.step(0.1);
+  assert.deepEqual(pages, ['mcp'], 'Enter ran /mcp from the list');
+  assert.equal(L.SL.sessions.active.ui.draft, '', 'the draft of the session is empty');
+  assert.equal(L.$('#input').value, '', 'the box stays empty when the page draws the session again');
+  assert.equal(L.store.has('sleipnir.web.draft.s-a'), false, 'nothing is kept for a reload');
 });

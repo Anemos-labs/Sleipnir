@@ -161,7 +161,7 @@ func relWithin(base, p string) (string, bool) {
 // The result is the symlink-resolved location, expressed under Env.Root's own
 // spelling when it lies inside the project. Keeping Root's spelling matters when
 // the project directory is itself reached through a symlink (macOS /tmp, bind
-// mounts): permission rules, Guard leases and snapshots are all written against
+// mounts): permission rules, the write Guard and snapshots are all written against
 // Root, and a raw realpath would make every in-project file look "outside". A
 // symlink inside the project that leads out of it is reported by its real,
 // outside location, so the permission engine sees the escape.

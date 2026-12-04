@@ -1,7 +1,7 @@
 // Package session assembles a working Sleipnir: it builds the provider, tools,
 // permission engine, checkpoints, layered prompt (constitution, shared project
-// pin, role pins), event log and either one agent or a manager-led swarm, and
-// runs goals through them.
+// pin, role pin), event log, the agent the person talks to and the tree of child
+// agents it may start (internal/tree), and runs goals through them.
 //
 // Everything here is wiring. The policies (what to cache, when to compact, who
 // may write) live in the packages it connects; the session's job is to connect
@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/browser"
 	"github.com/anemos-labs/sleipnir/internal/checkpoint"
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/core"
@@ -43,11 +44,12 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/plan"
 	"github.com/anemos-labs/sleipnir/internal/plugin"
 	"github.com/anemos-labs/sleipnir/internal/provider"
+	"github.com/anemos-labs/sleipnir/internal/provider/gateway"
 	"github.com/anemos-labs/sleipnir/internal/research"
 	"github.com/anemos-labs/sleipnir/internal/sandbox"
 	"github.com/anemos-labs/sleipnir/internal/skills"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
+	browsertool "github.com/anemos-labs/sleipnir/internal/tools/browser"
 	"github.com/anemos-labs/sleipnir/internal/tools/fs"
 	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 	"github.com/anemos-labs/sleipnir/internal/tools/plantool"
@@ -55,6 +57,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tools/shell"
 	"github.com/anemos-labs/sleipnir/internal/tools/skilltool"
 	"github.com/anemos-labs/sleipnir/internal/tools/web"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	webui "github.com/anemos-labs/sleipnir/internal/web"
 )
 
@@ -88,15 +91,23 @@ type Options struct {
 	// <state>/sessions/<id>). With Resume, ID is the resumed directory's name
 	// unless set (a rollout's log names its session otherwise).
 	ID, Dir string
-	// Resume continues an earlier single-agent session instead of starting a new
+	// Resume continues an earlier session instead of starting a new
 	// one: a session id, a session directory, or "latest" (the newest session of
 	// this project). The conversation, notes and spine come back from the newest
 	// snapshot, the log and checkpoints continue in the same directory, and the
-	// first request re-writes the cached prefix once (see agent.Snapshot).
+	// first request re-writes the cached prefix once (see agent.Snapshot). Child agents
+	// come back idle with their conversations (Tree.Restore).
 	Resume string
 
+	// CatalogDir is where kept model lists are read from in an offline session, for the models its children run on (window, output
+	// limit, prices); empty reads none.
+	CatalogDir string
+
 	// Permissions.
-	Mode     perm.Mode
+	Mode perm.Mode
+	// Git is what the session may publish to a code host (perm.GitLocal, perm.GitFork, perm.GitHub); empty takes the
+	// configuration's permissions.git, whose own default is local.
+	Git      string
 	Prompter perm.Prompter
 	// Unattended says that nobody is there to answer a question (sleipnir run with stdin not a terminal). When the session would
 	// run in the default mode and neither Mode nor an Allow rule chose the policy, it runs in bypass mode instead: a question it
@@ -106,11 +117,6 @@ type Options struct {
 	Unattended bool
 	// AskTimeout is how long a question to the person waits for its answer before it is refused (perm.Config.AskTimeout); zero waits.
 	AskTimeout time.Duration
-	// ManagerAnswersAfter, when positive, overrides permissions.manager_answers_after: in a team, how long a worker's question waits
-	// for the person before the manager answers it for them (perm.Config.Fallback). Negative is never, whatever the configuration says. ManagerAnswersUpTo, when set, overrides
-	// permissions.manager_answers_up_to: the most dangerous kind of question it may answer.
-	ManagerAnswersAfter time.Duration
-	ManagerAnswersUpTo  perm.Danger
 	// Allow are rules that need no question in this run, on top of the configuration's (sleipnir run --allow): what the person
 	// who started the run pre-approved on the command line, which is the one place a run with nobody to ask can get an answer.
 	Allow []string
@@ -122,79 +128,34 @@ type Options struct {
 	// too, for OutagePatience (agent.Config.WaitUnreachable): for an endpoint known to exist, such as a rollout's gateway.
 	WaitUnreachable bool
 	// WrapProvider, if set, is put in front of every provider the session builds from the configuration (the main model when
-	// Provider is nil, the roles' models, the compactor's, a /model switch): a rollout watches them all for outages. The
+	// Provider is nil, the children's models, the service roles' models, a /model switch): a rollout watches them all for outages. The
 	// Provider given here is the caller's and is used as given.
 	WrapProvider func(provider.Provider) provider.Provider
 	// Savepoints makes the session's agents keep recoverable snapshots at tool-batch boundaries and share a barrier that
 	// Savepoint uses to pause writes for a moment: what a long rollout needs to be resumed mid-run.
 	Savepoints bool
 
-	// Swarm runs a manager plus workers instead of a single agent.
-	Swarm bool
-	// Workers is the most workers the manager may run (--swarm N), the manager not counted; 0 is
-	// swarm.max_workers, or the swarm's own default when that is unset too.
-	Workers int
-	Roles   swarm.Roles
-	// Owners assigns repository paths to roles (an RL task's team.owns): only agents
-	// of an owning role may write such a path (swarm.Deps.Owners). Nil: no path is
-	// owned. It applies to swarms.
-	Owners     swarm.PathOwners
-	Verify     string // command the harness runs before a worker's task may leave "doing"
+	// Agents, when set, replaces the configuration's delegation policy (config.Agents) for this session.
+	Agents *tree.Policy
+	// AgentLimits adjust the delegation policy (Agents, else the configuration's) field by field: the command line's
+	// --agents-max, --agents-depth, --agent-model and --no-agents. StartFlags gives them back.
+	AgentLimits AgentLimits
+	// Wake, when set, is called when a child agent finished while the agent the person talks to was idle and its report waits
+	// in that agent's inbox: an interactive interface runs RunInbox then.
+	Wake func()
+	// RoleModels names the models of the service roles (compactor, judge, embedder, reranker, fallback, vision; ServiceRole) for
+	// this session, over models.roles.
 	RoleModels map[string]string
-	// DefinitionModel, when set, rewrites the model: of a loaded agent definition before it is resolved. A definition comes
-	// with the project; an embedder that pins which endpoints a session may reach (an RL rollout, whose credentials belong
-	// to the operator) maps it onto an allowed provider here. An empty result runs the role on the session's own provider
-	// and model. Nil keeps the definition's model.
-	DefinitionModel func(model string) string
-	// Team, when set, is the team's composition: one slot per entry, a role named as
-	// often as it has slots, each slot on its own model or ("") its role's
-	// (--role-model given more than once for a role, or with a bare role). Without it
-	// see DefaultTeam. Workers is then len(Team).
-	Team []TeamSlot
-	// DefaultTeam gives a team session without a Team the default team (one slot per
-	// role, swarm.DefaultTeam), as the chat, run and web commands ask; without it the
-	// roles are limited by Workers alone (tests, training rollouts, embedders).
-	DefaultTeam bool
-	// AutoDocs, when set, overrides swarm.auto_docs (default true): the team's docs
-	// worker keeps the documentation current after every accepted task and agreement
-	// without being asked (swarm.Config.AutoDocs). It applies to a team with a docs
-	// slot.
-	AutoDocs *bool
-	// ManagerApproves, when set, overrides permissions.manager_approves (default true): in a team, a worker's routine permission
-	// question goes to the manager before the person (swarm.Config.ManagerApproves).
-	ManagerApproves *bool
-	// Interactive says a person is at the keyboard across turns (sleipnir chat).
-	// Batch runs (run, swarm, RL rollouts) leave it false and the swarm holds the
-	// manager: it may not give a final answer while workers are running or tasks are
-	// unreviewed. An interactive session is not held (workers legitimately outlive a
-	// turn) and instead wakes the idle manager when finished work needs it, with the
-	// swarm running for the life of the session rather than of one turn.
+	// Interactive says a person is at the keyboard across turns (sleipnir chat). Batch runs (run, RL rollouts) leave it false.
 	Interactive bool
-	// Isolation overrides swarm.isolation for this session: "none" (every agent edits
-	// the one checkout, guarded by leases) or "worktree" (every writer gets a git
-	// worktree of its own and its finished work goes through a verifying merge queue;
-	// see isolate.go). Empty leaves it to the configuration. It applies to swarms.
-	Isolation string
-	// Commit, with worktree isolation, makes the end of the run commit the verified
-	// result onto the person's branch (a fast-forward; the checkout must be clean and
-	// on a branch) instead of leaving it as uncommitted edits in the working tree.
-	Commit bool
-	// Mailman, when set, overrides swarm.mailman for this session: true routes worker
-	// mail through a mailman agent that digests bursts (docs/SWARM-PROTOCOL.md section
-	// 5), false delivers it at once. Nil leaves it to the configuration. It applies to
-	// swarms; its model is the session's unless RoleModels names one for "mailman".
-	Mailman *bool
 
 	// Limits.
 	MaxSteps int
-	// FixedSteps keeps MaxSteps, and every team role's step limit, a ceiling on one run (agent.Config.ExtendSteps off): a
+	// FixedSteps keeps MaxSteps a ceiling on one run (agent.Config.ExtendSteps off): a
 	// rollout's step budget is part of its task, and a person who names a limit means it. Without it a run that is still
 	// making edits at its limit goes on for another window of the same length.
-	FixedSteps bool
-	BudgetUSD  float64
-	// NoBudget lifts the cap a swarm has from swarm.budget_usd (the built-in cap unless the configuration sets another) when BudgetUSD
-	// sets none; BudgetUSD still wins. It is SLEIPNIR_SWARM_BUDGET_USD=0 for one session. A single agent has no such cap.
-	NoBudget      bool
+	FixedSteps    bool
+	BudgetUSD     float64
 	ContextWindow int // overrides the model's window (RL: small windows force compaction)
 	Params        core.Params
 	// CompactAtPercent, when set, overrides cache.compact_at_percent for this session (--compact-at): the share of each model's
@@ -209,8 +170,8 @@ type Options struct {
 	// callers set it explicitly: a hostile repository's AGENTS.md is a prompt
 	// injection vector.
 	TrustProject bool
-	// Delegated marks a run whose goal, Verify and Resume another program chose (sleipnir mcp serve): Verify is judged as the
-	// run's own shell command before any agent starts, and a resume brings back only what restricts the run.
+	// Delegated marks a run whose goal and Resume another program chose (sleipnir mcp serve): a resume brings back only what
+	// restricts the run.
 	Delegated bool
 	// TrustDigest, with TrustProject, is the digest of the project's files (trust.Footprint) that the person confirmed: the
 	// session trusts them only while they still have it, and otherwise resolves trust as if TrustProject were unset. Empty, the
@@ -230,7 +191,7 @@ type Options struct {
 	ShellWrap []string
 	// Sandbox, when enabled, runs every shell command of the session (the agents',
 	// the verification's) inside one container of its own (--sandbox): the project
-	// and the team's trees are mounted at their own paths, the network is off
+	// and the child agents' trees are mounted at their own paths, the network is off
 	// unless Sandbox.Network, and the harness, its keys and its files stay outside.
 	// It is started as the session opens and removed when it closes.
 	Sandbox sandbox.Spec
@@ -253,8 +214,8 @@ type Options struct {
 	NoMemory bool
 }
 
-// Session is a running assembly. Run may be called repeatedly; the agent (or
-// manager) keeps its thread between calls.
+// Session is a running assembly. Run may be called repeatedly; the agent keeps its
+// thread between calls.
 type Session struct {
 	// mcpRefused is set when a server the command line names (run --mcp-config) cannot start because the
 	// configuration's server limit leaves it out; the session then fails to build rather than run without it.
@@ -287,9 +248,11 @@ type Session struct {
 	fallbackRef    string
 	// lessons is the lesson memory (buildLessons), nil when the lessons plugin is off or the session has no global memory.
 	lessons *lessonMemory
-
-	// team is the team the swarm was built with (Team).
-	team []TeamSlot
+	// semantic ranks memory searches by meaning (buildSemantic), nil when the session has no global memory or neither the memory
+	// tool nor the lessons plugin is on.
+	semantic *semanticMemory
+	// code is the search of code of the memory tool's scope code (searchCode).
+	code codeSearch
 
 	lastPerm         string     // the permission state last written to the log (keepPermissions)
 	permMu           sync.Mutex // held while keepPermissions reads the permission state and writes it to the log
@@ -310,8 +273,10 @@ type Session struct {
 	// described are the models the session may call (the main one and the roles'), with
 	// where each description came from; session.start records them.
 	described map[string]described
-	// unlisted are the providers' model lists (models.go) that could not be read: none is asked twice in a session.
-	unlisted map[string]bool
+	// unlisted are the providers' model lists (models.go) that could not be read: none is asked twice in a session. unlistedMu
+	// guards it: the model sheets ask the catalogues from several goroutines.
+	unlistedMu sync.Mutex
+	unlisted   map[string]bool
 	// served are the windows servers of this machine said they serve models with (served.go), by server and model, 0 for none: each
 	// is asked once in a session.
 	served map[string]int
@@ -325,13 +290,19 @@ type Session struct {
 	Memory   []memory.Source
 
 	Agent *agent.Agent
-	Swarm *swarm.Swarm
+	// Tree is the session's child agents.
+	Tree *tree.Tree
+	// treeStop ends the tree's life; children caches the models children run on.
+	treeStop context.CancelFunc
+	children childModels
 	// research is the project's research runs and researchTool the tool over them (nil when the research plugin is off);
 	// researchPinned and researchText are the published kickoff run whose context is in the shared layer.
 	research       *research.Store
+	git            gitHold      // what holds the git mode for what the commands run (gitenv.go)
 	box            *sandbox.Box // the container commands run in (Options.Sandbox); nil when they run on the host
 	boxCleanup     func()       // removes the private copy of the helper binary the sandbox runs, if one was made
 	webReader      *web.Reader
+	browser        *browser.Manager // the session's browser (browser.go); nil when its plugin is off
 	researchFonts  iofs.FS
 	researchPinned string
 	researchText   string
@@ -339,31 +310,31 @@ type Session struct {
 	// scan is the project's deep scans (nil when the scan plugin is off).
 	scan    *scanState
 	pentest *pentestState
-	// barrier is shared by the agents and the swarm's done check when Options.Savepoints is set (Savepoint).
+	// barrier is shared by the agents when Options.Savepoints is set (Savepoint).
 	barrier *agent.SavepointBarrier
 	// savepoints counts the savepoints written (Savepoint), under mu.
 	savepoints int
 
-	// Skills is the catalogue of skills the session discovered; Roles the swarm's
-	// roles, built-in plus project and user definitions.
+	// Skills is the catalogue of skills the session discovered.
 	Skills *skills.Catalog
-	Roles  swarm.Roles
 
-	cfgRep      *config.Report // where each configuration value came from (nil when Options.Config was given)
-	plugins     *plugin.Set    // the plugins on when the session started (plugins.go)
-	kernel      *plugin.Kernel // activates the plugins that register tools (build)
-	asked       askedShape     // the team the options asked for, before the plugins had their say
-	trust       *trustInfo     // how the project's own files came to be used, or why not (nil when it has none)
-	mcp         *mcpState
-	archive     *kv.Archive    // folded turns, for recall
-	past        pastArchives   // earlier sessions' turns, for recall session=…
-	handles     *tools.Handles // recall handles of truncated output
-	unlock      func()         // releases the lock on the session directory
-	ckptLog     *checkpointLog // writes the "checkpoint" events (web_access.go)
-	ext         *extensions
-	hooks       *hooks.Runner
-	hookAdapter *hookAdapter
-	shell       *shell.Manager
+	cfgRep        *config.Report // where each configuration value came from (nil when Options.Config was given)
+	plugins       *plugin.Set    // the plugins on when the session started (plugins.go)
+	kernel        *plugin.Kernel // activates the plugins that register tools (build)
+	trust         *trustInfo     // how the project's own files came to be used, or why not (nil when it has none)
+	mcp           *mcpState
+	archive       *kv.Archive       // folded turns, for recall
+	sheets        sheets            // what agents are told about each model they may start children on (modelsheet.go)
+	prices        gateway.PriceList // the public price list (priceList), loaded once
+	priceListOnce sync.Once
+	past          pastArchives   // earlier sessions' turns, for recall session=…
+	handles       *tools.Handles // recall handles of truncated output
+	unlock        func()         // releases the lock on the session directory
+	ckptLog       *checkpointLog // writes the "checkpoint" events (web_access.go)
+	ext           *extensions
+	hooks         *hooks.Runner
+	hookAdapter   *hookAdapter
+	shell         *shell.Manager
 	// machine is the share of the computer the agents' commands and verification runs live in (resources configuration).
 	machine *machine.Budget
 
@@ -384,22 +355,22 @@ type Session struct {
 	closed    bool
 	// endReason is why the session ended (SetEndReason), for the SessionEnd hooks.
 	endReason string
-	// budget is the most the session may spend (0: no limit): the swarm's cap, or the
-	// single agent's --budget-usd.
+	// budget is the most the session may spend (0: no limit): --budget-usd.
 	budget float64
 	turn   int
 	// interrupted says that the last turn was cancelled by the person (an interrupt), under mu: the next turn's message is then
 	// headed by InterruptNote, so that it is what the model answers instead of the work that was cut short.
 	interrupted bool
-	// swarmCtx is the context an interactive session's swarm runs on: it lives until
-	// Close, not until the end of one turn (see swarmContext).
-	swarmCtx  context.Context
-	swarmStop context.CancelFunc
+	// running counts the turns in progress (runTurnWith), under mu: TurnRunning.
+	running int
+}
 
-	// iso is the worktree isolation plan (nil: the swarm edits the shared checkout);
-	// finish is the report of the end of an isolated run, once it has happened.
-	iso    *isoPlan
-	finish *swarm.IntegrationReport
+// TurnRunning reports whether a turn of the main agent is in progress: a steer is read by it, and between turns there is nothing to
+// steer.
+func (s *Session) TurnRunning() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.running > 0
 }
 
 // Result is what a Run produced.
@@ -412,17 +383,13 @@ type Result struct {
 	Compactions int
 	SessionID   string
 	Dir         string
-	// Unfinished says what a swarm's manager left undone when it stopped (running workers, submissions nobody judged, tasks
-	// nobody finished); empty when the work was settled, and for a run that is not a swarm. A caller that wants to know whether
-	// the run did what it was asked reads it here instead of parsing the answer.
+	// Unfinished says what was still going on when the turn ended: child agents still running or queued. Empty when nothing
+	// was. A caller that wants to know whether the run did what it was asked reads it here instead of parsing the answer.
 	Unfinished string
 	// ListUSD is the value at the API list price of the usage a subscription plan covered, and Plan says the session ran on one (see
 	// cost.Model.Plan): a summary shows CostUSD+ListUSD marked as the plan's. Budgets count CostUSD only.
 	ListUSD float64
 	Plan    bool
-	// Stopped is set when the message was a request to stop the team (StopRequest): the harness stopped the whole team instead of
-	// running the manager, and this is the line that says what it stopped.
-	Stopped string
 }
 
 // New builds a session.
@@ -470,11 +437,6 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		if o.ID == "" {
 			o.ID = filepath.Base(dir)
 		}
-		if prior := LatestStart(dir); len(o.Team) == 0 && len(prior.Team) > 0 && o.Swarm {
-			// a continued team keeps the composition it last started with (a /restart may have moved its slots), unless one is given now
-			o.Team = append([]TeamSlot(nil), prior.Team...)
-			o.Workers = max(o.Workers, len(o.Team))
-		}
 		if prior := LatestStart(dir); !o.Sandbox.Enabled() && prior.Sandbox != "" {
 			// a session that ran its commands in a sandbox resumes in one: resuming it on the host would quietly drop the confinement
 			// its commands were started under
@@ -484,12 +446,6 @@ func New(ctx context.Context, o Options) (*Session, error) {
 			}
 			spec.Network = prior.SandboxNetwork
 			o.Sandbox = spec
-		}
-		if prior := inspectLog(dir); prior.isolated && prior.recovery {
-			if prior.id == "" || prior.id == "." || prior.id == ".." || strings.ContainsAny(prior.id, "/\\\x00\r\n") {
-				return nil, errors.New("invalid session id in isolation recovery metadata")
-			}
-			o.ID = prior.id
 		}
 	}
 	tinfo, err := resolveTrust(ctx, &o)
@@ -512,17 +468,8 @@ func New(ctx context.Context, o Options) (*Session, error) {
 			o.Sink.Notice("", "warn", "ignored security-sensitive settings from the project's config ("+strings.Join(names, ", ")+"); "+trustHint("apply"))
 		}
 	}
-	// Plugins: what is on in this session. A team asked for while the team plugin is off runs as one agent; what was asked is
-	// kept for the restart flags (StartFlags), so turning the plugin back on brings the team back.
+	// Plugins: what is on in this session.
 	plugs, plugWarns := resolvePlugins(cfg, rep, o)
-	asked := askedShape{swarm: o.Swarm, workers: o.Workers, team: o.Team, defaultTeam: o.DefaultTeam}
-	if o.Swarm && !plugs.On(plugin.Swarm) {
-		o.Swarm, o.Workers, o.Team, o.DefaultTeam = false, 0, nil, false
-		plugWarns = append(plugWarns, "plugins: the team plugin is off, so this session is a single agent")
-	}
-	if err := checkSwarmSize(cfg, o); err != nil {
-		return nil, err
-	}
 	if b := o.BudgetUSD; math.IsNaN(b) || math.IsInf(b, 0) || b < 0 {
 		// Anything but a positive number reads as "no budget" below; a typo must not do that.
 		return nil, fmt.Errorf("budget: --budget-usd must be zero (no limit) or a positive amount, got %v", b)
@@ -538,7 +485,10 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	for _, p := range cfg.Providers {
 		harden.Register(p.APIKeyEnv)
 	}
-	s := &Session{opts: o, cfg: cfg, cfgRep: rep, trust: tinfo, plugins: plugs, asked: asked, deliveryOptions: delivery.Options{AutoFix: o.AutoFix, AutoMerge: o.AutoMerge}}
+	if o.Git, err = sessionGitMode(o, cfg.Permissions.Git); err != nil {
+		return nil, fmt.Errorf("permissions: %w", err)
+	}
+	s := &Session{opts: o, cfg: cfg, cfgRep: rep, trust: tinfo, plugins: plugs, deliveryOptions: delivery.Options{AutoFix: o.AutoFix, AutoMerge: o.AutoMerge}}
 	if o.Savepoints {
 		s.barrier = agent.NewSavepointBarrier()
 	}
@@ -569,6 +519,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	built := false
 	defer func() {
 		if !built {
+			s.git.stop()
 			unlock()
 		}
 	}()
@@ -598,18 +549,6 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		return nil, err
 	}
 
-	// Worktree isolation is decided before anything expensive is built: a project that
-	// cannot be isolated fails at once, with the reason.
-	if err := s.planIsolation(ctx); err != nil {
-		s.Log.Close()
-		return nil, err
-	}
-	defer func() {
-		if !built {
-			s.releaseIsolation() // the merge queue and branches of a session that never started
-		}
-	}()
-
 	// Model and provider.
 	if err := s.buildProvider(ctx); err != nil {
 		s.Log.Close()
@@ -622,13 +561,13 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		s.Log.Close()
 		return nil, err
 	}
-	if err := s.buildLessons(); err != nil {
+	if err := s.buildLessons(ctx); err != nil {
 		s.Log.Close()
 		return nil, err
 	}
 
-	// Hooks, then skills and role definitions, then permissions (which need the
-	// roles' profiles and put PermissionRequest hooks in front of the prompter).
+	// Hooks, then skills and agent definitions, then permissions (which need the
+	// definitions' profiles and put PermissionRequest hooks in front of the prompter).
 	var hookWarns []string
 	hookCfg, extWarns := s.externalHooks(cfg)
 	if !s.pluginOn(plugin.Hooks) {
@@ -640,7 +579,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	s.loadExtensions()
 	s.ext.warnings = append(s.ext.warnings, hookWarns...)
 	s.ext.warnings = append(s.ext.warnings, extWarns...)
-	s.Skills, s.Roles = s.ext.skills, s.ext.roles
+	s.Skills = s.ext.skills
 	fresh := slices.DeleteFunc(slices.Clone(s.ext.warnings), func(w string) bool { return shown[w] })
 	for _, w := range fresh {
 		s.Log.Emit("", "notice", map[string]any{"level": "warn", "msg": w})
@@ -678,15 +617,23 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	// One share of the machine for every agent's commands and every verification run, shared through slot files with the
 	// other Sleipnir processes of the same state directory.
 	s.machine = machine.New(machineSettings(s.cfg.Resources), filepath.Join(stateRoot(o.Home), "run", "slots"))
-	shOpts := shell.Options{BaseEnv: o.ShellEnv, Wrap: o.ShellWrap, Tmp: s.tmp, Machine: s.machine}
+	if err := s.startGitHold(ctx); err != nil {
+		s.Log.Close()
+		return nil, err
+	}
+	shOpts := shell.Options{BaseEnv: o.ShellEnv, Wrap: o.ShellWrap, Tmp: s.tmp, Machine: s.machine, ExtraEnv: s.git.env,
+		Children: s.childrenWorking}
+	if s.git.bin != "" {
+		shOpts.Path = []string{s.git.bin}
+	}
 	if o.ShellEnv == nil {
 		// Programs a plugin needs that were located or found outside PATH (plugin.PrepareNeeds).
 		if bin := plugin.PrepareNeeds(stateRoot(o.Home), plugs); bin != "" {
-			shOpts.Path = []string{bin}
+			shOpts.Path = append(shOpts.Path, bin)
 		}
 	}
 	s.shell = shell.NewManager(shOpts)
-	// Prompt layers, then tools, then the agent or swarm.
+	// Prompt layers, then tools, then the agent and its tree.
 	if err := s.buildShared(ctx); err != nil {
 		s.Log.Close()
 		return nil, err
@@ -697,20 +644,10 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	}
 	if o.Resume != "" {
 		if err := s.restore(); err != nil {
-			if s.Swarm != nil {
-				s.Swarm.Shutdown()
-			}
 			s.Log.Close()
 			return nil, fmt.Errorf("resume: %w", err)
 		}
 		s.restorePermissions()
-	}
-	if err := s.checkDelegatedVerify(ctx); err != nil {
-		if s.Swarm != nil {
-			s.Swarm.Shutdown()
-		}
-		s.Log.Close()
-		return nil, err
 	}
 	built = true
 	if o.Interactive && !o.Offline {
@@ -763,10 +700,6 @@ func (s *Session) buildProvider(ctx context.Context) error {
 		return nil
 	}
 	ref, err := ResolveModel(s.cfg, o.Model)
-	if errors.Is(err, ErrNoModel) && o.Swarm && strings.TrimSpace(o.RoleModels["manager"]) != "" {
-		// A team that names its manager's model (--team, --role-model manager=…) needs no other: the session runs on it.
-		ref, err = ResolveModel(s.cfg, o.RoleModels["manager"])
-	}
 	if err != nil {
 		return err
 	}
@@ -782,7 +715,7 @@ func (s *Session) buildProvider(ctx context.Context) error {
 }
 
 // FallbackRole is the name under which models.roles and --role-model give the model that the session's other models fall back to
-// while their endpoint is out. Like the compactor it is not a swarm role.
+// while their endpoint is out. Like the compactor it is a service role: no agent has it.
 const FallbackRole = "fallback"
 
 // FallbackAfter is how long a model's endpoint stays in an outage before its requests go to the fallback model, and
@@ -850,7 +783,7 @@ func (s *Session) buildPerm() error {
 	for name, rp := range s.cfg.Permissions.Roles {
 		roles[name] = perm.RoleProfile{Mode: perm.Mode(rp.Mode), Allow: rp.Allow, Ask: rp.Ask, Deny: rp.Deny}
 	}
-	// A role definition can only tighten what its role may do: with a configuration entry of the same name as well, each is
+	// An agent definition can only tighten what its role may do: with a configuration entry of the same name as well, each is
 	// judged on its own and the stricter answer stands (perm.RoleProfile.Also), so neither one's denials or mode are lost.
 	also := func(name string, p perm.RoleProfile) {
 		if have, ok := roles[name]; ok {
@@ -863,51 +796,28 @@ func (s *Session) buildPerm() error {
 	for name, p := range s.ext.profiles {
 		also(name, p)
 	}
-	// Read-only roles are read-only in the engine, not merely by a command
-	// allowlist in the swarm: the engine understands shell syntax. A role that has
-	// a profile already keeps it and is held to the read-only one besides (its plan
-	// mode with the research and check exceptions): a profile of its own can narrow a
-	// read-only role, never make it write.
-	for name, role := range s.ext.roles {
-		if role.ReadOnly {
-			if _, ok := roles[name]; !ok {
-				roles[name] = perm.RoleProfile{Mode: perm.ModePlan, Allow: readOnlyRoleAllow, Deny: readOnlyRoleDeny}
-			} else {
-				also(name, perm.RoleProfile{Mode: perm.ModePlan, Allow: readOnlyRoleAllow, Deny: readOnlyRoleDeny})
-			}
+	// A read-only definition is read-only in the engine, which understands shell syntax: a definition that has a profile of its
+	// own keeps it and is held to the read-only one besides, so a profile can narrow a read-only definition, never make it write.
+	for _, d := range s.ext.defs {
+		if d.ReadOnly {
+			also(d.Name, readOnlyRoleProfile())
 		}
 	}
-	// The manager uses the session policy, just like a solo agent.
-	var extra []string
-	var ignored func(string) bool
-	if s.iso != nil {
-		ignored = s.iso.ignoredChecker()
-		// The session's worktrees are part of the workspace, and the project's relative
-		// rules hold inside each of them: writers work there, each confined to its own
-		// (swarm.bindTree).
-		extra = []string{s.iso.dir}
-	}
-	if s.mailmanOn() {
-		// The mailman is read-only and its one tool is mail (the swarm holds it to that);
-		// the engine holds it to plan mode as well.
-		if _, ok := roles[swarm.MailmanRoleName]; !ok {
-			roles[swarm.MailmanRoleName] = perm.RoleProfile{Mode: perm.ModePlan}
-		}
-	}
+	// Children's worktrees are part of the workspace, and the project's relative rules hold inside each of them; each child is
+	// confined to its own (agents.go), and read-only children are held to plan mode by the engine.
+	extra := []string{s.treesDir()}
+	// A configuration entry for the read-only role can narrow it further, never make it write: both are judged and the
+	// stricter answer stands.
+	also(tree.ReadOnlyRole, readOnlyRoleProfile())
 	ask := append(append(append([]string(nil), protectedConfigDirs...), linkedConfigDirs(o.Root, o.Home, o.TrustProject)...), s.cfg.Permissions.Ask...)
 	var shipped []string
 	if s.ext != nil {
 		shipped = s.ext.shipped
 	}
-	after, upTo, err := s.managerAnswers()
-	if err != nil {
-		return fmt.Errorf("permissions: %w", err)
-	}
 	e, err := perm.NewEngine(perm.Config{
-		Mode: mode, Root: o.Root, Home: o.Home, StateDir: stateRoot(o.Home), RecordDirs: s.recordDirs(), ShippedDirs: shipped, Tmp: s.tmp, TreeParents: extra, Ignored: ignored,
+		Mode: mode, Git: o.Git, Root: o.Root, Home: o.Home, StateDir: stateRoot(o.Home), RecordDirs: s.recordDirs(), ShippedDirs: shipped, Tmp: s.tmp, TreeParents: extra,
 		Allow: append(append([]string(nil), s.cfg.Permissions.Allow...), o.Allow...), Ask: ask, Deny: s.cfg.Permissions.Deny,
-		Roles: roles, Prompter: s.trackAsks(s.hookPrompter(o.Prompter)), AskTimeout: o.AskTimeout, Audit: s.auditPermission,
-		Delegate: s.delegateApproval, Fallback: s.fallbackApproval, FallbackAfter: after, FallbackUpTo: upTo,
+		Roles: roles, Prompter: s.hookPrompter(o.Prompter), AskTimeout: o.AskTimeout, Audit: s.auditPermission, PublishCheck: s.publishCheck,
 	})
 	if err != nil {
 		return fmt.Errorf("permissions: %w", err)
@@ -931,16 +841,16 @@ func (s *Session) recordDirs() []string {
 	return []string{s.Dir}
 }
 
-// readOnlyRoleAllow lets read-only roles (reviewers, scouts, architects) verify
-// what they review and research what they plan (perm.ReadOnlyAllow: the project's
+// readOnlyRoleAllow lets read-only agents verify what they review and research
+// what they plan (perm.ReadOnlyAllow: the project's
 // tests and checks, the web). The session's own mode and rules still decide (the
 // profile never grants more than the session does).
 var readOnlyRoleAllow = perm.ReadOnlyAllow
 
-// readOnlyRoleDeny are the tools a read-only role is denied by name. Background jobs
+// readOnlyRoleDeny are the tools a read-only agent is denied by name. Background jobs
 // are session-wide, and the engine alone would answer "touches no files and no
 // network: allow" to a reviewer's bash_output on the output of another agent's job.
-// What a read-only role runs it runs in the foreground and reads from the result.
+// What a read-only agent runs it runs in the foreground and reads from the result.
 var readOnlyRoleDeny = []string{"bash_output", "bash_kill"}
 
 // buildShared assembles runtime guidance and the budgeted project survey and
@@ -958,11 +868,15 @@ func (s *Session) buildShared(ctx context.Context) error {
 			segs = append(segs, rc.Segments...)
 		}
 	}
+	s.adoptEarlierProjectNotes() // before the notes are read: the notes kept under the path as typed show as the project's
+	s.migrateLegacyAtStart()     // before the notes are read: moved notes show as the project's, and a marked old file is not read
 	var srcs []memory.Source
 	var err error
 	if s.pluginOn(plugin.Instructions) {
 		// The notes of ~/.sleipnir/MEMORY.md are the memory plugin's: --no-memory or the plugin off leaves them out.
-		srcs, err = memory.Load(memory.Opts{Root: s.opts.Root, Cwd: s.opts.Cwd, Home: s.opts.Home, NoNotes: s.opts.NoMemory || !s.pluginOn(plugin.MemoryTool)})
+		// The project's and the session's notes are kept by the harness outside the repository: they need no trust.
+		srcs, err = memory.Load(memory.Opts{Root: s.opts.Root, Cwd: s.opts.Cwd, Home: s.opts.Home, NoNotes: s.opts.NoMemory || !s.pluginOn(plugin.MemoryTool),
+			ProjectNotes: ProjectNotesPath(s.opts.Home, s.opts.Root), SessionNotes: SessionNotesPath(s.Dir)})
 	}
 	if err != nil {
 		// Unreadable instruction files are reported, never fatal.
@@ -995,6 +909,16 @@ func (s *Session) buildShared(ctx context.Context) error {
 			segs = append(segs, seg)
 		}
 	}
+	// What the session lets its agents delegate: fixed for the session, like the runtime.
+	agents := s.agentPolicy().Context()
+	if ref := s.modelRef; ref != "" {
+		// Which model the person's agent runs on, so that it can answer when asked; a child's assignment names its own.
+		agents = "The session started with the agent the person talks to on the model " + ref + ".\n\n" + agents
+	}
+	if defs := s.definitionsContext(); defs != "" && !s.agentPolicy().Off {
+		agents += "\n\n" + defs
+	}
+	segs = append(segs, kv.Segment{Key: "agents", Text: agents, Vol: kv.VolFrozen})
 	if len(segs) > 0 {
 		s.Shared = kv.NewLayer("shared", kv.KindShared, 1, segs)
 	}
@@ -1037,7 +961,7 @@ func userScopeOnly(srcs []memory.Source) []memory.Source {
 	return out
 }
 
-// build registers tools and creates the agent or swarm.
+// build registers tools and creates the agent and its tree.
 func (s *Session) build(ctx context.Context) error {
 	o := s.opts
 	limits := tools.DefaultLimits()
@@ -1077,6 +1001,7 @@ func (s *Session) build(ctx context.Context) error {
 			s.webReader = web.RegisterReader(reg, wc)
 			return nil
 		},
+		plugin.Browser: func(*plugin.Scope) error { reg.Register(browsertool.New(s.newBrowser())); return nil },
 		plugin.Research: func(*plugin.Scope) error {
 			if s.research == nil {
 				s.research = research.NewStore(o.Root)
@@ -1107,26 +1032,19 @@ func (s *Session) build(ctx context.Context) error {
 		// Registered whenever its plugin is on, whatever the project holds: the tool list must not depend on the project.
 		plugin.SkillTool: func(*plugin.Scope) error { reg.Register(skilltool.New(s.Skills)); return nil },
 		plugin.MemoryTool: func(*plugin.Scope) error {
-			if o.NoMemory { // --no-memory keeps the tool in the list (the cache key) and has it refuse
-				reg.Register(memtool.Off())
+			if o.NoMemory { // --no-memory keeps the tool in the list (the cache key) and has it refuse, but for a search of the code
+				reg.Register(memtool.Off().WithSearch(&memtool.Searcher{Code: s.searchCode}))
 				return nil
 			}
-			proj := "" // an untrusted project's notes file is the repository's text, not the agent's memory
-			if o.TrustProject {
-				proj = filepath.Join(o.Root, filepath.FromSlash(memory.ProjectNotes))
-			}
-			why := ""
-			if proj == "" {
-				// The refusal says what would change it: trust is the person's word (sleipnir trust, --trust-project), never the agent's.
-				why = "this session's project " + o.Root + " is not trusted, and only a project the person trusted keeps notes; the person trusts it with `sleipnir trust` or --trust-project"
-				if o.Root == "" {
-					why = "it has no project"
+			// A project's notes are kept under the state directory, keyed by its root: the agent's and the person's own, needing no
+			// trust. The file an earlier version kept in the repository is the repository's text unless the project is trusted.
+			files := memtool.Files{User: filepath.Join(o.Home, ".sleipnir", NotesFile), Project: ProjectNotesPath(o.Home, o.Root), Session: SessionNotesPath(s.Dir), State: s.notesState()}
+			if o.TrustProject && o.Root != "" {
+				if _, state, _ := memtool.LegacyNotes(s.legacyNotesPath()); state == "" { // a file moved or skipped is not read
+					files.Legacy = s.legacyNotesPath()
 				}
 			}
-			reg.Register(memtool.NewScoped(filepath.Join(o.Home, ".sleipnir", "MEMORY.md"), proj).WithoutProject(why).OnProjectSave(func() func() {
-				renew := s.trustWrite()
-				return func() { renew([]string{memory.ProjectNotes}, "a note the memory tool saved") }
-			}))
+			reg.Register(memtool.NewFiles(files).WithoutProject("it has no project").WithSearch(s.memorySearcher(archive)))
 			return nil
 		},
 		plugin.PlanTool: func(*plugin.Scope) error { reg.Register(plantool.New(plans).WithCheck(s.planCheck)); return nil },
@@ -1148,7 +1066,7 @@ func (s *Session) build(ctx context.Context) error {
 		return s.mcpRefused
 	}
 
-	constText := agent.Constitution(agent.ConstitutionOpts{Swarm: o.Swarm})
+	constText := agent.Constitution(agent.ConstitutionOpts{})
 	constLayer := kv.NewLayer("const", kv.KindConst, 1, []kv.Segment{{Text: constText, Vol: kv.VolFrozen}})
 
 	planner := plannerFor(cacheSettings(s.cfg.Cache, o))
@@ -1170,314 +1088,100 @@ func (s *Session) build(ctx context.Context) error {
 	s.handles = handles
 	est := core.NewBytesEstimator()
 
-	if !o.Swarm {
-		if o.Sink != nil {
-			for role := range o.RoleModels {
-				if !ServiceRole(role) {
-					o.Sink.Notice("", "warn", "--role-model has no effect without --swarm for "+role+": this session has a single agent (use --model); only the compactor, judge, embedder and reranker roles apply to it")
-					break
-				}
-			}
-		}
-		specs, err := reg.Specs()
-		if err != nil {
-			return err
-		}
-		s.Registry, s.Specs = reg, specs
-		s.budget = o.BudgetUSD
-		role := soloRole()
-		images, err := s.imagePolicy(ctx, o)
-		if err != nil {
-			return err
-		}
-		mk := func() (*agent.Agent, error) {
-			comp, compModel, err := s.buildCompactor(ctx, o)
-			if err != nil {
-				return nil, err
-			}
-			var health *agent.CompactorHealth
-			if comp != nil {
-				health = agent.NewCompactorHealth()
-			}
-			p := params
-			ceiling := 0
-			if o.Params.MaxTokens == 0 {
-				p.MaxTokens = defaultMaxTokens(s.Model)
-				ceiling = maxTokensCeiling(s.Model)
-			}
-			return agent.New(agent.Config{
-				ID: "main", Role: role.Name, Model: s.Model, Provider: s.Provider, Compactor: comp, CompactorModel: compModel, CompactorHealth: health,
-				Images: images,
-				Tools:  reg, ToolSpecs: specs,
-				Const: constLayer, Shared: shared, RoleL: role.Layer(),
-				Params: p, MaxTokensCeiling: ceiling, Effort: &s.effort, Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files,
-				Hot: func(id string) []core.Block {
-					if f := plan.Frame(plans.Get(id)); f != "" {
-						return []core.Block{core.Text(f)}
-					}
-					return nil
-				},
-				PlanOpen: plans.Open, VerifyHint: s.testCommand(),
-				Guard: writeGuard{store: s.Ckpt}, Snap: s.Ckpt, Handles: handles, Perm: s.Perm,
-				Sink: o.Sink, Workdir: o.Cwd, Root: o.Root, Tmp: s.tmp, Limits: limits,
-				Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,
-				BlockingCompaction: s.cfg.Cache.CompactionMode == "blocking",
-				MaxSteps:           orDefault(o.MaxSteps, 200), ExtendSteps: !o.FixedSteps, BudgetUSD: o.BudgetUSD, CaptureTokens: o.CaptureTokens, TrainingLogs: o.TrainingLogs,
-				Hooks: s.agentHooks(), OutagePatience: outagePatience(o.OutagePatience), WaitUnreachable: o.WaitUnreachable,
-				Barrier: s.agentBarrier(),
-			})
-		}
-		a, err := mk()
-		if err != nil {
-			return err
-		}
-		s.newSolo = mk
-		s.Agent = a
-		return nil
-	}
-
-	// Swarm: build it first (its tools need it), register those tools, freeze the
-	// tool list, then hand the frozen list back. Every agent then sends the same
-	// tools array, byte for byte.
-	sc := swarm.DefaultConfig()
-	sc.PersistentPools = o.DefaultTeam || len(o.Team) > 0
-	sc.SessionID = s.ID
-	// swarm.max_workers is the ceiling (checkSwarmSize refused a larger request); a
-	// size asked for on the command line may only be smaller.
-	if v := s.cfg.Swarm.MaxWorkers; v > 0 {
-		sc.MaxWorkers = v
-	}
-	if o.Workers > 0 {
-		sc.MaxWorkers = o.Workers
-	}
-	// Allow every worker slot to hold a writer, using at least the library default
-	// of four. Task scopes and write leases enforce file-level coordination.
-	sc.MaxWriters = max(sc.MaxWriters, sc.MaxWorkers)
-	if v := s.cfg.Swarm.RequestsPerMinute; v > 0 {
-		sc.RPM = v
-	}
-	if v := s.cfg.Swarm.MaxConcurrentRequests; v > 0 {
-		sc.MaxConcurrent = v
-	} else {
-		// The default cap must not be below the team: every worker, the manager, the mailman and the judge each hold
-		// one request at a time, often for minutes, and a 32-worker team under a cap of 24 kept eight members waiting
-		// for a slot whatever the endpoints could take. Throttling is the governor's per-model lanes' job.
-		sc.MaxConcurrent = max(sc.MaxConcurrent, sc.MaxWorkers+4)
-	}
-	sc.ModelConcurrency = s.cfg.Swarm.ModelConcurrency
-	if v := s.cfg.Swarm.MaxVerifies; v > 0 {
-		sc.MaxVerifies = v
-	}
-	if v := s.cfg.Cache.AffinityShards; v > 0 {
-		sc.AffinityShards = v
-	}
-	if v := s.cfg.Swarm.BudgetUSD; v > 0 && !o.NoBudget {
-		sc.BudgetUSD = v
-	}
-	if o.BudgetUSD > 0 {
-		sc.BudgetUSD = o.BudgetUSD
-	}
-	s.budget = sc.BudgetUSD
-	if v := s.cfg.Cache.HotMaxTokens; v > 0 {
-		sc.Hot.MaxTokens = v
-	}
-	sc.VerifyCmd = o.Verify
-	sc.Verify = s.verifier()
-	sc.FixedSteps = o.FixedSteps
-	sc.HoldManager, sc.WakeManager = sc.PersistentPools || !o.Interactive, o.Interactive
-	sc.Mailman = s.mailmanOn()
-
-	comp, compModel, err := s.buildCompactor(ctx, o)
-	if err != nil {
+	if err := checkRoleModels(o.RoleModels); err != nil {
 		return err
 	}
-	var health *agent.CompactorHealth
-	if comp != nil {
-		health = agent.NewCompactorHealth()
-	}
-	images, err := s.imagePolicy(ctx, o)
-	if err != nil {
-		return err
-	}
-	deps := swarm.Deps{
-		Provider: s.Provider, Model: s.Model, Compactor: comp, CompactorModel: compModel, CompactorHealth: health, Images: images, Registry: reg, Plans: plans,
-		Const: constLayer, Shared: shared,
-		Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files, Perm: s.Perm,
-		Snap: s.Ckpt, Handles: handles,
-		Workdir: o.Cwd, Root: o.Root, Tmp: s.tmp, Params: params, DefaultMaxTokens: memberMaxTokens(o.Params), MaxTokensCeiling: memberMaxTokensCeiling(o.Params), Effort: &s.effort, Planner: planner, KVPolicy: kvPol, Est: est, Limits: limits, Now: o.Now,
-		NewSink: o.NewSink, CaptureTokens: o.CaptureTokens, TrainingLogs: o.TrainingLogs, OnWrite: s.Ckpt.After, RunEnded: s.shell.EndAgent, Hooks: s.agentHooks(),
-		OutagePatience:     outagePatience(o.OutagePatience),
-		WaitUnreachable:    o.WaitUnreachable,
-		BlockingCompaction: s.cfg.Cache.CompactionMode == "blocking",
-		Owners:             o.Owners,
-		Barrier:            s.agentBarrier(),
-	}
-	if len(o.RoleModels) > 0 {
-		if err := s.checkRoleModels(o.RoleModels); err != nil {
-			return err
-		}
-		deps.RoleModels = map[string]swarm.RoleModel{}
-		for role, ref := range o.RoleModels {
-			if ServiceRole(role) {
-				continue
-			}
-			mr, err := ResolveModel(s.cfg, ref)
-			if err != nil {
-				return fmt.Errorf("role model %s=%s: %w", role, ref, err)
-			}
-			p, m, err := s.clientFor(mr)
-			if err != nil {
-				return fmt.Errorf("role model %s=%s: %w", role, ref, err)
-			}
-			deps.RoleModels[role] = swarm.RoleModel{Provider: p, Model: s.describe(ctx, p, m)}
-		}
-	}
-	if len(s.ext.defs) > 0 {
-		if deps.RoleModels == nil {
-			deps.RoleModels = map[string]swarm.RoleModel{}
-		}
-		for _, d := range s.ext.defs {
-			if d.Model == "" || o.RoleModels[d.Name] != "" {
-				continue
-			}
-			ref := d.Model
-			if o.DefinitionModel != nil {
-				if ref = o.DefinitionModel(ref); ref == "" {
-					deps.RoleModels[d.Name] = swarm.RoleModel{Provider: s.Provider, Model: s.Model}
-					continue
-				}
-			}
-			mr, err := ResolveModel(s.cfg, ref)
-			if err != nil {
-				return fmt.Errorf("role %s: model %s: %w", d.Name, d.Model, err)
-			}
-			p, m, err := s.clientFor(mr)
-			if err != nil {
-				return fmt.Errorf("role %s: model %s: %w", d.Name, d.Model, err)
-			}
-			deps.RoleModels[d.Name] = swarm.RoleModel{Provider: p, Model: s.describe(ctx, p, m)}
-		}
-	}
-	// models.roles in the configuration: the lowest-priority source of a role's
-	// model (--role-model and a definition's model: come first).
-	if len(s.cfg.Models.Roles) > 0 {
-		if deps.RoleModels == nil {
-			deps.RoleModels = map[string]swarm.RoleModel{}
-		}
-		names := make([]string, 0, len(s.cfg.Models.Roles))
-		for role := range s.cfg.Models.Roles {
-			names = append(names, role)
-		}
-		sort.Strings(names)
-		for _, role := range names {
-			ref := s.cfg.Models.Roles[role]
-			if _, set := deps.RoleModels[role]; set || ref == "" || ServiceRole(role) {
-				continue
-			}
-			mr, err := ResolveModel(s.cfg, ref)
-			if err != nil {
-				return fmt.Errorf("models.roles.%s = %s: %w", role, ref, err)
-			}
-			p, m, err := s.clientFor(mr)
-			if err != nil {
-				return fmt.Errorf("models.roles.%s = %s: %w", role, ref, err)
-			}
-			deps.RoleModels[role] = swarm.RoleModel{Provider: p, Model: s.describe(ctx, p, m)}
-		}
-	}
-	team, err := s.teamFor(s.ext.roles, sc.MaxWorkers)
-	if err != nil {
-		return err
-	}
-	if len(o.Team) > 0 {
-		sc.MaxWorkers = max(sc.MaxWorkers, len(team))
-		sc.MaxWriters = max(sc.MaxWriters, sc.MaxWorkers)
-	}
-	sc.Team = teamNames(team)
-	s.team = team
-	autoDocs := s.autoDocsOn() && slices.Contains(sc.Team, swarm.DocsRole)
-	sc.AutoDocs = autoDocs
-	sc.PoolMax = s.cfg.Swarm.PoolMax
-	sc.JudgeManagerShell = true
-	sc.ManagerApproves = s.managerApprovesOn()
-	for i, t := range team {
-		if t.Model == "" {
-			continue
-		}
-		mr, err := ResolveModel(s.cfg, t.Model)
-		if err != nil {
-			return fmt.Errorf("team slot %s=%s: %w", t.Role, t.Model, err)
-		}
-		p, m, err := s.clientFor(mr)
-		if err != nil {
-			return fmt.Errorf("team slot %s=%s: %w", t.Role, t.Model, err)
-		}
-		if deps.SlotModels == nil {
-			deps.SlotModels = make([]swarm.RoleModel, len(team))
-		}
-		deps.SlotModels[i] = swarm.RoleModel{Provider: p, Model: s.describe(ctx, p, m)}
-	}
-	iso, err := s.buildIsolation(ctx)
-	if err != nil {
-		return err
-	}
-	deps.Isolation = iso
-	roles := s.teamRoles(s.ext.roles, team, autoDocs)
-	if st := s.buildLore(team); st != nil {
-		roles = s.loreRoles(st, roles)
-		sc.OnLearned = s.saveLore(st)
-	}
-	sw := swarm.New(sc, deps, roles)
-	for _, t := range sw.Tools() {
-		reg.Register(t)
-	}
+	// Every agent of the session, children included, sends this tool list: the delegation tool is in it whether or not
+	// the policy lets anyone delegate (a refusal says so).
+	treeTool := &tree.Tool{}
+	reg.Register(treeTool)
 	specs, err := reg.Specs()
 	if err != nil {
 		return err
 	}
-	sw.SetToolset(reg, specs)
-	s.Registry, s.Specs, s.Swarm = reg, specs, sw
+	s.Registry, s.Specs = reg, specs
+	s.budget = o.BudgetUSD
+	images, err := s.imagePolicy(ctx, o)
+	if err != nil {
+		return err
+	}
+	// build makes one agent of the session: the main one, or a child the tree asks for (its own model, directory, role
+	// text and sink; a child in a worktree of its own keeps no checkpoints, since the worktree is its undo).
+	build := func(id, roleName string, roleL *kv.Layer, prov provider.Provider, model cost.Model, dir, root string, sink agent.Sink, isTree bool) (*agent.Agent, error) {
+		comp, compModel, err := s.buildCompactor(ctx, o)
+		if err != nil {
+			return nil, err
+		}
+		var health *agent.CompactorHealth
+		if comp != nil {
+			health = agent.NewCompactorHealth()
+		}
+		p := params
+		ceiling := 0
+		if o.Params.MaxTokens == 0 {
+			p.MaxTokens = defaultMaxTokens(model)
+			ceiling = maxTokensCeiling(model)
+		}
+		var guard tools.Guard = writeGuard{store: s.Ckpt, tree: s.Tree}
+		var snap tools.Snapshotter = s.Ckpt
+		if isTree {
+			// A child in a worktree of its own keeps no checkpoints (the worktree is its undo); its writes still count for review.
+			guard, snap = writeGuard{tree: s.Tree}, nil
+		}
+		budget := 0.0
+		if id == RootAgent {
+			budget = o.BudgetUSD
+		}
+		var before func(string) string
+		if s.Tree != nil {
+			before = s.Tree.BeforeAnswer
+		}
+		return agent.New(agent.Config{
+			ID: id, Role: roleName, Model: model, Provider: prov, Compactor: comp, CompactorModel: compModel, CompactorHealth: health,
+			Images: images,
+			Tools:  reg, ToolSpecs: specs,
+			Const: constLayer, Shared: shared, RoleL: roleL,
+			Params: p, MaxTokensCeiling: ceiling, Effort: &s.effort, Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files,
+			Hot: func(id string) []core.Block {
+				var out []core.Block
+				if f := plan.Frame(plans.Get(id)); f != "" {
+					out = append(out, core.Text(f))
+				}
+				if s.Tree != nil {
+					if f := s.Tree.Live(id); f != "" {
+						out = append(out, core.Text(f))
+					}
+				}
+				return out
+			},
+			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before, NarrateAfter: agent.DefaultNarrateAfter,
+			Guard: guard, Snap: snap, Handles: handles, Perm: s.agentPerm(),
+			Sink: sink, Workdir: dir, Root: root, Tmp: s.tmp, Limits: limits,
+			Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,
+			BlockingCompaction: s.cfg.Cache.CompactionMode == "blocking",
+			MaxSteps:           orDefault(o.MaxSteps, 200), ExtendSteps: !o.FixedSteps, BudgetUSD: budget, OverBudget: s.overBudget, CaptureTokens: o.CaptureTokens, TrainingLogs: o.TrainingLogs,
+			Hooks: s.agentHooks(), OutagePatience: outagePatience(o.OutagePatience), WaitUnreachable: o.WaitUnreachable,
+			Barrier: s.agentBarrier(),
+		})
+	}
+	if err := s.buildTree(ctx, build); err != nil {
+		return err
+	}
+	treeTool.Tree = s.Tree
+	mk := func() (*agent.Agent, error) {
+		return build(RootAgent, agentRole, mainRoleLayer(), s.Provider, s.Model, o.Cwd, o.Root, o.Sink, false)
+	}
+	a, err := mk()
+	if err != nil {
+		return err
+	}
+	s.newSolo = mk
+	s.Agent = a
 	return nil
 }
 
-// TeamSlot is one slot of a team (Options.Team): its role, and the model its worker
-// runs on ("" is the role's model).
-type TeamSlot struct {
-	Role  string `json:"role"`
-	Model string `json:"model,omitempty"`
-}
-
-// checkSwarmSize refuses a swarm larger than swarm.max_workers allows (DefaultMaxTeamWorkers
-// when it is not set), and a negative one. The setting is a ceiling that the user's file or
-// the environment puts on every session; a request for more (--swarm N asks for a manager
-// and N workers) would otherwise override it without a word.
-func checkSwarmSize(cfg *config.Config, o Options) error {
-	if !o.Swarm {
-		return nil
-	}
-	if o.Workers < 0 {
-		return fmt.Errorf("swarm: %d workers requested; a team has %d workers or more (0 is a single agent)", o.Workers, MinTeamWorkers)
-	}
-	ceil := TeamCeiling(cfg)
-	if o.Workers <= ceil {
-		return nil
-	}
-	if cfg.Swarm.MaxWorkers <= 0 {
-		return fmt.Errorf("swarm: %d workers requested (and the manager) but a session has at most %d workers unless swarm.max_workers allows more; ask for fewer workers or raise swarm.max_workers", o.Workers, ceil)
-	}
-	return fmt.Errorf("swarm: %d workers requested (and the manager) but swarm.max_workers caps a session at %d workers; raise swarm.max_workers or ask for fewer workers", o.Workers, ceil)
-}
-
-// TeamCeiling is the most workers a session may have: swarm.max_workers when it is set, else DefaultMaxTeamWorkers.
-func TeamCeiling(cfg *config.Config) int {
-	if cfg != nil && cfg.Swarm.MaxWorkers > 0 {
-		return cfg.Swarm.MaxWorkers
-	}
-	return DefaultMaxTeamWorkers
-}
-
 // CompactorRole is the name under which models.roles and --role-model give the model that writes the
-// compaction summaries. It is not a swarm role (no agent has it), so it is handled apart from the others.
+// compaction summaries. It is a service role (no agent has it).
 const CompactorRole = "compactor"
 
 // buildCompactor builds the model named for the compactor (--role-model compactor=M, else models.roles.compactor),
@@ -1534,11 +1238,11 @@ func (s *Session) imagePolicy(ctx context.Context, o Options) (agent.ImagePolicy
 }
 
 // JudgeRole is the name under which models.roles and --role-model give the model a standing goal is judged on. Like the
-// compactor it is not a swarm role: no agent has it. Without one the session's own model judges.
+// compactor it is a service role: no agent has it. Without one the session's own model judges.
 const JudgeRole = "judge"
 
-// ServiceRole reports whether role names a model that serves the session rather than an agent of a team (the compactor, the judge
-// and the lesson memory's embedder and reranker): one a single-agent session can set too, and one no team role takes.
+// ServiceRole reports whether role names a model that serves the session rather than an agent (the compactor, the judge, the
+// lesson memory's embedder and reranker, the fallback and the image describer): the roles --role-model and models.roles name.
 func ServiceRole(role string) bool {
 	switch role {
 	case CompactorRole, JudgeRole, EmbedderRole, RerankerRole, FallbackRole, VisionRole:
@@ -1568,21 +1272,16 @@ func (s *Session) buildJudge(ctx context.Context) error {
 	return nil
 }
 
-// checkRoleModels refuses a role model override for a role the session does not have:
-// it would never apply, and the person would believe a worker ran on the model they
-// named. (models.roles in the configuration is not checked this way: a file may serve
-// projects whose roles differ.)
-func (s *Session) checkRoleModels(overrides map[string]string) error {
-	known := map[string]bool{CompactorRole: true, JudgeRole: true, EmbedderRole: true, RerankerRole: true, FallbackRole: true, VisionRole: true}
-	for name := range s.ext.roles {
-		known[name] = true
-	}
-	if s.mailmanOn() {
-		known[swarm.MailmanRoleName] = true
-	}
+// serviceRoles are the service roles (ServiceRole), sorted.
+var serviceRoles = []string{CompactorRole, EmbedderRole, FallbackRole, JudgeRole, RerankerRole, VisionRole}
+
+// checkRoleModels refuses a role model override for a role the session does not have: it would never apply, and the person would
+// believe a model was used that never was. (models.roles in the configuration is not checked this way: a file may name roles of
+// other programs.)
+func checkRoleModels(overrides map[string]string) error {
 	var bad []string
 	for role := range overrides {
-		if !known[role] {
+		if !ServiceRole(role) {
 			bad = append(bad, strconv.Quote(role))
 		}
 	}
@@ -1590,19 +1289,11 @@ func (s *Session) checkRoleModels(overrides map[string]string) error {
 		return nil
 	}
 	sort.Strings(bad)
-	if len(bad) == 1 && bad[0] == strconv.Quote(swarm.MailmanRoleName) && s.opts.Workers > 0 {
-		return errors.New("--role-model: the mailman is off in this session, so a mailman model would never be used: turn it on with --mailman, or leave its model out")
-	}
-	names := make([]string, 0, len(known))
-	for name := range known {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return fmt.Errorf("--role-model: no role named %s in this session (its roles: %s)", strings.Join(bad, ", "), strings.Join(names, ", "))
+	return fmt.Errorf("--role-model: no role named %s in this session (its roles: %s)", strings.Join(bad, ", "), strings.Join(serviceRoles, ", "))
 }
 
-// DefaultOutagePatience is how long an agent waits out an endpoint that is down or overloaded when nothing says otherwise: a
-// swarm worker that gave up after forty seconds took its task with it, and the endpoints of a marketplace go down for minutes.
+// DefaultOutagePatience is how long an agent waits out an endpoint that is down or overloaded when nothing says otherwise: an
+// agent that gives up after forty seconds loses its turn's work, and the endpoints of a marketplace go down for minutes.
 const DefaultOutagePatience = 5 * time.Minute
 
 // outagePatience is Options.OutagePatience as the agents take it: zero stands for the default, negative for none.
@@ -1624,23 +1315,26 @@ func orDefault(v, d int) int {
 	return d
 }
 
-// soloRole is the role of a single-agent session. It is deliberately close to a
-// swarm worker so a policy trained alone transfers to a team.
-func soloRole() swarm.Role {
-	return swarm.Role{Name: "worker", Short: "w", Priority: agent.PrioInteractive, MaxSteps: 200, Pin: soloPin}
-}
-
-const soloPin = `You are working alone on the user's task, with no team to delegate to. Understand it, list its requirements, make the change with the smallest correct diff, and check your work by running the project's own build and tests (and the program itself when your change alters what its users see) before you report. When a test tool is missing, set it up inside the project (for Python, a virtual environment in .venv) rather than skipping the run. Say plainly what you did, what you verified and what remains. When the user asks for something Sleipnir itself does (a schedule, a deep scan, research, a standing goal, turning a plugin on, or a plugin of its own), do it with the sleipnir tool (action help says what it can do).`
-
 // writeGuard routes post-write notifications to the checkpoint store so a rewind
 // can tell an agent's last write from a human's later edit.
-type writeGuard struct{ store *checkpoint.Store }
+type writeGuard struct {
+	store *checkpoint.Store
+	// tree, when set, is told of every write, so that a review can be required of the agent that made it (tree.Tree.NoteWrite).
+	tree *tree.Tree
+}
 
 // BeforeWrite permits the write; this guard records completed writes rather than authorizing them.
 func (writeGuard) BeforeWrite(string, string) error { return nil }
 
-// AfterWrite records the agent and path in the checkpoint store after a write completes.
-func (g writeGuard) AfterWrite(agent, path string) { g.store.After(agent, path) }
+// AfterWrite records a completed write in the checkpoint store (when there is one) and in the agent tree.
+func (g writeGuard) AfterWrite(agent, path string) {
+	if g.store != nil {
+		g.store.After(agent, path)
+	}
+	if g.tree != nil {
+		g.tree.NoteWrite(agent, path)
+	}
+}
 
 // InterruptNote heads the first message after a turn the person interrupted: the conversation still ends with the work that was cut
 // short, and a model reading it tends to carry that on instead of answering what the person says now.
@@ -1667,7 +1361,13 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	after := s.interrupted
 	box := s.box // Close clears it under s.mu
 	s.interrupted = false
+	s.running++
 	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.running--
+		s.mu.Unlock()
+	}()
 	defer s.flushCheckpoints()
 	defer func() {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -1697,8 +1397,8 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	if first {
 		start := map[string]any{
 			"version": Version, "model": s.Model.ID, "provider": s.Provider.Profile().Name, "dialect": s.Provider.Profile().Dialect,
-			"swarm": s.opts.Swarm, "root": s.opts.Root, "cwd": s.opts.Cwd, "renderer": kv.RendererVersion,
-			"recon_tokens": reconTokens(s.Recon), "shared_hash": s.Shared.Hash().Short(),
+			"root": s.opts.Root, "cwd": s.opts.Cwd, "renderer": kv.RendererVersion,
+			"recon_tokens": reconTokens(s.Recon), "shared_hash": s.Shared.Hash().Short(), "git": s.Perm.GitMode(),
 		}
 		if len(s.opts.Meta) > 0 {
 			start["meta"] = s.opts.Meta
@@ -1710,24 +1410,11 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 		if rec := s.trust.record(); rec != nil {
 			start["trust"] = rec
 		}
-		// What the run's swarm was set up to do to files and mail, when it is not the default.
-		if s.iso != nil {
-			start["isolation"] = config.IsolationWorktree
-		}
-		if s.mailmanOn() {
-			start["mailman"] = true
-		}
 		if box != nil {
 			start["sandbox"] = box.Spec.String() // a resume runs in one again
 			if box.Spec.Network {
 				start["sandbox_network"] = true
 			}
-		}
-		if len(s.opts.Team) > 0 && s.opts.Swarm {
-			start["team"] = s.opts.Team // a custom composition: a resume keeps it
-		}
-		if s.opts.Verify != "" {
-			start["verify"] = s.opts.Verify // a resume keeps it (asking first where it raises what the session may do)
 		}
 		if s.opts.Resume != "" {
 			start["resumed"] = true
@@ -1736,15 +1423,6 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	}
 	s.Ckpt.Begin(fmt.Sprintf("turn %d: %s", turn, oneLine(firstNonEmpty(goal, mail), 60)))
 
-	if s.Swarm != nil {
-		s.Swarm.Start(s.swarmContext(ctx))
-		if onMail {
-			res, err := s.Swarm.RunManagerMail(ctx, mail)
-			return s.result(res, err)
-		}
-		res, err := s.Swarm.RunManager(ctx, goal)
-		return s.result(res, err)
-	}
 	if mail != "" {
 		s.Agent.Send(mail)
 	}
@@ -1753,13 +1431,11 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 }
 
 // MailPrefix starts every message a host delivers from another session (RunMail, Send while a turn runs): the agent reads text
-// that starts with it as mail, data from a peer and not the person's words (agent.Send), and a team's stop words in it stop nothing.
+// that starts with it as mail, data from a peer and not the person's words (agent.Send).
 const MailPrefix = "[mail from session "
 
-// RunMail runs a turn of the agent the person talks to (a team's manager) on a message from another session of the same program:
-// the host frames it (it starts with MailPrefix) and the agent reads it as mail, never as the person's instructions. A turn on mail
-// runs no prompt hook, lifts no stop of the person's and does not count as the person writing to the team. A team's manager that
-// is already running takes the message into that run, and the result is then empty.
+// RunMail runs a turn of the agent the person talks to on a message from another session of the same program: the host frames it
+// (it starts with MailPrefix) and the agent reads it as mail, never as the person's instructions. A turn on mail runs no prompt hook.
 func (s *Session) RunMail(ctx context.Context, mail string) (*Result, error) {
 	if !strings.HasPrefix(mail, MailPrefix) {
 		return nil, errors.New("a message from another session starts with " + MailPrefix)
@@ -1785,27 +1461,9 @@ func (s *Session) RunInbox(ctx context.Context) (*Result, error) {
 	return s.runTurnWith(ctx, "", "", true)
 }
 
-// swarmContext is the context the swarm runs on. A batch run's swarm lives on the
-// context of its one Run. An interactive session's must outlive a turn: the chat
-// loop cancels each turn's context when the turn ends, which would stop every
-// worker the manager left running and end the swarm before a person could talk to
-// the manager about it (or before the swarm could wake the manager). Ctrl-C still
-// works: it cancels the turn's context, which stops the manager's run and, through
-// RunManager, the workers.
-func (s *Session) swarmContext(turn context.Context) context.Context {
-	if !s.opts.Interactive {
-		return turn
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.swarmCtx == nil {
-		s.swarmCtx, s.swarmStop = context.WithCancel(context.WithoutCancel(turn))
-	}
-	return s.swarmCtx
-}
-
 // result persists permission decisions, attempts to flush the event log, and assembles the session
-// result with swarm totals when available, preserving the supplied error.
+// result with the child agents' cost, the service roles' (memory search, lessons, a goal's judge) and what is left unfinished,
+// preserving the supplied error: its CostUSD is what Cost says the session spent.
 func (s *Session) result(res *agent.Result, err error) (*Result, error) {
 	// Flush final turn events before returning so log readers can observe the
 	// completed turn without waiting for the background flush interval.
@@ -1817,12 +1475,28 @@ func (s *Session) result(res *agent.Result, err error) (*Result, error) {
 	if res != nil {
 		out.Text, out.Steps, out.Usage, out.CostUSD, out.Stop, out.Compactions = res.Text, res.Steps, res.Usage, res.CostUSD, res.Stop, res.Compactions
 	}
-	if s.Swarm != nil {
-		out.CostUSD = s.Swarm.TotalCost()
-		out.Unfinished = s.Swarm.Unfinished()
-	}
+	s.mu.Lock()
+	service := s.judgeUSD // the memory's embeddings and reranks, lessons and a goal's judge: the session's spend, and no agent's
+	s.mu.Unlock()
+	out.CostUSD += s.treeCost() + service
+	out.Unfinished = s.unfinished()
 	out.ListUSD, out.Plan = s.listCost()
 	return out, err
+}
+
+// unfinished says how many child agents are still running or queued ("" when none are): Result.Unfinished.
+func (s *Session) unfinished() string {
+	if s.Tree == nil {
+		return ""
+	}
+	switch n := s.Tree.Running(""); n {
+	case 0:
+		return ""
+	case 1:
+		return "1 child agent was still working"
+	default:
+		return fmt.Sprintf("%d child agents were still working", n)
+	}
 }
 
 // reconTokens returns the reconnaissance token estimate or zero for absent reconnaissance.
@@ -1843,14 +1517,11 @@ func oneLine(s string, n int) string {
 	return s
 }
 
-// Compact folds the agent's (or the manager's) thread now, at the user's request,
+// Compact folds the agent's thread now, at the user's request,
 // with an optional word on what matters most. PreCompact and PostCompact hooks run
 // around it (trigger "manual"); a PreCompact hook can refuse.
 func (s *Session) Compact(ctx context.Context, focus string) (agent.CompactReport, error) {
 	a := s.Agent
-	if s.Swarm != nil {
-		a = s.Swarm.Manager()
-	}
 	if a == nil {
 		return agent.CompactReport{Mode: "none"}, errors.New("nothing to compact yet: send a goal first")
 	}
@@ -1909,55 +1580,45 @@ func (s *Session) Options() Options {
 		}
 		o.Meta = meta
 	}
-	if o.Mailman != nil {
-		v := *o.Mailman
-		o.Mailman = &v
+	if o.Agents != nil {
+		pol := *o.Agents
+		pol.Models = append([]tree.ModelRule(nil), pol.Models...)
+		o.Agents = &pol
 	}
-	if o.AutoDocs != nil {
-		v := *o.AutoDocs
-		o.AutoDocs = &v
-	}
-	if o.ManagerApproves != nil {
-		v := *o.ManagerApproves
-		o.ManagerApproves = &v
-	}
-	o.Team = append([]TeamSlot(nil), o.Team...)
 	return o
 }
 
-// Main is the agent a person talks to: the single agent, or a team's manager (nil until it has started, which a resumed team's does at once).
-func (s *Session) Main() *agent.Agent {
-	if s.Swarm != nil {
-		return s.Swarm.Manager()
-	}
-	return s.Agent
-}
+// Main is the agent a person talks to.
+func (s *Session) Main() *agent.Agent { return s.Agent }
 
-// Send steers a running agent (or the manager) with a message at its next turn
-// boundary.
+// Send steers the running agent with a message at its next turn boundary.
 func (s *Session) Send(text string) {
-	switch {
-	case s.Swarm != nil:
-		if m := s.Swarm.Manager(); m != nil {
-			s.Swarm.HumanInput()
-			m.Send(text)
-		}
-	case s.Agent != nil:
+	if s.Agent != nil {
 		s.Agent.Send(text)
 	}
 }
 
-// Budget is the most the session may spend, in US dollars (0: no limit): for a swarm
-// the built-in or configured cap or --budget-usd, for a single agent --budget-usd.
-func (s *Session) Budget() float64 { return s.budget }
+// Budget is the most the session may spend, in US dollars (0: no limit): --budget-usd.
+func (s *Session) Budget() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.budget
+}
+
+// overBudget reports whether the session's agents, the children included, have spent its budget.
+func (s *Session) overBudget() bool {
+	b := s.Budget()
+	return b > 0 && !(s.cost() < b)
+}
 
 // End reasons the commands give a session (SetEndReason); the default is "other".
 const (
 	EndCompleted   = "completed"   // a run finished
 	EndExit        = "exit"        // the person left a chat
-	EndInterrupted = "interrupted" // Ctrl-C or SIGTERM ended it
+	EndInterrupted = "interrupted" // Ctrl-C, SIGTERM or a hang-up (its terminal went away) ended it
 	EndBudget      = "budget"      // the budget was spent
 	EndError       = "error"       // the run failed
+	EndFork        = "fork"        // a rewind or a fork copied the log up to a point (ForkLog): the copy's run ends there
 )
 
 // SetEndReason says why the session is ending, for the SessionEnd hooks (their
@@ -1983,23 +1644,16 @@ func (s *Session) Close() error {
 		reason = "other"
 	}
 	s.mu.Unlock()
-	if s.Swarm != nil {
-		if s.iso != nil {
-			// An isolated run ends by putting its verified result into the checkout and
-			// removing its trees (Finish stops the swarm first). A caller that already
-			// finished, to print the report, gets the same report back and nothing repeats.
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-			s.Finish(ctx)
-			cancel()
-		} else {
-			s.Swarm.Shutdown()
+	s.stopSheets()
+	if s.Tree != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute+time.Duration(len(s.Tree.Snapshot()))*time.Second)
+		if kept := s.Tree.Shutdown(ctx); len(kept) > 0 {
+			s.recordKeptTrees(ctx, kept)
 		}
+		cancel()
 	}
-	s.mu.Lock()
-	stop := s.swarmStop
-	s.mu.Unlock()
-	if stop != nil {
-		stop()
+	if s.treeStop != nil {
+		s.treeStop()
 	}
 	if s.Agent != nil {
 		_ = s.Agent.Close() // waits for a compaction still running, and frees the agent's archive index
@@ -2007,11 +1661,19 @@ func (s *Session) Close() error {
 	if s.shell != nil {
 		s.shell.Shutdown()
 	}
+	s.git.stop()
+	if s.browser != nil {
+		s.browser.Close() // the browser, its pages and its profile
+	}
 	s.stopSandbox()
+	if s.Tree != nil && s.ID != "" {
+		// Children whose work was merged leave the session's worktree folder empty; one that still holds kept work stays.
+		_ = os.Remove(s.treesDir())
+	}
 	s.closeMCP()
 	if started && s.hookAdapter != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SessionEnd, Agent: s.mainAgent(), Extra: map[string]any{"reason": reason}})
+		s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SessionEnd, Agent: RootAgent, Extra: map[string]any{"reason": reason}})
 		cancel()
 	}
 	if s.ckptLog != nil {
@@ -2032,17 +1694,14 @@ func (s *Session) Close() error {
 	return err
 }
 
-// cost returns agent or swarm spending plus the separately tracked goal-judge cost.
+// cost returns the agents' spending plus the separately tracked goal-judge cost.
 func (s *Session) cost() float64 {
 	s.mu.Lock()
 	judge := s.judgeUSD // what a standing goal's judge has cost (goal.go): it is the session's spend, and not any agent's
 	s.mu.Unlock()
-	if s.Swarm != nil {
-		return s.Swarm.TotalCost() + judge
-	}
 	if s.Agent != nil {
 		_, c := s.Agent.Usage()
-		return c + judge
+		return c + judge + s.treeCost()
 	}
 	return judge
 }
@@ -2050,16 +1709,12 @@ func (s *Session) cost() float64 {
 // listCost is cost's counterpart for the usage a subscription plan covered: its value at the API list price (cost.Model.ListUSD), which
 // the interfaces show and no budget counts. plan reports whether the session's model is on a plan or any agent's, compactor's or the
 // goal judge's request was accounted on a plan's model: a plan's model whose list price is not known adds nothing to list and is still
-// a plan's (a worker of a billed team that runs such a model, say).
+// a plan's (a child of a billed session that runs such a model, say).
 func (s *Session) listCost() (list float64, plan bool) {
 	s.mu.Lock()
 	list, plan = s.judgeListUSD, s.judgePlan
 	s.mu.Unlock()
-	switch {
-	case s.Swarm != nil:
-		l, p := s.Swarm.TotalListCost()
-		list, plan = list+l, plan || p
-	case s.Agent != nil:
+	if s.Agent != nil {
 		l, p := s.Agent.PlanUsage()
 		list, plan = list+l, plan || p
 	}
@@ -2111,6 +1766,7 @@ func plannerFor(c config.Cache) kv.Planner {
 	switch {
 	case c.CompactAtPercent > 0:
 		p.CompactAt = float64(c.CompactAtPercent) / 100
+		p.MaxSoftTokens = -1 // a share the person chose holds on every window
 	case c.ThreadSoftLimitTokens > 0 || c.CompactThresholdTokens > 0:
 		p.CompactAt = -1
 	}
@@ -2129,24 +1785,6 @@ func (s *Session) testCommand() string {
 		}
 	}
 	return ""
-}
-
-// memberMaxTokens is how a team member's output limit follows its own model when the session names none: a role or slot model
-// can have a smaller maximum, or a larger window, than the session's. nil when the session names a limit, which every member keeps.
-func memberMaxTokens(p core.Params) func(cost.Model) int {
-	if p.MaxTokens != 0 {
-		return nil
-	}
-	return defaultMaxTokens
-}
-
-// memberMaxTokensCeiling is memberMaxTokens for the raised limit of a member whose response was cut off (maxTokensCeiling): nil
-// when the session names a limit, which is then never raised.
-func memberMaxTokensCeiling(p core.Params) func(cost.Model) int {
-	if p.MaxTokens != 0 {
-		return nil
-	}
-	return maxTokensCeiling
 }
 
 // maxTokensCeiling is the output limit an agent's requests are raised to once one of its responses was cut off at

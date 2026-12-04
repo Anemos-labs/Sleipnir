@@ -51,7 +51,7 @@ func (s *scripted) Do(ctx context.Context, req *provider.Request, _ func(provide
 	return &provider.Response{CostUSD: &usd, Turn: core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.ToolUse("t1", tool, json.RawMessage(args))}}}, nil
 }
 
-func fakeBase(context.Context, string, []string) (*core.Prompt, error) { return testBase(), nil }
+func fakeBase(context.Context) (*core.Prompt, error) { return testBase(), nil }
 
 var queued = Case{ID: "queued", Source: "a run", Failure: "spawned a queued task", Expect: Expect{
 	Any:  []Rule{{Tool: "wait"}},

@@ -91,6 +91,16 @@ func (e Entry) IsEmbedding() bool {
 	return strings.Contains(strings.ToLower(e.Model.ID), "embed")
 }
 
+// IsReranker reports whether the model scores documents against a query (a POST /rerank): its modality ends in "->rerank", or, in
+// a catalogue that does not say, its id names a reranker ("bge-reranker-v2-m3").
+func (e Entry) IsReranker() bool {
+	m := strings.ToLower(e.Modality)
+	if m != "" {
+		return strings.HasSuffix(m, "->rerank") || strings.HasSuffix(m, "->reranking")
+	}
+	return strings.Contains(strings.ToLower(e.Model.ID), "rerank")
+}
+
 // has reports exact membership in a provider capability list.
 func has(list []string, s string) bool {
 	for _, x := range list {
@@ -120,6 +130,62 @@ type rawModel struct {
 	} `json:"top_provider"`
 	SupportedParameters []string `json:"supported_parameters"`
 	EndpointCount       int      `json:"endpoint_count"`
+	// Limit and Cost are the shape of catalogues in the models.dev style (opencode's): a window and output limit, and
+	// prices in dollars per million tokens. Cost is read leniently (costOf): a catalogue whose cost is some other shape keeps
+	// its entries, unpriced.
+	Limit struct {
+		Context int `json:"context"`
+		Output  int `json:"output"`
+	} `json:"limit"`
+	Cost json.RawMessage `json:"cost"`
+	// Capabilities is opencode's way of saying what a model supports, where OpenRouter's lists supported_parameters.
+	Capabilities struct {
+		Tools struct {
+			Supported bool `json:"supported"`
+		} `json:"tools"`
+		Reasoning struct {
+			Supported bool `json:"supported"`
+		} `json:"reasoning"`
+	} `json:"capabilities"`
+}
+
+// nestedCost is a models.dev-style price per million tokens: flat (models.dev's own catalogue) or per modality (opencode's
+// /models, under "text").
+type nestedCost struct {
+	Input      *float64 `json:"input"`
+	Output     *float64 `json:"output"`
+	CacheRead  *float64 `json:"cache_read"`
+	CacheWrite *float64 `json:"cache_write"`
+}
+
+// costOf reads a models.dev-style cost: {"input": 0.15, "output": 0.6, "cache_read": ...} or
+// {"text": {"input": {"price": 0.15, "cache": {"read": 0.003}}, "output": {"price": 0.6}}}. ok is false when the field is absent or
+// holds neither shape.
+func costOf(raw json.RawMessage) (c nestedCost, ok bool) {
+	if len(bytes.TrimSpace(raw)) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return c, false
+	}
+	if json.Unmarshal(raw, &c) == nil && c.Input != nil && c.Output != nil {
+		return c, true
+	}
+	var t struct {
+		Text struct {
+			Input struct {
+				Price *float64 `json:"price"`
+				Cache struct {
+					Read  *float64 `json:"read"`
+					Write *float64 `json:"write"`
+				} `json:"cache"`
+			} `json:"input"`
+			Output struct {
+				Price *float64 `json:"price"`
+			} `json:"output"`
+		} `json:"text"`
+	}
+	if json.Unmarshal(raw, &t) != nil || t.Text.Input.Price == nil || t.Text.Output.Price == nil {
+		return nestedCost{}, false
+	}
+	return nestedCost{Input: t.Text.Input.Price, Output: t.Text.Output.Price, CacheRead: t.Text.Input.Cache.Read, CacheWrite: t.Text.Input.Cache.Write}, true
 }
 
 // Rejection says why an entry of a catalogue was left out.
@@ -194,31 +260,56 @@ func entryOf(m rawModel) (Entry, error) {
 	if m.Pricing.InputCacheRead == "" {
 		read = in // no published cache price: cached tokens bill as input
 	}
+	write := in // no write premium
+	unpriced := strings.TrimSpace(m.Pricing.Prompt) == "" && strings.TrimSpace(m.Pricing.Completion) == ""
+	if c, ok := costOf(m.Cost); ok && unpriced {
+		in, outp, read, write = *c.Input, *c.Output, *c.Input, *c.Input
+		if c.CacheRead != nil {
+			read = *c.CacheRead
+		}
+		if c.CacheWrite != nil {
+			write = *c.CacheWrite
+		}
+		unpriced = false
+	}
 	maxOut := 0
 	if m.TopProvider.MaxCompletionTokens != nil {
 		maxOut = *m.TopProvider.MaxCompletionTokens
+	}
+	if maxOut == 0 {
+		maxOut = m.Limit.Output
 	}
 	window := m.ContextLength
 	if window == 0 {
 		window = m.MaxModelLen
 	}
+	if window == 0 {
+		window = m.Limit.Context
+	}
 	model := cost.Model{
 		ID: m.ID, Provider: "gateway", ContextTokens: window, MaxOutput: maxOut,
 		Price: cost.Price{
 			InputPerM: in, OutputPerM: outp, CacheReadPerM: read,
-			CacheWrite5mPerM: in, CacheWrite1hPerM: in, // no write premium
+			CacheWrite5mPerM: write, CacheWrite1hPerM: write,
 		},
 		Cache: cost.OpenAICacheModel(),
 	}
 	if err := model.Validate(); err != nil {
 		return Entry{}, err
 	}
+	supported := m.SupportedParameters
+	if m.Capabilities.Tools.Supported && !has(supported, "tools") {
+		supported = append(supported, "tools")
+	}
+	if m.Capabilities.Reasoning.Supported && !has(supported, "reasoning") {
+		supported = append(supported, "reasoning")
+	}
 	return Entry{
 		Model:     model,
 		Modality:  capability(m.Architecture.Modality),
-		Supported: capabilities(m.SupportedParameters),
+		Supported: capabilities(supported),
 		Endpoints: max(m.EndpointCount, 0),
-		Unpriced:  strings.TrimSpace(m.Pricing.Prompt) == "" && strings.TrimSpace(m.Pricing.Completion) == "",
+		Unpriced:  unpriced,
 	}, nil
 }
 

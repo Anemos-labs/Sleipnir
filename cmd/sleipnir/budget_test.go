@@ -18,7 +18,7 @@ func TestBudgetStopNamesTheCapAndHowToRaiseIt(t *testing.T) {
 	if got := budgetLabel(&s); got != "" {
 		t.Errorf("a session with no budget has no label: %q", got)
 	}
-	err := budgetStopped(&s, &session.Result{CostUSD: 1.2345})
+	err := budgetStopped(&s, &session.Result{CostUSD: 1.2345}, "--budget-usd")
 	if err == nil || !strings.Contains(err.Error(), "--budget-usd") || !strings.Contains(err.Error(), "$1.23 spent") {
 		t.Errorf("single agent: %v", err)
 	}

@@ -26,7 +26,7 @@ func TestFrameClassesAreTheHubClasses(t *testing.T) {
 		{&wire.Ask{}, false, true, false, ""},
 		{&wire.State{ID: "be-1"}, false, true, false, ""},
 		{&wire.Use{ID: "be-1"}, false, false, true, "use/shop/be-1"},
-		{&wire.Layers{ID: "mgr"}, false, false, true, "layers/shop/mgr"},
+		{&wire.Layers{ID: "main"}, false, false, true, "layers/shop/main"},
 		{&wire.Gov{}, false, false, true, "gov/shop"},
 		{&wire.Verdict{}, false, false, true, "verdict/shop"},
 		{&wire.Diff{File: "a.go"}, false, false, true, "diff/shop/a.go"},

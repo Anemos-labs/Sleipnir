@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +25,7 @@ import (
 //	╰────────────────────────────────────────╯
 //	  completion menu, the Esc hint
 //	⏎ queued: "and run the race detector"
-//	default · ctrl+t stats · ctrl+g cockpit · / commands    heimdallm/model · session
+//	default · ctrl+t stats · ctrl+g agents · / commands    heimdallm/model · session
 //
 // The page is kept as clean as it can be: what the cache saved, the prompt stack and the hit ratio are statistics, and they are on the
 // stats page (ctrl+t, /stats), one key away, not in every frame.
@@ -39,10 +41,12 @@ const (
 	statusThinking                     // a model request is in flight
 	statusTool                         // a tool runs
 	statusAsking                       // a question waits for the person
-	statusWaiting                      // a swarm's manager waits for its team
+	statusWaiting                      // the main agent waits for its child agents
+	statusAgents                       // no turn runs, and child agents still work
 	statusCompacting                   // a compaction is being worked out
 	statusStuck                        // the agent repeats one failing call
 	statusCommand                      // a slash command runs
+	statusDown                         // the provider does not answer, and the request is sent again
 )
 
 // statusView is the status line's data.
@@ -58,6 +62,12 @@ type statusView struct {
 	flash   bool // a cache break: the line is in the alarm style for a moment
 	// waiting is how long the request in flight has gone unanswered, once that is long (slowRequest): 0 before.
 	waiting time.Duration
+	// down is what the model's provider does instead of answering (state.Outage.Reason), while it is statusDown: waiting is then how
+	// long that has lasted, and retry how long until the request is sent again (0: it is being sent).
+	down  string
+	retry time.Duration
+	// agents is how many child agents are queued or running: the line says so beside what the main agent does.
+	agents int
 }
 
 // slowRequest is how long a model request goes unanswered before the status line says it is waiting for the model.
@@ -70,7 +80,7 @@ type toolView struct {
 	summary string
 	elapsed time.Duration
 	asking  bool
-	worker  bool
+	child   bool // a child agent's: it stands behind its id
 }
 
 // foldView is a compaction that is being folded.
@@ -87,7 +97,8 @@ type dialogView struct {
 	options []widget.DialogOption
 	sel     int
 	armed   bool
-	more    int // questions that wait behind this one
+	more    int  // questions that wait behind this one
+	cancels bool // Ctrl-C cancels what asks: the main agent's turn, or the start of the session (a child's question outlives both)
 }
 
 // liveView is everything the live region is made of, at one moment.
@@ -100,9 +111,9 @@ type liveView struct {
 	tools  []toolView
 	fold   *foldView
 
-	snap  *state.Snapshot
-	agent string // whose prompt the stats page shows
-	team  bool   // the session is a team: the footer names the key of the agents page
+	snap   *state.Snapshot
+	agent  string // whose prompt the stats page shows
+	agents bool   // the session has child agents: the footer names the key of the agents page
 
 	ed        input.View
 	editorOn  bool // the editor takes keys (false: nothing can be typed)
@@ -155,6 +166,9 @@ func liveLimit(rows int) int {
 func (k *chatLook) liveLines(v *liveView) liveOut {
 	w := max(v.cols, 1)
 	limit := liveLimit(v.rows)
+	if v.dlg != nil {
+		limit = max(v.rows-1, 1) // a question's body was cut to leave the prompt and the status line room under it (dialogRows)
+	}
 	var parts []livePart
 
 	boxRow := 0
@@ -316,16 +330,16 @@ func (k *chatLook) queueLine(v *liveView, w int) cell.Line {
 // footer is the mode, the keys that are not obvious, and on the right the model and the session. When the width is short the session
 // gives way first (it is on /status, and a person does not read it), then the keys one at a time, the least needed first, then the model.
 func (k *chatLook) footer(v *liveView, w int) cell.Line {
-	// the keys of the screens that matter: the stats page, the team's agents (only a team has them), the commands
+	// the keys of the screens that matter: the stats page, the agents page (once there are child agents), the commands
 	hints := []string{
 		k.g.dot + " ctrl+t stats " + k.g.dot + " / commands",
 		k.g.dot + " ctrl+t stats",
 		"",
 	}
-	if v.team {
+	if v.agents {
 		hints = []string{
-			k.g.dot + " ctrl+t stats " + k.g.dot + " ctrl+g cockpit " + k.g.dot + " / commands",
-			k.g.dot + " ctrl+t stats " + k.g.dot + " ctrl+g cockpit",
+			k.g.dot + " ctrl+t stats " + k.g.dot + " ctrl+g agents " + k.g.dot + " / commands",
+			k.g.dot + " ctrl+t stats " + k.g.dot + " ctrl+g agents",
 			k.g.dot + " ctrl+t stats",
 			"",
 		}
@@ -400,6 +414,14 @@ func (k *chatLook) statusLine(v *liveView, w int) cell.Line {
 		if s.waiting > 0 { // an endpoint that takes long: the playful word would say the model is busy thinking
 			word = "Waiting for the model (" + duration(s.waiting.Round(time.Second)) + ")"
 		}
+	case statusDown:
+		glyph, st = k.g.warn, k.st.warn
+		word = "Provider " + clean(s.down) + ", " + wholeSeconds(s.waiting)
+		if s.retry > 0 {
+			word += "; next try in " + wholeSeconds(max(s.retry, time.Second))
+		} else {
+			word += "; trying again"
+		}
 	case statusTool:
 		word = "Running"
 		if s.detail != "" {
@@ -409,7 +431,9 @@ func (k *chatLook) statusLine(v *liveView, w int) cell.Line {
 		glyph, st = k.g.ask, k.st.warn
 		word = "Waiting for your answer"
 	case statusWaiting:
-		word = "Waiting for the team"
+		word = "Waiting for " + count(max(s.agents, 1), "agent", "agents")
+	case statusAgents:
+		word = count(s.agents, "agent", "agents") + " working"
 	case statusCompacting:
 		word = "Compacting"
 	case statusStuck:
@@ -432,7 +456,7 @@ func (k *chatLook) statusLine(v *liveView, w int) cell.Line {
 		rank int // 0 never goes; the higher, the sooner it is given up
 	}
 	segs := []seg{{glyph + " " + word, st.Without(cell.Bold), 0}}
-	if s.elapsed > 0 {
+	if s.elapsed > 0 && s.kind != statusDown {
 		segs = append(segs, seg{duration(s.elapsed.Round(time.Second)), k.st.dim, 1})
 	}
 	if s.tokIn > 0 || s.tokOut > 0 {
@@ -441,7 +465,16 @@ func (k *chatLook) statusLine(v *liveView, w int) cell.Line {
 	if s.cost > 0 {
 		segs = append(segs, seg{widget.Spend(s.cost, s.plan), cell.Style{}, 2})
 	}
+	if s.agents > 0 && s.kind != statusWaiting && s.kind != statusAgents {
+		segs = append(segs, seg{count(s.agents, "agent", "agents") + " working", k.st.info, 3})
+	}
 	hint := "esc to interrupt"
+	if s.kind == statusDown {
+		hint = "esc to interrupt, then /model"
+	}
+	if s.kind == statusAgents {
+		hint = "ctrl+g to see them"
+	}
 	segs = append(segs, seg{hint, k.st.dim, 4})
 
 	build := func() (left row, right cell.Line) {
@@ -495,8 +528,8 @@ func (k *chatLook) toolRows(v *liveView, w int) []cell.Line {
 			glyph, gst = k.g.ask, k.st.warn
 		}
 		var r row
-		if t.worker {
-			r.add(k.st.dim, "["+k.agentTag(t.agent)+"] ")
+		if t.child {
+			r.add(k.st.dim, k.childGutter(t.agent))
 		}
 		r.add(gst, glyph+" ").add(k.st.info.With(cell.Bold), clean(t.title))
 		tail := ""
@@ -579,8 +612,12 @@ func (k *chatLook) dialogHint(d *dialogView, w int) cell.Line {
 		keys := func(or string, enter string, rest ...string) cell.Line {
 			var r row
 			nums := "1 2 3"
-			if len(d.options) == 4 { // a question about a build or test command has a fourth answer
-				nums = "1 2 3 4"
+			if len(d.options) > 0 { // the numbers of its answers: two for some questions, 1 and 3 when nothing is offered to remember, a 4 for builds and tests
+				ns := make([]string, len(d.options))
+				for i, o := range d.options {
+					ns[i] = strconv.Itoa(cmp.Or(o.Num, i+1))
+				}
+				nums = strings.Join(ns, " ")
 			}
 			r.add(k.st.dim, "  ").add(k.st.accent, nums).add(k.st.dim, or).add(k.st.accent, k.upDown()).
 				add(k.st.dim, enter).add(k.st.accent, "enter")
@@ -595,6 +632,9 @@ func (k *chatLook) dialogHint(d *dialogView, w int) cell.Line {
 			keys(" or ", " ", "esc says no", "ctrl+c cancels"),
 			keys(" or ", " ", "esc says no"),
 			keys(" or ", " "),
+		}
+		if !d.cancels {
+			variants = append([]cell.Line{keys(" answers, or ", " and ", "esc says no")}, variants[3:]...)
 		}
 	}
 	if d.more > 0 { // other questions wait behind this one: the person is told, as long as there is room

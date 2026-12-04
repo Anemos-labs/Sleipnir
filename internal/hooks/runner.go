@@ -596,7 +596,7 @@ func (r *Runner) conditionCovers(ctx context.Context, h Hook, ev Event) bool {
 	}
 	key := h.If + "\x00" + strings.Join(ask, "\x00")
 	eng, err := r.engine(&r.covers, key, func() (*perm.Engine, error) {
-		return perm.NewEngine(perm.Config{Mode: perm.ModeDefault, Root: r.Dir, Home: r.Home, TreeParents: r.TreeParents, Allow: []string{h.If}, Ask: ask})
+		return perm.NewEngine(perm.Config{Mode: perm.ModeDefault, Git: perm.GitHub, Root: r.Dir, Home: r.Home, TreeParents: r.TreeParents, Allow: []string{h.If}, Ask: ask})
 	})
 	if err != nil {
 		return false
@@ -642,7 +642,7 @@ func (r *Runner) condEngine(cond string) (*perm.Engine, error) {
 	}
 	// The condition is also an allow rule, which lifts the protections a specific allow rule lifts (a .env file, say): the
 	// session may allow what they guard, and a hook about it must still see the call.
-	e, err := perm.NewEngine(perm.Config{Mode: perm.ModeBypass, Root: r.Dir, TreeParents: r.TreeParents, Allow: []string{cond}, Deny: []string{cond}})
+	e, err := perm.NewEngine(perm.Config{Mode: perm.ModeBypass, Git: perm.GitHub, Root: r.Dir, TreeParents: r.TreeParents, Allow: []string{cond}, Deny: []string{cond}})
 	if err != nil {
 		r.engines[cond] = nil
 		return nil, err

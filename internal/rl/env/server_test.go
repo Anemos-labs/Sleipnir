@@ -293,8 +293,8 @@ func TestServerInlineTaskAndRoleOptions(t *testing.T) {
 	inline := f.task
 	inline.ID = "inline-1"
 	req := f.rolloutReq(map[string]any{
-		"task": inline, "group": 1, "swarm": map[string]any{"agents": 4}, "capture": true, "target_price": "anthropic-sonnet",
-		"role_models": map[string]string{"manager": "big-model", "reviewer": "anthropic/claude-x"}, "run_id": "my-run.1",
+		"task": inline, "group": 1, "capture": true, "target_price": "anthropic-sonnet",
+		"role_models": map[string]string{"compactor": "big-model", "judge": "anthropic/claude-x"}, "run_id": "my-run.1",
 	})
 	lines := stream(t, f.do("POST", "/v1/rollouts", testToken, req))
 	if lineType(lines[len(lines)-1]) != "done" {
@@ -308,11 +308,11 @@ func TestServerInlineTaskAndRoleOptions(t *testing.T) {
 	if err := json.Unmarshal([]byte(mustRead(t, filepath.Join(f.root, "my-run.1", "manifest.json"))), &mf); err != nil {
 		t.Fatal(err)
 	}
-	if mf.RunID != "my-run.1" || !mf.Config.Swarm || mf.Config.Agents != 4 || !mf.Config.Capture || mf.Config.TargetPrice != "anthropic-sonnet" || mf.Config.RoleModels["manager"] != "rl-policy/big-model" || mf.Config.RoleModels["reviewer"] != "rl-policy/anthropic/claude-x" {
+	if mf.RunID != "my-run.1" || !mf.Config.Capture || mf.Config.TargetPrice != "anthropic-sonnet" || mf.Config.RoleModels["compactor"] != "rl-policy/big-model" || mf.Config.RoleModels["judge"] != "rl-policy/anthropic/claude-x" {
 		t.Fatalf("manifest config: %+v", mf.Config)
 	}
-	// A swarm boolean works too, and reusing a run id resumes that run.
-	lines = stream(t, f.do("POST", "/v1/rollouts", testToken, f.rolloutReq(map[string]any{"task": inline, "group": 1, "swarm": true, "run_id": "my-run.1"})))
+	// Reusing a run id resumes that run.
+	lines = stream(t, f.do("POST", "/v1/rollouts", testToken, f.rolloutReq(map[string]any{"task": inline, "group": 1, "run_id": "my-run.1"})))
 	if len(f.h.Calls()) != 1 {
 		t.Errorf("resumed run re-ran finished rollouts: %d calls", len(f.h.Calls()))
 	}
@@ -342,8 +342,7 @@ func TestServerRejectsBadRequests(t *testing.T) {
 		{"no model", "POST", "/v1/rollouts", map[string]any{"task": "mathx-max", "policy": map[string]any{}}, 400, "policy.model"},
 		{"group negative", "POST", "/v1/rollouts", func() any { r := valid(); r["group"] = -1; return r }(), 400, "group"},
 		{"group too large", "POST", "/v1/rollouts", func() any { r := valid(); r["group"] = 9; return r }(), 400, "group"},
-		{"bad swarm", "POST", "/v1/rollouts", func() any { r := valid(); r["swarm"] = "yes"; return r }(), 400, "swarm"},
-		{"swarm agents out of range", "POST", "/v1/rollouts", func() any { r := valid(); r["swarm"] = map[string]any{"agents": 9999}; return r }(), 400, "swarm"},
+		{"no team size", "POST", "/v1/rollouts", func() any { r := valid(); r["swarm"] = map[string]any{"agents": 4}; return r }(), 400, "swarm"},
 		{"run id traversal", "POST", "/v1/rollouts", func() any { r := valid(); r["run_id"] = "../../etc"; return r }(), 400, "run_id"},
 		{"run id slash", "POST", "/v1/rollouts", func() any { r := valid(); r["run_id"] = "a/b"; return r }(), 400, "run_id"},
 		{"run id dotdot", "POST", "/v1/rollouts", func() any { r := valid(); r["run_id"] = ".."; return r }(), 400, "run_id"},

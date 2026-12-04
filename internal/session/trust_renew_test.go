@@ -12,6 +12,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 )
 
@@ -130,29 +131,37 @@ func TestAYesThePersonTookBackIsNotRenewed(t *testing.T) {
 	}
 }
 
-func TestAProjectNoteTheMemoryToolSavesKeepsTheProjectTrusted(t *testing.T) {
-	r := newTrustRig(t)
-	if err := r.ledger().Remember(r.repo, r.footprint(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		if assistantTurns(c) == 0 {
-			return mock.Reply{ToolCalls: []mock.ToolCall{call("m1", "memory", map[string]any{"action": "add", "scope": "project", "text": "make test needs Go 1.25."})}}
+// A project note of the memory tool is kept under the state directory, outside the repository: the project's files do not change,
+// so the person's yes stands with nothing to renew, and an untrusted project keeps notes too.
+func TestAProjectNoteTheMemoryToolSavesIsKeptOutsideTheRepository(t *testing.T) {
+	t.Setenv("SLEIPNIR_HOME", "")
+	for _, trusted := range []bool{true, false} {
+		r := newTrustRig(t)
+		if trusted {
+			if err := r.ledger().Remember(r.repo, r.footprint(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
 		}
-		return mock.Reply{Text: "saved"}
-	})
-	st := r.startWith(client, model)
-	if _, err := st.s.Run(context.Background(), "remember it"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(r.repo, ".sleipnir", "MEMORY.local.md")); err != nil {
-		t.Fatalf("the note was not saved: %v", err)
-	}
-	if !r.trusted() {
-		t.Fatal("the memory tool's project note voided the person's yes")
-	}
-	if got := st.sink.all(); !strings.Contains(got, "MEMORY.local.md added by a note the memory tool saved") {
-		t.Fatalf("the notice does not say what was renewed: %q", got)
+		client, model := startMock(t, func(c *mock.Call) mock.Reply {
+			if assistantTurns(c) == 0 {
+				return mock.Reply{ToolCalls: []mock.ToolCall{call("m1", "memory", map[string]any{"action": "add", "scope": "project", "text": "make test needs Go 1.25."})}}
+			}
+			return mock.Reply{Text: "saved"}
+		})
+		st := r.startWith(client, model)
+		if _, err := st.s.Run(context.Background(), "remember it"); err != nil {
+			t.Fatal(err)
+		}
+		notes, err := memtool.ReadNotes(session.ProjectNotesPath(r.home, r.repo))
+		if err != nil || len(notes) != 1 || notes[0] != "make test needs Go 1.25." {
+			t.Fatalf("trusted=%v: the note was not saved under the state directory: %v %v", trusted, notes, err)
+		}
+		if _, err := os.Stat(filepath.Join(r.repo, ".sleipnir")); err == nil {
+			t.Fatalf("trusted=%v: the note wrote into the repository", trusted)
+		}
+		if r.trusted() != trusted {
+			t.Fatalf("trusted=%v: the note changed the person's yes", trusted)
+		}
 	}
 }
 
@@ -223,8 +232,11 @@ func TestAMemoryNoteDoesNotRenewTheNotesFileSomeoneElseChanged(t *testing.T) {
 			if r.trusted() {
 				t.Fatal("a note of the memory tool renewed the yes for an edit someone else made")
 			}
-			if got := st.sink.all(); strings.Contains(got, "kept this project trusted") {
-				t.Fatalf("said it renewed: %q", got)
+			for _, l := range strings.Split(st.sink.all(), "\n") {
+				// the start's move of the old notes file renews the yes for its marker; the note must not renew it again
+				if strings.Contains(l, "kept this project trusted") && !strings.Contains(l, "marking the old project notes") {
+					t.Fatalf("said it renewed: %q", l)
+				}
 			}
 		})
 	}

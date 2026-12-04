@@ -1,6 +1,6 @@
 # Deep scan
 
-`/scan` has a team read a whole repository at one pinned commit, map how it works, hunt it for security and correctness holes,
+`/scan` has the agents read a whole repository at one pinned commit, map how it works, hunt it for security and correctness holes,
 and report only what it proved. It is a plugin (`scan`), off by default: `/plugins enable scan`, then start the session again.
 Run it in a sandbox (`sleipnir chat --sandbox docker`) so that reproducers can run, and on a clone you do not mind the agents
 reading.
@@ -17,24 +17,25 @@ reading.
 sleipnir scan [SCAN]      the same from a shell (--json, --report, --rerun [--pull], --compare [--since OLD])
 ```
 
-The web page has a **Deep scan** view of its own (`g d`): the project's scans with their phase and numbers, the selected scan's
-findings (each opens with its trace, its verdicts and its reproductions), the attack surface by lane and the shards with their
-maps, and a form that starts a scan of the project or of a repository. For a repository it clones it into a new folder of
-`~/sleipnir-scans` (https and ssh only, without submodules, with git's hooks, fsmonitor and symbolic links off, so that nothing
-in the clone runs on the host or points a host tool outside it), creates the scan there, and opens the New session dialog filled
-in with a sandboxed team of the scan's size and its goal. The findings card exports the report as CSV, JSON or PDF (the report
-laid out for print; the browser saves it), and as Markdown or SARIF.
+The web page has a **Deep scan** page of its own, opened from the sidebar's **Settings & tools** menu or the command palette:
+the project's scans with their phase and numbers, the selected scan's findings (each opens with its trace, its verdicts and
+its reproductions), the attack surface by lane and the shards with their maps, and a form that starts a scan of the project
+or of a repository. For a repository it clones it into a new folder of `~/sleipnir-scans` (https and ssh only, without
+submodules, with git's hooks, fsmonitor and symbolic links off, so that nothing in the clone runs on the host or points a
+host tool outside it), creates the scan there, and opens the New session dialog filled in with a sandboxed session and the
+scan's goal. The findings card exports the report as CSV, JSON or PDF (the report laid out for print; the browser saves it),
+and as Markdown or SARIF.
 
 On a confirmed finding the person can act:
 
 - **Open issue…** writes the finding up (the claim, the cited trace, how it was checked, the reproducer, the fix) for the person
   to read and edit, then opens it on the project's GitHub repository with `gh` on the machine, or copies it. Nothing is sent
   until the person presses Open.
-- **Fix…** sets a goal for the team: fix the cause on the trace, add a regression test that fails without the fix, and run the
+- **Fix…** sets a goal: fix the cause on the trace, add a regression test that fails without the fix, and run the
   reproducer again to show it no longer reproduces; optionally with a pull request driven through CI and review, and merged.
 
 A scan is driven as a goal: `/scan` writes a brief (the protocol, below) and sets the goal that points at it, and the goal's
-judge holds the team to the brief's milestones on the evidence of the `scan` tool's own reports.
+judge holds the agents to the brief's milestones on the evidence of the `scan` tool's own reports.
 
 ## What the harness does, and what the agents do
 
@@ -50,7 +51,8 @@ depend on a model:
   person wrote. Configuration
   files are kept for the config lane.
 - **Sizing.** The inventory is split into shards of at most N functions or M lines, files of one directory together. The
-  work is sized by that, not by a clock: the scan asks for a team of one agent per two shards, between 8 and 32.
+  work is sized by that, not by a clock: the brief asks for about one agent per two shards, between 8 and 32, which the agent
+  the person talks to starts as child agents within the session's delegation policy.
 - **Citations.** Every point, edge, trace step and verdict quotes the code. The harness looks for the quote in the file at
   the pinned commit (white space aside, near the line named, then anywhere in the file) and refuses a quote it cannot find,
   answering with the lines that are there. A changed work tree changes nothing: the commit is what is read.
@@ -75,11 +77,11 @@ The agents read the code and record what they find:
 
 | Phase | Who | Through |
 |---|---|---|
-| Map | scouts, the architect, anyone free | `shards claim`, `functions`, `point` (entry, boundary, access, sink, config), `edge`, `map` |
-| Hunt | backend, frontend, devops, any worker | `shards claim for=hunt`, `lead` (title, category, claim, trace from entry to sink, CVSS vector, reach, exploit, fix), `hunt`; then `seams claim`, `seam` (see [Seams](#seams)) |
-| Verify | reviewers, testers, anyone but the filer | `show`, `verdict` on an open lead (confirm, or reject as duplicate, mitigated, speculative, test-only, dead-code, unreachable, wrong) |
-| Prove | testers, anyone but the filer | `prove` (a bash reproducer) |
-| Report | the manager | `report`, then `status` says done |
+| Map | any agent | `shards claim`, `functions`, `point` (entry, boundary, access, sink, config), `edge`, `map` |
+| Hunt | any agent | `shards claim for=hunt`, `lead` (title, category, claim, trace from entry to sink, CVSS vector, reach, exploit, fix), `hunt`; then `seams claim`, `seam` (see [Seams](#seams)) |
+| Verify | any agent but the filer | `show`, `verdict` on an open lead (confirm, or reject as duplicate, mitigated, speculative, test-only, dead-code, unreachable, wrong) |
+| Prove | any agent but the filer | `prove` (a bash reproducer) |
+| Report | the agent the person talks to | `report`, then `status` says done |
 
 Phases overlap: a shard is hunted as soon as it is mapped, a lead verified as soon as it is filed. A shard is closed with `hunt` only once each of its sinks is in a lead or named in the hunt note with the reason it is safe.
 
@@ -122,7 +124,7 @@ reproduced is *unproven* until a reproducer shows it, and is reported apart from
 
 ## When a scan ends
 
-A team can always find one more thing to check. The harness ends a scan by rules the agents cannot argue with:
+The agents can always find one more thing to check. The harness ends a scan by rules the agents cannot argue with:
 
 - **A budget.** The scan verifies at most a set number of leads: 4 per shard at survey depth, 6 at standard, 8 at deep, and at
   least 24. Past it, a lead below critical is recorded as **deferred**.
@@ -193,7 +195,7 @@ rule (checked quotes, verifiers, the defender, reproducers) is the same. A revie
 a pull request review comments on it. SARIF results are located at the anchor too.
 
 ```text
-sleipnir swarm 8 --sandbox docker "$(sleipnir scan --start --diff origin/main)"
+sleipnir run --sandbox docker "$(sleipnir scan --start --diff origin/main)"
 ```
 
 ## Reproducers
@@ -211,7 +213,8 @@ a check passes:
 - `SLEIPNIR-REPRODUCED` once the harm is observed.
 
 The run is *reproduced* when it printed the last two and exited 0, *not reproduced* when it reached the target without the
-harm, and *inconclusive* otherwise (including a timeout: 5 minutes by default, 30 at most).
+harm, and *inconclusive* otherwise (including a timeout: 5 minutes by default, 30 at most). Its output is kept with the copy's path
+written as `.`, so that a report or an issue that quotes it does not name the folders of the machine it ran on.
 
 Every run that reproduced is kept in the scan's `proofs/` directory, rewritten with the report: `proofs/README.md` indexes
 them, and each `proofs/LEAD-N/` (the lead's N-th reproduced run) holds `reproduce.sh`, its `output.txt`, `proof.json` and a `README.md` with the claim,

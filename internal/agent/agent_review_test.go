@@ -215,8 +215,8 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 
 // C-08 (fixed): there used to be no time-to-first-byte deadline on a model request.
 // The stream-idle watchdog was armed only after response headers arrived, so a
-// server that accepts the request and goes silent held the agent (its governor
-// slot, and the warm gate if it is the primer) until the caller's context ended.
+// server that accepts the request and goes silent held the agent until the
+// caller's context ended.
 // The adapters now arm the watchdog when the request is sent: a silent server ends
 // the attempt with provider.ErrTimeout after FirstByteTimeout (StreamIdleTimeout
 // when only that is set), and a request that gets no response twice is not retried

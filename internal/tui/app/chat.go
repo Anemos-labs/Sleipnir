@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/perm"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
 	"github.com/anemos-labs/sleipnir/internal/tui/input"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
@@ -37,6 +37,9 @@ func RunChat(ctx context.Context, c ChatConfig) (end ChatEnd, err error) {
 		if cerr := m.scr.Close(); err == nil {
 			err = cerr
 		}
+		if end == ChatFailed && hungUp(err) {
+			end, err = ChatInterrupted, nil // the terminal closed under the program: a hang-up, not a failure of the chat
+		}
 	}()
 	if err = m.draw(); err != nil {
 		return ChatFailed, err
@@ -53,11 +56,9 @@ func RunChat(ctx context.Context, c ChatConfig) (end ChatEnd, err error) {
 		case k, ok := <-keys:
 			if !ok {
 				keys = nil
-				if ctx.Err() != nil {
-					m.quit(ChatInterrupted) // the keys end with the context (mergeInterrupts): it was told to stop
-				} else {
-					m.quit(ChatQuit) // the terminal is gone
-				}
+				// the keys end with the context (mergeInterrupts: it was told to stop), or the terminal is gone (closed, hung up): either
+				// way the person did not leave, the chat was interrupted
+				m.quit(ChatInterrupted)
 				break
 			}
 			m.key(k)
@@ -107,6 +108,20 @@ func RunChat(ctx context.Context, c ChatConfig) (end ChatEnd, err error) {
 	return m.end, err
 }
 
+// placeOf is where the paths of a question of agent are shown from: the project, and the agent's own worktree when it has one.
+func (m *chatModel) placeOf(agent string) place {
+	at := place{cwd: m.info.Cwd, agent: m.k.agentTag(agent)}
+	if a, ok := m.snapshot().Agent(agent); ok && a.Worktree != "" {
+		at.tree = a.Worktree
+	}
+	return at
+}
+
+// hungUp reports whether a write to the terminal failed because the terminal is gone: its window closed, its connection lost.
+func hungUp(err error) bool {
+	return errors.Is(err, syscall.EIO) || errors.Is(err, syscall.ENXIO) || errors.Is(err, syscall.EPIPE)
+}
+
 // runKind is what the program has running.
 type runKind uint8
 
@@ -139,6 +154,7 @@ type runEnd struct {
 type totalsBase struct {
 	prompt, output int64
 	cost, list     float64
+	calls          int // tool calls of every agent (chatModel.calls)
 }
 
 // queued is something typed ahead: a line, or a Ctrl-D (the end of the input), in the order it was typed.
@@ -159,6 +175,7 @@ const (
 	bkToolBody
 	bkNote
 	bkSummary
+	bkChild // what a child agent said, under its id
 )
 
 // toolRun is a tool call that is in flight.
@@ -170,9 +187,6 @@ type toolRun struct {
 	input  json.RawMessage
 	since  time.Time
 	asking bool
-	// waited is how long a person was asked about this call: the time its question was on the screen. A tool's duration is what it
-	// took to do its work, and the first real write said "6m12s" because the person went for coffee.
-	waited time.Duration
 }
 
 // foldAnim is a compaction that is being folded, in the live region, before it is written into the scrollback.
@@ -212,18 +226,23 @@ type chatModel struct {
 	info     ChatInfo
 	attached bool
 	complete input.Completer
-	menus    map[string]bool // the commands whose first argument is chosen from a menu: typed bare, they open it
+	menus    map[string]bool       // the commands whose first argument is chosen from a menu: typed bare, they open it
+	points   func() []input.Choice // ChatAttach.Points: `/rewind` alone opens its menu when there is anything to go back to
 
 	running   *run
 	runDone   chan runEnd
 	asideDone chan asideEnd // the output of a slash command that only looks, answered beside a turn that runs
 	queue     []queued
 	turns     int
+	// woken says that a child agent's report waits for the main agent (mWake): a turn on it starts once nothing runs or waits.
+	woken bool
 
 	last    blockKind
 	stream  answerStream
+	said    map[string]*strings.Builder // what each child agent has said of the message in progress (chat_feed.go)
 	tools   map[string]*toolRun
 	toolSeq []string
+	calls   int // the tool calls every agent has started, as the sink told them: a turn's record counts its own
 	dialogs []*dialog
 	folds   []*foldAnim
 	expand  []*expandable
@@ -238,11 +257,11 @@ type chatModel struct {
 	hint      string
 	hintUntil time.Time
 
-	cockpit     bool // the page of the whole screen is up: the team's cockpit above the prompt (chat_cockpit.go)
-	cockpitBack bool // a question closed the page: it comes back when the question is answered
-	cockpitTurn bool // this turn has had its say: the cockpit opened by itself, or the person closed it
-	statsOpen   bool
-	statsOffset int
+	agentsOpen   bool // the page of the whole screen is up: the tree of agents above the prompt (chat_agents.go)
+	agentsBack   bool // a question closed the page: it comes back when the question is answered
+	agentsOffset int  // how far the page is scrolled, in lines
+	statsOpen    bool
+	statsOffset  int
 
 	exiting ChatEnd // the chat is ending: it waits for the run that is still going
 	over    bool
@@ -263,7 +282,7 @@ func newChatModel(ctx context.Context, c ChatConfig) *chatModel {
 		c.AnswerAfter = 0
 	}
 	m := &chatModel{c: c, ctx: ctx, scr: c.Screen, k: newChatLook(c.Look), st: state.New(), mem: NewMemory(),
-		tools: map[string]*toolRun{}, runDone: make(chan runEnd, 1), asideDone: make(chan asideEnd, 8)}
+		tools: map[string]*toolRun{}, said: map[string]*strings.Builder{}, runDone: make(chan runEnd, 1), asideDone: make(chan asideEnd, 8)}
 	m.cols, m.rows = c.Screen.Size()
 	m.now = m.clock()
 	m.snap = m.st.SnapshotAt(m.now)
@@ -275,6 +294,9 @@ func newChatModel(ctx context.Context, c ChatConfig) *chatModel {
 			}
 			return m.complete.Complete(line, cursor)
 		})})
+	if c.Draft != "" {
+		m.ed.SetText(c.Draft)
+	}
 	return m
 }
 
@@ -348,6 +370,10 @@ func (m *chatModel) attach(a ChatAttach) {
 	if a.Sessions != nil {
 		m.menus["/resume"] = true
 		cs = append(cs, input.Choices("resume", a.Sessions))
+	}
+	if a.Points != nil && a.RewindTo != nil {
+		m.points = a.Points
+		cs = append(cs, input.ChoicesThen("rewind", a.Points, a.RewindTo))
 	}
 	if len(a.Commands) > 0 {
 		cs = append(cs, input.SlashCommands(a.Commands))
@@ -486,9 +512,6 @@ func (m *chatModel) removeQuestions(drop func(*dialog) bool) {
 			kept = append(kept, d)
 			continue
 		}
-		if t := m.tools[d.toolKey]; t != nil && d.toolKey != "" {
-			t.waited += max(m.clock().Sub(d.shownAt), 0) // the call was waiting for this person, and not at work
-		}
 	}
 	m.dialogs = kept
 	if next := m.question(); next != nil && next != front {
@@ -507,6 +530,9 @@ func (m *chatModel) removeQuestions(drop func(*dialog) bool) {
 }
 
 func (m *chatModel) editorKey(k input.Key) {
+	if m.agentsOpen && m.agentsKey(k) {
+		return
+	}
 	if m.statsOpen {
 		switch {
 		case k.IsRune('t', input.Ctrl), k.Is(input.Esc, 0):
@@ -536,10 +562,6 @@ func (m *chatModel) editorKey(k input.Key) {
 		return
 	}
 	if k.IsRune('g', input.Ctrl) {
-		if m.info.Swarm {
-			m.toggleCockpit()
-			return
-		}
 		m.pageKey("/agents")
 		return
 	}
@@ -633,8 +655,8 @@ func (m *chatModel) interrupt() {
 }
 
 // cancelRun cancels what runs, and with it the questions it asks: the turn's, or the session's while it is being made (a tool server
-// of the project asks whether it may start, and the start waits for the answer). A worker of a swarm outlives a turn, and so does the
-// question it asks: that one is the worker's to ask and the person's to answer (if the worker is cancelled too, it takes its question
+// of the project asks whether it may start, and the start waits for the answer). A child agent outlives a turn, and so does the
+// question it asks: that one is the child's to ask and the person's to answer (if the child is cancelled too, it takes its question
 // back itself).
 func (m *chatModel) cancelRun() {
 	switch {
@@ -712,8 +734,7 @@ func (m *chatModel) submit(text string) {
 		m.quit(ChatQuit)
 		return
 	}
-	if m.running != nil && m.running.kind == runTurn && (text == "/goal pause" || text == "/goal clear" || swarm.StopRequest(text)) {
-		// A request to stop the team (swarm.StopRequest) is not typed ahead either: the turn ends now, and the host stops the team.
+	if m.running != nil && m.running.kind == runTurn && (text == "/goal pause" || text == "/goal clear") {
 		// Stop immediately, then change goal state after Turn and its judge have
 		// returned. Calling the host concurrently would race with the judge.
 		m.queue = append([]queued{{text: text}}, m.queue...)
@@ -727,7 +748,7 @@ func (m *chatModel) submit(text string) {
 	if m.attached && m.page(text) {
 		return
 	}
-	if m.menus[text] && !m.busy() && len(m.queue) == 0 {
+	if (m.menus[text] || text == "/rewind" && m.points != nil && len(m.points()) > 0) && !m.busy() && len(m.queue) == 0 {
 		// `/model` and `/resume` alone would only print where the menu is (or, for /resume, start the last session at once): the person
 		// is shown the menu, as if they had typed the space that opens it.
 		for _, r := range text + " " {
@@ -757,6 +778,8 @@ func isLookCommand(line string) bool {
 	switch f[0] {
 	case "/cost", "/stats", "/context", "/agents", "/help", "/?", "/skills", "/recon", "/status", "/permissions", "/trust", "/allow", "/steer", "/jobs", "/effort":
 		return true
+	case "/browser": // a pointing is a message, which waits for the turn
+		return len(f) < 2 || strings.ToLower(f[1]) != "point"
 	case "/mode", "/mcp":
 		return len(f) == 1
 	}
@@ -821,6 +844,12 @@ func (m *chatModel) drainQueue() {
 		}
 		m.dispatch(q.text)
 	}
+	if m.woken && m.running == nil && m.attached && len(m.queue) == 0 && m.exiting == "" {
+		m.woken = false
+		if h, ok := m.host.(ChatInboxHost); ok {
+			m.startInbox(h)
+		}
+	}
 }
 
 // quit ends the chat: at once when nothing runs, else when what runs has been cancelled and has ended.
@@ -843,7 +872,6 @@ func (m *chatModel) quit(reason ChatEnd) {
 
 func (m *chatModel) startTurn(goal string) {
 	m.turns++
-	m.cockpitTurn = false
 	ctx, cancel := context.WithCancel(m.ctx)
 	r := &run{kind: runTurn, cancel: cancel, started: m.clock(), base: m.totalsNow(), n: m.turns}
 	m.running = r
@@ -858,6 +886,26 @@ func (m *chatModel) startTurn(goal string) {
 			m.runDone <- runEnd{run: r, turn: res}
 		}()
 		res = host.Turn(ctx, goal)
+	}()
+}
+
+// startInbox runs a turn of the main agent on what waits in its inbox (a child agent's report): a turn like a typed one, with no
+// prompt of the person's above it.
+func (m *chatModel) startInbox(h ChatInboxHost) {
+	m.turns++
+	ctx, cancel := context.WithCancel(m.ctx)
+	r := &run{kind: runTurn, cancel: cancel, started: m.clock(), base: m.totalsNow(), n: m.turns}
+	m.running = r
+	go func() {
+		var res TurnResult
+		defer func() {
+			if p := recover(); p != nil {
+				res = TurnResult{Err: fmt.Errorf("the turn panicked: %v", p)}
+			}
+			cancel()
+			m.runDone <- runEnd{run: r, turn: res}
+		}()
+		res = h.Inbox(ctx)
 	}()
 }
 
@@ -935,10 +983,10 @@ const longTurn = 30 * time.Second
 
 func (m *chatModel) turnEnded(r *run, res TurnResult) {
 	m.statsOpen = false
-	m.cockpit, m.cockpitBack = false, false // the answer is written into the scrollback, which the page hides
-	// a turn that was cancelled before the model answered did nothing worth a record
-	if res.Steps > 0 || res.CostUSD+res.ListUSD > 0 {
-		m.block(bkSummary, []cell.Line{m.k.turnSummary(m.since(r.started), res, m.cols)})
+	// a turn that was cancelled before the model answered did nothing worth a record (its cost is the session's, never zero after a first turn)
+	if res.Steps > 0 {
+		calls := max(m.totalsNow().calls-r.base.calls, 0)
+		m.block(bkSummary, []cell.Line{m.k.turnSummary(m.since(r.started), calls, res, m.cols)})
 	}
 	if res.Err == nil && m.since(r.started) >= longTurn && m.c.Bell != nil {
 		m.c.Bell() // a turn of half a minute or more: whoever went to another window hears that it is over
@@ -1007,7 +1055,7 @@ func (m *chatModel) since(t time.Time) time.Duration {
 func (m *chatModel) totalsNow() totalsBase {
 	sn := m.snapshot()
 	t := sn.Totals
-	return totalsBase{prompt: t.Tokens.Prompt(), output: t.Tokens.Output, cost: sn.Spend().Shown(), list: t.ListUSD}
+	return totalsBase{prompt: t.Tokens.Prompt(), output: t.Tokens.Output, cost: sn.Spend().Shown(), list: t.ListUSD, calls: m.calls}
 }
 
 // ---- the scrollback ----
@@ -1030,7 +1078,8 @@ func (m *chatModel) print(kind blockKind, lines []cell.Line) {
 }
 
 // gapBefore says whether a block of this kind is set off from the last one by a blank line. A one-line tool call follows another
-// without one; anything with a body, a prompt and the words of the answer stand apart.
+// without one, and so do the few lines of what a child agent said; anything with a body, a prompt and the words of the answer stand
+// apart.
 func (m *chatModel) gapBefore(kind blockKind) bool {
 	switch m.last {
 	case bkNone:
@@ -1041,8 +1090,8 @@ func (m *chatModel) gapBefore(kind blockKind) bool {
 		return true
 	case bkText:
 		return m.last != bkText
-	case bkTool:
-		return m.last != bkTool && m.last != bkNote
+	case bkTool, bkChild:
+		return m.last != bkTool && m.last != bkNote && m.last != bkChild
 	}
 	return false
 }
@@ -1087,10 +1136,10 @@ func (m *chatModel) draw() error {
 	if m.drawStats() {
 		return m.scr.Flush()
 	}
-	m.autoCockpit()
-	if m.drawCockpit() {
+	if m.drawAgents() {
 		return m.scr.Flush()
 	}
+	m.scr.SetFull(nil)
 	v := m.liveView(tail)
 	out := m.k.liveLines(&v)
 	m.scr.SetLive(out.lines)
@@ -1101,7 +1150,7 @@ func (m *chatModel) draw() error {
 // liveView gathers what the live region shows.
 func (m *chatModel) liveView(tail []cell.Line) liveView {
 	sn := m.snapshot()
-	v := liveView{cols: m.cols, rows: m.rows, frame: m.frame, tail: tail, snap: sn, agent: "", team: m.info.Swarm,
+	v := liveView{cols: m.cols, rows: m.rows, frame: m.frame, tail: tail, snap: sn, agent: "", agents: sn.Tree().Total > 0,
 		ed: m.ed.View(m.edWidthOr()), queue: m.queueTexts(), hint: m.hint}
 	if m.host != nil {
 		v.mode = m.host.Mode()
@@ -1111,7 +1160,7 @@ func (m *chatModel) liveView(tail []cell.Line) liveView {
 	for _, key := range m.toolSeq {
 		if t := m.tools[key]; t != nil {
 			v.tools = append(v.tools, toolView{agent: t.agent, title: toolTitle(t.name), summary: toolSummary(t.name, t.input, m.info.Cwd),
-				elapsed: m.since(t.since), asking: t.asking, worker: !m.isMain(t.agent)})
+				elapsed: m.since(t.since), asking: t.asking, child: !m.isMain(t.agent)})
 		}
 	}
 	if len(m.folds) > 0 {
@@ -1147,9 +1196,11 @@ func (m *chatModel) queueTexts() []string {
 // dialogView renders the selected permission question within available width and height and
 // captures its current options and armed state.
 func (m *chatModel) dialogView(d *dialog) *dialogView {
-	title, body := m.k.requestBody(d.q.req, m.callOf(d.q.req), widget.BoxInnerWidth(m.cols, widget.BoxHardWrap()), m.info.Cwd, d.current)
-	body, _ = m.k.fitBody(body, m.dialogRows())
-	return &dialogView{title: title, body: body, options: d.opts, sel: d.sel, armed: d.armed(m.clock()), more: len(m.dialogs) - 1}
+	w := widget.BoxInnerWidth(m.cols, widget.BoxHardWrap())
+	title, body := m.k.requestBody(d.q.req, m.callOf(d.q.req), w, m.placeOf(d.q.req.Agent), d.current)
+	body, _ = m.k.fitBody(body, m.dialogRows(d.opts), w)
+	cancels := m.busy() && (d.q.req.Agent == "" || m.isMain(d.q.req.Agent)) // as cancelRun takes them
+	return &dialogView{title: title, body: body, options: d.opts, sel: d.sel, armed: d.armed(m.clock()), more: len(m.dialogs) - 1, cancels: cancels}
 }
 
 // statusView is what the status line says: what the agent is doing, for how long, and what this turn has used.
@@ -1160,8 +1211,12 @@ func (m *chatModel) statusView(sn *state.Snapshot) statusView {
 		s.kind = statusStarting
 		return s
 	case m.running == nil:
+		if n := sn.Tree().Working; n > 0 { // children outlive the turn that started them
+			s.kind, s.agents = statusAgents, n
+		}
 		return s
 	}
+	s.agents = sn.Tree().Working
 	r := m.running
 	s.seed = r.n
 	s.elapsed = m.since(r.started)
@@ -1191,6 +1246,9 @@ func (m *chatModel) statusView(sn *state.Snapshot) statusView {
 	if len(m.tools) > 0 {
 		s.kind = statusTool
 		s.detail = m.toolDetail()
+		if m.waitingForChildren() {
+			s.kind, s.detail = statusWaiting, ""
+		}
 	}
 	if m.question() != nil || len(sn.Perms.Pending) > 0 {
 		s.kind = statusAsking
@@ -1200,7 +1258,28 @@ func (m *chatModel) statusView(sn *state.Snapshot) statusView {
 			s.waiting = d
 		}
 	}
+	if a, ok := sn.Focused(""); ok && a.Outage.Active() && (s.kind == statusThinking || s.kind == statusCompacting) {
+		now := m.clock()
+		s.kind, s.down, s.waiting, s.retry = statusDown, a.Outage.Reason(), max(now.Sub(a.Outage.Since), 0), max(a.Outage.Next.Sub(now), 0)
+	}
 	return s
+}
+
+// waitingForChildren reports whether every call of the main agent that runs is a wait of the agent tool: the main agent waits for
+// its children, which is what the status line says, not that a tool runs.
+func (m *chatModel) waitingForChildren() bool {
+	n := 0
+	for _, key := range m.toolSeq {
+		t := m.tools[key]
+		if t == nil || !m.isMain(t.agent) {
+			continue
+		}
+		if t.name != "agent" || agentAction(t.input) != "wait" {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // toolDetail names what is running: the tool, or how many.

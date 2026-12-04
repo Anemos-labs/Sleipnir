@@ -129,36 +129,8 @@
       "reason": "the housekeeping of the data directory: set in the user's configuration file or a SLEIPNIR_STORAGE_* variable in both interfaces (a project file cannot set it); Settings > Configuration shows the effective value and its file read-only, as `sleipnir config` does, and the command runner of the page runs `sleipnir storage clean` as the terminal does"
     },
     {
-      "item": "swarm.max_concurrent_requests",
-      "reason": "a request limit of the swarm: a file or SLEIPNIR_SWARM_MAX_CONCURRENT_REQUESTS in both interfaces; the governor line of the HUD shows its effect and Configuration its value"
-    },
-    {
-      "item": "swarm.max_verifies",
-      "reason": "how many verify gates the workers run at once: a file in both interfaces; the verify lane of the board shows its effect and Configuration its value"
-    },
-    {
-      "item": "swarm.max_workers",
-      "reason": "the ceiling on the team size: a file or SLEIPNIR_SWARM_MAX_WORKERS in both interfaces; the worker steppers of the New session dialog and of Team & run stop at it, and Configuration shows it"
-    },
-    {
-      "item": "swarm.merge_batch",
-      "reason": "how many waiting submissions the worktree merge queue verifies together: a file in both interfaces; the merge queue panels show each merge, and Configuration its value"
-    },
-    {
-      "item": "swarm.model_concurrency.*",
-      "reason": "a request limit per model: a file in both interfaces; the governor line of the HUD shows its effect and Configuration its value"
-    },
-    {
-      "item": "swarm.pool_max",
-      "reason": "how many members of a role form one parent's pool: a file or SLEIPNIR_SWARM_POOL_MAX in both interfaces; the pools on the board show its effect and Configuration its value"
-    },
-    {
-      "item": "swarm.push_progress",
-      "reason": "off by default, because it publishes the work: swarm.push_progress = true in a configuration file turns it on in both interfaces; the notice of the first push names the remote branch in both, and Configuration shows its value"
-    },
-    {
-      "item": "swarm.requests_per_minute",
-      "reason": "a request limit of the swarm: a file or SLEIPNIR_SWARM_REQUESTS_PER_MINUTE in both interfaces; the governor line of the HUD shows its effect and Configuration its value"
+      "item": "tools.browser_path",
+      "reason": "limit of the tools: set in a configuration file or SLEIPNIR_TOOLS_BROWSER_PATH in both interfaces; Settings > Configuration shows the effective value and its file read-only, and the Plugins page's Browser entry says where a browser was found and how to install one"
     },
     {
       "item": "tools.builtin_skills",
@@ -211,22 +183,6 @@
       "reason": "after how many seconds the browser notification of a waiting question comes; part of that browser feature, kept in localStorage"
     },
     {
-      "item": "browser:look.seg:navmode",
-      "reason": "icons or wide labels in the left rail; the layout of this browser's page"
-    },
-    {
-      "item": "browser:look.seg:radiomode",
-      "reason": "opens or collapses the Radio rail; the layout of this browser's page"
-    },
-    {
-      "item": "browser:look.do:railreset",
-      "reason": "resets the Radio rail's width; the layout of this browser's page"
-    },
-    {
-      "item": "state:run.do:teams",
-      "reason": "opens the saved teams of Team & run: save the running team under a name, start again as a saved one, copy or download one, import one; the files of .sleipnir/teams and ~/.sleipnir/teams, which the terminal reads with --team NAME and edits with /team, not configuration"
-    },
-    {
       "item": "state:models.seg:effort",
       "reason": "the reasoning effort of the session; the terminal has /effort, and no configuration key holds it"
     },
@@ -243,43 +199,27 @@
       "reason": "sign a stored provider key out, or show the command that signs one in: the key store (auth.json), which `sleipnir login` and `logout` edit; it is not configuration"
     },
     {
-      "item": "state:look.do:dash-edit",
-      "reason": "unlocks the Cockpit's cards to move, resize, add and hide them (every page of the web page has the same Customise button); the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
+      "item": "state:budget.do:budget",
+      "reason": "sets the running session's budget for the turns from now on; the terminal has /budget, and --budget-usd at the start, neither of which is a configuration key"
     },
     {
-      "item": "state:look.do:dash-reset",
-      "reason": "puts back the Cockpit's default layout of cards; the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
+      "item": "state:budget.do:budget-off",
+      "reason": "removes the running session's budget; the terminal has /budget off"
     },
     {
-      "item": "state:look.do:layout-export",
-      "reason": "saves the layout of every page as a JSON file, to move it to another machine; the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
+      "item": "state:budget.id:bIn",
+      "reason": "the amount the Budget page sets for the running session; the terminal types it after /budget"
     },
     {
-      "item": "state:look.do:layout-import",
-      "reason": "replaces the layout of every page with one exported before; the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
+      "item": "state:agents.do:agents-stage",
+      "reason": "stages a delegation policy for the session's next start; the terminal starts again with /restart and the --agents-max, --agents-depth, --agent-model and --no-agents flags"
     },
     {
-      "item": "state:look.id:layoutFile",
-      "reason": "the file chooser of Import layout; the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
-    },
-    {
-      "item": "state:look.do:layout-reset-all",
-      "reason": "puts back the default layout of every page, the header and the Radio rail; the card layout of the web page, a file of its own (~/.sleipnir/web-layout.json, GET/PUT/DELETE /api/layout) that only the web page reads; the terminal's chat program lays out its panels itself"
-    },
-    {
-      "item": "state:look.do:chrome-menu",
-      "reason": "hides widgets of the header and the status bar and collapses or hides the parts of the Radio rail; the terminal's header and footer are drawn by the chat program, and the layout is the card layout of the web page, a file of its own"
+      "item": "browser:look.id:lookTheme",
+      "reason": "the page's colour theme, kept by the browser; the terminal draws in the terminal's own colours"
     }
   ],
   "gaps": [
-    {
-      "item": "permissions.manager_answers_after",
-      "reason": "set for each session by the New session dialog's \"when you are away\" control (--manager-answers-after, --manager-answers-up-to); Settings has no control for the configuration's default yet"
-    },
-    {
-      "item": "permissions.manager_answers_up_to",
-      "reason": "set for each session by the New session dialog's \"when you are away\" control (--manager-answers-after, --manager-answers-up-to); Settings has no control for the configuration's default yet"
-    },
     {
       "item": "plugins.enabled.*",
       "reason": "switched on the Plugins page (a view, tested in plugins.test.mjs), which the Settings inventory does not read"

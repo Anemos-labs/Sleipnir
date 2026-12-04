@@ -1,9 +1,9 @@
 steps     records=27  bytes=980564   sha256=7ad0663ca3aa813adf93918dfea266cfffeadcdd20093d5af0b4055687e0dc10
 tokens    records=27  bytes=1058487  sha256=357a2d948a008ea78b56d6403d8a671c90738ae767a101be8ff114090d59f613
-groups    records=1   bytes=422092   sha256=ef6056b79a1d1f5cd196ad1e8efa48abef6baaf79e8c0e3649f54e6aec955ad7
+groups    records=1   bytes=420130   sha256=19da41786faae83e60aa88f3db13691e581393a15e4e56129e554cd9da5a3425
 sft       records=9   bytes=397800   sha256=b8f91dd653862cce493df0bc5a347e0970eeb7f05cc696c1629e6f29e4cd62aa
 dpo       records=0   bytes=0        sha256=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 kto       records=27  bytes=980304   sha256=044f79e2ad31b950589eb537bd6ca0aca2475f44e5cf1a888607ce28596e89a9
-atif      records=1   bytes=1152114  sha256=e58cd67c30933a65f4489ce32bf59dbb7760170cdc02421a4d336ccae4c50890
-canonical records=1   bytes=2146494  sha256=d13691c371cf323dc9f6bf5c9bdc5a81a499e69f62961b887d11f8eb85975aca
-canonical records=1   bytes=1341207  sha256=b7df9f2a58f8df7b3492e81ec8757c4b00937988da3ea57fe0692d315804ca3d (dedup, table in stream)
+atif      records=1   bytes=1151959  sha256=5144e9eafcaab247b08b9ded519b9023827d1d1ee66f5eaeef0dff40c1d0e91d
+canonical records=1   bytes=2146339  sha256=a5edb53f6f09253bace64f5118a1c2b03f775d251c004d2f842102cd237806a9
+canonical records=1   bytes=1341052  sha256=ab6fa7ee5c2d1f899b04944c28c5991072d7397b12b927abffa31caad4df6c91 (dedup, table in stream)

@@ -3,7 +3,6 @@ package tooleval
 import (
 	"context"
 	"fmt"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,8 +30,8 @@ type Options struct {
 	Parallel int
 	// MaxTokens bounds an answer (default 8192).
 	MaxTokens int
-	// Base gives the prompt of a role in a team (default: Base). A run asks for each once.
-	Base func(ctx context.Context, role string, team []string) (*core.Prompt, error)
+	// Base gives the main agent's first prompt (default: Base). A run asks for it once, when a case is played on it.
+	Base func(ctx context.Context) (*core.Prompt, error)
 	// OnSample sees each sample as it is checked.
 	OnSample func(Sample)
 }
@@ -120,17 +119,16 @@ func Run(ctx context.Context, models []Model, cases []Case, variants []Variant, 
 	if opts.Base == nil {
 		opts.Base = Base
 	}
-	bases := map[string]*core.Prompt{} // baseKey to the prompt
+	var base *core.Prompt // the main agent's prompt, asked for once when a case is played on it
 	for _, c := range cases {
-		k := baseKey(c)
-		if _, ok := bases[k]; ok || c.Prompt != nil {
-			continue
+		if c.Prompt == nil {
+			b, err := opts.Base(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("tooleval: the %s agent's prompt: %w", Main, err)
+			}
+			base = b
+			break
 		}
-		b, err := opts.Base(ctx, roleOf(c), c.Team)
-		if err != nil {
-			return nil, fmt.Errorf("tooleval: the %s prompt: %w", k, err)
-		}
-		bases[k] = b
 	}
 	type job struct {
 		m      Model
@@ -147,8 +145,8 @@ func Run(ctx context.Context, models []Model, cases []Case, variants []Variant, 
 	for _, v := range variants {
 		vr := VariantReport{Name: v.Name, Tools: map[string]int{}}
 		var all []core.ToolSpec // every tool of the prompts asked, each name once
-		for _, k := range sortedKeys(bases) {
-			all = append(all, bases[k].Tools...)
+		if base != nil {
+			all = append(all, base.Tools...)
 		}
 		for _, c := range cases {
 			if c.Prompt != nil {
@@ -165,7 +163,7 @@ func Run(ctx context.Context, models []Model, cases []Case, variants []Variant, 
 		}
 		rep.Variants = append(rep.Variants, vr)
 		for _, c := range cases {
-			p, err := Build(bases[baseKey(c)], c, v)
+			p, err := Build(base, c, v)
 			if err != nil {
 				return nil, err
 			}
@@ -208,16 +206,6 @@ func Run(ctx context.Context, models []Model, cases []Case, variants []Variant, 
 	return rep, nil
 }
 
-// sortedKeys is the keys of m in order.
-func sortedKeys(m map[string]*core.Prompt) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // unique is tools with each name once, the first kept.
 func unique(tools []core.ToolSpec) []core.ToolSpec {
 	seen := map[string]bool{}
@@ -229,14 +217,6 @@ func unique(tools []core.ToolSpec) []core.ToolSpec {
 		}
 	}
 	return out
-}
-
-// baseKey names the base prompt of c: its role, and its team when it names one.
-func baseKey(c Case) string {
-	if len(c.Team) == 0 {
-		return roleOf(c)
-	}
-	return roleOf(c) + " (team " + strings.Join(c.Team, ",") + ")"
 }
 
 // ask sends one prompt to m, again on an error worth retrying, and checks the answer.

@@ -6,9 +6,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/anemos-labs/sleipnir/internal/perm"
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
 )
 
 // Job is one scheduled goal.
@@ -32,6 +36,43 @@ type Job struct {
 	Check string `json:"check,omitempty"`
 	// CheckSum is the digest of what Check printed before the last successful run; a changed Check forgets it.
 	CheckSum string `json:"check_sum,omitempty"`
+	// Git is the git mode of the run (--git): what it may publish to a code host. Empty is the configuration's permissions.git, as
+	// for every job written before jobs kept one. A job added from a session keeps that session's mode, or a stricter one.
+	Git string `json:"git,omitempty"`
+	// Sandbox is the container the run's commands run in (--sandbox: docker or docker=IMAGE), empty for none; SandboxNetwork lets
+	// them use the network (--sandbox-network). A job added from a sandboxed session keeps the session's sandbox.
+	Sandbox        string `json:"sandbox,omitempty"`
+	SandboxNetwork bool   `json:"sandbox_network,omitempty"`
+}
+
+// Limits says what the job's runs may publish and where their commands run, for a listing, with GitHub access named as the web
+// page names it: "GitHub access Off (--git local)", "GitHub access as configured", and the sandbox when there is one.
+func (j Job) Limits() string {
+	s := "GitHub access as configured"
+	if j.Git != "" {
+		s = "GitHub access " + perm.GitName(j.Git) + " (--git " + j.Git + ")"
+	}
+	if j.Sandbox != "" {
+		s += ", sandbox " + j.Sandbox
+		if j.SandboxNetwork {
+			s += " with network"
+		}
+	}
+	return s
+}
+
+// checkLimits refuses a git mode or a sandbox that a run would not start with.
+func checkLimits(j Job) error {
+	if j.Git != "" && !slices.Contains(perm.GitModes, j.Git) {
+		return fmt.Errorf("git is %s, or empty for the configuration's", strings.Join(perm.GitModes, ", "))
+	}
+	if _, err := sandbox.Parse(j.Sandbox); err != nil {
+		return err
+	}
+	if j.SandboxNetwork && j.Sandbox == "" {
+		return errors.New("--sandbox-network needs --sandbox")
+	}
+	return nil
 }
 
 // ErrNoJob is the error of a change to a job that is not in the file.
@@ -90,6 +131,9 @@ func (s Store) Add(j Job, now time.Time) (Job, error) {
 	}
 	if strings.TrimSpace(j.Goal) == "" {
 		return Job{}, errors.New("a job needs a goal")
+	}
+	if err := checkLimits(j); err != nil {
+		return Job{}, err
 	}
 	unlock, err := s.writeLock()
 	if err != nil {
@@ -163,6 +207,9 @@ func (s Store) Update(id string, fn func(*Job)) (Job, error) {
 		}
 		if strings.TrimSpace(j.Goal) == "" {
 			return errors.New("a job needs a goal")
+		}
+		if err := checkLimits(*j); err != nil {
+			return err
 		}
 		if j.Check != before.Check {
 			j.CheckSum = "" // a new check has printed nothing yet: its first look runs the job

@@ -2,8 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -71,6 +69,14 @@ func TestAPinnedSessionReopensWhenTheServerStarts(t *testing.T) {
 	if back.ID == "" || !back.Pinned || back.Name != "shop" {
 		t.Fatalf("the pinned session did not come back pinned and named: %+v", tabs)
 	}
+	for _, tb := range tabs {
+		if tb.ID != back.ID && tb.Order <= back.Order {
+			t.Fatalf("the fresh tab (order %d) is listed before the pinned session (order %d)", tb.Order, back.Order)
+		}
+	}
+	if list := r2.h.Tabs(); len(list) != 2 || list[0].ID != back.ID {
+		t.Fatalf("the server's list of tabs is not in strip order: %+v", list)
+	}
 	if s := r2.h.tab(back.ID).session(); s == nil || !s.Resumed() {
 		t.Fatal("the reopened tab did not resume the pinned session")
 	}
@@ -89,29 +95,21 @@ func TestAPinnedSessionReopensWhenTheServerStarts(t *testing.T) {
 	}
 }
 
-// A pinned session that would raise a privilege the person did not confirm when they pinned it (here: a verify command written into
-// the pin list by hand differs from the one the session runs) is not reopened by itself, and stays pinned; a pin of a session that is
-// no longer recorded is dropped.
-func TestAPinnedSessionThatNeedsAConfirmationIsNotReopened(t *testing.T) {
+// A pin of a session that is no longer recorded is dropped when the server starts; the pins of recorded sessions stay.
+func TestAPinOfASessionNoLongerRecordedIsDropped(t *testing.T) {
 	project := webWorld(t)
-	if err := os.WriteFile(filepath.Join(project, "gate.sh"), []byte("exit 0\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
 	_, base := newWebModel(t, sayScript("ok"))
-	d := soloDefaults(project)
-	d.Verify = "sh " + filepath.Join(project, "gate.sh")
-	r := newWebRig(t, d, base)
+	r := newWebRig(t, soloDefaults(project), base)
 	tab := r.ready("")
 	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
 	r.waitEv(tab.ID, "final", nil)
 	r.stop()
 	gone := "20200101-000000-abcdef"
-	for _, p := range []session.Pin{{ID: tab.SID, Verify: "sh other.sh"}, {ID: gone}} {
+	for _, p := range []session.Pin{{ID: tab.SID}, {ID: gone}} {
 		if err := session.SetPin("", p); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// the next server runs no verify command: the session's own would be raised, and the pin confirmed another
 	r2 := newWebRig(t, soloDefaults(project), base)
 	r2.ready("")
 	deadline := time.Now().Add(webGuard)
@@ -121,11 +119,8 @@ func TestAPinnedSessionThatNeedsAConfirmationIsNotReopened(t *testing.T) {
 	if session.Pinned("", gone) {
 		t.Fatal("the pin of a session that is not recorded was kept")
 	}
-	if tabs := r2.waitTabs(1); tabs[0].SID == tab.SID {
-		t.Fatalf("a pinned session that needs a confirmation was reopened: %+v", tabs)
-	}
 	if !session.Pinned("", tab.SID) {
-		t.Fatal("a pinned session that was not reopened lost its pin")
+		t.Fatal("the pin of a recorded session was dropped")
 	}
 }
 

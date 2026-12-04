@@ -26,7 +26,7 @@ func Scenarios() []Scenario {
 			with(func(w *Workload) { w.StepsMean, w.StepsStd = 8, 3 })},
 		{"long tasks", "~90 work steps per task: compaction dominates",
 			with(func(w *Workload) { w.StepsMean, w.StepsStd = 90, 25 })},
-		{"cold launches", "three swarm launches separated by 12 idle minutes (every launch starts cold)",
+		{"cold launches", "three launches separated by 12 idle minutes (every launch starts cold)",
 			with(func(w *Workload) { w.Waves = 3 })},
 		{"small repo", "a cold agent needs only ~6k tokens / 3 calls to orient: little for the pin to replace",
 			with(func(w *Workload) { w.ExploreTokens, w.ExploreSteps = 6000, 3 })},
@@ -74,7 +74,7 @@ func RunScenario(name string, w Workload, p Provider) Row {
 func ScenarioTable(agents int, p Provider) (string, []Row) {
 	var rows []Row
 	var b strings.Builder
-	fmt.Fprintf(&b, "provider: %s\n%d workers, %d tasks\n\n", p.Name, agents, agents*2)
+	fmt.Fprintf(&b, "provider: %s\n%d agents, %d tasks\n\n", p.Name, agents, agents*2)
 	fmt.Fprintf(&b, "%-16s %10s %10s %10s %9s %9s %8s %8s\n", "scenario", "naive", "naive+sum", "sleipnir", "vs naive", "vs n+sum", "ctx n/s", "wall n/s")
 	for _, sc := range Scenarios() {
 		r := RunScenario(sc.Name, sc.Make(agents), p)
@@ -100,7 +100,7 @@ func PinSweep(agents int, p Provider, totals []int) (string, []PinPoint) {
 	var pts []PinPoint
 	var b strings.Builder
 	base := DefaultWorkload(agents)
-	fmt.Fprintf(&b, "provider: %s\n%d workers, cold agents read %dk tokens to orient\n\n", p.Name, agents, base.ExploreTokens/1000)
+	fmt.Fprintf(&b, "provider: %s\n%d agents, cold agents read %dk tokens to orient\n\n", p.Name, agents, base.ExploreTokens/1000)
 	fmt.Fprintf(&b, "%-10s %-10s %-8s %10s %10s\n", "pins(k)", "shared/role", "vs pin/explore", "vs naive", "vs n+sum")
 	for _, tot := range totals {
 		w := base
@@ -114,10 +114,10 @@ func PinSweep(agents int, p Provider, totals []int) (string, []PinPoint) {
 	return b.String(), pts
 }
 
-// AgentSweep shows how the advantage scales with swarm size.
+// AgentSweep shows how the advantage scales with the number of child agents.
 func AgentSweep(p Provider, counts []int) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "provider: %s\n\n%-8s %10s %10s %10s %9s %9s\n", p.Name, "workers", "naive", "naive+sum", "sleipnir", "vs naive", "vs n+sum")
+	fmt.Fprintf(&b, "provider: %s\n\n%-8s %10s %10s %10s %9s %9s\n", p.Name, "agents", "naive", "naive+sum", "sleipnir", "vs naive", "vs n+sum")
 	for _, n := range counts {
 		r := RunScenario("agents", DefaultWorkload(n), p)
 		fmt.Fprintf(&b, "%-8d %9.1fM %9.1fM %9.1fM %+8.0f%% %+8.0f%%\n", n, r.NaiveITE/1e6, r.SummaryITE/1e6, r.LayeredITE/1e6, r.VsNaive, r.VsSummary)

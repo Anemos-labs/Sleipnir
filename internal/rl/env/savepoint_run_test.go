@@ -219,14 +219,14 @@ func TestRewindAndTheSavepointsAResumeAccepts(t *testing.T) {
 
 // What is left of a budget after a resume: never below one, never turned off.
 func TestRemainingBudget(t *testing.T) {
-	b := remainingBudget(rl.Budget{Steps: 10, Requests: 20, WallS: 60}, spend{requests: 25, main: 4}, true)
+	b := remainingBudget(rl.Budget{Steps: 10, Requests: 20, WallS: 60}, spend{requests: 25, main: 4})
 	if b.Requests != 1 || b.Steps != 6 || b.WallS != 60 {
-		t.Errorf("single agent: %+v", b)
+		t.Errorf("remaining: %+v", b)
 	}
-	if b := remainingBudget(rl.Budget{Steps: 10}, spend{main: 4}, false); b.Steps != 10 {
-		t.Errorf("a team's members count steps per run: %+v", b)
+	if b := remainingBudget(rl.Budget{Steps: 3}, spend{main: 4}); b.Steps != 1 {
+		t.Errorf("a used-up step budget stays at one: %+v", b)
 	}
-	if b := remainingBudget(rl.Budget{}, spend{requests: 5, main: 5}, true); b.Requests != 0 || b.Steps != 0 {
+	if b := remainingBudget(rl.Budget{}, spend{requests: 5, main: 5}); b.Requests != 0 || b.Steps != 0 {
 		t.Errorf("an open budget stays open: %+v", b)
 	}
 }

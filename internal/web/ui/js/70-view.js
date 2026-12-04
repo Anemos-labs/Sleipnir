@@ -74,13 +74,8 @@
   const split = s => s ? s.split(/\s+/).filter(Boolean) : [];
   function hotOf(el) {
     const ag = new Set(), task = new Set(), file = new Set(); let n = el;
-    ag.add; split(n.getAttribute('data-ag')).forEach(x => ag.add(x)); split(n.getAttribute('data-task')).forEach(x => task.add(x)); split(n.getAttribute('data-file')).forEach(x => file.add(x));
-    const S = SL.sessions.active, m = S && S.m;
-    if (m) {
-      task.forEach(t => { const T = m.tasks[t]; if (T && T.owner) ag.add(T.owner); });
-      Array.from(ag).forEach(a => m.torder.forEach(t => { if (m.tasks[t].owner === a) task.add(t); }));
-      file.forEach(f => { const o = SL.fileOwner && SL.fileOwner(f); if (o) ag.add(o); });
-    }
+    split(n.getAttribute('data-ag')).forEach(x => ag.add(x)); split(n.getAttribute('data-task')).forEach(x => task.add(x)); split(n.getAttribute('data-file')).forEach(x => file.add(x));
+    file.forEach(f => { const o = SL.fileOwner && SL.fileOwner(f); if (o) ag.add(o); });
     return { ag, task, file };
   }
   /** Apply .hot / .dimmed to every linkable element for the pointer target (or the selected agent). */
@@ -96,8 +91,8 @@
   }
   function setHover(el) { if (L.hover === el) return; L.hover = el; apply(); }
   function select(id) { L.sel = id || null; apply(); }
-  /** The pointer and the focus over a linkable source (a stall, a leg, a gantt row, a mail row, a task card ...) light up what it is
-   *  linked to; nothing else changes (the view clock never depends on where the pointer is). */
+  /** The pointer and the focus over a linkable source (an agent's card, a row of the Agents tab, a file, a tool row ...) light up what
+   *  it is linked to; nothing else changes (the view clock never depends on where the pointer is). */
   function bind(scope) {
     const app = document.getElementById('app');
     scope.listen(app, 'pointerover', e => {

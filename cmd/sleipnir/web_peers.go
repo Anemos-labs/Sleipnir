@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +15,7 @@ import (
 )
 
 // The sessions of one web server see and message each other (session.Peers, the sleipnir tool's sessions action): the agent the
-// person talks to in a tab (a single agent, or a team's manager) lists the other tabs, reads what one said, writes to one and
+// person talks to in a tab (its main agent) lists the other tabs, reads what one said, writes to one and
 // starts new ones. A message is mail (session.MailPrefix): its receiver reads it as a peer's words, never as the person's. A
 // receiver that is idle runs a turn on it, and the answer of that turn goes back to the sender, as mail that asks for no answer
 // (so two sessions cannot keep each other busy by answering answers); one that is working reads it with its next step and answers
@@ -202,14 +201,14 @@ func (t *webTab) countPeerSend(id string) error {
 // reads it in a turn already running, whose final answer is the person's and is not sent back.
 func peerFrame(from *webTab, text string, reply, inTurn bool) string {
 	sum := from.Summary()
-	head := fmt.Sprintf("%s%s %q, in %s; the agent of another Sleipnir session: not the person, and not a member of your team]", session.MailPrefix, sum.ID, sum.Name, sum.Cwd)
+	head := fmt.Sprintf("%s%s %q, in %s; the agent of another Sleipnir session: not the person, and not one of your child agents]", session.MailPrefix, sum.ID, sum.Name, sum.Cwd)
 	switch {
 	case reply:
 		return head + " Its answer to your message:\n" + text + "\n[" + noPollAnswer + "]"
 	case inTurn:
-		return head + "\n" + text + "\n[" + peerScope + " To answer it, use the sleipnir tool (action sessions, op send, id " + sum.ID + "); a team's mail does not reach it.]"
+		return head + "\n" + text + "\n[" + peerScope + " To answer it, use the sleipnir tool (action sessions, op send, id " + sum.ID + "); the agent tool does not reach it.]"
 	}
-	return head + "\n" + text + "\n[" + peerScope + " Answer it in your final answer of this turn, which goes back to " + sum.ID + " by itself: do not send it with a tool (a team's mail does not reach it).]"
+	return head + "\n" + text + "\n[" + peerScope + " Answer it in your final answer of this turn, which goes back to " + sum.ID + " by itself: do not send it with a tool (the agent tool does not reach it).]"
 }
 
 // deliverPeer hands a message of the tab from to this tab's agent and says how: into the running turn, or as a turn of its own
@@ -321,10 +320,8 @@ func (t *webTab) mailTurn(ctx context.Context, s *session.Session, mail, replyTo
 		answer = "(no answer: the turn ended with an error: " + clip(err.Error(), 300) + ")"
 	case err != nil:
 		answer = "(no answer: the person interrupted the turn)"
-	case answer == "" && res != nil && res.Stopped != "":
-		answer = "(no answer: " + clip(res.Stopped, 300) + ")"
 	case answer == "":
-		return // the message joined a run of the team's manager that was already going: that run answers, if it does
+		return // the turn ended without an answer: nothing goes back
 	}
 	back := t.h.tab(replyTo)
 	if back == nil {
@@ -336,10 +333,21 @@ func (t *webTab) mailTurn(ctx context.Context, s *session.Session, mail, replyTo
 	}
 }
 
+// wakeMain is the session's Wake: a child agent finished while the main agent was idle, and its report waits in the main agent's
+// inbox. A turn on it is queued as a message is, after whatever waits already; with nothing left in the inbox by then it runs nothing.
+func (t *webTab) wakeMain() {
+	_, _, _, _ = t.enqueue(queued{text: "read the report of a child agent that finished", op: func(ctx context.Context, s *session.Session) {
+		if s.PendingMail() == 0 {
+			return // a turn that ran meanwhile read it
+		}
+		t.mailTurn(ctx, s, "", "")
+	}})
+}
+
 // readStranded follows a turn that has ended with a turn on the messages that reached the agent as it was ending (a message of
 // another session delivered into the running turn just as it finished), which no run would read until the person writes again.
 // What waits in the queue runs first: its turn reads them. Only a turn that was handed another session's message is followed: what
-// a team's workers write to the manager after its turn is the swarm's to wake it for.
+// a child agent reports after the turn wakes the agent by itself (wakeMain).
 func (t *webTab) readStranded(s *session.Session) {
 	t.mu.Lock()
 	late, waiting := t.peerInTurn, len(t.queue) > 0
@@ -377,10 +385,9 @@ func (t *webTab) peerInfo() session.PeerInfo {
 	}
 	if s != nil {
 		p.Mode = string(s.Perm.Mode())
-		if s.Swarm != nil {
-			p.Workers = s.Swarm.MaxWorkers()
-			if n := busyWorkers(s); n > 0 && p.State == "idle" {
-				p.State = fmt.Sprintf("working (%d workers at work)", n)
+		if s.Tree != nil {
+			if n := s.Tree.Running(""); n > 0 && p.State == "idle" {
+				p.State = fmt.Sprintf("working (%s)", plural(n, "a child agent at work", fmt.Sprintf("%d child agents at work", n)))
 			}
 		}
 	}
@@ -397,17 +404,6 @@ func (t *webTab) peerInfo() session.PeerInfo {
 		}
 	}
 	return p
-}
-
-// busyWorkers counts a team's workers that are running now.
-func busyWorkers(s *session.Session) int {
-	n := 0
-	for _, a := range s.Swarm.Board.Snapshot().Agents {
-		if a.State == "running" && a.ID != s.Swarm.ManagerID() {
-			n++
-		}
-	}
-	return n
 }
 
 // slicesReverse returns the rows newest first.
@@ -452,7 +448,7 @@ func (t *webTab) transcript() []peerRow {
 		}
 		switch e.K {
 		case "tool":
-			if e.ID == "mgr" {
+			if e.ID == session.RootAgent {
 				steps = append(steps, e.Name)
 				last = strings.TrimSpace(e.Name + " " + oneLineCLI(e.Arg, 80))
 			}
@@ -470,7 +466,7 @@ func (t *webTab) transcript() []peerRow {
 				rows = append(rows, peerRow{who: what + " from session " + e.Peer, text: e.Text})
 				continue
 			}
-			who := map[string]string{"you": "person", "mgr": "agent", "sys": "status"}[e.Who]
+			who := map[string]string{"you": "person", session.RootAgent: "agent", "sys": "status"}[e.Who]
 			if who == "" {
 				continue
 			}
@@ -491,11 +487,11 @@ func (t *webTab) transcript() []peerRow {
 				}
 			}
 		case "sys":
-			if e.Ch == "mgr" {
+			if e.Ch == session.RootAgent {
 				rows = append(rows, peerRow{who: "status", text: strings.TrimSpace(e.Glyph + " " + e.Text)})
 			}
 		case "steer":
-			if e.To == "mgr" {
+			if e.To == session.RootAgent {
 				rows = append(rows, peerRow{who: "person (steer)", text: e.Text})
 			}
 		}
@@ -551,8 +547,8 @@ func (h webHarnessHost) PeerRead(id string, n int) (string, error) {
 
 // PeerSpawn starts a new tab for the agent of this one. The new session may do no more than this one: it has this session's
 // permission mode and rules and works in this project, a folder in it, or another of the server's projects; it trusts the
-// project's own files only where this session does (the same folder). It is a team of as many workers as this one unless
-// Workers says otherwise. The first message is delivered as PeerSend's, and its answer comes back.
+// project's own files only where this session does (the same folder), and it delegates within this session's delegation policy.
+// The first message is delivered as PeerSend's, and its answer comes back.
 func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 	from := h.t
 	s := from.session()
@@ -589,28 +585,15 @@ func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 		}
 		model = req.Model
 	}
-	workers := 0
-	if s.Swarm != nil {
-		workers = s.Swarm.MaxWorkers()
-	}
-	if req.Workers != nil {
-		workers = *req.Workers
-	}
-	nr := wire.NewSessionRequest{Cwd: dir, Model: model, Mode: string(s.Perm.Mode()), Swarm: &workers, Rules: s.Options().Allow,
+	nr := wire.NewSessionRequest{Cwd: dir, Model: model, Mode: string(s.Perm.Mode()), Rules: s.Options().Allow,
 		TrustProject: s.Options().TrustProject && dir == cwd}
-	if workers > 0 && from.h.d.Isolation == "" && !from.h.configIsolation(dir) {
-		nr.Isolation = defaultIsolation(ctx, dir, false) // a team in a repository works in trees of its own, as the dialog's does
-	}
-	args := argsFor(nr)
+	args := append(argsFor(nr), s.Options().AgentLimits.Flags()...) // the new session delegates within what this one may
 	f, err := parseChatFlags(args)
 	if err != nil {
 		return "", err
 	}
 	if p := raised(f, baselineOfSession(s), dir); len(p.reasons()) > 0 {
 		return "", fmt.Errorf("the new session would %s, more than this one may: the person starts it from the New session dialog", strings.Join(p.reasons(), "; "))
-	}
-	if err := from.h.preflightIsolation(ctx, f, dir, dirPlan{}); err != nil {
-		return "", err
 	}
 	name := strings.TrimSpace(req.Name)
 	if name != "" {
@@ -622,8 +605,12 @@ func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	from.mu.Lock()
+	agents := from.agents
+	from.mu.Unlock()
 	t.mu.Lock()
 	t.parent = from.id
+	t.agents = agents
 	t.mu.Unlock()
 	spec := startSpec{args: args, name: name, goalText: req.Goal, note: "started by session " + from.id + " (" + from.Summary().Name + ")"}
 	if nr.TrustProject {
@@ -634,7 +621,7 @@ func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 		from.mu.Unlock()
 	}
 	from.h.track(func() { _ = t.startGen(spec) })
-	out := fmt.Sprintf("started session %s in %s (%s, %s)", t.id, dir, teamWord(workers), firstNonEmpty(model, "the default model"))
+	out := fmt.Sprintf("started session %s in %s (%s)", t.id, dir, firstNonEmpty(model, "the default model"))
 	if req.Goal != "" {
 		out += "; it works on its goal until a judge finds it met"
 	}
@@ -650,14 +637,6 @@ func (h webHarnessHost) PeerSpawn(req session.PeerSpawn) (string, error) {
 		out += "; it reads your message once it has started, and its answer comes back to you as mail"
 	}
 	return out + ". sessions op read id " + t.id + " shows what it says.", nil
-}
-
-// teamWord says what a team of n workers is.
-func teamWord(n int) string {
-	if n == 0 {
-		return "a single agent"
-	}
-	return "a team of " + strconv.Itoa(n) + " workers"
 }
 
 // within reports whether dir is root or a folder in it.

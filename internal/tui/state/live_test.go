@@ -2,23 +2,19 @@ package state
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/anemos-labs/sleipnir/internal/demo"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 )
 
-// The live tests fold the log of a real session: the repository's own scripted team runs through the real harness (tools,
-// permission engine, board, mail router, governor, merge queue, cache accounting) against the mock endpoint, and what it wrote
-// is what the State has to make sense of. Nothing of it needs a network, an API key or a model, and nothing of it is timed; but it
+// The live tests fold the log of a real session: a scripted model runs through the real harness (tools, permission engine, cache
+// accounting) against the mock endpoint, and what it wrote is what the State has to make sense of. Nothing of it needs a network, an API key or a model, and nothing of it is timed; but it
 // does start goroutines, a local server and, for the isolated session, git, so each session is recorded once per test process
 // (whichever test needs it first) and skipped with -short.
 
@@ -63,51 +59,6 @@ func tempRoot(prefix string) (string, func(), error) {
 		return dir, func() {}, nil
 	}
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
-}
-
-var demoRecording recording
-
-// demoLog is the log of the repository's demo with eight topics: a manager, eight scouts, four writers and a reviewer.
-func demoLog(t testing.TB) []byte {
-	t.Helper()
-	return demoRecording.get(t, "demo", func() ([]byte, error) {
-		root, cleanup, err := tempRoot("state-demo-")
-		if err != nil {
-			return nil, err
-		}
-		defer cleanup()
-		ctx, cancel := context.WithTimeout(context.Background(), recordingGuard)
-		defer cancel()
-		rep, err := demo.Run(ctx, demo.Options{Topics: 8, Dir: root})
-		if err != nil {
-			return nil, err
-		}
-		return os.ReadFile(filepath.Join(rep.Dir, "events.jsonl"))
-	})
-}
-
-// The scripts of the live sessions find out who is asking the way the demo's does: from the prompt the agent sent, as a model
-// would read it.
-var (
-	reWho  = regexp.MustCompile(`you: (\S+) \((\w+)\)`)
-	reTask = regexp.MustCompile(`task (T\d+)`)
-)
-
-// whoIs is the agent that sent the request, its role and the task it was last given.
-func whoIs(c *mock.Call) (id, role, tid string) {
-	for i := len(c.Messages) - 1; i >= 0; i-- {
-		if c.Messages[i].Role != "user" {
-			continue
-		}
-		body := c.Messages[i].Content
-		if m := reWho.FindStringSubmatch(body); m != nil && id == "" {
-			id, role = m[1], m[2]
-		}
-		if m := reTask.FindStringSubmatch(body); m != nil && tid == "" {
-			tid = m[1]
-		}
-	}
-	return
 }
 
 // call is a tool call of the scripted model.

@@ -17,6 +17,7 @@ type Candidate struct {
 	Text    string // replaces the text from the completer's `from` to the cursor; a Text that ends in "/" or "=" keeps the menu open (what follows is another choice)
 	Display string // what the menu shows; Text when empty
 	Detail  string // a dim description to its right
+	More    bool   // another choice follows it: the menu stays open for it
 }
 
 // Completer proposes completions. line is the line of the buffer the cursor is on, without its newline (a paste chip is
@@ -351,7 +352,7 @@ func (e *Editor) applyCandidate(from int, c Candidate) {
 	rs := []rune(c.Text)
 	e.replace(from, e.cur, rs, from+len(rs), grpNone)
 	e.closeMenu()
-	if strings.HasSuffix(c.Text, "/") || strings.HasSuffix(c.Text, "=") {
+	if strings.HasSuffix(c.Text, "/") || strings.HasSuffix(c.Text, "=") || c.More {
 		e.openMenu()
 	}
 }

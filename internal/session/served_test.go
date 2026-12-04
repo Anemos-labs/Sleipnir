@@ -157,8 +157,8 @@ func TestALocalServerIsAskedOnlyWhenItsAnswerCounts(t *testing.T) {
 		cfg.Providers = map[string]config.Provider{"local": {Dialect: config.DialectOpenAIChat, BaseURL: srv.URL + "/v1"}}
 		s, err := session.New(context.Background(), session.Options{
 			Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(), Config: cfg, Model: "local/qwen3:8b",
-			Mode: perm.ModeBypass, NoWeb: true, TrustProject: true, Swarm: true, Workers: 2,
-			RoleModels: map[string]string{"reviewer": "local/qwen3:8b", "scout": "local/qwen3:8b"},
+			Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
+			RoleModels: map[string]string{session.JudgeRole: "local/qwen3:8b", session.VisionRole: "local/qwen3:8b"},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -170,7 +170,7 @@ func TestALocalServerIsAskedOnlyWhenItsAnswerCounts(t *testing.T) {
 		// The catalogue once (it is kept for the session after), /props and /api/v1/models (404: not llama.cpp, not LM Studio) and
 		// /api/show once each.
 		if n := asked.Load(); n != 4 {
-			t.Errorf("%d requests besides chat for three agents on one model; want 4", n)
+			t.Errorf("%d requests besides chat for three models on one server; want 4", n)
 		}
 	})
 }

@@ -1,8 +1,8 @@
 {
   "seq": 60,
-  "clock": "2026-01-02T03:04:19Z",
+  "clock": "2026-01-02T03:04:21.05Z",
   "first": "2026-01-02T03:04:05Z",
-  "now": "2026-01-02T03:04:19Z",
+  "now": "2026-01-02T03:04:21.05Z",
   "session": {
     "id": "test",
     "version": "1.2.3",
@@ -12,35 +12,31 @@
     "cwd": "/work/proj/sub",
     "root": "/work/proj",
     "renderer": "sleipnir-kv/2",
-    "swarm": true,
-    "isolation": "worktree",
-    "mailman": true,
     "schema": 1,
     "recon_tokens": 25,
     "shared_hash": "0123456789ab",
     "started": "2026-01-02T03:04:05.005Z",
-    "goal": "add pagination to every list endpoint"
+    "goal": "add pagination to every list endpoint",
+    "epochs": 1
   },
   "agents": [
     {
-      "id": "mgr",
-      "role": "manager",
+      "id": "main",
       "model": "m",
       "status": "waiting",
-      "tool": "wait",
-      "tool_summary": "waiting for the team",
+      "line": "agent wait",
+      "tool": "agent",
+      "tool_summary": "wait",
       "tool_since": "2026-01-02T03:04:07.1Z",
       "open_tools": 1,
-      "spawned": "2026-01-02T03:04:05.01Z",
-      "spawn_seq": 3,
       "last_active": "2026-01-02T03:04:07.1Z",
       "tokens": {"input": 400, "cache_read": 0, "cache_write": 4600, "output": 80},
       "cost_usd": 0.0123,
       "requests": 1,
       "tool_calls": 4,
       "stack": {
-        "req": "mgr.1",
-        "seq": 5,
+        "req": "main.1",
+        "seq": 4,
         "at": "2026-01-02T03:04:05.03Z",
         "model": "m",
         "provider": "test",
@@ -55,11 +51,11 @@
         "tools": 17,
         "thread_from": 1,
         "thread_to": 3,
-        "prefix_key": "prefix-mgr-0",
-        "cache_key": "sl:test:prefix-mgr-0001",
+        "prefix_key": "prefix-main-",
+        "cache_key": "sl:test:prefix-main-0001",
         "answered": true,
-        "resp_req": "mgr.1",
-        "resp_seq": 6,
+        "resp_req": "main.1",
+        "resp_seq": 5,
         "prompt": 5000,
         "write": 4600,
         "fresh": 400,
@@ -70,27 +66,32 @@
       }
     },
     {
-      "id": "be-1",
-      "role": "backend",
-      "parent": "mgr",
+      "id": "orders-1",
+      "parent": "main",
       "model": "m",
-      "task": "T1",
+      "name": "orders-1",
+      "work": "code",
+      "depth": 1,
+      "isolation": "worktree",
+      "prompt": "do the code work",
+      "state": "running",
+      "turns": 1,
+      "worktree": "/cache/w/orders-1",
+      "base": "abc123",
       "status": "thinking",
-      "line": "starting",
-      "spawned": "2026-01-02T03:04:07.005Z",
-      "spawn_seq": 17,
-      "last_active": "2026-01-02T03:04:18.011Z",
+      "line": "agent spawn test orders-tests: cover paging",
+      "spawned": "2026-01-02T03:04:06.605Z",
+      "spawn_seq": 7,
+      "last_active": "2026-01-02T03:04:21.05Z",
       "tokens": {"input": 4800, "cache_read": 4600, "cache_write": 0, "output": 100},
       "cost_usd": 0.024,
       "saved_usd": 0.01656,
       "requests": 2,
-      "tool_calls": 1,
+      "tool_calls": 2,
       "compactions": 1,
-      "scope": ["orders/**"],
-      "leases": ["orders/list.go"],
       "stack": {
-        "req": "be-1.2",
-        "seq": 53,
+        "req": "orders-1.2",
+        "seq": 48,
         "at": "2026-01-02T03:04:15Z",
         "model": "m",
         "provider": "test",
@@ -98,18 +99,18 @@
         "renderer": "sleipnir-kv/2",
         "sections": [
           {"name": "shared", "hash": "shared-hash-", "tokens": 120},
-          {"name": "role", "hash": "role-backend", "tokens": 70, "bp": true}
+          {"name": "role", "hash": "role-code", "tokens": 70, "bp": true}
         ],
         "section_tokens": 190,
         "tools": 17,
         "thread_from": 1,
         "thread_to": 3,
-        "prefix_key": "prefix-be-00",
-        "cache_key": "sl:test:prefix-be-0002",
+        "prefix_key": "prefix-or-00",
+        "cache_key": "sl:test:prefix-or-0002",
         "inherited": true,
         "answered": true,
-        "resp_req": "be-1.2",
-        "resp_seq": 55,
+        "resp_req": "orders-1.2",
+        "resp_seq": 50,
         "prompt": 4700,
         "read": 200,
         "fresh": 4500,
@@ -118,20 +119,22 @@
         "missed": 4200,
         "miss": true,
         "unsectioned": 4510,
-        "last_commit": "agent:"
+        "epochs": 1,
+        "last_commit": "shared-sync: epoch (registration)"
       },
       "hits": {
         "ratios": [0.9361702127659575, 0.0425531914893617],
         "marks": [
-          {"at": 1, "kind": "anomaly", "seq": 54, "text": "low_hit notes"},
-          {"at": 2, "kind": "compaction", "seq": 58, "text": "31k → 2.4k"}
+          {"at": 1, "kind": "anomaly", "seq": 49, "text": "low_hit notes"},
+          {"at": 2, "kind": "compaction", "seq": 53, "text": "31k → 2.4k"},
+          {"at": 2, "kind": "epoch", "seq": 60, "text": "epoch (registration)"}
         ]
       },
       "compacts": [
         {
-          "seq": 58,
+          "seq": 53,
           "t": "2026-01-02T03:04:18.01Z",
-          "agent": "be-1",
+          "agent": "orders-1",
           "mode": "fork",
           "reason": "cold",
           "before": 31200,
@@ -147,12 +150,12 @@
       ],
       "anomalies": [
         {
-          "seq": 54,
+          "seq": 49,
           "t": "2026-01-02T03:04:15.01Z",
-          "agent": "be-1",
+          "agent": "orders-1",
           "kind": "low_hit",
           "layer": "notes",
-          "req": "be-1.2",
+          "req": "orders-1.2",
           "expected": 4400,
           "actual": 200,
           "missed": 4200,
@@ -163,27 +166,93 @@
       ]
     },
     {
-      "id": "fe-1",
-      "role": "frontend",
-      "parent": "mgr",
+      "id": "orders-tests-4",
+      "parent": "orders-1",
       "model": "m",
-      "task": "T2",
-      "status": "thinking",
-      "line": "starting",
-      "req_since": "2026-01-02T03:04:19Z",
-      "spawned": "2026-01-02T03:04:07.015Z",
-      "spawn_seq": 20,
-      "last_active": "2026-01-02T03:04:19Z",
-      "tokens": {"input": 310, "cache_read": 4400, "cache_write": 0, "output": 40},
-      "cost_usd": 0.004,
+      "name": "orders-tests-4",
+      "work": "test",
+      "depth": 2,
+      "isolation": "worktree",
+      "prompt": "do the test work",
+      "state": "idle",
+      "turns": 1,
+      "stop": "end_turn",
+      "report": "Paging covered: 6 tests pass.",
+      "merge": {
+        "seq": 47,
+        "t": "2026-01-02T03:04:14.005Z",
+        "into": "orders-1",
+        "applied": ["orders/list_test.go"],
+        "files": 1
+      },
+      "status": "idle",
+      "line": "Paging covered: 6 tests pass.",
+      "spawned": "2026-01-02T03:04:10.32Z",
+      "spawn_seq": 30,
+      "last_active": "2026-01-02T03:04:14.005Z",
+      "tokens": {"input": 280, "cache_read": 4400, "cache_write": 0, "output": 50},
+      "cost_usd": 0.003,
       "saved_usd": 0.01584,
       "requests": 1,
-      "in_flight": 1,
-      "tool_calls": 1,
-      "scope": ["web/orders/**"],
       "stack": {
-        "req": "fe-1.2",
-        "seq": 60,
+        "req": "orders-tests-4.1",
+        "seq": 44,
+        "at": "2026-01-02T03:04:12Z",
+        "model": "m",
+        "provider": "test",
+        "dialect": "openai-chat",
+        "renderer": "sleipnir-kv/2",
+        "sections": [
+          {"name": "shared", "hash": "shared-hash-", "tokens": 120},
+          {"name": "role", "hash": "role-test", "tokens": 66, "bp": true}
+        ],
+        "section_tokens": 186,
+        "tools": 17,
+        "thread_from": 1,
+        "thread_to": 3,
+        "prefix_key": "prefix-ot-00",
+        "cache_key": "sl:test:prefix-ot-0005",
+        "inherited": true,
+        "answered": true,
+        "resp_req": "orders-tests-4.1",
+        "resp_seq": 45,
+        "prompt": 4680,
+        "read": 4400,
+        "fresh": 280,
+        "hit": 0.9401709401709402,
+        "unsectioned": 4494
+      },
+      "hits": {
+        "ratios": [0.9401709401709402]
+      }
+    },
+    {
+      "id": "table-2",
+      "parent": "main",
+      "model": "m",
+      "name": "table-2",
+      "work": "code",
+      "depth": 1,
+      "isolation": "worktree",
+      "prompt": "do the code work",
+      "state": "running",
+      "turns": 1,
+      "worktree": "/cache/w/table-2",
+      "base": "abc123",
+      "status": "thinking",
+      "line": "bash npm test -- orders",
+      "spawned": "2026-01-02T03:04:06.615Z",
+      "spawn_seq": 10,
+      "last_active": "2026-01-02T03:04:20.5Z",
+      "tokens": {"input": 510, "cache_read": 9100, "cache_write": 0, "output": 70},
+      "cost_usd": 0.007,
+      "saved_usd": 0.03276,
+      "requests": 2,
+      "retries": 1,
+      "tool_calls": 1,
+      "stack": {
+        "req": "table-2.2",
+        "seq": 55,
         "at": "2026-01-02T03:04:19Z",
         "model": "m",
         "provider": "test",
@@ -191,47 +260,43 @@
         "renderer": "sleipnir-kv/2",
         "sections": [
           {"name": "shared", "hash": "shared-hash-", "tokens": 120},
-          {"name": "role", "hash": "role-fronten", "tokens": 75, "bp": true}
+          {"name": "role", "hash": "role-code", "tokens": 75, "bp": true}
         ],
         "section_tokens": 195,
         "tools": 17,
         "thread_from": 1,
         "thread_to": 3,
-        "prefix_key": "prefix-fe-00",
-        "cache_key": "sl:test:prefix-fe-0003",
+        "prefix_key": "prefix-ta-00",
+        "cache_key": "sl:test:prefix-ta-0003",
         "inherited": true,
-        "resp_req": "fe-1.1",
-        "resp_seq": 29,
-        "prompt": 4710,
-        "read": 4400,
-        "fresh": 310,
-        "hit": 0.9341825902335457,
-        "unsectioned": 4515
+        "answered": true,
+        "resp_req": "table-2.2",
+        "resp_seq": 58,
+        "prompt": 4900,
+        "read": 4700,
+        "fresh": 200,
+        "hit": 0.9591836734693877,
+        "unsectioned": 4705
       },
       "hits": {
-        "ratios": [0.9341825902335457]
+        "ratios": [0.9341825902335457, 0.9591836734693877]
       }
     },
     {
-      "id": "mm-1",
-      "status": "starting",
-      "last_active": "2026-01-02T03:04:14Z",
-      "tokens": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0},
-      "cost_usd": 0,
-      "requests": 0,
-      "stack": {},
-      "hits": {}
-    },
-    {
-      "id": "sc-1",
-      "role": "scout",
-      "parent": "mgr",
+      "id": "survey-3",
+      "parent": "main",
       "model": "m",
-      "task": "T3",
+      "name": "survey-3",
+      "work": "research",
+      "depth": 1,
+      "isolation": "readonly",
+      "prompt": "do the research work",
+      "state": "running",
+      "turns": 1,
       "status": "stuck",
-      "line": "starting",
-      "spawned": "2026-01-02T03:04:07.025Z",
-      "spawn_seq": 23,
+      "line": "nosuch",
+      "spawned": "2026-01-02T03:04:06.625Z",
+      "spawn_seq": 13,
       "last_active": "2026-01-02T03:04:10.45Z",
       "tokens": {"input": 320, "cache_read": 4400, "cache_write": 0, "output": 40},
       "cost_usd": 0.004,
@@ -241,8 +306,8 @@
       "tool_errors": 4,
       "stuck": {"phase": "nudge", "nudges": 1, "note": "[harness] nosuch has now failed the same way 4 times", "at": "2026-01-02T03:04:10.45Z", "active": true},
       "stack": {
-        "req": "sc-1.1",
-        "seq": 30,
+        "req": "survey-3.1",
+        "seq": 25,
         "at": "2026-01-02T03:04:08.1Z",
         "model": "m",
         "provider": "test",
@@ -250,18 +315,18 @@
         "renderer": "sleipnir-kv/2",
         "sections": [
           {"name": "shared", "hash": "shared-hash-", "tokens": 120},
-          {"name": "role", "hash": "role-scout", "tokens": 80, "bp": true}
+          {"name": "role", "hash": "role-researc", "tokens": 80, "bp": true}
         ],
         "section_tokens": 200,
         "tools": 17,
         "thread_from": 1,
         "thread_to": 3,
-        "prefix_key": "prefix-sc-00",
-        "cache_key": "sl:test:prefix-sc-0004",
+        "prefix_key": "prefix-su-00",
+        "cache_key": "sl:test:prefix-su-0004",
         "inherited": true,
         "answered": true,
-        "resp_req": "sc-1.1",
-        "resp_seq": 31,
+        "resp_req": "survey-3.1",
+        "resp_seq": 26,
         "prompt": 4720,
         "read": 4400,
         "fresh": 320,
@@ -274,16 +339,18 @@
     }
   ],
   "totals": {
-    "requests": 6,
-    "main": 6,
-    "responses": 5,
-    "tool_calls": 10,
+    "requests": 7,
+    "main": 7,
+    "responses": 7,
+    "retries": 1,
+    "rate_limited": 1,
+    "tool_calls": 11,
     "tool_errors": 4,
     "compactions": 1,
     "anomalies": 1,
-    "cost_usd": 0.044300000000000006,
-    "tokens": {"input": 5830, "cache_read": 13400, "cache_write": 4600, "output": 260},
-    "savings": {"saved_usd": 0.04824, "priced_read_tokens": 13400, "assumption": "at list price"}
+    "cost_usd": 0.050300000000000004,
+    "tokens": {"input": 6310, "cache_read": 22500, "cache_write": 4600, "output": 340},
+    "savings": {"saved_usd": 0.081, "priced_read_tokens": 22500, "assumption": "at list price"}
   },
   "models": [
     {
@@ -295,196 +362,65 @@
       "context": 1000000
     }
   ],
-  "board": {
-    "version": 12,
-    "tasks": [
-      {
-        "id": "T1",
-        "title": "orders endpoint",
-        "owner": "be-1",
-        "role": "backend",
-        "status": "doing",
-        "state": "running",
-        "files": ["orders/**"],
-        "rev": 10,
-        "seq": 16,
-        "updated": "2026-01-02T03:04:07Z",
-        "since": "2026-01-02T03:04:07Z",
-        "history": [
-          {"at": "2026-01-02T03:04:06.605Z", "state": "todo"},
-          {"at": "2026-01-02T03:04:07Z", "state": "running", "owner": "be-1", "cost_usd": 0.024, "requests": 2}
-        ],
-        "cost_usd": 0.024,
-        "requests": 2
-      },
-      {
-        "id": "T2",
-        "title": "orders table",
-        "owner": "fe-1",
-        "role": "frontend",
-        "status": "doing",
-        "state": "running",
-        "files": ["web/orders/**"],
-        "rev": 11,
-        "seq": 19,
-        "updated": "2026-01-02T03:04:07.01Z",
-        "since": "2026-01-02T03:04:07.01Z",
-        "history": [
-          {"at": "2026-01-02T03:04:06.615Z", "state": "todo"},
-          {"at": "2026-01-02T03:04:07.01Z", "state": "running", "owner": "fe-1", "cost_usd": 0.004, "requests": 1}
-        ],
-        "cost_usd": 0.004,
-        "requests": 1
-      },
-      {
-        "id": "T3",
-        "title": "survey the api",
-        "owner": "sc-1",
-        "role": "scout",
-        "status": "doing",
-        "state": "running",
-        "rev": 12,
-        "seq": 22,
-        "updated": "2026-01-02T03:04:07.02Z",
-        "since": "2026-01-02T03:04:07.02Z",
-        "history": [
-          {"at": "2026-01-02T03:04:06.625Z", "state": "todo"},
-          {"at": "2026-01-02T03:04:07.02Z", "state": "running", "owner": "sc-1", "cost_usd": 0.004, "requests": 1}
-        ],
-        "cost_usd": 0.004,
-        "requests": 1
-      }
-    ],
-    "counts": {"todo": 0, "running": 3, "verifying": 0, "merged": 0, "failed": 0}
+  "governor": {
+    "episodes": 1,
+    "rate_per_min": 384,
+    "pause_until": "2026-01-02T03:04:20.105Z",
+    "last_at": "2026-01-02T03:04:19.105Z",
+    "inflight": 4,
+    "queued": 2,
+    "rpm": 7,
+    "rate_limited": 1,
+    "retries": 1
   },
-  "merge": {
-    "counts": {"queued": 0, "merged": 0, "conflicts": 0}
-  },
-  "mail": {
-    "recent": [
-      {"id": "m1", "seq": 47, "from": "fe-1", "to": "be-1", "kind": "request", "summary": "schema: GET /orders returns {items,next}", "tokens": 12, "stage": "digested", "sent": "2026-01-02T03:04:12Z"},
-      {
-        "id": "m2",
-        "seq": 50,
-        "from": "mm-1",
-        "to": "be-1",
-        "kind": "request",
-        "summary": "digest: fe-1 needs GET /orders as {items,next}",
-        "tokens": 13,
-        "stage": "delivered",
-        "sent": "2026-01-02T03:04:14Z",
-        "delivered": "2026-01-02T03:04:14.001Z",
-        "via": "mm-1",
-        "origins": ["fe-1"]
-      }
-    ],
-    "counts": {"sent": 2, "routed": 1, "delivered": 1, "digests": 1, "batches": 1}
-  },
-  "leases": {
-    "held": [
-      {"agent": "be-1", "path": "orders/list.go", "seq": 33, "since": "2026-01-02T03:04:10.005Z"}
-    ],
-    "conflicts": 1
-  },
-  "governor": {"rpm": 6},
   "perms": {},
   "feed": [
     {"seq": 2, "t": "2026-01-02T03:04:05.005Z", "kind": "session", "glyph": "·", "text": "session started: m", "detail": "prov"},
-    {"seq": 3, "t": "2026-01-02T03:04:05.01Z", "agent": "mgr", "kind": "spawn", "glyph": "+", "text": "spawned mgr (manager)"},
-    {"seq": 4, "t": "2026-01-02T03:04:05.02Z", "agent": "mgr", "kind": "input", "glyph": "❯", "text": "add pagination to every list endpoint"},
-    {"seq": 8, "t": "2026-01-02T03:04:06.605Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T1 created: orders endpoint", "detail": "backend"},
-    {"seq": 9, "t": "2026-01-02T03:04:06.608Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create orders endpoint", "detail": "8 ms"},
-    {"seq": 11, "t": "2026-01-02T03:04:06.615Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T2 created: orders table", "detail": "frontend"},
-    {"seq": 12, "t": "2026-01-02T03:04:06.618Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create orders table", "detail": "8 ms"},
-    {"seq": 14, "t": "2026-01-02T03:04:06.625Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T3 created: survey the api", "detail": "scout"},
-    {"seq": 15, "t": "2026-01-02T03:04:06.628Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create survey the api", "detail": "8 ms"},
-    {"seq": 17, "t": "2026-01-02T03:04:07.005Z", "agent": "be-1", "kind": "spawn", "glyph": "+", "text": "spawned be-1 (backend) for T1"},
-    {"seq": 20, "t": "2026-01-02T03:04:07.015Z", "agent": "fe-1", "kind": "spawn", "glyph": "+", "text": "spawned fe-1 (frontend) for T2"},
-    {"seq": 23, "t": "2026-01-02T03:04:07.025Z", "agent": "sc-1", "kind": "spawn", "glyph": "+", "text": "spawned sc-1 (scout) for T3"},
-    {"seq": 34, "t": "2026-01-02T03:04:10.3Z", "agent": "be-1", "kind": "tool", "glyph": "✓", "text": "edit /work/proj/orders/list.go", "detail": "295 ms"},
-    {"seq": 37, "t": "2026-01-02T03:04:10.02Z", "agent": "sc-1", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
-    {"seq": 39, "t": "2026-01-02T03:04:10.12Z", "agent": "sc-1", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
-    {"seq": 41, "t": "2026-01-02T03:04:10.22Z", "agent": "sc-1", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
-    {"seq": 43, "t": "2026-01-02T03:04:10.32Z", "agent": "sc-1", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
+    {"seq": 3, "t": "2026-01-02T03:04:05.02Z", "agent": "main", "kind": "input", "glyph": "❯", "text": "add pagination to every list endpoint"},
+    {"seq": 7, "t": "2026-01-02T03:04:06.605Z", "agent": "orders-1", "kind": "spawn", "glyph": "+", "text": "started orders-1 (code, m)", "detail": "do the code work"},
+    {"seq": 8, "t": "2026-01-02T03:04:06.608Z", "agent": "main", "kind": "tool", "glyph": "✓", "text": "agent spawn code orders-1: orders endpoint", "detail": "8 ms"},
+    {"seq": 10, "t": "2026-01-02T03:04:06.615Z", "agent": "table-2", "kind": "spawn", "glyph": "+", "text": "started table-2 (code, m)", "detail": "do the code work"},
+    {"seq": 11, "t": "2026-01-02T03:04:06.618Z", "agent": "main", "kind": "tool", "glyph": "✓", "text": "agent spawn code table-2: orders table", "detail": "8 ms"},
+    {"seq": 13, "t": "2026-01-02T03:04:06.625Z", "agent": "survey-3", "kind": "spawn", "glyph": "+", "text": "started survey-3 (research, m)", "detail": "do the research work"},
+    {"seq": 14, "t": "2026-01-02T03:04:06.628Z", "agent": "main", "kind": "tool", "glyph": "✓", "text": "agent spawn research survey-3: survey the api", "detail": "8 ms"},
+    {"seq": 28, "t": "2026-01-02T03:04:10.3Z", "agent": "orders-1", "kind": "tool", "glyph": "✓", "text": "edit /work/proj/orders/list.go", "detail": "295 ms"},
+    {"seq": 30, "t": "2026-01-02T03:04:10.32Z", "agent": "orders-tests-4", "kind": "spawn", "glyph": "+", "text": "started orders-tests-4 (test, m) for orders-1", "detail": "do the test work"},
+    {"seq": 31, "t": "2026-01-02T03:04:10.33Z", "agent": "orders-1", "kind": "tool", "glyph": "✓", "text": "agent spawn test orders-tests: cover paging", "detail": "20 ms"},
+    {"seq": 35, "t": "2026-01-02T03:04:10.02Z", "agent": "survey-3", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
+    {"seq": 37, "t": "2026-01-02T03:04:10.12Z", "agent": "survey-3", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
+    {"seq": 39, "t": "2026-01-02T03:04:10.22Z", "agent": "survey-3", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
+    {"seq": 41, "t": "2026-01-02T03:04:10.32Z", "agent": "survey-3", "kind": "toolerr", "glyph": "✗", "text": "nosuch", "detail": "20 ms"},
     {
-      "seq": 44,
+      "seq": 42,
       "t": "2026-01-02T03:04:10.45Z",
-      "agent": "sc-1",
+      "agent": "survey-3",
       "kind": "stuck",
       "glyph": "⚠",
       "text": "stuck: the same call failed again and again",
       "detail": "[harness] nosuch has now failed the same way 4 times"
     },
-    {"seq": 45, "t": "2026-01-02T03:04:11Z", "agent": "fe-1", "kind": "lease", "glyph": "⚠", "text": "fe-1 wanted orders/list.go, which is leased to be-1"},
-    {"seq": 46, "t": "2026-01-02T03:04:11.5Z", "agent": "fe-1", "kind": "tool", "glyph": "✓", "text": "bash npm test -- orders", "detail": "1.5 s"},
-    {"seq": 47, "t": "2026-01-02T03:04:12Z", "agent": "fe-1", "kind": "mail", "glyph": "✉", "text": "fe-1 → be-1: schema: GET /orders returns {items,next}", "detail": "request · 12 tok"},
+    {"seq": 43, "t": "2026-01-02T03:04:11.5Z", "agent": "table-2", "kind": "tool", "glyph": "✓", "text": "bash npm test -- orders", "detail": "1.5 s"},
+    {"seq": 46, "t": "2026-01-02T03:04:14Z", "agent": "orders-tests-4", "kind": "end", "glyph": "✓", "text": "orders-tests-4 finished", "detail": "Paging covered: 6 tests pass."},
+    {"seq": 47, "t": "2026-01-02T03:04:14.005Z", "agent": "orders-tests-4", "kind": "merge", "glyph": "▸", "text": "merged 1 file of orders-tests-4 into orders-1", "detail": "orders/list_test.go"},
     {
-      "seq": 50,
-      "t": "2026-01-02T03:04:14Z",
-      "agent": "mm-1",
-      "kind": "mail",
-      "glyph": "✉",
-      "text": "mm-1 → be-1 (digest): digest: fe-1 needs GET /orders as {items,next}",
-      "detail": "request · 13 tok"
+      "seq": 49,
+      "t": "2026-01-02T03:04:15.01Z",
+      "agent": "orders-1",
+      "kind": "cache",
+      "glyph": "⚠",
+      "text": "cache break: expected ~4.4k read, got 200 (layer notes)",
+      "detail": "the miss cost $0.02"
     },
-    {"seq": 54, "t": "2026-01-02T03:04:15.01Z", "agent": "be-1", "kind": "cache", "glyph": "⚠", "text": "cache break: expected ~4.4k read, got 200 (layer notes)", "detail": "the miss cost $0.02"},
-    {"seq": 58, "t": "2026-01-02T03:04:18.01Z", "agent": "be-1", "kind": "compact", "glyph": "◆", "text": "compacted 31k → 2.4k", "detail": "at a cold moment: the rewrite costs nothing extra"}
+    {"seq": 53, "t": "2026-01-02T03:04:18.01Z", "agent": "orders-1", "kind": "compact", "glyph": "◆", "text": "compacted 31k → 2.4k", "detail": "at a cold moment: the rewrite costs nothing extra"},
+    {"seq": 56, "t": "2026-01-02T03:04:19.1Z", "agent": "table-2", "kind": "retry", "glyph": "⚠", "text": "retrying: rate_limit (http 429)", "detail": "in 800 ms"},
+    {"seq": 57, "t": "2026-01-02T03:04:19.105Z", "kind": "retry", "glyph": "⚠", "text": "the endpoint is rate limiting: requests slowed to 384 requests a minute", "detail": "paused 1.0 s"},
+    {"seq": 59, "t": "2026-01-02T03:04:21Z", "kind": "epoch", "glyph": "↻", "text": "the shared prefix was re-written: a new epoch", "detail": "phase boundary"}
   ],
-  "activity": {
-    "end": "2026-01-02T03:04:19Z",
-    "rows": [
-      {
-        "agent": "mgr",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000858888888888880",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
-        "agent": "be-1",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000803000080000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000180020"
-      },
-      {
-        "agent": "fe-1",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000848400000001",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000010000000"
-      },
-      {
-        "agent": "mm-1",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000"
-      },
-      {
-        "agent": "sc-1",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000871000000000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004000000000"
-      }
-    ]
-  },
   "ttl": [
     {
       "kind": "prefix",
-      "key": "prefix-be-00",
-      "agents": ["be-1"],
-      "model": "m",
-      "tokens": 190,
-      "last": "2026-01-02T03:04:15Z",
-      "how": "read",
-      "ttl_s": 300
-    },
-    {
-      "kind": "prefix",
-      "key": "prefix-fe-00",
-      "agents": ["fe-1"],
-      "model": "m",
-      "tokens": 195,
-      "last": "2026-01-02T03:04:08.5Z",
-      "how": "read",
-      "ttl_s": 300
-    },
-    {
-      "kind": "prefix",
-      "key": "prefix-mgr-0",
-      "agents": ["mgr"],
+      "key": "prefix-main-",
+      "agents": ["main"],
       "model": "m",
       "tokens": 180,
       "last": "2026-01-02T03:04:05.1Z",
@@ -493,69 +429,105 @@
     },
     {
       "kind": "prefix",
-      "key": "prefix-sc-00",
-      "agents": ["sc-1"],
+      "key": "prefix-or-00",
+      "agents": ["orders-1"],
+      "model": "m",
+      "tokens": 190,
+      "last": "2026-01-02T03:04:15Z",
+      "how": "read",
+      "ttl_s": 300
+    },
+    {
+      "kind": "prefix",
+      "key": "prefix-ot-00",
+      "agents": ["orders-tests-4"],
+      "model": "m",
+      "tokens": 186,
+      "last": "2026-01-02T03:04:12.2Z",
+      "how": "read",
+      "ttl_s": 300
+    },
+    {
+      "kind": "prefix",
+      "key": "prefix-su-00",
+      "agents": ["survey-3"],
       "model": "m",
       "tokens": 200,
       "last": "2026-01-02T03:04:08.9Z",
       "how": "read",
       "ttl_s": 300
     },
-    {"kind": "agent", "key": "be-1", "model": "m", "tokens": 4700, "last": "2026-01-02T03:04:15Z", "how": "read", "ttl_s": 300},
-    {"kind": "agent", "key": "fe-1", "model": "m", "tokens": 4710, "last": "2026-01-02T03:04:08.5Z", "how": "read", "ttl_s": 300},
-    {"kind": "agent", "key": "mgr", "model": "m", "tokens": 5000, "last": "2026-01-02T03:04:05.1Z", "how": "write", "ttl_s": 300},
-    {"kind": "agent", "key": "sc-1", "model": "m", "tokens": 4720, "last": "2026-01-02T03:04:08.9Z", "how": "read", "ttl_s": 300}
+    {
+      "kind": "prefix",
+      "key": "prefix-ta-00",
+      "agents": ["table-2"],
+      "model": "m",
+      "tokens": 195,
+      "last": "2026-01-02T03:04:19.9Z",
+      "how": "read",
+      "ttl_s": 300
+    },
+    {"kind": "agent", "key": "main", "model": "m", "tokens": 5000, "last": "2026-01-02T03:04:05.1Z", "how": "write", "ttl_s": 300},
+    {"kind": "agent", "key": "orders-1", "model": "m", "tokens": 4700, "last": "2026-01-02T03:04:15Z", "how": "read", "ttl_s": 300},
+    {"kind": "agent", "key": "orders-tests-4", "model": "m", "tokens": 4680, "last": "2026-01-02T03:04:12.2Z", "how": "read", "ttl_s": 300},
+    {"kind": "agent", "key": "survey-3", "model": "m", "tokens": 4720, "last": "2026-01-02T03:04:08.9Z", "how": "read", "ttl_s": 300},
+    {"kind": "agent", "key": "table-2", "model": "m", "tokens": 4900, "last": "2026-01-02T03:04:19.9Z", "how": "read", "ttl_s": 300}
   ],
   "prefixes": [
     {
-      "key": "prefix-be-00",
+      "key": "prefix-main-",
       "shared_hash": "shared-hash-",
-      "role": "backend",
-      "tokens": 190,
-      "agents": ["be-1"],
-      "riders": 1,
-      "first_seq": 26,
-      "last_seq": 53
-    },
-    {
-      "key": "prefix-fe-00",
-      "shared_hash": "shared-hash-",
-      "role": "frontend",
-      "tokens": 195,
-      "agents": ["fe-1"],
-      "riders": 1,
-      "first_seq": 28,
-      "last_seq": 60
-    },
-    {
-      "key": "prefix-mgr-0",
-      "shared_hash": "shared-hash-",
-      "role": "manager",
       "tokens": 180,
-      "agents": ["mgr"],
+      "agents": ["main"],
       "riders": 1,
-      "first_seq": 5,
-      "last_seq": 5
+      "first_seq": 4,
+      "last_seq": 4
     },
     {
-      "key": "prefix-sc-00",
+      "key": "prefix-or-00",
       "shared_hash": "shared-hash-",
-      "role": "scout",
-      "tokens": 200,
-      "agents": ["sc-1"],
+      "tokens": 190,
+      "agents": ["orders-1"],
       "riders": 1,
-      "first_seq": 30,
-      "last_seq": 30
+      "first_seq": 21,
+      "last_seq": 48
+    },
+    {
+      "key": "prefix-ot-00",
+      "shared_hash": "shared-hash-",
+      "tokens": 186,
+      "agents": ["orders-tests-4"],
+      "riders": 1,
+      "first_seq": 44,
+      "last_seq": 44
+    },
+    {
+      "key": "prefix-su-00",
+      "shared_hash": "shared-hash-",
+      "tokens": 200,
+      "agents": ["survey-3"],
+      "riders": 1,
+      "first_seq": 25,
+      "last_seq": 25
+    },
+    {
+      "key": "prefix-ta-00",
+      "shared_hash": "shared-hash-",
+      "tokens": 195,
+      "agents": ["table-2"],
+      "riders": 1,
+      "first_seq": 23,
+      "last_seq": 55
     }
   ],
   "anomalies": [
     {
-      "seq": 54,
+      "seq": 49,
       "t": "2026-01-02T03:04:15.01Z",
-      "agent": "be-1",
+      "agent": "orders-1",
       "kind": "low_hit",
       "layer": "notes",
-      "req": "be-1.2",
+      "req": "orders-1.2",
       "expected": 4400,
       "actual": 200,
       "missed": 4200,

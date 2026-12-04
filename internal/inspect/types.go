@@ -55,7 +55,7 @@ type SessionMeta struct {
 	Dialect     string    `json:"dialect,omitempty"`
 	Renderer    string    `json:"renderer,omitempty"`
 	Version     string    `json:"version,omitempty"`
-	Swarm       bool      `json:"swarm"`
+	Children    int       `json:"children"` // child agents started in the session
 	Root        string    `json:"root,omitempty"`
 	Goal        string    `json:"goal,omitempty"`
 	SharedHash  string    `json:"shared_hash,omitempty"`
@@ -66,8 +66,6 @@ type SessionMeta struct {
 	DurationMs  int64     `json:"duration_ms"`
 	EndCostUSD  float64   `json:"end_cost_usd,omitempty"` // as recorded by session.end
 	EndReason   string    `json:"end_reason,omitempty"`   // why the session ended (session.end): completed, exit, interrupted, budget, error, other
-	Isolation   string    `json:"isolation,omitempty"`    // "worktree" when writers had trees of their own
-	Mailman     bool      `json:"mailman,omitempty"`      // worker mail went through the mailman
 }
 
 // Totals are exact over the whole log, whatever the retention window.
@@ -181,18 +179,17 @@ type AnomalyTotals struct {
 	Undeclared int `json:"undeclared"`
 }
 
-// SwarmTotals summarise coordination.
-type SwarmTotals struct {
-	Agents        int `json:"agents"`
-	Spawns        int `json:"spawns"`
-	BoardOps      int `json:"board_ops"`
-	MailSent      int `json:"mail_sent"`
-	MailDelivered int `json:"mail_delivered"`
-	LeaseEvents   int `json:"lease_events"`
-	Alerts        int `json:"alerts"`
-	Tasks         int `json:"tasks"`
-	Running       int `json:"running"`
-	PeakInFlight  int `json:"peak_in_flight"`
+// AgentTotals summarise the agent tree: the main agent and the child agents it and its children started.
+type AgentTotals struct {
+	Agents       int `json:"agents"`
+	Spawns       int `json:"spawns"`
+	Running      int `json:"running"`
+	PeakInFlight int `json:"peak_in_flight"`
+	// Worktrees counts children given a git worktree of their own; Merges the merges of a child's changes into its
+	// parent's directory that applied files, and Conflicts those refused because a file conflicted.
+	Worktrees int `json:"worktrees"`
+	Merges    int `json:"merges"`
+	Conflicts int `json:"conflicts"`
 }
 
 // SeriesPoint aggregates a run of consecutive requests.
@@ -272,7 +269,7 @@ type Summary struct {
 	Cost       CostReport       `json:"cost"`
 	Compaction CompactionTotals `json:"compaction"`
 	Anomalies  AnomalyTotals    `json:"anomalies"`
-	Swarm      SwarmTotals      `json:"swarm"`
+	Agents     AgentTotals      `json:"agents"`
 	Series     Series           `json:"series"`
 	RL         *RLSummary       `json:"rl,omitempty"`
 	Warnings   []string         `json:"warnings,omitempty"`
@@ -294,9 +291,10 @@ type ToolStat struct {
 type AgentView struct {
 	ID          string    `json:"id"`
 	Role        string    `json:"role"`
+	Work        string    `json:"work,omitempty"` // a child's kind of work (plan, code, test, review, research, docs)
+	Name        string    `json:"name,omitempty"` // a child's name, as its parent gave it
 	Model       string    `json:"model,omitempty"`
 	Parent      string    `json:"parent,omitempty"`
-	Task        string    `json:"task,omitempty"`
 	State       string    `json:"state"` // running | waiting | idle | failed | done
 	Line        string    `json:"line,omitempty"`
 	Started     time.Time `json:"started"`
@@ -321,7 +319,6 @@ type AgentView struct {
 	Turns       int       `json:"turns"`
 	Ended       bool      `json:"ended"`
 	EndState    string    `json:"end_state,omitempty"`
-	Evidence    string    `json:"evidence,omitempty"`
 	SparkCtx    []int     `json:"spark_ctx,omitempty"`
 	SparkHit    []float64 `json:"spark_hit,omitempty"`
 }
@@ -491,76 +488,27 @@ type AnomalyReport struct {
 	Checked   int           `json:"checked"` // main requests the guard observed
 }
 
-// TaskView is a board task, reconstructed from tool calls and board ops.
-type TaskView struct {
-	ID     string `json:"id"`
-	Title  string `json:"title,omitempty"`
-	Status string `json:"status"`
-	Owner  string `json:"owner,omitempty"`
-	Role   string `json:"role,omitempty"`
-	Line   string `json:"line,omitempty"`
-	Result string `json:"result,omitempty"`
-	// Evidence is what the harness itself recorded when the worker submitted
-	// (the verifier's verdict), as opposed to Result, which is the worker's word.
-	Evidence string    `json:"evidence,omitempty"`
-	Attempts int       `json:"attempts,omitempty"`
-	Deps     []string  `json:"deps,omitempty"`
-	Files    []string  `json:"files,omitempty"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
-}
-
 // MinutePoint is one minute of coordination activity.
 type MinutePoint struct {
-	T         int64 `json:"t"` // unix ms at the start of the minute
-	Board     int   `json:"board"`
-	MailSent  int   `json:"mail_sent"`
-	MailDeliv int   `json:"mail_delivered"`
-	Spawns    int   `json:"spawns"`
-	Leases    int   `json:"leases"`
-	Requests  int   `json:"requests"`
-}
-
-// MailView is one message.
-type MailView struct {
-	T    time.Time `json:"t"`
-	ID   string    `json:"id"`
-	From string    `json:"from"`
-	To   string    `json:"to"`
-	Kind string    `json:"kind,omitempty"`
-	Text string    `json:"text,omitempty"`
-	// LatencyMs is send to deliver (both are logged by the router).
-	LatencyMs int64 `json:"latency_ms"`
-}
-
-// MailPair counts messages from one agent to another.
-type MailPair struct {
-	From string `json:"from"`
-	To   string `json:"to"`
-	N    int    `json:"n"`
+	T        int64 `json:"t"` // unix ms at the start of the minute
+	Spawns   int   `json:"spawns"`
+	Merges   int   `json:"merges"`
+	Requests int   `json:"requests"`
 }
 
 // SpawnView is one agent.spawn.
 type SpawnView struct {
-	T      time.Time `json:"t"`
-	ID     string    `json:"id"`
-	Role   string    `json:"role"`
-	Parent string    `json:"parent,omitempty"`
-	Task   string    `json:"task,omitempty"`
-	Model  string    `json:"model,omitempty"`
+	T         time.Time `json:"t"`
+	ID        string    `json:"id"`
+	Name      string    `json:"name,omitempty"`
+	Work      string    `json:"work,omitempty"`
+	Parent    string    `json:"parent,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	Isolation string    `json:"isolation,omitempty"` // worktree | shared | readonly
 }
 
-// LeaseView is one lease event (leases are logged generically: producers may add fields).
-type LeaseView struct {
-	T      time.Time `json:"t"`
-	Agent  string    `json:"agent,omitempty"`
-	Action string    `json:"action,omitempty"`
-	Path   string    `json:"path,omitempty"`
-	Holder string    `json:"holder,omitempty"`
-}
-
-// GovernorStats combines what the request stream implies with any governor events.
-type GovernorStats struct {
+// ConcurrencyStats is what the request stream says about how many requests the agents had in flight.
+type ConcurrencyStats struct {
 	PeakInFlight int            `json:"peak_in_flight"`
 	InFlight     int            `json:"in_flight"`
 	PeakRPM      int            `json:"peak_rpm"`
@@ -569,101 +517,26 @@ type GovernorStats struct {
 	Retries      int            `json:"retries"`
 	RateLimited  int            `json:"rate_limited"`
 	Errors       map[string]int `json:"errors,omitempty"`
-	Events       int            `json:"events"`
-	Last         map[string]any `json:"last,omitempty"` // last governor event payload, if any
 }
 
-// SwarmReport is /api/swarm.
-type SwarmReport struct {
-	Totals    SwarmTotals    `json:"totals"`
-	Agents    []AgentView    `json:"agents"`
-	Tasks     []TaskView     `json:"tasks"`
-	TaskCount map[string]int `json:"task_count"`
-	Tasksrc   string         `json:"tasks_source"` // how tasks were obtained
-	BoardOps  map[string]int `json:"board_ops"`
-	MailKinds map[string]int `json:"mail_kinds"`
-	Pairs     []MailPair     `json:"mail_pairs"`
-	Mail      []MailView     `json:"mail"`
-	Spawns    []SpawnView    `json:"spawns"`
-	Leases    []LeaseView    `json:"leases"`
-	Minutes   []MinutePoint  `json:"minutes"`
-	Governor  GovernorStats  `json:"governor"`
-	Alerts    int            `json:"alerts"`
-	// Isolation, Mailman and Supervision are present only when the log has something of
-	// them: a worktree run, the mailman, a held or woken manager.
-	Isolation   *IsolationView   `json:"isolation,omitempty"`
-	Mailman     *MailmanView     `json:"mailman,omitempty"`
-	Supervision *SupervisionView `json:"supervision,omitempty"`
-}
-
-// TreeCounts counts the git worktrees of an isolated run: one per writer.
-type TreeCounts struct {
-	Created int `json:"created"`
-	Removed int `json:"removed"`
-	Pruned  int `json:"pruned"` // leftovers of a run that died, removed by a later one
-	Commits int `json:"commits"`
-	Resets  int `json:"resets"`
-}
-
-// MergeView is one submission of a worker's tree to the merge queue (task.merge).
-type MergeView struct {
-	T       time.Time `json:"t"`
-	Agent   string    `json:"agent,omitempty"`
-	Task    string    `json:"task"`
-	Outcome string    `json:"outcome"` // merged | empty | conflict | verify_failed | rejected | error
-	Commit  string    `json:"commit,omitempty"`
-	Files   []string  `json:"files,omitempty"`
-	Reason  string    `json:"reason,omitempty"`
-}
-
-// IntegrationView is the end of an isolated run: whether the verified result reached
-// the user's checkout, and where it is if it did not.
-type IntegrationView struct {
-	T         time.Time `json:"t"`
-	Branch    string    `json:"branch"`
-	Tip       string    `json:"tip,omitempty"`
-	Applied   bool      `json:"applied"`
-	Committed bool      `json:"committed,omitempty"` // as commits on the user's branch, not as edits
-	Files     int       `json:"files"`
-	Reason    string    `json:"reason,omitempty"` // why it was not applied
-}
-
-// IsolationView is the worktree side of a swarm run with swarm.isolation = worktree.
-type IsolationView struct {
-	Trees TreeCounts `json:"trees"`
-	// Queue counts the merge queue's own events (queued, merged, fast_forward, conflict,
-	// verify_failed, rolled_back, rejected); Submissions the swarm's account of each
-	// task's submission by outcome.
-	Queue       map[string]int   `json:"queue"`
-	Submissions map[string]int   `json:"submissions"`
+// TreeReport is /api/tree: the agent tree, its spawns and merges, and the request concurrency.
+type TreeReport struct {
+	Totals      AgentTotals      `json:"totals"`
+	Agents      []AgentView      `json:"agents"`
+	Spawns      []SpawnView      `json:"spawns"` // newest first
 	Merges      []MergeView      `json:"merges"` // newest first
-	Integration *IntegrationView `json:"integration,omitempty"`
+	Minutes     []MinutePoint    `json:"minutes"`
+	Concurrency ConcurrencyStats `json:"concurrency"`
 }
 
-// MailmanView is what the mailman did with worker mail (swarm.mailman).
-type MailmanView struct {
-	Routed         int            `json:"routed"`          // messages handed to the mailman's ledger
-	Batches        int            `json:"batches"`         // requests to the mailman
-	Parcels        int            `json:"parcels"`         // messages those covered
-	Digests        int            `json:"digests"`         // digests delivered
-	Digested       int            `json:"digested"`        // original messages the digests covered
-	DirectMessages int            `json:"direct_messages"` // messages delivered directly instead
-	Direct         map[string]int `json:"direct"`          // ... by reason
-	Outages        int            `json:"outages"`         // times the mailman was given up on for a while
-	State          string         `json:"state"`           // up | down, as last seen
-	Reason         string         `json:"reason,omitempty"`
-}
-
-// SupervisionView is how the manager was held to its board (batch runs) and woken when
-// idle (interactive sessions).
-type SupervisionView struct {
-	Holds      int    `json:"holds"`       // final answers sent back because work was unfinished
-	Unfinished int    `json:"unfinished"`  // runs that ended with work still on the board
-	Wakes      int    `json:"wakes"`       // automatic manager runs
-	WakePaused int    `json:"wake_paused"` // times the bound on automatic runs was reached
-	WakeLimits int    `json:"wake_limits"` // workers whose peer mail stopped waking them
-	LastHold   string `json:"last_hold,omitempty"`
-	LastWake   string `json:"last_wake,omitempty"`
+// MergeView is one merge of a child's worktree into its parent's directory (agent.merge).
+type MergeView struct {
+	T         time.Time `json:"t"`
+	Agent     string    `json:"agent"`
+	Into      string    `json:"into,omitempty"`
+	Applied   []string  `json:"applied,omitempty"`
+	Conflicts []string  `json:"conflicts,omitempty"`
+	Error     string    `json:"error,omitempty"`
 }
 
 // LayerState says what happened to a layer since the agent's previous request.
@@ -772,7 +645,7 @@ type Digest struct {
 	Model      string    `json:"model,omitempty"`
 	Provider   string    `json:"provider,omitempty"`
 	State      string    `json:"state"`
-	Swarm      bool      `json:"swarm"`
+	Children   int       `json:"children"`
 	Start      time.Time `json:"start"`
 	DurationMs int64     `json:"duration_ms"`
 	Requests   int       `json:"requests"`

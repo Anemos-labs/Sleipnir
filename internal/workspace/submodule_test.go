@@ -8,8 +8,8 @@ import (
 
 // A project with a submodule: the agents' trees hold the gitlink as an empty
 // directory (their content is not fetched: that would need the network), nothing
-// reports the empty directory as a change, and the whole workflow - create,
-// commit, merge, verify, hand back - works around it.
+// reports the empty directory as a change, and creating, diffing and committing
+// work around it.
 func TestSubmodulesAreCarriedAsGitlinksNotFetched(t *testing.T) {
 	skipWithoutUnix(t)
 	dir := newRepo(t)
@@ -22,9 +22,8 @@ func TestSubmodulesAreCarriedAsGitlinksNotFetched(t *testing.T) {
 	rawGit(t, dir, "commit", "-qm", "add a submodule")
 
 	m := newManager(t, openRepo(t, dir))
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f README.md"})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q.Tip()})
-	b := mustCreate(t, m, "b", CreateOptions{Base: q.Tip()})
+	a := mustCreate(t, m, "a")
+	b := mustCreate(t, m, "b")
 	for _, tr := range []*Tree{a, b} {
 		if !exists(filepath.Join(tr.Path, "vendor", "lib")) {
 			t.Fatalf("%s: the submodule's directory is missing", tr.Agent)
@@ -38,23 +37,22 @@ func TestSubmodulesAreCarriedAsGitlinksNotFetched(t *testing.T) {
 	}
 	edit(t, a, "a.txt", "a\n")
 	edit(t, b, "b.txt", "b\n")
-	if r := mustSubmit(t, q, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("a: %+v", r)
-	}
-	if r := mustSubmit(t, q, Submission{Tree: b}); !r.Merged() {
-		t.Fatalf("b: %+v", r)
-	}
-	q2 := q.tree.repo
-	ls, err := q2.Git(tctx(t), "ls-files", "-s", "vendor")
-	if err != nil || !strings.Contains(ls.Stdout, "160000") {
-		t.Fatalf("the gitlink must survive integration: %q, %v", ls.Stdout, err)
-	}
-	patch, err := q.Finish(tctx(t))
-	if err != nil || strings.Contains(patch, "Subproject") || !strings.Contains(patch, "a.txt") || !strings.Contains(patch, "b.txt") {
-		t.Fatalf("Finish: %v\n%s", err, patch)
+	for _, tr := range []*Tree{a, b} {
+		patch, err := tr.Diff(tctx(t))
+		if err != nil || strings.Contains(patch, "Subproject") || !strings.Contains(patch, tr.Agent+".txt") {
+			t.Fatalf("%s: Diff: %v\n%s", tr.Agent, err, patch)
+		}
+		sha, err := tr.Commit(tctx(t), tr.Agent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ls, err := tr.Repo().Git(tctx(t), "ls-tree", sha, "vendor/lib")
+		if err != nil || !strings.Contains(ls.Stdout, "160000") {
+			t.Fatalf("%s: the gitlink must survive the commit: %q, %v", tr.Agent, ls.Stdout, err)
+		}
 	}
 	for _, tr := range []*Tree{a, b} {
-		if err := tr.Remove(tctx(t), false); err != nil {
+		if err := tr.Remove(tctx(t), true); err != nil {
 			t.Fatalf("Remove %s: %v", tr.Agent, err)
 		}
 	}

@@ -291,20 +291,33 @@ func itoa(n int) string {
 // files no longer hold the edits they remember making. how names the action ("/rewind",
 // "the web workspace"). It is empty for a dry run and when nothing was written.
 func RewindNote(rep RestoreReport, how string) string {
-	if rep.DryRun {
-		return ""
-	}
-	var files []string
-	for _, f := range rep.Files {
-		if f.Outcome == OutcomeDone && f.Action != ActionRmdir {
-			files = append(files, cleanText(f.Path, 300))
-		}
-	}
-	if len(files) == 0 {
+	files := written(rep)
+	if files == "" {
 		return ""
 	}
 	return "Notice from the harness: the person rewound the project's files to checkpoint " + rep.ID + " (" + cleanText(how, 60) + "). These were put back as they were before the edits you made after it, so they no longer hold those edits: " +
-		strings.Join(files, ", ") + ". Read them again before you rely on what you remember of them."
+		files + ". Read them again before you rely on what you remember of them."
+}
+
+// UndoNote is what the agents are told after a person undid the restore of checkpoint cp; empty when nothing was written.
+func UndoNote(rep RestoreReport, cp string) string {
+	files := written(rep)
+	if files == "" {
+		return ""
+	}
+	return "Notice from the harness: the person undid the rewind to checkpoint " + cp + ": these files hold again what they held before it: " +
+		files + ". Read them again before you rely on what you remember of them."
+}
+
+// written lists the files a restore wrote or removed, "" for a dry run.
+func written(rep RestoreReport) string {
+	var files []string
+	for _, f := range rep.Files {
+		if !rep.DryRun && f.Outcome == OutcomeDone && f.Action != ActionRmdir {
+			files = append(files, cleanText(f.Path, 300))
+		}
+	}
+	return strings.Join(files, ", ")
 }
 
 // grown is how much a replacement changes a text's length: by delta for each of the n matches it replaces (all, or the first).

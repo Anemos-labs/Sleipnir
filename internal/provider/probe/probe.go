@@ -621,7 +621,7 @@ func (rep *Report) Text() string {
 	}
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "Endpoint probe for %s\n", rep.Model)
-	fmt.Fprintf(&sb, "  streaming            %s (first byte %s)\n", yn(f.Streaming), f.TTFB)
+	fmt.Fprintf(&sb, "  streaming            %s\n", StreamingText(f))
 	fmt.Fprintf(&sb, "  usage reported       %s\n", yn(f.UsageReported))
 	fmt.Fprintf(&sb, "  exact cost reported  %s\n", yn(f.CostReported))
 	fmt.Fprintf(&sb, "  tool calling         %s (round trip %s)\n", yn(f.Tools), yn(f.ToolRoundTrip))
@@ -662,4 +662,16 @@ func (rep *Report) Text() string {
 		fmt.Fprintf(&sb, "  note: %s\n", n)
 	}
 	return sb.String()
+}
+
+// StreamingText is the streaming line of a report: yes or NO, and the time to the first byte when a byte came.
+func StreamingText(f Findings) string {
+	v := "NO"
+	if f.Streaming {
+		v = "yes"
+	}
+	if f.TTFB == "" {
+		return v
+	}
+	return v + " (first byte " + f.TTFB + ")"
 }

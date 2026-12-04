@@ -35,8 +35,12 @@ func Issue(r *Run, l *Lead) (title, body string, err error) {
 		w(", one of them looking for the guard that would make it false")
 	}
 	w(".\n")
-	if p := reproducing(l); p != nil {
-		w("Reproduced by the script below, run against the commit in a sandbox with no network:\n\n<details><summary>Reproducer</summary>\n\n")
+	if p := reproduced(f); p != nil {
+		net := "with no network"
+		if p.Network {
+			net = "that let it reach the network"
+		}
+		w("Reproduced by the script below, run against the commit in a sandbox %s:\n\n<details><summary>Reproducer</summary>\n\n", net)
 		writeFence(&b, "", p.Script)
 		w("Output:\n\n")
 		writeFence(&b, "", p.Output)
@@ -89,6 +93,16 @@ func fixable(r *Run, l *Lead) error {
 		return fmt.Errorf("%s was rejected (%s)", l.ID, l.RejectReason())
 	}
 	return fmt.Errorf("%s is still being verified: only a confirmed finding is written up or fixed", l.ID)
+}
+
+// reproduced is the finding's first reproduction that reproduced it, as the report gives it (no agent named), or nil.
+func reproduced(f Finding) *Reproduction {
+	for i := range f.Proofs {
+		if f.Proofs[i].Outcome == ProofReproduced {
+			return &f.Proofs[i]
+		}
+	}
+	return nil
 }
 
 // reproducing is the lead's first reproducer that reproduced it, or nil.

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/lore"
 	"github.com/anemos-labs/sleipnir/internal/memory"
 	"github.com/anemos-labs/sleipnir/internal/session"
@@ -183,18 +184,27 @@ func TestMemoryWithoutATabShowsOnlyTheUsersFiles(t *testing.T) {
 	}
 }
 
-// The project's own notes and its team's lore by role are on the page: the notes are edited like the user's (scope project), with the
-// .gitignore that keeps them out of git; the lore is read from the state directory, each role in name order.
+// The project's notes, kept under the state directory, are on the page whether or not the project is trusted, labelled with their
+// scope, and edited like the user's (scope project) with nothing written into the repository. The file an earlier version kept in
+// the repository is shown as such (scope legacy) and edited with the .gitignore that keeps it out of git. The team's lore by role is
+// read from the state directory, each role in name order.
 func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	e := memEnv(t)
 	write(t, filepath.Join(e.repo, ".sleipnir", "MEMORY.local.md"), "- make gen regenerates the client.\n")
+	write(t, session.ProjectNotesPath(e.home, e.repo), "- Releases are cut with make dist.\n")
 	dir := lore.ProjectDir(session.StateRoot(e.home), e.repo)
 	write(t, filepath.Join(dir, "reviewer.md"), "# What the reviewer role learned in this project\n\n- [canon] Money is integer cents.\n- [insight ×2] Run make check before approving.\n")
 	write(t, filepath.Join(dir, "backend.md"), "- [insight] The API client is generated.\n")
 	var v wire.MemoryView
 	e.ok(http.MethodGet, "/api/sessions/t1/memory", nil, nil, &v)
-	if v.Project == nil || strings.Join(v.Project.Notes, "|") != "make gen regenerates the client." || v.Project.Path != ".sleipnir/MEMORY.local.md" || v.Project.Version == "" {
+	if v.Project == nil || v.Project.Scope != "project" || strings.Join(v.Project.Notes, "|") != "Releases are cut with make dist." || !strings.HasPrefix(v.Project.Path, "~/.sleipnir/projects/") || !strings.Contains(v.Project.Label, "outside the repository") {
 		t.Fatalf("project notes = %+v", v.Project)
+	}
+	if v.Legacy == nil || v.Legacy.Scope != "legacy" || strings.Join(v.Legacy.Notes, "|") != "make gen regenerates the client." || v.Legacy.Path != ".sleipnir/MEMORY.local.md" || v.Legacy.Version == "" {
+		t.Fatalf("legacy notes = %+v", v.Legacy)
+	}
+	if v.Notes.Scope != "user" || v.Notes.Label == "" || v.Session != nil {
+		t.Errorf("user notes %+v, session %+v", v.Notes, v.Session)
 	}
 	if v.Lore == nil || len(v.Lore.Roles) != 2 || v.Lore.Roles[0].Role != "backend" || v.Lore.Roles[1].Role != "reviewer" {
 		t.Fatalf("lore = %+v", v.Lore)
@@ -202,18 +212,61 @@ func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	if it := v.Lore.Roles[1].Items; len(it) != 2 || it[0].Stage != "canon" || it[1].Confirmed != 2 || it[1].Text != "Run make check before approving." {
 		t.Errorf("reviewer lore = %+v", it)
 	}
-	e.ok(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: "project", Notes: []string{"make gen regenerates the client.", "Tests need Docker."}, Version: v.Project.Version}, nil, &v)
-	if strings.Join(v.Project.Notes, "|") != "make gen regenerates the client.|Tests need Docker." || len(v.Notes.Notes) != 2 {
+	e.ok(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: "project", Notes: []string{"Releases are cut with make dist.", "Tests need Docker."}, Version: v.Project.Version}, nil, &v)
+	if strings.Join(v.Project.Notes, "|") != "Releases are cut with make dist.|Tests need Docker." || len(v.Notes.Notes) != 2 {
 		t.Errorf("after the edit: project %+v, user %+v", v.Project, v.Notes)
+	}
+	if _, err := os.Stat(filepath.Join(e.repo, ".sleipnir", ".gitignore")); err == nil {
+		t.Error("an edit of the project's notes wrote into the repository")
+	}
+	e.ok(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: "legacy", Notes: []string{"make gen regenerates the client.", "x y z"}, Version: v.Legacy.Version}, nil, &v)
+	if strings.Join(v.Legacy.Notes, "|") != "make gen regenerates the client.|x y z" {
+		t.Errorf("after the edit of the earlier file: %+v", v.Legacy)
 	}
 	if b, err := os.ReadFile(filepath.Join(e.repo, ".sleipnir", ".gitignore")); err != nil || !strings.Contains(string(b), "MEMORY.local.md") {
 		t.Errorf(".gitignore: %q %v", b, err)
 	}
-	if rec := e.do(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: "team", Notes: []string{"x"}}, nil); rec.Code != http.StatusBadRequest {
-		t.Errorf("an unknown scope: %d", rec.Code)
+	for _, scope := range []string{"team", "session"} {
+		if rec := e.do(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: scope, Notes: []string{"x"}}, nil); rec.Code != http.StatusBadRequest {
+			t.Errorf("scope %s on a tab without a session: %d", scope, rec.Code)
+		}
 	}
 	if rec := e.do(http.MethodPut, "/api/memory/notes", wire.MemoryNotesWrite{Scope: "project", Notes: []string{"x"}}, nil); rec.Code != http.StatusBadRequest {
 		t.Errorf("project notes without a tab: %d", rec.Code)
+	}
+}
+
+// The semantic memory mode is shown on the Memory page and the Models page, and saved in the user's configuration; a mode it does
+// not know is refused, and a layer above the user's file that sets another is named.
+func TestMemorySemanticModeIsSaved(t *testing.T) {
+	e := memEnv(t)
+	var v wire.MemoryView
+	e.ok(http.MethodGet, "/api/sessions/t1/memory", nil, nil, &v)
+	if v.Semantic.Mode != config.SemanticRoles || len(v.Semantic.Modes) != 3 || v.Semantic.Embedder != "" || v.Semantic.File == "" {
+		t.Fatalf("semantic = %+v", v.Semantic)
+	}
+	var r wire.MemorySemanticSaved
+	e.ok(http.MethodPost, "/api/memory/semantic", wire.MemorySemanticSave{Mode: "Provider"}, nil, &r)
+	if !r.OK || r.Saved != config.SemanticProvider || r.Over != "" {
+		t.Fatalf("saved = %+v", r)
+	}
+	cfg, _, _ := config.Load(config.LoadOpts{Home: e.home, Cwd: e.home, UntrustedProject: true})
+	if cfg.Memory.Semantic != config.SemanticProvider {
+		t.Errorf("the configuration holds %q", cfg.Memory.Semantic)
+	}
+	e.ok(http.MethodGet, "/api/sessions/t1/memory", nil, nil, &v)
+	var mv wire.ModelsView
+	e.ok(http.MethodGet, "/api/models", nil, nil, &mv)
+	if v.Semantic.Mode != config.SemanticProvider || mv.MemorySemantic != config.SemanticProvider {
+		t.Errorf("after the save: memory page %q, models page %q", v.Semantic.Mode, mv.MemorySemantic)
+	}
+	if rec := e.do(http.MethodPost, "/api/memory/semantic", wire.MemorySemanticSave{Mode: "always"}, nil); rec.Code != http.StatusBadRequest {
+		t.Errorf("an unknown mode: %d", rec.Code)
+	}
+	t.Setenv("SLEIPNIR_MEMORY_SEMANTIC", "off")
+	e.ok(http.MethodPost, "/api/memory/semantic", wire.MemorySemanticSave{Mode: "roles"}, nil, &r)
+	if r.Saved != config.SemanticOff || !strings.Contains(r.Over, "SLEIPNIR_MEMORY_SEMANTIC") {
+		t.Errorf("a variable above the file: %+v", r)
 	}
 }
 

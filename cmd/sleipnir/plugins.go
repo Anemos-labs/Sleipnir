@@ -25,13 +25,13 @@ func init() { extraCommands["plugins"] = cmdPlugins }
 const pluginsUsage = `usage: sleipnir plugins [command] [flags]
 
 Everything Sleipnir does is a plugin that can be switched on and off: the tools, skills, commands,
-hooks, the team and its roles, standing goals, GitHub delivery and every view of the web page. A
+hooks, child agents, standing goals, GitHub delivery and every view of the web page. A
 plugin that is on but needs one that is off is "pending". A few core pieces are always on.
 
 Choices are written to your user configuration (~/.sleipnir/config.json), or with --project to the
 project's (.sleipnir/config.json) or with --local to .sleipnir/config.local.json, as a minimal
 difference from the profile. They take effect when a session starts (in a running chat or page:
-when its team starts again).
+when it starts again).
 
 commands:
   (none), list         every plugin: state, category, which layer decided, what it adds
@@ -39,7 +39,7 @@ commands:
   enable ID...         turn plugins on
   disable ID...        turn plugins off
   reset ID...          back to what the profile says
-  profile [NAME]       show the profiles, or choose one (standard, minimal, team, headless)
+  profile [NAME]       show the profiles, or choose one (standard, minimal, headless)
   set ID KEY=VALUE...  change a plugin's settings (KEY= removes a setting)
   add PATH|GIT-URL     install a plugin directory into ~/.sleipnir/plugins (it stays off until enabled)
   remove ID            uninstall a plugin from ~/.sleipnir/plugins
@@ -348,7 +348,7 @@ func (p pluginCLI) toggle(verb string, ids []string) error {
 		}
 		fmt.Fprintln(p.out, line)
 	}
-	fmt.Fprintf(p.out, "written to %s; a running session takes it when its team starts again\n", p.target)
+	fmt.Fprintf(p.out, "written to %s; a running session takes it when it starts again\n", p.target)
 	return nil
 }
 
@@ -434,7 +434,7 @@ func writeJSON(w io.Writer, v any) error {
 
 // pluginsSlash answers /plugins in a chat (the terminal's and the page's): with no argument the plugins of this session and
 // what changed since it started; "enable ID", "disable ID" and "reset ID" write the user's configuration, which the session
-// takes when its team starts again (/restart).
+// takes when it starts again (/restart).
 func pluginsSlash(s *session.Session, arg string) string {
 	f := strings.Fields(arg)
 	home, cwd, root := s.Home(), s.Cwd(), s.Root()
@@ -448,7 +448,7 @@ func pluginsSlash(s *session.Session, arg string) string {
 			if err := p.toggle(verb, f[1:]); err != nil {
 				return err.Error()
 			}
-			b.WriteString("/restart starts the team again with it\n")
+			b.WriteString("/restart starts the session again with it\n")
 			return b.String()
 		}
 		return "usage: /plugins [enable|disable|reset ID...]"

@@ -18,25 +18,24 @@ const trialScript = "set -eu\nexport TASKS_FILE=\"$TMPDIR/todo-check-$$.json\"\n
 	"if python3 -m todo done 8 2>\"$TMPDIR/todo-error-$$\"; then echo 'expected invalid ID to fail' >&2; exit 1; fi\n" +
 	"grep '^Error:' \"$TMPDIR/todo-error-$$\"\nrm -f \"$TMPDIR/todo-error-$$\"\npython3 -m py_compile todo.py\nrm -rf __pycache__"
 
-// The trial's script asks only about the program it tests, says so, and goes to the manager; without the program it asks nothing.
+// The trial's script asks only about the program it tests and says so; without the program it asks nothing.
 func TestTheTrialScriptAsksOnlyAboutItsProgram(t *testing.T) {
 	for _, mode := range []Mode{ModeAcceptEdits, ModeDefault} {
 		var mu sync.Mutex
-		var delegated []Request
-		r := newTeamRig(t, mode, func(context.Context, Request) Decision { return Decision{} })
-		r.e.cfg.Delegate = func(_ context.Context, q Request) (Decision, string) {
+		var asked []Request
+		r := newTeamRig(t, mode, func(_ context.Context, q Request) Decision {
 			mu.Lock()
-			delegated = append(delegated, q)
+			asked = append(asked, q)
 			mu.Unlock()
-			return Decision{Allow: true}, "manager"
-		}
+			return Decision{Allow: true}
+		})
 		if d := r.check("be-1", r.wtA, trialScript); !d.Allow {
-			t.Fatalf("%s: the manager's yes did not settle it: %+v", mode, d)
+			t.Fatalf("%s: the yes did not settle it: %+v", mode, d)
 		}
-		if len(delegated) != 1 {
-			t.Fatalf("%s: %d questions went to the manager, want 1", mode, len(delegated))
+		if len(asked) != 1 {
+			t.Fatalf("%s: %d questions were put, want 1", mode, len(asked))
 		}
-		why := delegated[0].Why
+		why := asked[0].Why
 		if mode == ModeAcceptEdits && !strings.Contains(why, "python3 -m todo add 'buy milk': runs the Python module todo") {
 			t.Errorf("%s: reason %q does not name the program", mode, why)
 		}
@@ -104,13 +103,11 @@ func TestSpecialParametersAreAPieceOfAName(t *testing.T) {
 	}
 }
 
-// A question about a path in $TMPDIR whose rest is unknown is about that, not about the rule of the state directory, is never routine
-// (a "../" in the unknown part would leave $TMPDIR) and cannot be remembered.
+// A question about a path in $TMPDIR whose rest is unknown is about that, not about the rule of the state directory, and cannot be
+// remembered (a "../" in the unknown part would leave $TMPDIR).
 func TestAnUnknownNameInTmpdirSaysSo(t *testing.T) {
 	rec := &promptRecorder{answer: func(int, Request) Decision { return Decision{Allow: true, Remember: ScopeSession} }}
 	r := newTeamRig(t, ModeAcceptEdits, rec.prompt)
-	delegated := 0
-	r.e.cfg.Delegate = func(context.Context, Request) (Decision, string) { delegated++; return Decision{}, "" }
 	if d := r.check("be-1", r.wtA, `echo x > "$TMPDIR/out-$NAME.json"`); !d.Allow {
 		t.Fatalf("answered yes: %+v", d)
 	}
@@ -119,8 +116,8 @@ func TestAnUnknownNameInTmpdirSaysSo(t *testing.T) {
 		!strings.Contains(q.Why, "write to a fixed name in $TMPDIR, or set the variable earlier in the same command") {
 		t.Errorf("reason %q", q.Why)
 	}
-	if delegated != 0 || len(q.RememberRules) != 0 || q.Remembers != "" {
-		t.Errorf("routine or rememberable: delegated %d, %+v", delegated, q)
+	if len(q.RememberRules) != 0 || q.Remembers != "" {
+		t.Errorf("rememberable: %+v", q)
 	}
 	if got := r.e.Rules(Allow); len(got) != 0 {
 		t.Errorf("rules after the answer: %q", got)

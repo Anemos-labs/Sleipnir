@@ -40,7 +40,7 @@ func HTTPError(status int, h http.Header, body []byte) *Error {
 		msg += " (" + pm + ")"
 	}
 	// A marketplace names the provider whose attempt failed: with several behind one model id, that
-	// is what tells a person to route around it (a whole provider was down for a real swarm run).
+	// is what tells a person to route around it (a whole provider was down for a real run of many agents).
 	if pn := env.Error.Metadata.ProviderName; pn != "" {
 		msg += " [provider " + pn + "]"
 	}

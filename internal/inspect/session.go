@@ -114,8 +114,7 @@ type Session struct {
 	anoms   []*anomaly
 	anomTot AnomalyTotals
 	checked int
-	swarm   swarmState
-	board   *boardTracker
+	tree    treeState
 	rl      rlState
 	// priceMu guards prices: priceFor memoises into it from views that hold only the
 	// read lock. Taken after the session lock, never before it.
@@ -131,7 +130,6 @@ type Session struct {
 // metaState is the session-level facts gathered from events.
 type metaState struct {
 	id, version, provider, dialect, renderer, root, goal, sharedHash, model string
-	swarm                                                                   bool
 	models                                                                  []string
 	reconTokens                                                             int
 	first, last                                                             time.Time
@@ -139,8 +137,7 @@ type metaState struct {
 	endTS                                                                   time.Time
 	endCost                                                                 float64
 	schema                                                                  int
-	endReason, isolation                                                    string
-	mailman                                                                 bool
+	endReason                                                               string
 	// recorded are the prices session.start says the run used, by model id.
 	recorded map[string]recordedModel
 }
@@ -244,8 +241,7 @@ func (s *Session) reset() {
 	s.anoms = nil
 	s.anomTot = AnomalyTotals{}
 	s.checked = 0
-	s.swarm = newSwarmState()
-	s.board = newBoardTracker()
+	s.tree = newTreeState()
 	s.rl = rlState{kinds: map[string]int{}}
 	s.prices = map[string]*priceInfo{}
 	s.blobSize = map[string]int64{}

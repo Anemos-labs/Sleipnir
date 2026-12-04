@@ -24,8 +24,8 @@ func compactionLog(t *testing.T) (*harness, *logBuilder) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	b := newLog(t0)
 	h.feed(b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work"}))
-	h.feed(b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"}))
-	h.feed(b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1"}))
+	h.feed(b.add(time.Second, "main", "agent.spawn", map[string]any{"id": "main", "role": "manager", "model": "m1"}))
+	h.feed(b.add(time.Second, "main", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1"}))
 	h.feed(b.add(time.Second, "be-1", "model.request", request("r1")))
 	h.advance(time.Second)
 	return h, b
@@ -111,31 +111,23 @@ func TestACompactionSaysWhetherTheCacheWasWarm(t *testing.T) {
 	}
 }
 
-// The merge that was rolled back after its verification failed is a row of its own after the row of the failure; it counts as no second
-// bounce of the submission.
-func TestARolledBackMergeIsSaid(t *testing.T) {
-	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
-	b := newLog(t0)
-	h.feed(b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work", "isolation": "worktree"}))
-	h.feed(b.add(time.Second, "be-1", "merge.queued", map[string]any{"position": 1, "task": "T1: catalogue"}))
-	h.feed(b.add(time.Second, "be-1", "merge.verify_failed", map[string]any{"task": "T1: catalogue", "cmd": "go test ./...", "exit_code": 1}))
-	h.feed(b.add(time.Second, "be-1", "merge.rolled_back", map[string]any{"task": "T1: catalogue", "tip": "abcdef0123456789"}))
-	h.advance(time.Second)
-	rows := ofKind(h.decoded(), "sys")
-	if len(rows) != 2 || rows[0]["text"] != "T1: go test ./... failed (exit 1)" ||
-		rows[1]["text"] != "T1: the merge was rolled back" || rows[1]["glyph"] != "↺" || rows[1]["ag"] != "be-1" || rows[1]["task"] != "T1" || rows[1]["ch"] != "mgr" {
-		t.Fatalf("rows: %v", rows)
+// The page's row of a compaction says when the compactor's patch could not be used and the harness folded the thread itself, as the
+// terminal's chat does.
+func TestACompactionSaysWhenTheHarnessFoldedIt(t *testing.T) {
+	h, b := compactionLog(t)
+	commit := func(fallback bool) {
+		h.feed(b.add(time.Second, "be-1", "compact.commit", map[string]any{"reason": "thread over its limit", "snap_tokens": 9000, "spine_added": 300, "retained_tokens": 700, "fallback": fallback}))
 	}
-	if q := ofKind(h.decoded(), "queue"); q[len(q)-1]["bounced"] != 1.0 {
-		t.Fatalf("the queue's counters after the rollback: %v", q[len(q)-1])
+	h.feed(b.add(time.Second, "be-1", "compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": false}))
+	commit(true)
+	commit(false)
+	h.feed(b.add(time.Second, "be-1", "compact.commit", map[string]any{"reason": "emergency: the prompt would not fit", "snap_tokens": 9000, "spine_added": 300, "retained_tokens": 700, "fallback": true}))
+	var got []any
+	for _, e := range ofKind(h.decoded(), "compact") {
+		got = append(got, e["fallback"])
 	}
-	// the name of the task is data
-	hostile := "T2: <script>x</script>\x1b[2J " + secret
-	h.feed(b.add(time.Second, "be-1", "merge.rolled_back", map[string]any{"task": hostile}))
-	raw := string(lines(h.raws()))
-	for _, bad := range []string{"\x1b", "<script>", secret} {
-		if strings.Contains(raw, bad) {
-			t.Errorf("the output carries %q", bad)
-		}
+	// the safety net folds without a compactor: no patch of its could fail
+	if want := []any{true, nil, nil}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("fallback of the two compactions: %v, want %v", got, want)
 	}
 }

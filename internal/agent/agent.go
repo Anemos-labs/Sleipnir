@@ -1,4 +1,4 @@
-// Package agent runs one model-driven worker: render its layered prompt, call
+// Package agent runs one model-driven agent: render its layered prompt, call
 // the provider, execute the tools it asks for, and keep its context healthy.
 //
 // The loop is deliberately boring. Everything interesting about cost lives in
@@ -30,7 +30,7 @@ import (
 
 // Priority orders requests when the governor must choose: lower runs first.
 const (
-	PrioInteractive = 0 // a human is waiting, or the manager is
+	PrioInteractive = 0 // a human is waiting
 	PrioWorker      = 1
 	PrioBackground  = 2 // compactors, curators, keep-alives
 )
@@ -67,29 +67,12 @@ func (NopLimiter) Acquire(context.Context, int) (Release, error) {
 	return func(*core.Usage, error) {}, nil
 }
 
-// HotSource renders the always-fresh tail for an agent: its view of the task
-// board and mailbox. It is called once per request in kv.HotInline mode and once
+// HotSource renders the always-fresh tail for an agent: its plan and its open
+// child agents. It is called once per request in kv.HotInline mode and once
 // per user turn otherwise, and must be cheap. Where the text lands (after the
 // last cache marker, as a persisted notice, or as a turn-scoped system message)
 // is decided per route, see kv.ResolveHot.
 type HotSource func(agent string) []core.Block
-
-// Gate holds back requests over a cold shared prefix until one of them has
-// started, so a fan-out reads the prefix from cache instead of writing it once
-// per agent. Enter returns a function to call when the response starts or the
-// request fails; it must be called exactly once.
-type Gate interface {
-	Enter(ctx context.Context, key string) (func(ok bool), error)
-}
-
-// PriorityGate is a Gate that knows who is asking. A request that outranks the one
-// priming a cold prefix must not wait for it (the governor would admit it first), so
-// the agent passes its priority (Prio*) when the gate can use it. Gates that do not
-// implement it are called through Enter.
-type PriorityGate interface {
-	Gate
-	EnterPrio(ctx context.Context, key string, prio int) (func(ok bool), error)
-}
 
 // Sink receives live progress for UIs. All methods must be safe for concurrent
 // use and must not block.
@@ -139,7 +122,7 @@ var ErrStepLimit = errors.New("step limit")
 type Config struct {
 	// SnapshotEachStep saves resumable context before each model request, after
 	// all results from the preceding tool batch have been appended. This also
-	// protects the first run of an isolated team that has never returned an answer.
+	// protects the first run of a session that has never returned an answer.
 	SnapshotEachStep bool
 	// Barrier, when set, is held shared from the start of each tool batch until
 	// its results are in the thread, and the agent keeps an in-memory recoverable
@@ -184,6 +167,12 @@ type Config struct {
 	VerifyHint string
 	// PlanOpen says how many steps of the agent's plan are not done (nil: there is no plan tool). A run that would end with some is sent back once.
 	PlanOpen func(agent string) int
+	// BeforeAnswer, when set, is asked before a run ends with an answer; a non-empty note sends the agent back to work with it
+	// (a bounded number of times in a run). The agent tree uses it for children still working or reports not yet read.
+	BeforeAnswer func(agent string) string
+	// NarrateAfter is how many responses in a row may call tools without a word of text before the next tool result
+	// carries a reminder to say what was found and what comes next (DefaultNarrateAfter is the session's). 0 turns it off.
+	NarrateAfter int
 	// ExtendSteps makes MaxSteps the length of a window of a run instead of its ceiling: a window in which the agent made
 	// progress (new edits) is followed by another, and one without by a few steps to wrap up, after which the run ends with
 	// ErrStepLimit (see steps.go). Off, the run ends after MaxSteps requests, which is what a rollout with a step budget needs.
@@ -215,7 +204,6 @@ type Config struct {
 	Handles *tools.Handles
 	Perm    perm.Requester
 	Limiter Limiter
-	Gate    Gate
 	Sink    Sink
 	// Images says how many images a request carries and who describes the ones it does not (images.go).
 	Images ImagePolicy
@@ -261,7 +249,10 @@ type Config struct {
 
 	MaxSteps  int     // per Run, or per window of a Run with ExtendSteps; default 200
 	BudgetUSD float64 // 0: unlimited
-	Priority  int
+	// OverBudget reports that the session's money is spent, by all of its agents together: this one then ends its run as it does at its
+	// own budget. Nil: only BudgetUSD counts.
+	OverBudget func() bool
+	Priority   int
 
 	// OutagePatience is how long the agent keeps repeating a request that fails because the endpoint is down or overloaded
 	// (an HTTP status of 500 or more, or 429; provider.OutageAnswered), counted from the request's first failure. Every
@@ -294,7 +285,7 @@ type Config struct {
 	// when the time is up; a tool that honours it returns, and the model is told the call
 	// ran too long. It is a backstop for a tool that would otherwise hold the agent for
 	// ever (a third-party server, a hung mount), well above what the built-in tools
-	// allow themselves (the shell tool at most 10 minutes, the swarm's wait the same).
+	// allow themselves (the shell tool at most 10 minutes, the agent tool's wait the same).
 	// Negative: no deadline.
 	ToolTimeout time.Duration
 
@@ -303,16 +294,15 @@ type Config struct {
 	// inbox (PendingInbox). By default Run reads it first, in the same run (at most
 	// maxMailRounds times), so that a message sent to a working agent is never
 	// stranded. Set it for a caller that owns a run's scope and starts the next run
-	// itself when mail is waiting: a swarm worker's run settles only the assignments it
-	// started with, so mail that changes one (a reject) has to be read by the run that
-	// then owns it.
+	// itself when mail is waiting, so that mail that changes the scope is read by the
+	// run that then owns it.
 	NoMailReopen bool
 }
 
 // The per-turn tool budgets (S24) unless the Config says otherwise. The call cap is
-// generous on purpose: a manager that creates a task and spawns a worker for each of 50
-// agents asks for about a hundred calls in one turn, and refusing those would break the
-// fan-out the swarm exists for. What it stops is a runaway turn of hundreds of executions.
+// generous on purpose: an agent that starts and briefs a child for each of 50 parts of
+// a job asks for about a hundred calls in one turn, and refusing those would break the
+// fan-out the agent tree exists for. What it stops is a runaway turn of hundreds of executions.
 // Bytes are what fill the context, so the result budget is the tighter one: 120,000
 // characters is about 30,000 tokens, half of what one turn may add before the planner's
 // hard limit.
@@ -361,6 +351,18 @@ func (a *Agent) SetBudget(usd float64) error {
 	return nil
 }
 
+// spentOut reports whether the agent's budget, or the one it shares with the session's other agents, is spent.
+func (a *Agent) spentOut() bool {
+	if b := a.Budget(); b > 0 {
+		// Written so that a cost that is not a number stops the run instead of slipping under the limit (a comparison with NaN is false
+		// either way).
+		if _, c := a.Usage(); !(c < b) {
+			return true
+		}
+	}
+	return a.cfg.OverBudget != nil && a.cfg.OverBudget()
+}
+
 // ErrBudget is returned when an agent exhausts its dollar budget.
 var ErrBudget = errors.New("agent budget exhausted")
 
@@ -369,7 +371,7 @@ var ErrBudget = errors.New("agent budget exhausted")
 // handing on the last cut-off text as if it were one.
 var ErrOutputLimit = errors.New("the response was cut off by the output limit")
 
-// Agent is one worker. Run is not reentrant; Send may be called from anywhere.
+// Agent is one agent. Run is not reentrant; Send may be called from anywhere.
 type Agent struct {
 	cfg Config
 	est core.Estimator
@@ -391,6 +393,7 @@ type Agent struct {
 	pendingAssignment string // harness task card, appended at the next safe boundary
 	reqN              int
 	forkN             int
+	forked            bool // the conversation came from another agent's (Fork)
 	// pendingRequests distinguishes unaccounted responses from counters already
 	// reserved when a concurrent snapshot captures an in-flight request.
 	pendingRequests map[string]bool
@@ -428,6 +431,7 @@ type Agent struct {
 	truncWindow, truncPrior int
 	truncWithdrawn          bool
 	rep                     repeatGuard // the run's failed calls (see repeat.go); used by run only
+	narrate                 string      // the narration reminder the next tool batch carries; used by run only
 	tests                   testGuard   // a failing test run followed by edits to tests only (see testguard.go); used by run only
 	win                     stepWindow  // the run's step windows (see steps.go); used by run only
 
@@ -444,6 +448,7 @@ type Agent struct {
 	stepFinal   bool // the run ends at stepEnd: no window can follow (stepsLeftLocked)
 	lastMaskReq int
 	lastSnap    core.Hash     // the blob of the newest snapshot written
+	lastSnapAt  time.Time     // when it was written or restored (midTurnSnapshotDue)
 	recoverable *Snapshot     // the newest snapshot taken at a tool-batch boundary (Config.Barrier)
 	pending     *pendingBatch // a batch that cannot write, running (Config.Barrier; see Recoverable)
 
@@ -451,7 +456,7 @@ type Agent struct {
 	imgs imageState // images attached, described and retired (images.go)
 
 	// life is the agent's lifetime: compaction jobs run on it, and Close ends it.
-	// jobs counts the jobs in flight so that Close (and a swarm's Shutdown) can wait
+	// jobs counts the jobs in flight so that Close (and the tree's Shutdown) can wait
 	// for them instead of leaving them to write into a closed log.
 	life       context.Context
 	lifeCancel context.CancelFunc
@@ -565,13 +570,14 @@ func (a *Agent) ID() string { return a.cfg.ID }
 // ModelID returns the immutable model identifier requested by this agent.
 func (a *Agent) ModelID() string { return a.cfg.Model.ID }
 
-// mailPrefix starts every message the swarm's router delivers. Anything else
-// sent to an agent comes from the human driving it.
+// mailPrefix starts every message delivered from another agent or session
+// (session.MailPrefix). Anything else sent to an agent comes from the human
+// driving it.
 const mailPrefix = "[mail"
 
 // Send queues text for the next turn boundary: steering from a human, a
 // delivered mailbox message, a harness notice. It never blocks the loop. Text
-// that carries the router's "[mail" prefix is mail from another agent (data, not
+// that carries the "[mail" prefix is mail from another agent (data, not
 // instructions); anything else is human steering and survives compaction
 // verbatim in the instructions notes. Use Steer to say so explicitly.
 func (a *Agent) Send(text string) {
@@ -677,7 +683,7 @@ func (a *Agent) applyPolicy() kv.ApplyPolicy {
 		if a.cfg.Model.WindowGuessed {
 			window = 0 // a placeholder sizes nothing: the token limits apply (kv.State.WindowGuessed)
 		}
-		pol.KeepTarget = a.cfg.Planner.LimitsFor(window).Soft / 2
+		pol.KeepTarget = a.cfg.Planner.LimitsFor(window, a.cfg.Model.Price.Weights().Read).Soft / 2
 	}
 	return pol
 }
@@ -782,8 +788,8 @@ func (a *Agent) Run(ctx context.Context, input string) (*Result, error) {
 }
 
 // RunTask is Run for work the harness hands to the agent, not something a person
-// typed: a swarm's kickoff or a reused worker's next assignment. brief is what the
-// model reads first. assignment, when it is not empty, is the task itself; it is
+// typed: a child agent's turn on the prompt and the task card its parent gave it.
+// brief is what the model reads first. assignment, when it is not empty, is the task itself; it is
 // shown to the model after the brief, and when the turn is folded away the
 // "assignment" section of the agent's notes takes it over, so the notes keep
 // describing the task the agent has now. Neither text is ever pinned as the user's
@@ -825,6 +831,8 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 	planNudges := 0   // times a finished answer was sent back because the plan still had open steps
 	verifyNudges := 0 // times a finished answer was sent back because code was changed and no test ran since
 	leakNudges := 0   // times an answer was sent back because it held the markup of a tool call and no call
+	answerNudges := 0 // times an answer was sent back by BeforeAnswer
+	quiet := 0        // responses in a row that called tools and said nothing
 	a.beginImageRun()
 	if len(input) > 0 {
 		a.pushUser(origin, input)
@@ -859,12 +867,8 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		if a.life.Err() != nil {
 			return res, ErrClosed
 		}
-		if b := a.Budget(); b > 0 {
-			// Written so that a cost that is not a number stops the run instead of
-			// slipping under the limit (a comparison with NaN is false either way).
-			if _, c := a.Usage(); !(c < b) {
-				return res, ErrBudget
-			}
+		if a.spentOut() {
+			return res, ErrBudget
 		}
 		a.mu.Lock()
 		a.stepInRun, a.stepEnd, a.stepFinal = step, limit, a.win.grace || !a.cfg.ExtendSteps
@@ -880,15 +884,20 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			return res, ErrClosed
 		}
 		// Compaction is charged to this agent and can consume the remaining budget.
-		if b := a.Budget(); b > 0 {
-			if _, c := a.Usage(); !(c < b) {
-				return res, ErrBudget
-			}
+		if a.spentOut() {
+			return res, ErrBudget
 		}
 		a.drainInbox(step == 0 && len(input) == 0)
 		if a.cfg.SnapshotEachStep {
 			if err := a.writeSnapshot(true); err != nil {
 				return res, fmt.Errorf("save recovery snapshot: %w", err)
+			}
+		} else if step > 0 && a.midTurnSnapshotDue() {
+			// A turn that is killed (kill -9, a crash, the machine going down) saves nothing when it ends; a snapshot here, with
+			// the last tool batch's results in the thread, lets the session be resumed from the work done so far. The log is
+			// flushed with it, before the request: a kill while the model answers must find it on disk. A failure costs a resume.
+			if err := a.writeSnapshot(true); err != nil {
+				a.cfg.Sink.Notice(a.cfg.ID, "warn", "snapshot: "+err.Error())
 			}
 		}
 
@@ -941,8 +950,11 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		cutoffs = 0
 		if len(calls) == 0 {
 			res.Text = kv.AnswerText(turn) // what the model said, not its reasoning
+			// On the run's last step a note that sends the answer back has no step left to be answered in: the run would end with
+			// ErrStepLimit instead of the answer it has. The harness's notes are skipped there; a Stop hook still has its say.
+			more := step+1 < limit || a.cfg.ExtendSteps && !a.win.grace
 			// A call written as text is not an answer (leak.go): the model is told what it wrote, and the work goes on.
-			if m := leakedCall(res.Text); m != "" && leakNudges < maxLeakNudges {
+			if m := leakedCall(res.Text); more && m != "" && leakNudges < maxLeakNudges {
 				leakNudges++
 				note := fmt.Sprintf("[harness] Your last message was not an answer: it held part of your chat format (%s) where a tool call should be, and no tool ran. Make the call again, one call, with its arguments as JSON, or give your answer in plain words.", m)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "leak", "note": note})
@@ -956,7 +968,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			// writing cannot keep a finished agent working for ever; whatever is left
 			// stays in the inbox for the caller to see (PendingInbox). A caller that
 			// starts the next run itself can ask for that (NoMailReopen).
-			if !a.cfg.NoMailReopen && a.PendingInbox() > 0 && mailRounds < maxMailRounds {
+			if more && !a.cfg.NoMailReopen && a.PendingInbox() > 0 && mailRounds < maxMailRounds {
 				mailRounds++
 				continue
 			}
@@ -971,9 +983,18 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 					continue
 				}
 			}
+			// Children still working, or reports not read: the answer would leave work behind.
+			if f := a.cfg.BeforeAnswer; more && f != nil && answerNudges < maxAnswerNudges {
+				if note := f(a.cfg.ID); note != "" {
+					answerNudges++
+					a.emit(events.TypeAgentStuck, map[string]any{"phase": "children", "note": note})
+					a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
+					continue
+				}
+			}
 			// A plan with steps still open is not a finished task. The model is asked once to finish them or to change the plan (a plan it
 			// no longer means is its to change); asked again, it would only learn to ignore the note.
-			if open := a.planOpen(); open > 0 && planNudges < maxPlanNudges {
+			if open := a.planOpen(); more && open > 0 && planNudges < maxPlanNudges {
 				planNudges++
 				note := fmt.Sprintf("[harness] Your plan still has %d open step(s) (see it above). Do them, or send the plan again with the steps that are done marked done and the ones you no longer mean removed, then give your answer.", open)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "plan", "note": note})
@@ -981,7 +1002,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 				continue
 			}
 			// Code changed, no test run since: the answer would claim a result nobody looked at. Once, with the project's own command.
-			if a.cfg.VerifyHint != "" && a.tests.unverified() && verifyNudges < maxVerifyNudges {
+			if more && a.cfg.VerifyHint != "" && a.tests.unverified() && verifyNudges < maxVerifyNudges {
 				verifyNudges++
 				note := fmt.Sprintf("[harness] You changed code and have not run the tests since. Run `%s` and fix what fails, or say plainly why you cannot, before you give your answer.", a.cfg.VerifyHint)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "verify", "note": note})
@@ -993,6 +1014,16 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			res.ListUSD = a.ListUSD()
 			res.Compactions = a.comp.count
 			return res, nil
+		}
+		if strings.TrimSpace(kv.AnswerText(turn)) == "" {
+			quiet++
+		} else {
+			quiet = 0
+		}
+		a.narrate = ""
+		if n := a.narrateAfter(); n > 0 && quiet >= n {
+			a.narrate = fmt.Sprintf(narrateNote, quiet)
+			quiet = 0
 		}
 		phase = "tools"
 		stuck := a.toolBatch(ctx, calls, limit-step-1)
@@ -1036,6 +1067,9 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, left int) (st
 	if note != "" && stuck == nil {
 		blocks = append(blocks, core.Text(note))
 		a.emit(events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": guard, "note": note})
+	} else if a.narrate != "" && stuck == nil {
+		blocks = append(blocks, core.Text(a.narrate))
+		a.emit(TypeNarrate, map[string]any{"note": a.narrate})
 	}
 	a.win.observe(calls, results)
 	if stuck == nil {
@@ -1079,6 +1113,24 @@ const maxVerifyNudges = 1
 
 // maxPlanNudges is how many times one Run sends a finished answer back for the open steps of its plan.
 const maxPlanNudges = 1
+
+// maxAnswerNudges is how many times one Run sends a finished answer back because BeforeAnswer had something to say: children
+// still working, reports unread, a required review not done. Each is one step the agent can take, so a few rounds cover them.
+const maxAnswerNudges = 6
+
+// TypeNarrate is the event of a narration reminder.
+const TypeNarrate = "agent.narrate"
+
+// DefaultNarrateAfter is how many tool-only responses in a row are let pass before the reminder to narrate (Config.NarrateAfter).
+const DefaultNarrateAfter = 4
+
+// narrateNote reminds a model that has called tools for a while without saying anything to say what it found. Text a model writes
+// between tool calls stays in its context: it is how the model keeps track of what it has learned, as much as how the person follows it.
+const narrateNote = "[harness] Your last %d responses called tools without a word. Before your next calls, say in two to four sentences " +
+	"what these results showed, what you now believe, and what you will do next. This note is for your own bearings as much as for the reader."
+
+// narrateAfter is the configured streak (0: no reminder).
+func (a *Agent) narrateAfter() int { return max(a.cfg.NarrateAfter, 0) }
 
 // planOpen is how many steps of the agent's plan are open (0 with no plan, or when the session has no plan tool).
 func (a *Agent) planOpen() int {
@@ -1168,8 +1220,8 @@ const thinkingCutoffNudge = "[harness] Your last response was cut off at the out
 // Close ends the agent's background work: it cancels the compaction job in flight,
 // waits for it (up to CloseGrace, so a provider that ignores its context cannot wedge
 // a shutdown) and releases the agent's index in the archive. It is safe to call more
-// than once and from any goroutine; Run returns ErrClosed afterwards. A swarm calls it
-// when an agent is retired.
+// than once and from any goroutine; Run returns ErrClosed afterwards. The agent tree
+// calls it when a child is closed.
 func (a *Agent) Close() error {
 	a.mu.Lock()
 	first := !a.closed
@@ -1325,6 +1377,8 @@ func defaultHotKey(blocks []core.Block) string {
 // persists it: as a frozen notice block in the same turn (HotPersist, only when
 // it changed and not more often than HotMinRequests), or as a turn-scoped system
 // message right behind it (HotTurnScoped). Nothing here rewrites earlier bytes.
+// A persisted view that has become empty is followed by liveNothing, so that the
+// newest notice never shows what is no longer there.
 func (a *Agent) pushUser(origin core.Origin, blocks []core.Block) core.Turn {
 	mode := a.caps(a.cfg.Provider.Profile()).HotMode
 	var hot []core.Block
@@ -1333,6 +1387,14 @@ func (a *Agent) pushUser(origin core.Origin, blocks []core.Block) core.Turn {
 			if strings.TrimSpace(h.Text) != "" {
 				hot = append(hot, core.Text(h.Text))
 			}
+		}
+	}
+	if mode == kv.HotPersist && len(hot) == 0 && a.cfg.Hot != nil {
+		a.mu.Lock()
+		shown := a.hotFP != ""
+		a.mu.Unlock()
+		if shown {
+			hot = []core.Block{core.Text(liveNothing)}
 		}
 	}
 	if mode == kv.HotPersist && len(hot) > 0 {
@@ -1355,6 +1417,10 @@ func (a *Agent) pushUser(origin core.Origin, blocks []core.Block) core.Turn {
 	}
 	return t
 }
+
+// liveNothing is the persisted view of an agent with nothing to show (no plan, no open child agents) after a view that showed
+// something: the conversation's newest <live> block is the current one, and a forked child would otherwise read its parent's.
+const liveNothing = "<live>\nNothing open: no plan and no child agents.\n</live>"
 
 // hotBlocks asks the HotSource for the board view and guards it: whatever the source
 // did to sanitise the text of other agents, the view the model receives is one

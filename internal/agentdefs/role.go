@@ -113,7 +113,7 @@ func allReadOnly(tools []string) bool {
 //   - disallowedTools are denied as written.
 //
 // Tools are never hidden: every agent sends the same tool list so that the
-// provider caches it once for the swarm, and a restriction is a refusal at run
+// provider caches it once for every agent, and a restriction is a refusal at run
 // time.
 func (d Def) Profile() perm.RoleProfile {
 	var p perm.RoleProfile

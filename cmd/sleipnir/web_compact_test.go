@@ -90,9 +90,9 @@ func TestTheCompactionShareOfASessionStartedInThePage(t *testing.T) {
 		t.Fatalf("the dialog's defaults: %+v", hello.Defaults)
 	}
 
-	zero, sixty := 0, 60
+	sixty := 60
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, CompactAt: &sixty}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, CompactAt: &sixty}, 201, &created)
 	tab := r.ready(created.Tab.ID)
 	if got := r.h.tab(tab.ID).session().Options().CompactAtPercent; got != 60 {
 		t.Fatalf("the request's share 60 became %d", got)
@@ -102,12 +102,12 @@ func TestTheCompactionShareOfASessionStartedInThePage(t *testing.T) {
 	if got := r.h.tab(tab.ID).session().Options().CompactAtPercent; got != 60 {
 		t.Errorf("after a restart the share is %d, want 60", got)
 	}
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project}, 201, &created)
 	if got := r.h.tab(r.ready(created.Tab.ID).ID).session().Options().CompactAtPercent; got != 0 {
 		t.Errorf("a request with no share gives the session %d, not the configuration's", got)
 	}
 	for _, bad := range []int{5, 95, -1} {
-		if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, CompactAt: &bad}); code != 400 || !strings.Contains(string(body), "--compact-at must be from 10 to 90") {
+		if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, CompactAt: &bad}); code != 400 || !strings.Contains(string(body), "--compact-at must be from 10 to 90") {
 			t.Errorf("a share of %d = %d %s", bad, code, body)
 		}
 	}

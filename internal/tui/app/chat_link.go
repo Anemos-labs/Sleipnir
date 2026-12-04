@@ -29,6 +29,7 @@ const (
 	mQuestion                    // a permission question that waits for its answer
 	mQuestionGone                // the question was cancelled by the turn that asked it
 	mLine                        // a slash line the session's agent asked to have run when the turn ends (Queue)
+	mWake                        // a child agent's report waits for the main agent (Wake)
 )
 
 // chatMsg is what the adapters send. Which fields are set depends on the kind.
@@ -117,6 +118,12 @@ func (l *ChatLink) send(ctx context.Context, m chatMsg) bool {
 // agent asks for it through the sleipnir tool. It reports false when the program has ended.
 func (l *ChatLink) Queue(line string) bool {
 	return l.send(context.Background(), chatMsg{kind: mLine, text: line})
+}
+
+// Wake tells the program that a child agent's report waits in the main agent's inbox: when nothing runs and nothing is typed
+// ahead, the program runs a turn of the main agent on it (ChatInboxHost). It reports false when the program has ended.
+func (l *ChatLink) Wake() bool {
+	return l.send(context.Background(), chatMsg{kind: mWake})
 }
 
 // ChatSink is the agent.Sink of a chat on a terminal. All methods are safe for concurrent use.

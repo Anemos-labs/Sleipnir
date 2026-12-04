@@ -1,6 +1,6 @@
 // confirm.browser.mjs: the server's confirmation of privilege raises, end to end on the REAL server (`sleipnir web --fixture all`) in
-// headless Chromium: New session with mode yolo, with an allow rule, with a verify command; `/mode yolo` in the composer; an allow rule
-// added on Settings › Permissions; Run settings Apply after a new verify command; `/swarm 9`; then the hint button of a `sys` row with
+// headless Chromium: New session with mode yolo, with an allow rule; `/mode yolo` in the composer; an allow rule
+// added on Settings › Permissions; then the hint button of a `sys` row with
 // `open` and the session directory in `/status`. Each step records what the page asked (the server's scope and reasons) and checks the
 // effect arrived; screenshots of the questions go to OUT (default a temporary directory).
 //
@@ -59,9 +59,8 @@ try {
   };
   await step('new session with mode yolo', async () => { const r = await newSession('yolo-one', () => ev(`document.querySelector('[data-nsmode="yolo"]').click()`)); if (r.session.mode !== 'yolo') throw new Error('mode is ' + r.session.mode + ' ' + JSON.stringify(r)); if (!r.asked.some(a => a.reasons.includes('permission mode yolo'))) throw new Error('no question named the mode: ' + JSON.stringify(r)); if (!r.texts.some(t => /the request POST \/api\/sessions\s+its scope session:/i.test(t))) throw new Error('the question does not name the request and its scope: ' + JSON.stringify(r.texts)); return r; });
   await step('new session with an allow rule', async () => { const r = await newSession('allow-one', async () => { await typeIn('#nsRule', 'Bash(make lint:*)'); await ev(`document.getElementById('nsAddRule').click()`); }, 'orders-api'); if (!r.asked.some(a => a.reasons.some(x => /^allow .*make lint/.test(x)))) throw new Error('no question named the rule: ' + JSON.stringify(r)); return r; });
-  await step('new session with a verify command', async () => { const r = await newSession('verify-one', () => typeIn('#nsVerify', 'go vet ./...'), 'docs-sweep'); if (!r.asked.some(a => a.reasons.some(x => /verify command go vet/.test(x)))) throw new Error('no question named the verify command: ' + JSON.stringify(r)); return r; });
   const shop = await ev(`return SL.sessions.list[0].id;`);
-  await ev(`SL.act.switchSession(${JSON.stringify(shop)}); SL.views.show('cockpit');`); await p.sleep(500);
+  await ev(`SL.act.switchSession(${JSON.stringify(shop)}); SL.views.show('chat');`); await p.sleep(500);
   await step('/mode yolo in the composer (typed in the Mode sheet, asked once)', async () => {
     await composer('/mode yolo'); await waitFor(`document.getElementById('cfIn')`); await p.shot(path.join(out, 'mode-yolo.png'));
     await typeIn('#cfIn', 'yolo'); await ev(`document.getElementById('cfGo').click()`);
@@ -73,22 +72,9 @@ try {
     const q = await waitFor(`document.querySelector('.sheet.confirm')`).then(question); await p.shot(path.join(out, 'permissions-allow.png')); await okConfirm();
     await waitFor(`(SL.sessions.get(${JSON.stringify(shop)}).meta.rules || []).some(r => /make check/.test(r.rule))`); return { question: q.title, asked: await asks() };
   });
-  await step('Run settings Apply after a new verify command', async () => {
-    const gen = await ev(`return SL.sessions.get(${JSON.stringify(shop)}).gen;`);
-    await ev(`SL.ui.settingsPage('run')`); await waitFor(`document.getElementById('rv')`);
-    await typeIn('#rv', 'go build ./...'); await ev(`document.querySelector('[data-do="verify"]').click()`); await p.sleep(800);
-    await ev(`document.querySelector('[data-do="apply"]').click()`); await waitFor(`document.querySelector('.sheet.confirm')`); const first = await question(); await okConfirm();
-    let second = null; try { await waitFor(`document.querySelector('.sheet.confirm')`, 8000); second = await question(); await p.shot(path.join(out, 'apply-raise.png')); await okConfirm(); } catch (e) { /* nothing raised */ }
-    await waitFor(`SL.sessions.get(${JSON.stringify(shop)}).gen !== ${JSON.stringify(gen)}`, 30000); return { first: first.title, second: second && second.title, asked: await asks() };
-  });
-  await step('/swarm 9 in the composer', async () => {
-    await ev(`SL.views.show('cockpit')`); await p.sleep(300); await composer('/swarm 9'); await waitFor(`document.querySelector('.sheet.confirm')`); const first = await question(); await okConfirm();
-    let second = null; try { await waitFor(`document.querySelector('.sheet.confirm')`, 6000); second = await question(); await okConfirm(second.typed ? 'yolo' : ''); } catch (e) { /* nothing raised */ }
-    await waitFor(`SL.sessions.get(${JSON.stringify(shop)}).meta.swarm === 9`, 40000); return { first: first.title, second: second && (second.title + (second.typed ? ' (typed)' : '')), asked: await asks() };
-  });
   await step('/restart --mode bypass asks for the typed mode name (the server\'s scope)', async () => {
     const tab = await ev(`return (SL.sessions.list.find(S => S.id === 'orders-api') || SL.sessions.list[1]).id;`);
-    await ev(`SL.act.switchSession(${JSON.stringify(tab)}); SL.views.show('cockpit');`); await p.sleep(500);
+    await ev(`SL.act.switchSession(${JSON.stringify(tab)}); SL.views.show('chat');`); await p.sleep(500);
     await composer('/restart --mode bypass'); await waitFor(`document.querySelector('.sheet.confirm')`); const first = await question(); await okConfirm();
     await waitFor(`document.querySelector('.sheet.confirm #cfType')`, 10000); const second = await question(); await p.shot(path.join(out, 'restart-bypass-typed.png'));
     const before = await ev(`return !document.querySelector('.sheet.confirm [data-ok]').disabled;`); await okConfirm('bypass');
@@ -96,12 +82,12 @@ try {
     await ev(`SL.act.switchSession(${JSON.stringify(shop)})`); return { first: first.title, second: second.title + (second.typed ? ' (typed)' : ''), okBeforeTyping: before, asked: await asks() };
   });
   await step('a hint row with open shows its button and opens the page', async () => {
-    await ev(`SL.views.show('cockpit'); const S = SL.sessions.get(${JSON.stringify(shop)}); SL.live.applyEv(S, { seq: S.lastSeq + 1, t: S.wt, k: 'sys', ch: 'mgr', glyph: '⚠', text: 'The provider refused the key.', open: 'providers' });`);
+    await ev(`SL.views.show('chat'); const S = SL.sessions.get(${JSON.stringify(shop)}); SL.live.applyEv(S, { seq: S.lastSeq + 1, t: S.wt, k: 'sys', ch: 'mgr', glyph: '⚠', text: 'The provider refused the key.', open: 'providers' });`);
     await waitFor(`document.querySelector('#talk [data-open-page="providers"]')`); await ev(`document.querySelector('#talk [data-open-page="providers"]').click()`);
     await waitFor(`SL.views.current && SL.views.current.name === 'settings'`); return { opened: await ev(`return SL.ui.setPage;`) };
   });
   await step('/status shows the session directory', async () => {
-    await ev(`SL.views.show('cockpit')`); await composer('/status'); await waitFor(`Array.from(document.querySelectorAll('#talk .msg.local')).some(m => /session directory/.test(m.textContent))`);
+    await ev(`SL.views.show('chat')`); await composer('/status'); await waitFor(`Array.from(document.querySelectorAll('#talk .msg.local')).some(m => /session directory/.test(m.textContent))`);
     return { dir: await ev(`return SL.sessions.get(${JSON.stringify(shop)}).meta.sessionDir;`) };
   });
   const errs = p.errors.filter(e => !/^log: Failed to load resource: the server responded with a status of (404|409|428)/.test(e));

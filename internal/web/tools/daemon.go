@@ -52,7 +52,8 @@ func (s *service) daemonState() wire.DaemonState {
 		return st
 	}
 	if pid, held := sched.Probe(s.store().LockPath()); held {
-		st.Running, st.Owner, st.PID = true, "external", pid
+		// how often another process looks is not known here: the page's own default would be a guess
+		st.Running, st.Owner, st.PID, st.Every = true, "external", pid, ""
 		st.Line = fmt.Sprintf("a daemon outside this page runs the schedule (pid %d)", pid)
 		return st
 	}

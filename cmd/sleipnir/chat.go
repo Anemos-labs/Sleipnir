@@ -11,23 +11,24 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/checkpoint"
-	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/mcp"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/tools"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 	"github.com/anemos-labs/sleipnir/internal/tui/app"
+	"github.com/anemos-labs/sleipnir/internal/tui/widget"
 )
 
 // init registers interactive chat and delegates interrupt handling to that command.
@@ -51,47 +52,20 @@ const quitHint = app.QuitHint
 // The input is owned by one reader, stdinLines (chat_input.go): the prompt reads goals and an
 // approval question reads its answer from it, and a line typed while a turn runs waits for the
 // prompt instead of answering a question that comes later.
-// defaultWorkers is the number of workers of the chat on a terminal when --swarm is not given; the manager comes on top.
-// --swarm N always counts workers.
-const defaultWorkers = 8
-
-// teamOf is what --swarm N asks for, in chat, run, swarm and rl alike: a manager and N workers, or a single agent for 0.
-func teamOf(n int) (swarm bool, workers int) { return n > 0, max(n, 0) }
-
-// defaultTeam is the number of workers of that team, kept under the ceiling the person's own settings put on a session
-// (swarm.max_workers).
-func defaultTeam() int {
-	n := defaultWorkers
-	if cfg, _, err := config.Load(config.LoadOpts{UntrustedProject: true}); err == nil {
-		if c := cfg.Swarm.MaxWorkers; c > 0 && n > c {
-			n = c
-		}
-	}
-	return n
-}
-
+//
+// A child agent that finishes while the main agent is idle wakes it (session.Options.Wake): the prompt gives way to a turn on the
+// child's report, and comes back when that turn ends.
 func cmdChat(ctx context.Context, args []string) error {
 	fs := newFlagSet("chat", flag.ExitOnError)
 	cf := registerChatFlags(fs) // chatflags.go: the same flags as `sleipnir web` parses for its sessions
-	model, cwd, mode, swarmN, trust, verbose, budget, noMCP, verify := cf.model, cf.cwd, cf.mode, cf.swarmN, cf.trust, cf.verbose, cf.budget, cf.noMCP, cf.verify
-	isolation, commit, mailman, autoDocs, resume, allow, plain, noAnim := cf.isolation, cf.commit, cf.mailman, cf.autoDocs, cf.resume, cf.allow, cf.plain, cf.noAnim
-	managerApproves := cf.managerApproves
+	model, cwd, mode, trust, verbose, budget, noMCP := cf.model, cf.cwd, cf.mode, cf.trust, cf.verbose, cf.budget, cf.noMCP
+	resume, allow, plain, noAnim := cf.resume, cf.allow, cf.plain, cf.noAnim
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	swarmGiven := false
-	fs.Visit(func(f *flag.Flag) { swarmGiven = swarmGiven || f.Name == "swarm" })
-	roleModels, teamSlots, err := cf.roleModels.split()
+	limits, err := cf.agents.limits()
 	if err != nil {
 		return usageError(fs, "chat: "+err.Error())
-	}
-	if *swarmN, err = teamWorkers(teamSlots, *swarmN, swarmGiven); err != nil {
-		return usageError(fs, "chat: "+err.Error())
-	}
-	if swarmGiven {
-		if err := checkTeamSize(*swarmN); err != nil {
-			return usageError(fs, "chat: "+err.Error())
-		}
 	}
 	if err := session.CheckCompactAt(*cf.compactAt); err != nil {
 		return usageError(fs, "chat: "+err.Error())
@@ -100,14 +74,6 @@ func cmdChat(ctx context.Context, args []string) error {
 	if err != nil {
 		return usageError(fs, "chat: "+err.Error())
 	}
-	if *cf.managerAnswersAfter < 0 {
-		return usageError(fs, "chat: --manager-answers-after must not be negative")
-	}
-	answersAfter := managerAnswersGiven(fs, *cf.managerAnswersAfter)
-	answersUpTo, err := perm.ParseDanger(*cf.managerAnswersUpTo)
-	if err != nil {
-		return usageError(fs, "chat: --manager-answers-up-to: "+err.Error())
-	}
 	checkForUpdateInBackground()
 	// Nothing says which model to use: ask the provider what it has, once (pick.go).
 	asking := bufio.NewReader(os.Stdin)
@@ -115,27 +81,11 @@ func cmdChat(ctx context.Context, args []string) error {
 		return err
 	}
 	sessionOptions := func(spec string) session.Options {
-		team, workers := teamOf(*swarmN)
 		return chatOptions(session.Options{AutoFix: *cf.autoFix, AutoMerge: *cf.autoMerge,
-			Cwd: *cwd, Model: *model, Mode: perm.Mode(*mode), Swarm: team, Workers: workers,
+			Cwd: *cwd, Model: *model, Mode: perm.Mode(*mode), Git: *cf.git, AgentLimits: limits,
 			TrustProject: *trust, BudgetUSD: *budget, CompactAtPercent: *cf.compactAt, Resume: spec, NoMCP: *noMCP, NoMemory: *cf.noMemory, Sandbox: box, TrainingLogs: *cf.trainingLogs,
-			Verify: *verify, Isolation: *isolation, Commit: *commit, Mailman: mailman(), AutoDocs: autoDocs(), ManagerApproves: managerApproves(),
-			ManagerAnswersAfter: answersAfter, ManagerAnswersUpTo: answersUpTo, RoleModels: roleModels,
-			Team: append([]session.TeamSlot(nil), teamSlots...), DefaultTeam: true, Allow: expandAllow(*allow),
+			RoleModels: cf.roleModels.values(), Allow: expandAllow(*allow),
 		})
-	}
-	if !*plain && app.CanDrawChat(os.Stdin, os.Stdout, os.Getenv) {
-		if !swarmGiven && len(teamSlots) == 0 {
-			*swarmN = defaultTeam()
-			// a session that is continued keeps its shape: one that ran as a single agent is not brought back as a manager and eight workers with its budget
-			if spec, _ := resume(); spec != "" {
-				home, _ := os.UserHomeDir()
-				root, _ := filepath.Abs(*cwd)
-				if team, known := session.ResumedAsTeam(home, root, spec); known && !team {
-					*swarmN = 0
-				}
-			}
-		}
 	}
 	// On a terminal that can be drawn on the chat is a program (internal/tui/app): a live region with a status line, the prompt
 	// stack and the input, markdown, diffs, a dialog for approvals. Anything else, a pipe, a file, TERM=dumb or --plain, gets the
@@ -162,18 +112,14 @@ func cmdChat(ctx context.Context, args []string) error {
 	isTerminal := term.IsTerminal(int(os.Stdin.Fd()))
 	lines := newStdinLines(os.Stdin, !isTerminal)
 	o := sessionOptions(spec)
+	sink := session.NewTextSink(os.Stdout, os.Stderr, session.RootAgent, *verbose)
 	if isTerminal {
 		o.Prompter = session.LinePrompter(lines.Answer, os.Stderr)
 	}
-	mainAgent := "main"
-	if o.Swarm {
-		mainAgent = "mgr"
-	}
-	sink := session.NewTextSink(os.Stdout, os.Stderr, mainAgent, *verbose)
 	o.Sink = sink
-	if o.Swarm {
-		o.NewSink = func(string) agent.Sink { return sink }
-	}
+	// A child's report that waits while the prompt does wakes the main agent: the read below gives way to a turn on it.
+	wake := make(chan struct{}, 1)
+	o.Wake = func() { poke(wake) }
 	session.Version = version
 	// Starting can take a while (catalogue, recon, tool servers), and Ctrl-C ends it. The
 	// context is not cancelled when New returns: what New starts may keep it.
@@ -185,12 +131,7 @@ func cmdChat(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer func() {
-		// An isolated session ends by applying what passed verification to the checkout
-		// (a no-op, and nil, for any other session); the person is told what happened.
-		printIntegration(os.Stderr, finishRun(ctx, s), false)
-		s.Close()
-	}()
+	defer s.Close()
 
 	fmt.Fprintln(os.Stderr, wrapFor(os.Stderr, fmt.Sprintf("sleipnir %s · %s%s · %s · session %s", version, s.Model.ID, budgetLabel(s), modeName(s), s.ID)))
 	if a := s.Main(); s.Resumed() && a != nil {
@@ -210,8 +151,12 @@ func cmdChat(ctx context.Context, args []string) error {
 			return nil
 		}
 		fmt.Fprint(os.Stderr, "\n› ")
-		line, err := readInput(ctx, lines, intr.idle)
+		line, err := readWoken(ctx, lines, intr.idle, wake)
 		switch {
+		case errors.Is(err, errWoken):
+			fmt.Fprintln(os.Stderr)
+			runInboxTurn(ctx, intr, s, sink)
+			continue
 		case err == nil:
 			intr.disarm() // whatever was typed, a Ctrl-C after it is a first one again
 		case errors.Is(err, errInterrupted):
@@ -251,51 +196,97 @@ func cmdChat(ctx context.Context, args []string) error {
 			}
 			line = send // a custom command or skill expanded into a prompt
 		}
-		runTurn(ctx, intr, s, line)
+		runTurn(ctx, intr, s, sink, line)
 	}
 }
 
 // chatOptions marks a session as interactive: a person is at the keyboard across
-// turns. In a swarm that means the manager is not held to its board (workers
-// legitimately outlive a turn) and finished work wakes it instead; run and swarm
-// are batch runs and do not set it.
+// turns, so children may outlive a turn and a finished child wakes the main agent
+// instead; run is a batch run and does not set it.
 func chatOptions(o session.Options) session.Options {
 	o.Interactive = true
 	return o
 }
 
-// modeName formats the session permission mode and adds a swarm indicator when a swarm is active.
-func modeName(s *session.Session) string {
-	m := string(s.Perm.Mode())
-	if s.Swarm != nil {
-		m += " · swarm"
+// modeName is the session's permission mode as the start line shows it.
+func modeName(s *session.Session) string { return string(s.Perm.Mode()) }
+
+// errWoken is readWoken's error when a child agent's report woke the main agent before a line came.
+var errWoken = errors.New("woken by a child agent's report")
+
+// readWoken is readInput that gives way when wake fires: a line typed meanwhile stays queued for the next read.
+func readWoken(ctx context.Context, in *stdinLines, abort, wake <-chan struct{}) (string, error) {
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	woken := make(chan struct{})
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-wake:
+			close(woken)
+			cancel()
+		case <-done:
+		}
+	}()
+	line, err := readInput(rctx, in, abort)
+	if err != nil && ctx.Err() == nil {
+		select {
+		case <-woken:
+			return "", errWoken
+		default:
+		}
 	}
-	return m
+	return line, err
+}
+
+// runInboxTurn runs a turn of the main agent on what waits in its inbox (a child's report), with Ctrl-C bound to it as to any turn.
+func runInboxTurn(parent context.Context, intr *interrupts, s *session.Session, sink *session.TextSink) {
+	var res *session.Result
+	var err error
+	calls := sink.ToolCalls()
+	intr.run(parent, func(ctx context.Context) { res, err = s.RunInbox(ctx) })
+	if res == nil && err == nil {
+		return // nothing was waiting after all
+	}
+	fmt.Fprintln(os.Stdout)
+	turnEnd(s, res, err, 0, sink.ToolCalls()-calls)
 }
 
 // runTurn runs one goal with Ctrl-C bound to that turn only (interrupts.run): it cancels the
 // turn, and with it a question the turn is asking, and nothing else. parent is the process's
 // context, which SIGTERM cancels.
-func runTurn(parent context.Context, intr *interrupts, s *session.Session, goal string) {
+func runTurn(parent context.Context, intr *interrupts, s *session.Session, sink *session.TextSink, goal string) {
 	start := time.Now()
 	var res *session.Result
 	var err error
+	calls := sink.ToolCalls()
 	intr.run(parent, func(ctx context.Context) { res, err = s.Run(ctx, goal) })
 	fmt.Fprintln(os.Stdout)
-	if res != nil && res.Stopped != "" {
-		fmt.Fprintln(os.Stderr, res.Stopped) // the message asked the team to stop, and the harness stopped it (session.StopRequest)
-		return
-	}
+	turnEnd(s, res, err, time.Since(start), sink.ToolCalls()-calls)
+}
+
+// turnEnd writes the lines a turn of the line chat ends on: its summary, and how it ended when it did not end well. took is how
+// long it ran (0: not measured, and the summary leaves it out) and calls the tool calls every agent made while it ran (none is not
+// said), as the chat on a terminal and the page say them.
+func turnEnd(s *session.Session, res *session.Result, err error, took time.Duration, calls int) {
 	if res != nil {
-		fmt.Fprintf(os.Stderr, "── %s · %d steps · %s · cache hit %.0f%%\n",
-			time.Since(start).Round(time.Second), res.Steps, spentText(res.CostUSD, res.ListUSD, res.Plan), res.Usage.HitRatio()*100)
+		head := ""
+		if took > 0 {
+			head = widget.Elapsed(took) + " · "
+		}
+		if calls > 0 {
+			head += fmt.Sprintf("%d %s · ", calls, plural(calls, "tool call", "tool calls"))
+		}
+		fmt.Fprintf(os.Stderr, "── %s%s · cache hit %.0f%%\n",
+			head, spentText(s.Cost(), res.ListUSD, res.Plan), res.Usage.HitRatio()*100) // the session's: a cancelled or failed turn's own figure leaves the main agent out
 	}
 	switch {
 	case err == nil:
 	case errors.Is(err, context.Canceled):
 		fmt.Fprintln(os.Stderr, "(cancelled)")
 	case errors.Is(err, agent.ErrBudget):
-		fmt.Fprintln(os.Stderr, tools.SanitizeForTerminal(budgetStopped(s, res).Error()))
+		fmt.Fprintln(os.Stderr, tools.SanitizeForTerminal(budgetStopped(s, res, "/budget").Error()))
 	default:
 		fmt.Fprintln(os.Stderr, "error:", tools.SanitizeForTerminal(err.Error()))
 	}
@@ -312,12 +303,12 @@ const chatHelp = `conversation
 /resume [id]       pick an earlier session from a menu, and continue it
 /sessions          the newest sessions
 /compact [focus]   fold the older thread now; focus says what to keep in view
-/rewind [id]       list checkpoints, or restore files to before a turn
+/rewind [N what]   go back to before message N: both | conversation | code
 /diff [id]         what changed in the newest checkpoint, or in <id>
 /exit              quit (Ctrl-D, or Ctrl-C twice at the prompt)
 
 model and cost
-/model [ref]       pick a model from a menu; a team starts again on it
+/model [ref]       pick a model from a menu; the conversation carries over
 /effort [level]    show or change reasoning effort (closest supported level)
 /fav [ref]         star a model, or unstar it; starred ones lead in /model
 /login [provider]  add a key, or sign in with ChatGPT (the chat comes back)
@@ -334,22 +325,22 @@ permissions
 /permissions       the mode and the rules in force
 /trust             this project's own instructions and settings, and your yes
 
-a team, and the program
-/roles [role=m]    which model each role runs on; change one (restarts)
-/swarm <n> [flags] start again as a manager and n workers
-/team [save|load]  saved teams: save this one, start again as one, share one
-/restart [flags]   start again with other flags: --no-mcp, --cwd DIR, ...
+agents, and the program
+/agents [stop ID]  the child agents (ctrl+g: the agents page); stop one
+/roles [role=m]    which model each service role runs on; change one (restarts)
+/restart [flags]   start again with other flags: --no-mcp, --agents-max N, ...
 /plugins [on|off]  the plugins: list them, or switch one (/plugins off web)
-/agents [stop ID]  the team's agents and tasks (ctrl+g: cockpit); stop one
 /steer TEXT        tell the running turn something, without stopping it
 /queue [drop N]    what waits for the turn: list, drop one, or clear all
 /verbose [on|off]  notices and tool errors
 /anim [on|off]     motion
 /jobs [stop ID]    background jobs (dev servers) and their local addresses
+/browser [point]   the browser's tabs, agents and screenshot; point at a spot
 /cwd               the directory this session works in
 
 what the model knows
 /recon             the project map in the shared layer
+/memory [list]     the agents' notes by scope; add, remove N, search Q, migrate
 /skills            the skills the model can load
 /mcp               tool servers: state and tools (/mcp reconnect NAME)
 /help              this text, and your custom commands and skills`
@@ -382,10 +373,14 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		printSkills(s, stderr)
 	case "/mcp":
 		if len(f) == 3 && f[1] == "reconnect" {
-			if err := s.MCPReconnect(f[2]); err != nil {
-				fmt.Fprintln(stderr, "mcp:", err)
-			} else {
-				fmt.Fprintln(stderr, "reconnecting", f[2])
+			name := tools.SanitizeForTerminal(f[2])
+			switch err := s.MCPReconnect(f[2]); {
+			case errors.Is(err, mcp.ErrUnknownServer):
+				fmt.Fprintf(stderr, "mcp: no server named %q in this session; /mcp lists them\n", name)
+			case err != nil:
+				fmt.Fprintln(stderr, "mcp: reconnect refused:", strings.TrimPrefix(err.Error(), "mcp: "))
+			default:
+				fmt.Fprintf(stderr, "reconnecting %s: /mcp shows its state when it answers\n", name)
 			}
 			break
 		}
@@ -417,16 +412,20 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 			fmt.Fprintln(stderr, "usage: /steer TEXT: tell the running turn something without stopping it (use the other file, skip the tests); it is read with the agent's next step")
 			break
 		}
-		if a := s.Main(); a != nil {
-			a.Steer(text)
-			fmt.Fprintln(stderr, "steering sent: the agent reads it with its next step")
+		a := s.Main()
+		if a == nil || !s.TurnRunning() {
+			// a steer typed between turns would wait in the inbox and be read as a steer of the next one: the web page refuses it too
+			fmt.Fprintln(stderr, "no turn is running: send it as a message")
+			break
 		}
+		a.Steer(text)
+		fmt.Fprintln(stderr, "steering sent: the agent reads it with its next step")
 	case "/queue":
 		// the line chat reads a line when the turn before it is over, so nothing ever waits in a queue of its own
 		out, _ := app.QueueCommand(line, nil)
 		fmt.Fprintln(stderr, out)
 	case "/plan":
-		s.Perm.SetMode(perm.ModePlan)
+		s.SetMode(perm.ModePlan)
 		fmt.Fprintln(stderr, "plan mode: read-only")
 		if prompt := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), f[0])); prompt != "" {
 			return false, "Plan the task below. Inspect the project and present a concrete plan; do not implement changes. Keep any delegated work read-only.\n\n" + prompt
@@ -443,7 +442,13 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		}
 	case "/effort":
 		if len(f) > 1 {
-			s.SetEffort(strings.Join(f[1:], " "))
+			level := strings.Join(f[1:], " ")
+			if !effortLevel(level) {
+				// a word that names no level would have reset the effort to the default: it is refused, as the web page refuses it
+				fmt.Fprintln(stderr, "effort: "+effortLevelsText+"; got "+strconv.Quote(level))
+				break
+			}
+			s.SetEffort(level)
 		}
 		wanted, applied := s.Effort()
 		if wanted == "" {
@@ -454,7 +459,7 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		}
 		fmt.Fprintf(stderr, "effort: %s (this model: %s)\n", wanted, applied)
 		if len(f) > 1 {
-			fmt.Fprintln(stderr, "Applies to subsequent requests; team roles use their closest supported level.")
+			fmt.Fprintln(stderr, "Applies to subsequent requests; child agents use their closest supported level.")
 		} else {
 			fmt.Fprintln(stderr, "Choose: /effort default|none|minimal|low|medium|high|xhigh|max")
 		}
@@ -513,6 +518,10 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		}
 	case "/jobs":
 		jobsSlash(stderr, s, f[1:])
+	case "/browser":
+		if text := browserSlash(ctx, stderr, s, f[1:]); text != "" {
+			return false, text
+		}
 	case "/cwd":
 		fmt.Fprintf(stderr, "cwd: %s (a session works in one directory: start sleipnir there, or /restart --cwd DIR)\n", tildePath(s.Cwd()))
 	case "/sessions":
@@ -526,7 +535,7 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		}
 		switch m := perm.Mode(f[1]); m {
 		case perm.ModeDefault, perm.ModeAcceptEdits, perm.ModePlan, perm.ModeBypass, perm.ModeYolo:
-			s.Perm.SetMode(m)
+			s.SetMode(m)
 			fmt.Fprintln(stderr, "mode:", m)
 		default:
 			fmt.Fprintln(stderr, "unknown mode; use default, accept-edits, plan, bypass or yolo")
@@ -535,6 +544,8 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		rewind(stderr, s, f[1:])
 	case "/diff":
 		showDiff(stdout, stderr, s, f[1:])
+	case "/memory":
+		fmt.Fprintln(stderr, s.MemoryCommand(ctx, strings.TrimSpace(strings.TrimPrefix(line, f[0]))))
 	case "/recon":
 		if s.Shared != nil {
 			fmt.Fprintln(stderr, tools.SanitizeForTerminal(s.Shared.Text()))
@@ -548,6 +559,8 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		switch {
 		case err != nil:
 			fmt.Fprintf(stderr, "%s: %v\n", f[0], err)
+		case !ok && f[0] == "/fork": // the web page's Fork: one session runs here at a time
+			fmt.Fprintln(stderr, "a fork here is /rewind N conversation: the chat goes on from before your message N, and /resume reaches the session it leaves")
 		case !ok:
 			fmt.Fprintf(stderr, "unknown command %s; %stry /help\n", f[0], didYouMean(f[0]))
 		default:
@@ -600,12 +613,21 @@ func printCustom(s *session.Session, w io.Writer) {
 			fmt.Fprintln(w, "\ncustom commands:")
 		}
 		for _, c := range cmds {
-			fmt.Fprintf(w, "/%-17s %s\n", c.Name, firstText(c.Description, 90))
+			helpRow(w, c.Name, c.Description)
 		}
 	}
 	if s.Skills != nil && s.Skills.Len() > 0 {
 		fmt.Fprintln(w, "\nskills (also loadable by the model; /skills lists them):")
+		for _, k := range s.Skills.Skills() {
+			helpRow(w, k.Name, k.Summary())
+		}
 	}
+}
+
+// helpRow is a line of /help for a command of the person's or a skill: its name and as much of its description as keeps the line
+// within 79 columns, as the table of the built-in commands is.
+func helpRow(w io.Writer, name, desc string) {
+	fmt.Fprintf(w, "/%-17s %s\n", name, firstText(desc, max(20, 60-max(0, len(name)-17))))
 }
 
 // printSkills lists available skills with bounded summaries and user-only markers, or explains
@@ -626,9 +648,9 @@ func printSkills(s *session.Session, w io.Writer) {
 
 // printStatus is /status: what a person looks for when unsure what this session is doing.
 func printStatus(w io.Writer, s *session.Session) {
-	kind := "single agent"
-	if s.Swarm != nil {
-		kind = "swarm"
+	kind := "delegation off"
+	if s.Tree != nil && !s.Tree.Policy().Off {
+		kind = "main agent; " + plural(len(s.Tree.Snapshot()), "child agent", "child agents")
 	}
 	fmt.Fprintf(w, "model    %s (%s)\nmode     %s\nsession  %s (%s)\nversion  sleipnir %s\n", s.Model.ID, kind, s.Perm.Mode(), s.ID, tildePath(s.Dir), buildDescription())
 	if b := s.Budget(); b > 0 {
@@ -637,10 +659,18 @@ func printStatus(w io.Writer, s *session.Session) {
 	printCost(w, s)
 }
 
-// printPermissions is /permissions: the mode and every rule in force, so that "what did I allow?" has an answer. Rules that came from
-// "don't ask again" are in the allow list with the rest.
+// gitAccess names each git mode as the web page does, with what it lets the agents do.
+var gitAccess = map[string]string{
+	perm.GitLocal: "Off (--git local): nothing leaves this computer; the agents push nothing and open no pull request or issue",
+	perm.GitFork:  "Fork only (--git fork): the agents may push branches to your own fork, and open no pull request or issue",
+	perm.GitHub:   "Full (--git github): the agents may push, open pull requests and issues, and comment, as the mode allows",
+}
+
+// printPermissions is /permissions: the mode, the GitHub access and every rule in force, so that "what did I allow?" has an answer.
+// Rules that came from "don't ask again" are in the allow list with the rest.
 func printPermissions(w io.Writer, s *session.Session) {
 	fmt.Fprintln(w, "mode:", s.Perm.Mode())
+	fmt.Fprintln(w, "GitHub access:", gitAccess[s.Perm.GitMode()]+"; /restart --git changes it")
 	for _, a := range []perm.Action{perm.Allow, perm.Deny, perm.Ask} { // what a person gave first: deny and ask lists open with the built-in protections
 		rules := s.Perm.Rules(a)
 		if len(rules) == 0 {
@@ -665,20 +695,13 @@ func costText(usd float64) string {
 	return fmt.Sprintf("$%.4f", usd)
 }
 
-// printCost shows single-agent usage and cost, or manager usage alongside total swarm cost for
-// team sessions.
+// printCost shows the main agent's usage and what the session has spent, child agents included.
 func printCost(w io.Writer, s *session.Session) {
 	var u core.Usage
-	var usd float64
-	switch {
-	case s.Swarm != nil:
-		usd = s.Swarm.TotalCost()
-		if m := s.Swarm.Manager(); m != nil {
-			u, _ = m.Usage()
-		}
-	case s.Agent != nil:
-		u, usd = s.Agent.Usage()
+	if a := s.Main(); a != nil {
+		u, _ = a.Usage()
 	}
+	usd := s.Cost()
 	fmt.Fprintf(w, "input %d (uncached) + %d cached-read + %d cache-write · output %d · hit %.0f%% · %s\n",
 		u.InputTokens, u.CacheReadTokens, u.CacheWriteTokens(), u.OutputTokens, u.HitRatio()*100, costText(usd))
 }
@@ -700,122 +723,143 @@ func compactNow(ctx context.Context, s *session.Session, focus string, w io.Writ
 }
 
 func printContext(w io.Writer, s *session.Session) {
-	var a *agent.Agent
-	if s.Swarm != nil {
-		a = s.Swarm.Manager()
-	} else {
-		a = s.Agent
-	}
+	a := s.Main()
 	if a == nil {
 		fmt.Fprintln(w, "no agent yet; send a goal first")
 		return
 	}
 	est := core.NewBytesEstimator()
 	st := a.Stack()
-	row := func(name string, tokens int) { fmt.Fprintf(w, "  %-16s %7d tokens\n", name, tokens) }
+	total := 0
+	row := func(name string, tokens int) { total += tokens; fmt.Fprintf(w, "  %-17s %7d tokens\n", name, tokens) }
+	// the tool definitions are sent with every request, first, as the constitution is: without them the rows do not add up to the
+	// prompt the over-window warning and the web's "constitution + tools" layer count
+	tools := 0
+	for _, t := range st.Tools {
+		tools += est.Tokens(t.Name) + est.Tokens(t.Description) + est.Tokens(string(t.InputSchema))
+	}
+	row("tools", tools)
 	row("constitution", st.Const.Tokens(est))
 	row("shared pin", st.Shared.Tokens(est))
 	row("role pin", st.RoleL.Tokens(est))
 	row("notes", st.Notes.Tokens(est))
 	row("spine", st.Spine.Tokens(est))
 	row("thread (verbatim)", st.Thread.Tokens(est))
+	fmt.Fprintf(w, "  %-17s %7d tokens (estimated from the text)\n", "total", total)
 }
 
-// printAgents lists swarm agents in ID order, board tasks, and optional mailman totals;
-// single-agent sessions receive a brief explanation.
-// agentsSlash is /agents: the team's agents and tasks, or, with `stop ID`, stops a worker that is stuck (swarm.StopAgent): its run
-// ends, its task goes back to todo for the manager to give again, and the manager is told. `stop all` stops the whole team
-// (session.StopTeam): the manager's turn, every worker and the open tasks, and nothing starts until the person writes again.
+// agentsSlash is /agents: the session's child agents as a tree, one line each, or, with `stop ID`, cancels a child's turn and
+// everything below it (its parent is told when it next looks); `stop all` cancels every child of the main agent.
 func agentsSlash(w io.Writer, s *session.Session, args []string) {
 	switch {
 	case len(args) == 0:
 		printAgents(w, s)
-	case len(args) == 2 && strings.EqualFold(args[0], "stop") && strings.EqualFold(args[1], "all"):
-		line, ok := s.StopTeam("")
-		if !ok {
-			fmt.Fprintln(w, "agents: a single agent has no team to stop: interrupt its turn instead (Esc, or Stop)")
-			return
-		}
-		fmt.Fprintln(w, line)
 	case len(args) == 2 && strings.EqualFold(args[0], "stop"):
-		if s.Swarm == nil {
-			fmt.Fprintln(w, "agents: a single agent has no workers to stop: interrupt its turn instead (Esc, or Stop)")
+		if s.Tree == nil {
+			fmt.Fprintln(w, "agents: this session has no child agents")
 			return
 		}
-		id := args[1]
-		tasks, err := s.Swarm.StopAgent(id)
-		if err != nil {
-			fmt.Fprintln(w, "agents:", tools.SanitizeForTerminal(err.Error()))
-			return
+		var stopped []string
+		for _, st := range s.Tree.Snapshot() {
+			id := st.ID
+			parent := s.Tree.ParentOf(id)
+			all := strings.EqualFold(args[1], "all")
+			if all && parent != session.RootAgent || !all && id != args[1] {
+				continue
+			}
+			if st.State != tree.StateRunning && st.State != tree.StateQueued {
+				if !all {
+					fmt.Fprintf(w, "agents: %s is %s, not working\n", firstText(id, 40), st.State)
+					return
+				}
+				continue
+			}
+			if err := s.Tree.Cancel(parent, id); err != nil {
+				fmt.Fprintln(w, "agents:", tools.SanitizeForTerminal(err.Error()))
+				return
+			}
+			stopped = append(stopped, id)
 		}
-		if len(tasks) == 0 {
-			fmt.Fprintf(w, "stopped %s; the manager is told\n", firstText(id, 40))
-			return
+		switch {
+		case len(stopped) > 0:
+			fmt.Fprintf(w, "stopped %s and what each started\n", firstText(strings.Join(stopped, ", "), 200))
+		case strings.EqualFold(args[1], "all"):
+			fmt.Fprintln(w, "agents: no child agent is working")
+		default:
+			fmt.Fprintf(w, "agents: no child agent %s\n", firstText(args[1], 40))
 		}
-		fmt.Fprintf(w, "stopped %s; %s goes back to todo and the manager is told\n", firstText(id, 40), strings.Join(tasks, ", "))
 	default:
-		fmt.Fprintln(w, "usage: /agents lists the team's agents and tasks; /agents stop ID stops a worker that is stuck (its task goes back to todo); /agents stop all stops the whole team (every worker, the manager's turn, and the open tasks)")
+		fmt.Fprintln(w, "usage: /agents lists the child agents; /agents stop ID stops a child's turn and everything below it; /agents stop all stops every child of the main agent")
 	}
 }
 
-// printAgents writes the team's agents and tasks, one line each.
+// stopChildren cancels the turn of every child of the main agent that works or waits for a slot, and with it everything below it;
+// it returns their ids.
+func stopChildren(s *session.Session) []string {
+	if s == nil || s.Tree == nil {
+		return nil
+	}
+	var out []string
+	for _, st := range s.Tree.Status(session.RootAgent, nil, true) {
+		if st.State != tree.StateRunning && st.State != tree.StateQueued {
+			continue
+		}
+		if s.Tree.Cancel(session.RootAgent, st.ID) == nil {
+			out = append(out, st.ID)
+		}
+	}
+	return out
+}
+
+// printAgents writes the session's child agents in tree order, indented by depth: id, kind of work, state, model and last activity.
 func printAgents(w io.Writer, s *session.Session) {
-	if s.Swarm == nil {
-		fmt.Fprintln(w, "single agent session (start with --swarm N for a team)")
+	var snap []tree.Status
+	if s.Tree != nil {
+		snap = s.Tree.Snapshot()
+	}
+	if len(snap) == 0 {
+		if s.Tree == nil || s.Tree.Policy().Off {
+			fmt.Fprintln(w, "no child agents: delegation is off in this session")
+			return
+		}
+		fmt.Fprintln(w, "no child agents yet: the main agent starts them with the agent tool when a job splits")
 		return
 	}
-	snap := s.Swarm.Board.Snapshot()
-	sort.Slice(snap.Agents, func(i, j int) bool { return snap.Agents[i].ID < snap.Agents[j].ID })
-	for _, a := range snap.Agents {
-		fmt.Fprintf(w, "  %-8s %-10s %-8s %-4s %s\n", a.ID, a.Role, a.State, a.Task, firstText(a.Line, 80))
+	depth := func(id string) int {
+		d := 0
+		for p := s.Tree.ParentOf(id); p != "" && p != session.RootAgent && d < 16; p = s.Tree.ParentOf(p) {
+			d++
+		}
+		return d
 	}
-	for _, t := range snap.Tasks {
-		fmt.Fprintf(w, "  %-4s %-8s %-8s %s\n", t.ID, t.Status, t.Owner, firstText(t.Title, 80))
-	}
-	if s.Swarm.MailmanEnabled() {
-		st := s.Swarm.MailmanStats()
-		fmt.Fprintf(w, "  mailman: %d worker messages taken, %d digests covering %d, %d delivered directly, %d waiting\n",
-			st.Parcels, st.Digests, st.Digested, st.Direct, st.Pending)
+	for _, st := range snap {
+		line := st.Last
+		if line == "" {
+			line = st.Report
+		}
+		fmt.Fprintf(w, "  %s%-14s %-8s %-9s %-24s %s\n", strings.Repeat("  ", depth(st.ID)), firstText(st.ID, 40), st.Work, st.State,
+			firstText(st.Model, 40), firstText(oneLine(line), 80))
 	}
 }
 
-// firstText is s cut to n bytes, and cleaned for a terminal: it is used for
-// text somebody else wrote (a skill's description, a worker's status line, a
+// oneLine is the first line of s.
+func oneLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	return s
+}
+
+// firstText is s cut to at most n bytes, on a character's boundary, and cleaned for a terminal: it is used for
+// text somebody else wrote (a skill's description, a child agent's status line, a
 // task title).
 func firstText(s string, n int) string {
 	s = tools.SanitizeForTerminal(s)
 	if len(s) > n {
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
 		return s[:n] + "…"
 	}
 	return s
-}
-
-func rewind(w io.Writer, s *session.Session, args []string) {
-	if len(args) == 0 {
-		n := 0
-		for _, c := range s.Ckpt.List() {
-			if len(c.Files) == 0 { // a checkpoint that touched nothing has nothing to put back
-				continue
-			}
-			fmt.Fprintf(w, "  %s  %s  %d files  %s\n", c.ID, c.Time.Format("15:04:05"), len(c.Files), c.Label)
-			n++
-		}
-		if n == 0 {
-			fmt.Fprintln(w, "no checkpoints yet (one is kept for each turn that changes a file)")
-		} else {
-			fmt.Fprintln(w, "/rewind ID puts the files back as they were; /diff ID shows what changed")
-		}
-		return
-	}
-	rep, err := s.Ckpt.Restore(args[0], checkpoint.RestoreOpts{})
-	if err != nil {
-		fmt.Fprintln(w, "rewind:", err)
-		return
-	}
-	fmt.Fprintln(w, rep.Summary())
-	if n := rewindNote(rep); n != "" {
-		s.Send(n)
-	}
 }
 
 // rewindNote is what the agent is told after a /rewind: the files that were put back no longer hold the edits it remembers making, and a trial
@@ -837,6 +881,8 @@ func rewindNote(rep checkpoint.RestoreReport) string {
 		tools.SanitizeForTerminal(strings.Join(files, ", ")) + ". Read them again before you rely on what you remember of them."
 }
 
+// showDiff is /diff: what changed since a checkpoint (without an id, the newest that changed a file), each file with its status
+// and the agents that wrote it.
 func showDiff(stdout, stderr io.Writer, s *session.Session, args []string) {
 	id := ""
 	if len(args) > 0 {
@@ -861,7 +907,11 @@ func showDiff(stdout, stderr io.Writer, s *session.Session, args []string) {
 		return
 	}
 	for _, d := range diffs {
-		fmt.Fprintf(stdout, "%s (%s)\n%s\n", tools.SanitizeForTerminal(d.Path), d.Status, tools.SanitizeForTerminal(d.Unified))
+		how := string(d.Status)
+		if len(d.Agents) > 0 { // who wrote it, as the web page's Changes says by agent
+			how += ", by " + strings.Join(d.Agents, ", ")
+		}
+		fmt.Fprintf(stdout, "%s (%s)\n%s\n", tools.SanitizeForTerminal(d.Path), tools.SanitizeForTerminal(how), tools.SanitizeForTerminal(d.Unified))
 	}
 }
 

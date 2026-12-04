@@ -48,7 +48,7 @@ type Policy struct {
 	// smaller than this: the slot is worth more elsewhere and the entry would
 	// save less than it costs. The shared and role markers do not use it: they
 	// only need the prefix before them to reach the provider's minimum (and the
-	// role pin itself to reach it), because they serve every agent of the swarm.
+	// role pin itself to reach it), because they serve every agent of the session.
 	MinLayerForBreakpoint int
 }
 
