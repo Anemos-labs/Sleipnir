@@ -133,6 +133,13 @@ func TestSemanticMemoryOption(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Providers = map[string]config.Provider{"gw": {BaseURL: ts.URL}, "vec": {BaseURL: emb.URL}}
 	cfg.Models.Roles = map[string]string{session.EmbedderRole: "vec/acme/embed"}
+	// what the mock endpoints recorded, read under the lock they write it under (an HTTP reply orders it, which the race detector
+	// cannot see)
+	seen := func() (string, string, int) {
+		mu.Lock()
+		defer mu.Unlock()
+		return found, code, embedded
+	}
 	var home string
 	start := func(mode string) *session.Session {
 		t.Helper()
@@ -156,6 +163,7 @@ func TestSemanticMemoryOption(t *testing.T) {
 	if _, err := s.Run(context.Background(), "go"); err != nil {
 		t.Fatal(err)
 	}
+	found, code, embedded = seen()
 	if !strings.Contains(found, "ranked by meaning") || !strings.Contains(found, "[note, project] Release with make dist") || embedded == 0 {
 		t.Errorf("a search with the embedder role (%d embedded):\n%s", embedded, found)
 	}
@@ -175,6 +183,7 @@ func TestSemanticMemoryOption(t *testing.T) {
 	if _, err := s.Run(context.Background(), "go"); err != nil {
 		t.Fatal(err)
 	}
+	found, code, embedded = seen()
 	if !strings.Contains(found, "ranked by keyword") || embedded != before {
 		t.Errorf("a search with semantic memory off (%d embedded):\n%s", embedded-before, found)
 	}

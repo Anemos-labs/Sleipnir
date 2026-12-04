@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -1450,7 +1451,11 @@ func TestAMergeKeepsLargeFilesLinksAndModes(t *testing.T) {
 			t.Skip(err) // no links or modes here
 		}
 	}
-	if res, err := r.tree.Merge(ctx, "main", n.ID); err != nil || len(res.Applied) != 5 {
+	want := 5
+	if runtime.GOOS == "windows" {
+		want = 4 // chmod sets no execute bit there: run.sh is not changed
+	}
+	if res, err := r.tree.Merge(ctx, "main", n.ID); err != nil || len(res.Applied) != want {
 		t.Fatalf("merge: %+v %v", res, err)
 	}
 	for _, f := range []string{"data.json", "new.bin"} {
@@ -1458,7 +1463,7 @@ func TestAMergeKeepsLargeFilesLinksAndModes(t *testing.T) {
 			t.Errorf("%s holds %d bytes, want %d", f, len(b), len(big))
 		}
 	}
-	if st, err := os.Stat(filepath.Join(r.dir, "run.sh")); err != nil || st.Mode()&0o100 == 0 {
+	if st, err := os.Stat(filepath.Join(r.dir, "run.sh")); runtime.GOOS != "windows" && (err != nil || st.Mode()&0o100 == 0) {
 		t.Errorf("run.sh: %v %v", st.Mode(), err)
 	}
 	if to, _ := os.Readlink(filepath.Join(r.dir, "link")); to != "a.txt" {
@@ -1499,6 +1504,18 @@ func TestAMuteExternalAgentNeitherHangsTheTurnNorTheClose(t *testing.T) {
 	}
 	if d := time.Since(start); d > 15*time.Second {
 		t.Errorf("closing waited %v for the handshake", d)
+	}
+	// closed at once, while its worktree and its process are still being made (a slow machine's case): no wait either
+	q, err := r.tree.Spawn("main", SpawnRequest{Name: "mute3", Work: "code", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start = time.Now()
+	if err := r.tree.Close(ctx, "main", q.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Errorf("closing a child still connecting waited %v", d)
 	}
 }
 

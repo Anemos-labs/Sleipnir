@@ -753,7 +753,7 @@ func (b *Bridge) shape(tab, id, root, tree string, r perm.Request) (q wire.Quest
 	// the paths the tool's words and the engine's reason name whole are shown as the question's other paths are: relative to the
 	// project or to the child's copy of it, whose worktree's own path is in the scope
 	for _, p := range r.Paths {
-		if p != "" && filepath.IsAbs(p) {
+		if p != "" && (filepath.IsAbs(p) || strings.HasPrefix(p, "/")) { // a slash-rooted path is whole wherever the server runs
 			if shown := strings.TrimSuffix(where(p), "/"); shown != "" && shown != p {
 				if (kind == "edit" || kind == "read" || kind == "other") && !isMCP {
 					cmd = strings.ReplaceAll(cmd, p, shown)

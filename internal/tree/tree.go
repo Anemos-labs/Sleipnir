@@ -167,7 +167,8 @@ type Node struct {
 	restored, told bool
 	dropped        bool               // its parent cancelled it: its work is not merged at the end
 	keep           bool               // its tree outlives the session: it holds work that was never merged
-	stopConnect    context.CancelFunc // ends a handshake still waiting for the agent
+	stopConnect    context.CancelFunc // ends a connection still being made: its worktree, its process, its handshake
+	closing        bool               // a close came: a connection that starts afterwards stops at once
 	call           string             // the parent's tool call that started it
 	nudged         int                // the turn in which it was told that it had changed nothing
 	waiting        int                // waits for its children that this agent's turn is in: its slot is free meanwhile
@@ -944,7 +945,15 @@ func (t *Tree) cancelLocked(n *Node) {
 		return
 	}
 	if n.state == StateRunning {
-		if n.client != nil {
+		// the connection is read once it is made (ready is closed after connect writes it); one still being made is stopped by
+		// the close itself, and its turn by the cancel below
+		ready := false
+		select {
+		case <-n.ready:
+			ready = true
+		default:
+		}
+		if ready && n.client != nil {
 			_ = n.client.Cancel(n.session)
 		}
 		cancel := n.cancel
@@ -1015,6 +1024,7 @@ func (t *Tree) disconnect(n *Node) {
 	n.connOnce.Do(func() { close(n.ready) })
 	t.mu.Lock()
 	stop := n.stopConnect
+	n.closing = true
 	t.mu.Unlock()
 	if stop != nil {
 		stop() // a handshake still waiting for its answer

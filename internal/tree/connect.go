@@ -31,7 +31,17 @@ var HandshakeTimeout = 3 * time.Minute
 // waits for it reports it.
 func (t *Tree) connect(n *Node, brief string) {
 	defer close(n.ready)
-	ctx := t.ctx
+	// A close ends the connection at whatever step it is: making the worktree, starting the agent's process (which may take
+	// seconds on a loaded machine) or the handshake. A close that came before this point stops it at once.
+	ctx, stop := context.WithCancel(t.ctx)
+	defer stop()
+	t.mu.Lock()
+	n.stopConnect = stop
+	closing := n.closing
+	t.mu.Unlock()
+	if closing {
+		stop()
+	}
 	if n.Isolation == IsoWorktree {
 		parentDir := t.dirOf(n.Parent)
 		base, err := t.d.Trees.Base(ctx, parentDir)
@@ -53,21 +63,20 @@ func (t *Tree) connect(n *Node, brief string) {
 		t.emit(EventWorktree, n.ID, map[string]any{"dir": dir, "base": base})
 	}
 	var err error
+	// the agent itself lives as long as the tree, not as long as this connection step: it is built and started with the tree's
+	// context, and a close ends it through disconnect
 	if n.External {
-		err = t.connectExternal(ctx, n)
+		err = t.connectExternal(t.ctx, n)
 	} else {
-		err = t.connectNative(ctx, n, brief)
+		err = t.connectNative(t.ctx, n, brief)
 	}
 	if err != nil {
 		n.connErr = err
 		return
 	}
-	// An agent that never answers the handshake is given up on, and closing the child ends the wait at once.
+	// An agent that never answers the handshake is given up on, and closing the child ends the wait at once (stopConnect).
 	hctx, cancel := context.WithTimeout(ctx, HandshakeTimeout)
 	defer cancel()
-	t.mu.Lock()
-	n.stopConnect = cancel
-	t.mu.Unlock()
 	if err := n.client.Initialize(hctx, clientInfo); err != nil {
 		n.connErr = fmt.Errorf("the agent did not start the protocol: %w%s", err, n.stderr())
 		return
