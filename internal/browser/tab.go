@@ -465,15 +465,40 @@ type Page struct {
 }
 
 // settle waits, after an action, for a navigation it started to load (up to navTimeout), and describes the page.
-func (t *Tab) settle(ctx context.Context, navBefore, loadBefore uint64, linger time.Duration) Page {
-	moved := t.navs.wait(ctx, navBefore, linger)
+func (t *Tab) settle(ctx context.Context, before mark, linger time.Duration) Page {
+	moved := t.navs.wait(ctx, before.nav, linger)
 	loading := false
 	if moved {
-		loading = !t.loads.wait(ctx, loadBefore, navTimeout)
+		// the load of a document committed after the action began: a late load of the page it left does not count
+		until := time.Now().Add(navTimeout)
+		for seq := before.load; ; {
+			if !t.loads.wait(ctx, seq, time.Until(until)) {
+				loading = true
+				break
+			}
+			seq = t.loads.seq()
+			t.mu.Lock()
+			after := t.loaded > before.commit
+			t.mu.Unlock()
+			if after {
+				break
+			}
+		}
 	}
 	p := t.describe(ctx)
 	p.Moved, p.Loading = moved, loading
 	return p
+}
+
+// mark is where the tab's navigations, loads and commits stood before an action, for settle.
+type mark struct{ nav, load, commit uint64 }
+
+// mark records where the tab stands before an action that may navigate.
+func (t *Tab) mark() mark {
+	t.mu.Lock()
+	c := t.commits
+	t.mu.Unlock()
+	return mark{nav: t.navs.seq(), load: t.loads.seq(), commit: c}
 }
 
 // describe reads the page's title and URL, and counts the errors since the last result.
@@ -652,12 +677,12 @@ func (t *Tab) History(ctx context.Context, agent string, delta int) (Page, error
 	t.begin(agent, what)
 	defer t.end()
 	t.unstick(ctx)
-	navBefore, loadBefore := t.navs.seq(), t.loads.seq()
+	before := t.mark()
 	if delta == 0 {
 		if err := t.call(ctx, "Page.reload", map[string]any{}, nil); err != nil {
 			return Page{}, err
 		}
-		return t.settle(ctx, navBefore, loadBefore, 2*time.Second), nil
+		return t.settle(ctx, before, 2*time.Second), nil
 	}
 	var h struct {
 		Current int `json:"currentIndex"`
@@ -675,7 +700,7 @@ func (t *Tab) History(ctx context.Context, agent string, delta int) (Page, error
 	if err := t.call(ctx, "Page.navigateToHistoryEntry", map[string]any{"entryId": h.Entries[i].ID}, nil); err != nil {
 		return Page{}, err
 	}
-	return t.settle(ctx, navBefore, loadBefore, 2*time.Second), nil
+	return t.settle(ctx, before, 2*time.Second), nil
 }
 
 // SetViewport resizes the tab.
@@ -889,11 +914,11 @@ func (t *Tab) Click(ctx context.Context, agent string, tg Target) (Page, error) 
 	if err != nil {
 		return Page{}, err
 	}
-	navBefore, loadBefore := t.navs.seq(), t.loads.seq()
+	before := t.mark()
 	if err := t.mouse(ctx, x, y, "mouseMoved", "mousePressed", "mouseReleased"); err != nil {
 		return Page{}, err
 	}
-	return t.settle(ctx, navBefore, loadBefore, 400*time.Millisecond), nil
+	return t.settle(ctx, before, 400*time.Millisecond), nil
 }
 
 // Hover moves the mouse over the target.
@@ -981,22 +1006,22 @@ func (t *Tab) Type(ctx context.Context, agent string, tg Target, text string, su
 	if !submit {
 		return t.describe(ctx), nil
 	}
-	navBefore, loadBefore := t.navs.seq(), t.loads.seq()
+	before := t.mark()
 	if err := t.key(ctx, "Enter"); err != nil {
 		return Page{}, err
 	}
-	return t.settle(ctx, navBefore, loadBefore, 500*time.Millisecond), nil
+	return t.settle(ctx, before, 500*time.Millisecond), nil
 }
 
 // Press presses a key or a combination ("Enter", "Control+a").
 func (t *Tab) Press(ctx context.Context, agent, keys string) (Page, error) {
 	t.begin(agent, "press "+clip(keys, 40))
 	defer t.end()
-	navBefore, loadBefore := t.navs.seq(), t.loads.seq()
+	before := t.mark()
 	if err := t.key(ctx, keys); err != nil {
 		return Page{}, err
 	}
-	return t.settle(ctx, navBefore, loadBefore, 400*time.Millisecond), nil
+	return t.settle(ctx, before, 400*time.Millisecond), nil
 }
 
 // callOn runs a function on the element backend node n with one argument, in the page, and returns its string result.
