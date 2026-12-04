@@ -487,6 +487,11 @@ func replace(exe string, content []byte) error {
 		tmp.Close()
 		return err
 	}
+	// the new program reaches the disk before its name does: a power loss after the rename must not leave an empty sleipnir
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -498,6 +503,7 @@ func replace(exe string, content []byte) error {
 		return err
 	}
 	if err := os.Rename(name, exe); err == nil {
+		syncDir(dir)
 		return nil
 	}
 	old := exe + ".old"
@@ -509,7 +515,17 @@ func replace(exe string, content []byte) error {
 		_ = os.Rename(old, exe)
 		return fmt.Errorf("cannot replace %s: %w", exe, err)
 	}
+	syncDir(dir)
 	return nil
+}
+
+// syncDir flushes a directory's entries (a rename into it) to the disk where the system allows it; Windows does not sync a
+// directory.
+func syncDir(dir string) {
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
 }
 
 // CleanUp removes what an update on Windows left of the binary it replaced.
