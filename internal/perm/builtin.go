@@ -303,13 +303,22 @@ func isEnvFile(base string) bool {
 // unresolved path text.
 func dynamicSuspect(raw string, write bool) string {
 	segs := splitSegs(fold(raw))
+	// A segment that is a pattern names whatever it may match (a glob that was not expanded: ~/.ss?/id_*). A leading dot is never
+	// matched by a wildcard, so only a pattern that starts with one can stand for these directories.
+	is := func(sg, name string) bool {
+		if sg == name {
+			return true
+		}
+		ok, err := path.Match(sg, name)
+		return err == nil && ok && strings.HasPrefix(sg, ".") && strings.ContainsAny(sg, "*?[")
+	}
 	for i, sg := range segs {
 		switch {
-		case sg == ".ssh" || sg == ".aws" || sg == ".gnupg":
-			return raw + " names a " + sg + " directory (credentials)"
-		case sg == ".config" && i+1 < len(segs) && segs[i+1] == "gcloud":
+		case is(sg, ".ssh") || is(sg, ".aws") || is(sg, ".gnupg"):
+			return raw + " names a credentials directory (" + sg + ")"
+		case is(sg, ".config") && i+1 < len(segs) && (segs[i+1] == "gcloud" || strings.ContainsAny(segs[i+1], "*?[")):
 			return raw + " names a gcloud configuration directory (credentials)"
-		case sg == ".git" && write:
+		case is(sg, ".git") && write:
 			return raw + " writes inside .git"
 		}
 	}

@@ -366,3 +366,30 @@ func TestAYesThatArrivesInBypassIsRefused(t *testing.T) {
 		t.Errorf("a yes that arrived in bypass mode was taken: %+v", d)
 	}
 }
+
+// A glob whose wildcard is in a credential directory's own name (~/.ss?/id_*) keeps its protection when it is not expanded: the
+// pattern names whatever it may match. A pattern that cannot match a dot-directory does not.
+func TestAnUnexpandedGlobThatMayNameACredentialDirectory(t *testing.T) {
+	for raw, suspect := range map[string]bool{"/h/.ss?/id_*": true, "/h/.s*h/id_rsa": true, "/h/.[sS]sh/x": true, "/h/.a?s/c": true,
+		"/h/.config/g*/x": true, "/h/*/id_rsa": false, "/h/.cache/*": false, "/h/src/*.go": false} {
+		if got := dynamicSuspect(raw, false) != ""; got != suspect {
+			t.Errorf("dynamicSuspect(%q) suspect %v, want %v", raw, got, suspect)
+		}
+	}
+	root, home := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20100; i++ { // the glob reads the home directory past its budget
+		if err := os.WriteFile(filepath.Join(home, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := NewEngine(Config{Mode: ModeBypass, Root: root, Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := e.Check(context.Background(), Request{Tool: "bash", Command: "cat " + home + "/.ss?/id_*", Cwd: root}); d.Allow {
+		t.Errorf("a glob naming ~/.ssh by a pattern, past the budget, was allowed: %+v", d)
+	}
+}
