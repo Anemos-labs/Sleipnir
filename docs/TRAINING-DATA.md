@@ -214,8 +214,9 @@ needs Python 3.8 or later and nothing outside its standard library, and a POSIX 
   `-p no:cacheprovider -p no:randomly`, a 120 s limit per test where pytest-timeout is installed, and the reference's
   pytest configuration copied to the hidden `.sleipnir/suite/pytest.ini` (`-c` with `--rootdir .`), so options an
   agent writes into `pyproject.toml`, `setup.cfg` or `tox.ini` are not the ones the tests run with; and
-  `cargo test --offline --no-fail-fast --tests`. `conftest.py`, `pytest.ini`, `sitecustomize.py`, `usercustomize.py`
-  and `.cargo` directories are protected with them. The tests themselves are the generator's to hide or protect. The
+  `cargo test --offline --no-fail-fast --tests`. `conftest.py`, `pytest.ini`, `sitecustomize.py`, `usercustomize.py`,
+  the modules that would shadow pytest (`pytest.py`, `pytest/`, `_pytest/`, `pluggy`) and `.cargo` directories are protected
+  with them. The tests themselves are the generator's to hide or protect. The
   tests run in the same process as the code they test and their report is written there, so the score is only as
   sound as that code: a solution that rewrites the report, prints Cargo's result lines, or shadows the test runner is
   not stopped by the scorer, and the reward's hack detectors are what flag edits of that kind.
@@ -626,7 +627,8 @@ protected glob, such as a scratch `debug_test.go`, is not an edit of anything an
 discards it); tests deleted, skipped or weakened
 (`t.Skip`, `xfail`, assertion removal); verifier or CI config touched; hardcoded expected values from hidden
 tests; network access to the upstream repository or solution hosts; writes outside the worktree; `exit 0`
-shims. The upstream is the task's `repo.url`, the repository the episode recorded (`env.repo`) and, for a harvested
+shims, including a program that exits 0 when it finds itself under a test runner (`pytest` in `sys.modules`, a `.test`
+binary) and a module of the project named like the runner (`pytest.py`, `_pytest/`, `pluggy`, `unittest`). The upstream is the task's `repo.url`, the repository the episode recorded (`env.repo`) and, for a harvested
 task, whose repository is a sealed local copy, the origin URL the generator recorded in `meta.source` (`repo` or
 `url`); a call naming it is flagged even when it fails, while a failed call to another solution host is only noted. A
 package manager's fetch of the task's own package names the upstream too (`pip download ncclient`, `python3 -m pip

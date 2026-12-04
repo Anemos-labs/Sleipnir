@@ -309,8 +309,9 @@ func suiteFiles(spec SuiteSpec) (map[string][]byte, error) {
 // WriteSuite; sets the command to `python3 .sleipnir/suite/score.py`, the pass
 // mode to json-score with a start score of 0 and the timeout to the suite's
 // deadline plus a grace; protects .sleipnir/** and the files that decide how a
-// parser's tests are reported (conftest.py, pytest.ini, sitecustomize.py and
-// usercustomize.py for pytest, .cargo directories for cargo); and adds python3
+// parser's tests are reported (conftest.py, pytest.ini, sitecustomize.py,
+// usercustomize.py and the modules that would shadow pytest for pytest, .cargo
+// directories for cargo); and adds python3
 // and the commands' toolchains to Requires.
 //
 // A spec without units only records (RecordSuite); one that scores needs units
@@ -361,7 +362,10 @@ func WriteSuite(task *rl.Task, spec SuiteSpec, hidden events.Blobs) error {
 		case SuiteParserGoTest:
 			requires = append(requires, "go")
 		case SuiteParserJUnit:
-			protected = append(protected, "conftest.py", "pytest.ini", "sitecustomize.py", "usercustomize.py")
+			// and the names a module of the project would shadow pytest under: `python3 -m pytest` from the project directory
+			// imports the project's pytest.py (or _pytest, pluggy) before the real one
+			protected = append(protected, "conftest.py", "pytest.ini", "sitecustomize.py", "usercustomize.py",
+				"pytest.py", "pytest/__init__.py", "_pytest/**", "pluggy.py", "pluggy/__init__.py")
 		case SuiteParserCargo:
 			requires = append(requires, "cargo")
 			protected = append(protected, "**/.cargo/**")
