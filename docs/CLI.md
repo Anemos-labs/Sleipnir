@@ -1184,7 +1184,8 @@ the person, in their own terminal or on the web page's Schedule, chooses a job's
 with (`RUNS WITH`: the permission mode, the git mode, the sandbox).
 
 `--check CMD` gives a job a change check: before each due run the daemon runs `CMD` by the shell in the job's folder (no model, no provider key,
-one minute at most, with the environment a hook gets) and compares the first MiB it prints on standard output with what it printed before the
+one minute at most, with the environment a hook gets; on this machine, outside the permission rules and outside the job's
+`--sandbox`, as a hook runs) and compares the first MiB it prints on standard output with what it printed before the
 last successful run. On Unix, anything the check leaves running in the background is ended when it exits; on Windows the process tree
 is ended only when the check times out. The same output skips
 the run and records `no change`; a check that exits non-zero records `check failed: ...` and skips the run too. The first look, and the first
