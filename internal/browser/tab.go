@@ -66,6 +66,7 @@ type Tab struct {
 
 	loads signal // the main frame finished loading
 	navs  signal // the main frame started loading a new document
+	stops signal // the main frame stopped loading (also when nothing was committed: a download, a 204, a fragment)
 }
 
 // entry is a line of the tab's console: a console message, a page error, a failed request, a dialog, a refusal of the gate.
@@ -362,6 +363,13 @@ func (t *Tab) event(ev Event, main bool) {
 		if main && json.Unmarshal(ev.Params, &p) == nil && p.FrameID == t.target {
 			t.navs.bump()
 		}
+	case "Page.frameStoppedLoading":
+		var p struct {
+			FrameID string `json:"frameId"`
+		}
+		if main && json.Unmarshal(ev.Params, &p) == nil && p.FrameID == t.target {
+			t.stops.bump()
+		}
 	case "Page.loadEventFired":
 		if main {
 			t.mu.Lock()
@@ -469,18 +477,22 @@ func (t *Tab) settle(ctx context.Context, before mark, linger time.Duration) Pag
 	moved := t.navs.wait(ctx, before.nav, linger)
 	loading := false
 	if moved {
-		// the load of a document committed after the action began: a late load of the page it left does not count
+		// the load of a document committed after the action began (a late load of the page it left does not count), or, when
+		// nothing was committed (a download, a 204, a fragment), the frame having stopped loading
 		until := time.Now().Add(navTimeout)
 		for seq := before.load; ; {
-			if !t.loads.wait(ctx, seq, time.Until(until)) {
+			left := time.Until(until)
+			if left <= 0 || ctx.Err() != nil {
 				loading = true
 				break
 			}
-			seq = t.loads.seq()
+			if t.loads.wait(ctx, seq, min(left, 100*time.Millisecond)) {
+				seq = t.loads.seq()
+			}
 			t.mu.Lock()
-			after := t.loaded > before.commit
+			after, none := t.loaded > before.commit, t.commits == before.commit
 			t.mu.Unlock()
-			if after {
+			if after || none && t.stops.seq() > before.stop {
 				break
 			}
 		}
@@ -490,15 +502,15 @@ func (t *Tab) settle(ctx context.Context, before mark, linger time.Duration) Pag
 	return p
 }
 
-// mark is where the tab's navigations, loads and commits stood before an action, for settle.
-type mark struct{ nav, load, commit uint64 }
+// mark is where the tab's navigations, loads, stops and commits stood before an action, for settle.
+type mark struct{ nav, load, stop, commit uint64 }
 
 // mark records where the tab stands before an action that may navigate.
 func (t *Tab) mark() mark {
 	t.mu.Lock()
 	c := t.commits
 	t.mu.Unlock()
-	return mark{nav: t.navs.seq(), load: t.loads.seq(), commit: c}
+	return mark{nav: t.navs.seq(), load: t.loads.seq(), stop: t.stops.seq(), commit: c}
 }
 
 // describe reads the page's title and URL, and counts the errors since the last result.

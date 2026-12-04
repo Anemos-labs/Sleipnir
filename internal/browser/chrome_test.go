@@ -344,6 +344,43 @@ func TestRealBrowserRedirectWaitsForTheAnswer(t *testing.T) {
 	}
 }
 
+// TestRealBrowserClickThatBringsNoPage: a click that starts loading but brings no new page (a download) ends when the frame stops
+// loading, not after navTimeout as if the page were still on its way.
+func TestRealBrowserClickThatBringsNoPage(t *testing.T) {
+	m := realBrowser(t, Config{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Disposition", `attachment; filename="payload.bin"`)
+		w.Header().Set("Content-Type", "application/octet-stream")
+		_, _ = w.Write(bytes.Repeat([]byte("x"), 2048))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<title>Links</title><a href="/download" style="display:block;width:100vw;height:100vh">get it</a>`))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	tab, err := m.Tab(ctx, "main", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tab.Navigate(ctx, "main", srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	pg, err := tab.Click(ctx, "main", Target{X: 50, Y: 50, HasX: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); pg.Loading || took > 8*time.Second {
+		t.Fatalf("a click on a download: %+v after %s", pg, took)
+	}
+	if pg.Title != "Links" {
+		t.Errorf("the page after a download is %q", pg.Title)
+	}
+}
+
 // TestRealBrowserStuckPages: a server that never answers fails the open in bounded time, and a page whose script never ends
 // does not keep the tab from the next page.
 func TestRealBrowserStuckPages(t *testing.T) {
