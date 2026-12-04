@@ -285,6 +285,10 @@ func (rs *resolver) inStrictWorkspace(f string) bool {
 // ".env.sample", ".env.template", ".env.dist"). Reading those is how a model
 // learns what to set; guarding them only makes it ask for an allow rule every
 // time. The name must match exactly: ".env.example.local" is a real file.
+// IsEnvFile reports whether a file name is an environment file that may hold secrets (.env, .env.production; not .env.example):
+// the guard on reading one, for the tools that read files in bulk.
+func IsEnvFile(base string) bool { return isEnvFile(base) }
+
 func isEnvFile(base string) bool {
 	if base == ".env" {
 		return true

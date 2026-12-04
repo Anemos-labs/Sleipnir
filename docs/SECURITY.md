@@ -352,7 +352,10 @@ does not cover such a copy, but the guards against what that name does hold. The
 `git apply` when the line holds the diff or names its file (a diff piped from another command is not known beforehand);
 `find -delete` with nothing that narrows what it deletes is a recursive delete of its start paths; and `git config` setting a key
 that makes git run a program (`core.fsmonitor`, an alias starting with `!`, `include.path`) is persistence in the repository's
-own configuration too, except a `core.hooksPath` inside the project (husky's `.husky`). A file whose name is only known when the command runs (`cat "$F"`, `echo x > "$OUT"`)
+own configuration too, except a `core.hooksPath` inside the project (husky's `.husky`). The file tools show the permission engine
+the path as named as well as where a link leads, so a linked `~/.bashrc`, `~/.ssh` or `.sleipnir` keeps its guard; on macOS and
+Windows, whose file systems ignore case, a rule covers every spelling of a name (`~/.Sleipnir`); and a search of the project does
+not look into `.env` files. A file whose name is only known when the command runs (`cat "$F"`, `echo x > "$OUT"`)
 cannot be checked against the built-in protections or the rules, so `bypass` allows it, unless a `deny` rule of the person's may cover
 it: any `Read` rule for a read, any `Edit` rule for a write, since a name with no known beginning may be any file and the unknown part
 of one whose beginning names a directory (`"docs/$X"`, `"$TMPDIR/$X"`) may hold a `../` that leads out of it. Such a name is then

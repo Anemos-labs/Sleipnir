@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -64,6 +65,10 @@ type call struct {
 	// Working directory in the two spellings display needs, computed on first use.
 	cwdInit         bool
 	cwdAbs, cwdReal string
+
+	// asWritten maps a path resolve returned to the path as the call named it, where the two differ (a link on the way): the
+	// permission engine is shown both, since a guard may be keyed on the name (~/.bashrc, .sleipnir/) that a link leads away from
+	asWritten map[string]string
 }
 
 func begin(ctx context.Context, c *tools.Call, tool string) *call {
@@ -297,6 +302,11 @@ func (a *intArg) UnmarshalJSON(b []byte) error {
 // lock is taken or file read: a prompt can block on a human for minutes, and a
 // denied path must not leak its content through later error messages.
 func (k *call) authorize(summary string, writes bool, risk perm.Risk, paths ...string) *tools.Result {
+	for _, p := range paths {
+		if w, ok := k.asWritten[p]; ok && !slices.Contains(paths, w) {
+			paths = append(paths, w)
+		}
+	}
 	d := k.env.Perm.Check(k.ctx, perm.Request{
 		Agent:   k.env.Agent,
 		Role:    k.env.Role,

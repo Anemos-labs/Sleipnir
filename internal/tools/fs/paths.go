@@ -165,11 +165,19 @@ func relWithin(base, p string) (string, bool) {
 // Root, and a raw realpath would make every in-project file look "outside". A
 // symlink inside the project that leads out of it is reported by its real,
 // outside location, so the permission engine sees the escape.
-func (k *call) resolve(raw string) (string, error) {
+func (k *call) resolve(raw string) (out string, err error) {
 	lex, err := absClean(k.env.Cwd, expandTmp(raw, k.env.Tmp))
 	if err != nil {
 		return "", err
 	}
+	defer func() {
+		if err == nil && out != lex {
+			if k.asWritten == nil {
+				k.asWritten = map[string]string{}
+			}
+			k.asWritten[out] = lex
+		}
+	}()
 	real, err := realPath(lex)
 	if err != nil {
 		return "", err

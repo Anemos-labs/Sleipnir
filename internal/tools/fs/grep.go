@@ -207,6 +207,9 @@ func (g Grep) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 			// search was asked for inside it
 			files = slices.DeleteFunc(files, perm.InCredentialDir)
 		}
+		// an .env file below the root is not searched either: reading one is guarded (a search naming it is judged as that read),
+		// and a search of the project would otherwise print its secrets line by line
+		files = slices.DeleteFunc(files, func(p string) bool { return perm.IsEnvFile(filepath.Base(p)) })
 		sort.Strings(files)
 	} else {
 		files = []string{base}

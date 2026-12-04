@@ -5,8 +5,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // A resolver turns the paths that appear in requests and rules into forms that
@@ -305,6 +307,9 @@ func splitSegs(p string) []string {
 // segMatch translates and matches a single path-segment glob, treating invalid patterns as
 // nonmatches.
 func segMatch(pat, seg string) bool {
+	if foldPathCase {
+		pat, seg = foldSeg(pat), foldSeg(seg)
+	}
 	ok, err := path.Match(goPattern(pat), seg)
 	return err == nil && ok
 }
@@ -678,4 +683,22 @@ func openNoWait(p string) (*os.File, error) {
 		return nil, err
 	}
 	return os.OpenFile(rootedPath(abs), os.O_RDONLY|noWaitFlag, 0) // the same absolute path, in the form scanners read as rooted
+}
+
+// foldPathCase says the file system matches names without regard to case, as macOS's and Windows's do by default: there
+// ~/.Sleipnir/config.json is ~/.sleipnir/config.json, and a rule must cover it (a variable so that a test can set it).
+var foldPathCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// foldSeg maps every letter of a name to one representative of its case-folding set (S, s and the long s U+017F alike), which
+// is how a case-insensitive file system compares names.
+func foldSeg(s string) string {
+	return strings.Map(func(r rune) rune {
+		least := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < least {
+				least = f
+			}
+		}
+		return least
+	}, s)
 }
