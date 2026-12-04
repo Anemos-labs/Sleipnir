@@ -18,7 +18,7 @@ The `browser` tool takes one action per call:
 | `press` | a key or a combination: `Enter`, `Tab`, `Escape`, `ArrowDown`, `Control+a` |
 | `scroll` | brings an element into view, or scrolls by `dy` pixels (one screen by default) |
 | `wait` | until `text` is on the page or `ref` is visible, at most `timeout_sec` (10, at most 30) |
-| `viewport` | `desktop` (1280×800, the default), `tablet` (768×1024), `phone` (390×844, a touch screen) or `WIDTHxHEIGHT` |
+| `viewport` | `desktop` (1280×800, the default), `tablet` (768×1024) or `phone` (390×844), both touch screens, or `WIDTHxHEIGHT` from 200×200 to 3840×2400 (a touch screen when narrower than 768) |
 | `console` | the console messages, page errors, failed requests, dialogs and refusals since the last look |
 | `back`, `forward`, `reload` | the tab's history |
 | `tabs`, `close` | the session's tabs, with who opened each and who used it last; close the agent's tab (or `tab`) |
@@ -106,7 +106,7 @@ When the browser stops on its own (a crash, the memory limit), the next action s
 
 The program is `tools.browser_path` ([Configuration](CONFIGURATION.md); `SLEIPNIR_TOOLS_BROWSER_PATH`), else the first found of
 `google-chrome`, `google-chrome-stable`, `chromium`, `chromium-browser`, `chrome`, `chrome-headless-shell`, `microsoft-edge`,
-`msedge` and `brave-browser` on `PATH`, else the usual install places of the system (the applications folder on macOS, Program
+`microsoft-edge-stable`, `msedge` and `brave-browser` on `PATH`, else the usual install places of the system (the applications folder on macOS, Program
 Files and the user's local programs on Windows, `/usr/bin`, `/opt/google/chrome`, Snap and Flatpak on Linux, and Playwright's
 browser cache on each). With none found, the tool says so and how to install one:
 
@@ -136,7 +136,7 @@ that drives the tab when the work is the child's.
 ![The Browser tab, widened, with a box drawn around a button and the note for the agent](media/web/panel-browser.png)
 
 **The terminal.** `/browser` prints the same facts as text: whether the browser runs, each tab with its address, title, size, who
-acted in it last and when (`*` marks the one shown), and saves the newest screenshot an agent took to `browser/last.png` in the
+acted in it last and when (`*` marks the one shown), and saves the newest screenshot an agent took to `browser/last.png` (`last.jpg` for a JPEG) in the
 session's directory, printing the path to open. `/browser shot [TAB]` saves a picture of the page now (`browser/shot.jpg`),
 `/browser open URL`, `back`, `forward`, `reload` and `tab ID` drive it, and `/browser point X Y [W H] NOTE` sends the main agent the
 same message as the web page's pointing, with the same crop. The terminal cannot show the live picture or take a click on it; the

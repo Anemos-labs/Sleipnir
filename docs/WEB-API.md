@@ -33,8 +33,12 @@ that exist are not slowed.
 | A route that takes no body (`NoBody`) refuses one | `400 bad_request` |
 | At most 128 requests in flight (event streams excluded) | `503 busy` with `Retry-After` |
 
-GET routes never change state and need no header. The default body cap is 64 KiB; the exceptions are `POST /api/confirm` (1 KiB),
-`PATCH /api/sessions/{id}` (4 KiB), `POST /api/questions/{qid}/answer` (16 KiB) and `POST /api/sessions/{id}/messages` (256 KiB).
+GET routes never change state and need no header. The default body cap is 64 KiB. Smaller: `POST /api/confirm` and
+`PUT /api/sessions/{id}/pin` (1 KiB), `PATCH /api/sessions/{id}` (4 KiB), `POST /api/needs/{id}/locate`, `POST /api/needs/{id}/install`,
+`POST /api/plugins/profile` and `POST /api/providers/{name}/key` (8 KiB), `POST /api/questions/{qid}/answer` (16 KiB). Larger:
+`POST /api/sessions/{id}/messages`, `POST /api/agents` and `PUT /api/layout` (256 KiB), `POST /api/sessions` and a session's
+`command`, `goal`, `research`, `scan` and `pentest` routes (about 440 KiB), the Memory page's `notes` and `file` saves (12 MiB and
+64 KiB), and a session's `images` upload (about 27 MB).
 Request headers are capped at 16 KiB. Every API response is `no-store`; the page's own files (`GET /` and its assets) are
 `no-cache` with an `ETag`, so that a browser asks again on every load and gets `304` when nothing changed.
 
@@ -53,15 +57,22 @@ message holds no path outside the project, no secret and no body content; match 
 
 | Status | Codes |
 |---|---|
-| 400 | `bad_json`, `bad_request`, `bad_research`, `bad_export`, `bad_scan`, `bad_finding`, `bad_run`, `bad_url`, `bad_depth`, `bad_path`, `bad_flags`, `bad_mode`, `bad_rule`, `bad_level`, `bad_budget`, `bad_cron`, `bad_age`, `bad_choice`, `bad_tool`, `bad_name`, `bad_key`, `bad_agents`, `bad_layout`, `not_a_dir`, `empty` |
+| 400 | `bad_json`, `bad_request`, `bad_research`, `bad_export`, `bad_scan`, `bad_finding`, `bad_run`, `bad_url`, `bad_depth`, `bad_path`, `bad_flags`, `bad_mode`, `bad_rule`, `bad_level`, `bad_budget`, `bad_cron`, `bad_age`, `bad_choice`, `bad_tool`, `bad_name`, `bad_key`, `bad_agents`, `bad_layout`, `bad_action`, `bad_check`, `bad_git`, `bad_goal`, `bad_sandbox`, `no_project`, `not_a_dir`, `empty` |
 | 401 | `unauthenticated` |
 | 403 | `bad_host`, `forbidden_site`, `forbidden_origin`, `csrf`, `forbidden`, `confirm_invalid`, `not_a_project`, `denied`, `tty_only`, `dangerous_mode`, `unreadable` |
-| 404 | `not_found`, `no_session`, `no_question`, `no_file`, `no_checkpoint`, `no_rule`, `no_dir`, `unknown_command`, `no_scan`, `no_comparison`, `no_run`, `no_clone`, `bad_format` |
-| 405, 413, 415 | `method_not_allowed`, `body_too_large`, `unsupported_media_type` |
-| 409 | `answered`, `no_session`, `plugin_off`, `too_soon`, `busy`, `idle`, `last`, `limit`, `locked`, `hosted`, `not_resumable`, `budget_configured`, `trust_required`, `changed`, `conflict`, `nothing`, `fixed`, `not_isolated`, `needs_approval`, `external`, `running`, `env`, `dirty`, `moved`, `no_goal`, `not_paused`, `not_active`, `none`, `git_init`, `mkdir` |
-| 422 | `model`, `rejected`, `conflict` |
+| 404 | `not_found`, `no_session`, `no_question`, `no_file`, `no_checkpoint`, `no_rule`, `no_dir`, `unknown_command`, `no_scan`, `no_comparison`, `no_run`, `no_clone`, `no_call`, `no_need`, `no_page`, `no_plugin`, `no_point`, `not_queued`, `bad_format` |
+| 405 | `method_not_allowed` |
+| 413 | `body_too_large`, `too_large` |
+| 415 | `unsupported_media_type`, `not_image`, `not_media` |
+| 409 | `answered`, `no_session`, `plugin_off`, `too_soon`, `busy`, `idle`, `last`, `limit`, `locked`, `hosted`, `not_resumable`, `budget_configured`, `trust_required`, `changed`, `conflict`, `nothing`, `fixed`, `not_isolated`, `needs_approval`, `external`, `running`, `env`, `dirty`, `moved`, `no_goal`, `not_paused`, `not_active`, `none`, `git_init`, `mkdir`, `browser_off`, `core`, `fork`, `not_droppable`, `not_message`, `not_ready`, `pin`, `stale`, `unavailable`, `unsafe_target` |
+| 422 | `model`, `rejected`, `conflict`, `bad_config`, `config_invalid`, `browser`, `not_located`, `not_saved` |
 | 428 | `confirm_required` |
-| 429, 500, 502, 503, 504 | `rate_limited`; `internal`; `network`, `issue_failed`, `clone_failed`; `busy`, `too_many_streams`, `shutting_down`; `slow` |
+| 429 | `rate_limited` |
+| 500 | `internal`, `close`, `log`, `pin`, `report` |
+| 501 | `not_implemented` |
+| 502 | `network`, `issue_failed`, `clone_failed`, `registry` |
+| 503 | `busy`, `too_many_streams`, `shutting_down`, `starting` |
+| 504 | `slow` |
 
 **Retries.** `POST /api/sessions`, `POST /api/sessions/resume` and `POST /api/sessions/{id}/messages` accept an optional
 `clientId` (64 characters at most): a repeat with the same id within 60 seconds returns the first answer instead of doing it
@@ -76,7 +87,7 @@ id, `[a-z0-9-]{1,40}`; `{sid}` a recorded session, `YYYYMMDD-HHMMSS-xxxxxx`; `{q
 
 An action that raises privilege needs a second step. A bypass or yolo mode (for a session, or as the default of new ones), trusting a project's own files, an allow rule the
 session does not have, taking back a deny or ask rule, a penetration test of anything but this machine, approving a tool server, adding or editing a
-schedule job, installing an update, locating or installing a program a plugin needs, deleting recorded sessions, restoring or reverting files, keeping the command of an external agent in the delegation policy, and
+schedule job, resuming a paused one, installing an update, locating or installing a program a plugin needs, deleting recorded sessions, restoring or reverting files, keeping the command of an external agent in the delegation policy, saving a provider's key, forking a session from a rewind with more allowed than the server grants, and
 a command run from the page whose flags widen its own privileges each need an id for a scope.
 
 1. The request is sent without `X-Confirm`. The server answers `428 confirm_required` with the scope in the header
@@ -104,7 +115,9 @@ from the answer that names it and does not compute it.
 | Remove a deny or ask rule | `rules.remove:<tab>:<d16>` |
 | Trust a project's files (`POST /api/trust`) | `trust:<d16 of directory and digest>` |
 | Approve a project's tool server | `mcp.approve:<d16 of root, name and fingerprint>` |
-| Add a schedule job; edit one | `job.add`; `job.edit:<job>` |
+| Add a schedule job; edit one; resume a paused one | `job.add`; `job.edit:<job>`; `job.resume:<job>` |
+| Save a provider's key | `key:<name>` |
+| Fork a session from a rewind with more allowed than the server grants | `fork:<tab>:<d16>` |
 | Install an update | `update:<version>` |
 | Locate a program a plugin needs; run one of its install methods | `need.locate:<d16 of the need and path>`; `need.install:<d16 of the need, method, command and server entry>` |
 | Prune with `apply`; delete recorded sessions | `prune:<d16 of the sorted ids>`; `delete:<d16 of the sorted ids>` |
@@ -514,7 +527,7 @@ reached; `version` is the page's format (2: cards on every page).
 | `GET` | `/api/schedule/next` | `?cron=`: `wire.CronCheck`, whether the expression is valid and when it next runs | - |
 | `POST` | `/api/schedule/jobs` | `wire.JobRequest`: adds a job; `bypass` and `yolo` are refused. `dir` is the absolute path of a folder that exists, a project of the page or any other (`400 bad_path`, `404 no_dir`, `403 unreadable` for one the server cannot look at); the confirmation is where the person sees what the job will run. `budgetUsd` left out is US$1, as `schedule add`; `0` is no limit. A job with no `model` where the configuration of its folder names no `models.default` (and `SLEIPNIR_MODEL` is unset) is `422 model`, as `schedule add` refuses it: every run would fail. `check` is the job's change check, a shell command run before each due run (`schedule add --check`); at most 1000 characters on one line. `git` (`local`, `fork`, `github`, or empty for the configuration's when a run starts; else `400 bad_git`), `sandbox` (`docker` or `docker=IMAGE`, empty for none) and `sandboxNetwork` (it needs a sandbox; else `400 bad_sandbox`) are the person's choice, as `schedule add --git`, `--sandbox` and `--sandbox-network`; left out, the job has none. A job never takes the id of a removed job that left logs | `job.add` |
 | `PUT` | `/api/schedule/jobs/{job}` | Edits a job's cron, goal, directory, model, mode, git mode, sandbox, budget and check; a budget, a git mode or a sandbox left out stays what it was (a job a session added keeps the session's), a changed check forgets the value it last saw | `job.edit:<job>` |
-| `POST` | `/api/schedule/jobs/{job}/pause` | `{paused}`: a paused job is skipped by the daemon and can still be run by hand; resuming one (`{"paused": false}`) needs a confirmation of scope `job.resume:<job>` | - |
+| `POST` | `/api/schedule/jobs/{job}/pause` | `{paused}`: a paused job is skipped by the daemon and can still be run by hand | `job.resume:<job>` to resume (`paused: false`) |
 | `DELETE` | `/api/schedule/jobs/{job}` | Removes the job | - |
 | `POST` | `/api/schedule/jobs/{job}/run` | Runs the job now as the daemon would, its output as `run` frames and in its log; answers `202 wire.RunStarted`. `403 dangerous_mode` for a bypass or yolo job, `409 running` | - |
 | `GET` | `/api/schedule/jobs/{job}/log` | The job's newest log, its end (256 KiB at most) | - |
