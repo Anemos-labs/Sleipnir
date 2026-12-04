@@ -447,3 +447,35 @@ func TestNotSignedInIsAnError(t *testing.T) {
 		t.Errorf("%v", err)
 	}
 }
+
+// A sign-out on this machine ends the sign-in for every process that holds it: one that still has a token in memory does not use it,
+// nor renew the sign-in with the refresh token it kept.
+func TestASignOutElsewhereEndsTheSignInHere(t *testing.T) {
+	is := newIssuer(t)
+	dir := t.TempDir()
+	st, out, err := login(t, is, dir, is.browser(nil))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := st.Token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(is.opts(dir)) // the person's sleipnir logout, in another process
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // a file system with a coarse clock still sees the file change
+	if err := other.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := atomic.LoadInt32(&is.refreshes)
+	if tok, err := st.Token(context.Background()); err == nil || !IsSignInError(err) || !strings.Contains(err.Error(), "logout") {
+		t.Fatalf("after a sign-out elsewhere: token %q, %v", tok, err)
+	}
+	if atomic.LoadInt32(&is.refreshes) != before {
+		t.Error("the sign-in was renewed with the refresh token held in memory")
+	}
+	if Connected(is.opts(dir).Path) {
+		t.Error("the sign-in came back")
+	}
+}
