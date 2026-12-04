@@ -60,6 +60,13 @@ func (s *Session) apply(ev *events.Event, off int64) {
 		_ = json.Unmarshal(ev.Data, &p)
 		s.meta.ended, s.meta.endTS, s.meta.endCost = true, ts, p.CostUSD
 		s.meta.endReason = oneLine(p.Reason, 24)
+		// a request still open when its session ended gets no answer any more (a side call whose failure carried another label):
+		// it is not left pending, and its agent does not read "running" for the rest of the log
+		for _, r := range s.reqs {
+			if !r.done && !r.failed {
+				s.closeRequest(r, "open when the session ended")
+			}
+		}
 	case events.TypeAgentSpawn:
 		s.onSpawn(ev.Data, ts)
 	case typeAgentWorktree:
@@ -161,6 +168,8 @@ func (s *Session) onSessionStart(raw json.RawMessage) {
 		return
 	}
 	m := &s.meta
+	// a session.start after a session.end is the session resumed: it has not ended (yet)
+	m.ended, m.endTS, m.endCost, m.endReason = false, time.Time{}, 0, ""
 	for id, r := range p.Models {
 		if rec, ok := r.validated(id); ok {
 			if m.recorded == nil {
@@ -580,9 +589,11 @@ func (s *Session) onResponse(ev *events.Event, ts time.Time) {
 	if r.kind != "main" {
 		c.sideRead += int64(read)
 		c.sidePrompt += int64(r.prompt)
-		s.costAgg.compUSD += r.cost
-		if ep := a.ep; ep != nil {
-			ep.CompactorUSD += r.cost
+		if r.kind == "compactor" { // another side call (an image's description) is no compaction's cost
+			s.costAgg.compUSD += r.cost
+			if ep := a.ep; ep != nil {
+				ep.CompactorUSD += r.cost
+			}
 		}
 		return
 	}
