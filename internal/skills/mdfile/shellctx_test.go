@@ -33,7 +33,9 @@ func TestShellPlaceholdersFollowTheTemplatesQuotes(t *testing.T) {
 	// a case pattern's ")" inside $( ) does not end the substitution: no placeholder after a case there is spelled for a guess
 	for _, tmpl := range []string{"echo `echo $1`", "echo $'$1'", `echo \$1`, "echo \"`$1`\"", `echo "$(case x in x) echo $1;; esac)"`, `echo "$(case x in x) :;; esac) $1"`,
 		`echo "$( : ${v:-)}; case x in x) printf '%s' "$1";; esac)"`, "echo \"$( :; \\\ncase x in x) printf %s $1;; esac)\"", "echo hi # $1",
-		"echo \"$( : # note\ncase x in x) printf %s $1;; esac)\""} {
+		"echo \"$( : # note\ncase x in x) printf %s $1;; esac)\"",
+		// arithmetic expands what is in it as between double quotes: a single-quoted argument's $( ) would run
+		"echo $(( $1 + 1 ))", `echo "$(( $1 + 1 ))"`, "(( $1 > 0 )) && echo big", "echo $(( (2) * $1 ))"} {
 		if got, _, err := SubstituteMax(tmpl, "v", ArgsShell, 0); err == nil {
 			t.Errorf("%q: substituted as %q; want an error", tmpl, got)
 		}
@@ -61,6 +63,20 @@ func TestShellPlaceholdersFollowTheTemplatesQuotes(t *testing.T) {
 		}
 		if err != nil || string(out) != want {
 			t.Errorf("%q ran as %q: printed %q (%v), want %q", tmpl, cmd, out, err, want)
+		}
+	}
+}
+
+// Parentheses that are not arithmetic still take a placeholder: a subshell, $( ) and a closed $(( )) before it.
+func TestShellPlaceholdersAfterParentheses(t *testing.T) {
+	for _, tc := range []struct{ tmpl, want string }{
+		{"( cd x && echo $1 )", "( cd x && echo 'v' )"},
+		{"echo $(( 1 + 2 )) $1", "echo $(( 1 + 2 )) 'v'"},
+		{"echo $( (true) ) $1", "echo $( (true) ) 'v'"},
+	} {
+		got, _, err := SubstituteMax(tc.tmpl, "v", ArgsShell, 0)
+		if err != nil || got != tc.want {
+			t.Errorf("%q = %q, %v; want %q", tc.tmpl, got, err, tc.want)
 		}
 	}
 }
