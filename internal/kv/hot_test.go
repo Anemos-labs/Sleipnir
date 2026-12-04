@@ -84,6 +84,38 @@ func TestApplyKeepsOnlyTheNewestPersistedNoticeAndNeverCopiesOneIntoInstructions
 	}
 }
 
+// A hot view of several blocks (the plan and the agent tree) is persisted as several notices in one turn: a commit keeps all of them,
+// or the agent works without its plan until the next notice is due.
+func TestApplyKeepsEveryBlockOfTheNewestPersistedNotice(t *testing.T) {
+	e := cxEst()
+	th := cxNoticeThread(8)
+	last := th.Snapshot().Turns[len(th.Snapshot().Turns)-1]
+	th2 := NewThread()
+	turns := th.Snapshot().Turns
+	for _, tr := range turns[:len(turns)-1] {
+		th2.Append(tr)
+	}
+	last.Blocks = append(last.Blocks[:1:1], Notice("<plan>the plan</plan>"), Notice("<live>the tree</live>"))
+	th2.Append(last)
+	s := cxStack(t, "be-1", cxSizes{constT: 300})
+	s.Thread = th2.Snapshot()
+	res, err := Apply(s, &Patch{KeepFrom: s.Thread.Turns[5].ID}, e, DefaultApplyPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, tr := range res.Replacement {
+		for _, b := range tr.Blocks {
+			if IsNotice(b) {
+				kept = append(kept, b.Text)
+			}
+		}
+	}
+	if len(kept) != 2 || !strings.Contains(kept[0], "the plan") || !strings.Contains(kept[1], "the tree") {
+		t.Fatalf("every block of the newest notice survives a commit, got %v", kept)
+	}
+}
+
 func TestTurnScopedHotIsAPersistedSystemMessage(t *testing.T) {
 	e := cxEst()
 	s := cxStack(t, "be-1", cxSizes{constT: 3000, shared: 2000, notes: 200})
