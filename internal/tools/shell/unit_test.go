@@ -695,3 +695,18 @@ func TestWaitPumpsWaitsForReadersBehindWhenTheGroupIsGone(t *testing.T) {
 		}
 	})
 }
+
+// A title string ended by the C1 string terminator (U+009C, sent as 0xC2 0x9C) ends there, as the terminal sanitiser has it: the
+// output after it is kept, also when the terminator is split between two reads, and a © inside the title does not end it.
+func TestAStringEndedByTheC1TerminatorKeepsWhatFollows(t *testing.T) {
+	in := "\x1b]0;ti©tle\xc2\x9cIMPORTANT OUTPUT LINE\nmore\n"
+	want := "IMPORTANT OUTPUT LINE\nmore\n"
+	for split := 0; split <= len(in); split++ {
+		var s sanitizer
+		out := s.feed(nil, []byte(in[:split]))
+		out = s.flush(s.feed(out, []byte(in[split:])))
+		if string(out) != want {
+			t.Fatalf("split at %d: %q, want %q", split, out, want)
+		}
+	}
+}
