@@ -447,6 +447,9 @@ func (l *Log) emitLocked(agent, typ string, data any, opts []Opt) (uint64, error
 	if len(l.pend)+len(line)+1 > maxPendingBytes {
 		if err := l.flushBufferLocked(); err != nil || len(l.pend)+len(line)+1 > maxPendingBytes {
 			l.seq--
+			if err == nil {
+				err = errors.New("the log file has not accepted them yet")
+			}
 			return 0, fmt.Errorf("events: %d bytes of events are waiting for the log file to accept writes: %w", len(l.pend), err)
 		}
 	}
