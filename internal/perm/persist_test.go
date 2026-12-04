@@ -34,6 +34,8 @@ func TestPersistenceIsAskedAboutAndBypassRefusesIt(t *testing.T) {
 		{name: "bypass refuses a resumed job", mode: ModeBypass, req: bash("sleipnir schedule resume j1"), want: "ask"},
 		{name: "bypass refuses the scheduler's daemon", mode: ModeBypass, req: bash("/usr/local/bin/sleipnir daemon"), want: "ask"},
 		{name: "listing and pausing jobs stay allowed", mode: ModeBypass, req: bash("sleipnir schedule list && sleipnir schedule pause j1"), want: "allow"},
+		{name: "bypass refuses replacing the program", mode: ModeBypass, req: bash("sleipnir update"), want: "ask"},
+		{name: "checking for an update only looks", mode: ModeBypass, req: bash("sleipnir update --check && sleipnir update -check"), want: "allow"},
 		{name: "bypass refuses at", mode: ModeBypass, req: bash("echo x | at now + 1 minute"), want: "ask"},
 		{name: "bypass refuses systemctl enable", mode: ModeBypass, req: bash("systemctl --user enable x.service"), want: "ask", why: "outlives"},
 		{name: "systemctl status is unchanged", mode: ModeBypass, req: bash("systemctl status nginx"), want: "allow"},

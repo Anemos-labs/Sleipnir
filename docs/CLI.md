@@ -1125,8 +1125,9 @@ keeps running the old version until it is restarted. A build from source says ho
 
 When a newer release is available, the chat shows its version and an instruction to run `sleipnir update` under the banner.
 It checks at most once a day, in the background, after the chat has started, and the line is read from what the last check kept
-(`~/.sleipnir/update.json`), so nothing waits for the network and nothing asks a question. The only request is for the latest release of the repository to
-`api.github.com`, with a user agent that names the version; `SLEIPNIR_NO_UPDATE_CHECK=1` turns the looking off (the command still works when asked).
+(`~/.sleipnir/update.json`), so nothing waits for the network and nothing asks a question. It requests the latest release of the repository from
+`api.github.com`, with a user agent that names the version, and when that release is newer, the comparison of the build's commit with its tag
+(which sends the commit); `SLEIPNIR_NO_UPDATE_CHECK=1` turns the looking off (the command still works when asked).
 The checksum comes from the same release as the archive, so it guards the download, not the release (`gh attestation verify` checks the release's build
 provenance).
 

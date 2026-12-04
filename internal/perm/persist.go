@@ -1,6 +1,9 @@
 package perm
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // Persistence is what a model plants to run after its session: a line in a shell's startup file, a cron job, a service, a login item,
 // a global git hook, a Python .pth file, a package index of its choosing. A coding task almost never needs one, and a model that was
@@ -157,6 +160,10 @@ func persistRisk(name string, args []string) *riskInfo {
 		switch {
 		case sub == "daemon":
 			return &riskInfo{why: "sleipnir daemon runs the scheduled jobs after this session"}
+		case sub == "update" && !slices.ContainsFunc(rest, func(a string) bool {
+			return a == "-check" || a == "--check" || a == "-check=true" || a == "--check=true"
+		}):
+			return &riskInfo{why: "sleipnir update replaces the program every later session runs; when to update is the person's"}
 		case sub == "schedule":
 			if s2, _ := firstOperand(rest); s2 == "add" || s2 == "resume" {
 				return &riskInfo{why: "sleipnir schedule " + s2 + " sets a job to run after this session; the sleipnir tool's schedule action keeps it within the session's mode"}
