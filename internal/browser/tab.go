@@ -600,6 +600,7 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 		// the load this navigation waits for is of its own document or one committed after it (a page that went on by script): a
 		// late load of a document committed before it (the page the tab held, an error page a refused open left) does not count
 		until := time.Now().Add(navTimeout)
+		var c uint64 // the commit number of the navigation's document, kept once seen (commitOf forgets old entries)
 		for seq := loadBefore; ; {
 			if !t.loads.wait(ctx, seq, time.Until(until)) {
 				loading = true
@@ -607,7 +608,9 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 			}
 			seq = t.loads.seq()
 			t.mu.Lock()
-			c := t.commitOf[r.LoaderID]
+			if c == 0 {
+				c = t.commitOf[r.LoaderID]
+			}
 			own := c > 0 && t.loaded >= c
 			t.mu.Unlock()
 			if own {
