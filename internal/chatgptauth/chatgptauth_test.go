@@ -39,7 +39,8 @@ type issuer struct {
 	expiresIn   int
 	failRefresh string // an error code the refresh grant answers with
 	idClaims    func(map[string]any)
-	listed      atomic.Int32 // requests for the model list
+	listed      atomic.Int32  // requests for the model list
+	slow        time.Duration // how long a renewal takes to be answered
 }
 
 func newIssuer(t *testing.T) *issuer {
@@ -83,6 +84,9 @@ func (is *issuer) token(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, code string) {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": "the issuer says " + code})
+	}
+	if r.Form.Get("grant_type") == "refresh_token" {
+		time.Sleep(is.slow)
 	}
 	is.mu.Lock()
 	defer is.mu.Unlock()
@@ -303,6 +307,67 @@ func TestAnExpiredTokenIsRenewedOnceAndTheRotatedTokenIsKept(t *testing.T) {
 	c, _ := readConnection(is.opts(dir).Path)
 	if c.RefreshToken != is.refresh || c.AccessToken != toks[0] {
 		t.Errorf("the rotated refresh token is kept: %+v (issuer: %s)", c, is.refresh)
+	}
+}
+
+// Two processes whose token is due at the same moment renew it once between them: the refresh token rotates, and spending it twice can
+// end the sign-in at the issuer. The one that waited takes what the other kept.
+func TestTwoProcessesRenewingAtOnceSpendTheRefreshTokenOnce(t *testing.T) {
+	is := newIssuer(t)
+	is.expiresIn = 30
+	dir := t.TempDir()
+	if _, out, err := login(t, is, dir, is.browser(nil)); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	a, err := Open(is.opts(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(is.opts(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	is.expiresIn = 3600
+	is.slow = 300 * time.Millisecond // long enough that both would have asked before either answer is kept
+	var wg sync.WaitGroup
+	var ta, tb string
+	var ea, eb error
+	wg.Add(2)
+	go func() { defer wg.Done(); ta, ea = a.Token(context.Background()) }()
+	go func() { defer wg.Done(); tb, eb = b.Token(context.Background()) }()
+	wg.Wait()
+	if ea != nil || eb != nil || ta != tb || ta == "at-1" {
+		t.Fatalf("both get the renewed token: %q %v, %q %v", ta, ea, tb, eb)
+	}
+	if n := atomic.LoadInt32(&is.refreshes); n != 1 {
+		t.Errorf("%d uses of the refresh token for one renewal", n)
+	}
+}
+
+// A request that is cancelled while its renewal is under way does not lose the renewal: the issuer has already rotated the refresh
+// token, and only the answer carries the new one.
+func TestACancelledRequestKeepsTheRenewalItStarted(t *testing.T) {
+	is := newIssuer(t)
+	is.expiresIn = 30
+	dir := t.TempDir()
+	st, out, err := login(t, is, dir, is.browser(nil))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	is.expiresIn = 3600
+	is.slow = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	st.Token(ctx)
+	for deadline := time.Now().Add(5 * time.Second); atomic.LoadInt32(&is.refreshes) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond) // the issuer answers the renewal whether or not anyone still listens
+	}
+	c, _ := readConnection(is.opts(dir).Path)
+	is.mu.Lock()
+	current := is.refresh
+	is.mu.Unlock()
+	if c.RefreshToken != current {
+		t.Fatalf("the file keeps %q, the issuer's current refresh token is %q: the sign-in is lost", c.RefreshToken, current)
 	}
 }
 

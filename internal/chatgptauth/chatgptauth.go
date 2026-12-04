@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
@@ -257,6 +258,11 @@ func (s *Store) Token(ctx context.Context) (string, error) {
 	if s.usable(s.c) {
 		return s.c.AccessToken, nil
 	}
+	// the refresh token rotates: two processes that renew at once would spend it twice, and the issuer may end the sign-in for
+	// that. The renewal holds the file's lock across processes; one that waited finds the other's renewal in the file (refreshLocked
+	// reads it first) and uses it. A lock that cannot be had in time is gone on without, as before.
+	unlock, _ := config.SharedWriteLock(filepath.Dir(s.opts.Path), s.opts.Path)
+	defer unlock()
 	if err := s.refreshLocked(ctx); err != nil {
 		// a token that has not expired yet still works while the renewal is not possible for now
 		var re *refreshError
@@ -301,6 +307,10 @@ func (s *Store) refreshLocked(ctx context.Context) error {
 	if s.c.RefreshToken == "" || s.c.ClientID == "" {
 		return &refreshError{msg: "the ChatGPT sign-in has no refresh token: run `sleipnir login chatgpt` (/login chatgpt in the chat)"}
 	}
+	// a renewal is not cut off by the request that needed it (an interrupt, a watchdog): the issuer may already have rotated the
+	// refresh token, and an answer dropped midway would lose the new one
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	d, err := s.discover(ctx)
 	if err != nil {
 		return &refreshError{msg: "ChatGPT sign-in: " + err.Error(), temporary: true}
@@ -509,6 +519,13 @@ func hostOf(u string) string {
 func (s *Store) Logout(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// under the renewal's lock: a renewal in another process that finished first left the refresh token that is current in the file,
+	// and that one is revoked; one that starts after finds the file signed out
+	unlock, _ := config.SharedWriteLock(filepath.Dir(s.opts.Path), s.opts.Path)
+	defer unlock()
+	if disk, err := readConnection(s.opts.Path); err == nil && disk.RefreshToken != "" {
+		s.c = disk
+	}
 	var revokeErr error
 	if s.c.RefreshToken != "" && s.c.ClientID != "" {
 		d, err := s.discover(ctx)
