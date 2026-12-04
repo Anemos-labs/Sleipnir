@@ -179,7 +179,7 @@ func (s *service) handleAgentsSave(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkPolicy refuses a policy the harness would not start with, or one too large to be a person's: the tree's own rules (known kinds
-// of work, a command for each external agent), model references of the right shape, a command only for an external agent, and bounds.
+// of work, an external agent's command when it has one), model references of the right shape, a command only for an external agent, and bounds.
 func checkPolicy(p wire.AgentPolicy) error {
 	bad := func(msg string) error { return fail(http.StatusBadRequest, "bad_request", msg) }
 	if len(p.Models) > maxAgentModels {

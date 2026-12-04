@@ -24,7 +24,7 @@ The `browser` tool takes one action per call:
 | `tabs`, `close` | the session's tabs, with who opened each and who used it last; close the agent's tab (or `tab`) |
 
 A click or a key that starts a navigation waits for the new page to load. A load waits at most 15 seconds; a page still loading
-then is reported as such. A dialog (`alert`, `confirm`, leaving the page) is answered at once (alerts accepted, questions declined)
+then is reported as such. A dialog (`alert`, `confirm`, leaving the page) is answered at once (alerts and leaving the page accepted, `confirm` and `prompt` declined)
 and logged to the console; a file chooser is not opened.
 
 Each agent works in tabs of its own: its first `open` makes one, and a child agent's first `open` makes the child's. `tab=t3` acts
@@ -50,12 +50,14 @@ says so, `read` returns the page inside `<page-content>` with that reminder, and
 Opening a page is network access, judged by the permission engine as `web_fetch` is, under the tool's own name (`browser`) and
 with its `url`:
 
-| Mode | A public page | A page of this machine (`127.0.0.1`, `localhost`, `[::1]`) | The local network, a metadata service |
+| Mode | A public page | A page of this machine (`127.0.0.1`, `localhost`, `[::1]`) | The local network |
 |---|---|---|---|
 | `default` | asks | asks | asks |
 | `accept-edits` | allowed | allowed (a dev server) | asks |
 | `plan` | refused | refused | refused |
 | `bypass`, `yolo` | allowed | allowed | allowed |
+
+A cloud metadata service is refused in every mode.
 
 A rule about `WebFetch` covers the browser too: `WebFetch(domain:example.com)` in `deny` keeps the browser away from it, and in
 `allow` lets it there (the answer "don't ask again" to a browser's question adds that rule). A `Browser(...)` rule covers the
