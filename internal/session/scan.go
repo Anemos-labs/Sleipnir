@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -506,9 +507,34 @@ func (s *Session) ScanIssue(slug, lead string) (title, body string, err error) {
 // maxIssueBody is the longest issue body OpenScanIssue sends (GitHub takes 65536 characters).
 const maxIssueBody = 60000
 
-// OpenScanIssue opens the issue the person approved on the project's GitHub repository, with gh on this machine (its own login
-// and the project's remote), and returns its address.
-func (s *Session) OpenScanIssue(ctx context.Context, title, body string) (string, error) {
+// repoNameRE is a GitHub repository written owner/name.
+var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// ScanIssueTarget is the GitHub repository gh would open an issue on for the project (owner/name, from its remote) and whether
+// it is public, so that the person sees where a finding goes before it goes: for another's project a public issue discloses an
+// unfixed hole. It is "" when gh is missing or names none.
+func (s *Session) ScanIssueTarget(ctx context.Context) (repo string, public bool) {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "nameWithOwner,visibility")
+	cmd.Dir = s.opts.Root
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+	var v struct{ NameWithOwner, Visibility string }
+	if json.Unmarshal(out, &v) != nil || !repoNameRE.MatchString(v.NameWithOwner) {
+		return "", false
+	}
+	return v.NameWithOwner, strings.EqualFold(v.Visibility, "public")
+}
+
+// OpenScanIssue opens the issue the person approved on repo (owner/name: the repository the draft named), with gh on this
+// machine and its own login, and returns its address. An empty repo leaves gh to take the project's remote.
+func (s *Session) OpenScanIssue(ctx context.Context, title, body, repo string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || strings.TrimSpace(body) == "" {
 		return "", errors.New("an issue needs a title and a body")
@@ -521,7 +547,14 @@ func (s *Session) OpenScanIssue(ctx context.Context, title, body string) (string
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "issue", "create", "--title", title, "--body-file", "-")
+	args := []string{"issue", "create", "--title", title, "--body-file", "-"}
+	if repo = strings.TrimSpace(repo); repo != "" {
+		if !repoNameRE.MatchString(repo) {
+			return "", errors.New("the repository is written owner/name")
+		}
+		args = append(args, "--repo", repo)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = s.opts.Root
 	cmd.Stdin = strings.NewReader(body)
 	out, err := cmd.CombinedOutput()

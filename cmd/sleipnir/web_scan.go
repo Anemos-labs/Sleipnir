@@ -59,9 +59,10 @@ func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (_ map[st
 		if err != nil {
 			return nil, werr(http.StatusBadRequest, "bad_finding", err.Error())
 		}
-		return map[string]any{"ok": true, "title": title, "body": body}, nil
+		repo, public := s.ScanIssueTarget(ctx)
+		return map[string]any{"ok": true, "title": title, "body": body, "repo": repo, "public": public}, nil
 	case "issue":
-		u, err := s.OpenScanIssue(ctx, req.Title, req.Body)
+		u, err := s.OpenScanIssue(ctx, req.Title, req.Body, req.Repo)
 		if err != nil {
 			return nil, werr(http.StatusBadGateway, "issue_failed", err.Error())
 		}

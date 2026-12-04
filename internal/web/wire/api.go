@@ -549,9 +549,11 @@ type ScanRequest struct {
 	Focus  string `json:"focus,omitempty"`
 	Slug   string `json:"slug,omitempty"`
 	Lead   string `json:"lead,omitempty"`
-	// Title and Body are the issue as the person edited it (issue).
+	// Title and Body are the issue as the person edited it (issue); Repo is the repository the draft named for it (owner/name),
+	// where it is opened.
 	Title string `json:"title,omitempty"`
 	Body  string `json:"body,omitempty"`
+	Repo  string `json:"repo,omitempty"`
 	// AutoFix and AutoMerge carry a fix through its pull request (fix).
 	AutoFix   bool `json:"autoFix,omitempty"`
 	AutoMerge bool `json:"autoMerge,omitempty"`

@@ -274,12 +274,20 @@
           panel.innerHTML = '<label class="lab" for="scIT">Title</label><input id="scIT" class="sc-in" maxlength="256"><label class="lab" for="scIB">Body (Markdown): read it, change what you want, then open it</label><textarea id="scIB" class="sc-in mono" rows="14"></textarea>' +
             '<div class="row2"><button class="btn pri" type="button" data-sc-open title="gh issue create on this machine, in the project’s repository">Open on GitHub</button><button class="btn" type="button" data-sc-copy>Copy</button><span class="dim" data-sc-said></span></div>';
           $('#scIT', panel).value = r.data.title || ''; $('#scIB', panel).value = r.data.body || '';
+          /* where the issue goes, before it goes: a public issue on another's project discloses a hole that is not fixed */
+          const repo = String(r.data.repo || ''), pub = !!r.data.public, where = document.createElement('p');
+          where.className = 'stubnote sc-where'; panel.dataset.repo = repo;
+          where.innerHTML = repo
+            ? 'This opens ' + (pub ? 'a <b>public</b> issue' : 'an issue') + ' on <span class="mono">' + esc(repo) + '</span>' +
+              (pub ? ': anyone can read it before the hole is fixed. For a project that is not yours, report it privately instead (the repository’s Security tab, Report a vulnerability) with Copy.' : '.')
+            : 'The issue is opened where gh on this machine points for the project’s remote, and may be public.';
+          const acts = $('[data-sc-open]', panel); if (acts && acts.parentNode) acts.parentNode.parentNode.insertBefore(where, acts.parentNode);
           return;
         }
         if (t.closest('[data-sc-copy]')) { const txt = '# ' + $('#scIT', panel).value + '\n\n' + $('#scIB', panel).value; try { await navigator.clipboard.writeText(txt); ui.toast('copied', 'ok'); } catch (err) { ui.toast('the clipboard is not available here', 'warm'); } return; }
         if (t.closest('[data-sc-open]')) {
           const b = t.closest('[data-sc-open]'), said = $('[data-sc-said]', panel); b.disabled = true; said.textContent = 'opening…';
-          const r = await net.post(net.tab(S, '/scan'), { action: 'issue', slug: d.slug, lead: f.id, title: $('#scIT', panel).value, body: $('#scIB', panel).value }, { timeout: 90000 }); if (!sc.alive) return;
+          const r = await net.post(net.tab(S, '/scan'), { action: 'issue', slug: d.slug, lead: f.id, title: $('#scIT', panel).value, body: $('#scIB', panel).value, repo: panel.dataset.repo || '' }, { timeout: 90000 }); if (!sc.alive) return;
           b.disabled = false;
           if (!r.ok) { said.textContent = r.message || 'the issue was not opened'; return; }
           const u = String((r.data && r.data.url) || '');
