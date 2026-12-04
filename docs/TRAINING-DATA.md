@@ -902,8 +902,9 @@ any role's steps (default 1: never); the statistics file is still written.
   happens at export, not at write time, because redacting a blob would change its content hash and break exact-prompt
   replay. Share exports, not run directories.
 * **Redaction** (deterministic, so identical text redacts identically and prefix sharing survives): secret patterns
-  (cloud keys, tokens, private keys, JWTs, high-entropy strings near `key|token|secret|password`), emails, IPs,
-  home-directory paths. Runs at export time over prompts, completions and observations.
+  (cloud keys, tokens, private keys, JWTs, high-entropy strings near `key|token|secret|password`, also inside a JSON
+  string whose quotes are escaped, in an environment list's `name`/`value` pair, and as `curl -u` or `mysql -p` passwords),
+  emails, IPs, home-directory paths. Runs at export time over prompts, completions and observations.
 * **Provider terms.** Episodes record which model produced each completion and whether it is a teacher. Exports
   refuse teacher outputs unless the model is listed in `--teacher`. Do not train competing models on outputs whose
   terms forbid it. Drop rules and role teachers (section 7.2) narrow this further by role, task, served provider or

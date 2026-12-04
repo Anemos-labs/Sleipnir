@@ -104,7 +104,8 @@ var (
 	// pemOpenRE covers a block whose END line was lost, typically because tool
 	// output was truncated. It needs at least one base64 body line, so prose or code
 	// that merely mentions the BEGIN line is left alone.
-	pemOpenRE = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[ \t]*\r?\n[ \t]*(?:[A-Za-z0-9+/=]{16,}|[A-Za-z][A-Za-z0-9-]*: [^\r\n]*))+`)
+	// A key kept inside a JSON string (a service account's private_key) has its line breaks written as \n.
+	pemOpenRE = regexp.MustCompile(`-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY(?: BLOCK)?-----(?:[ \t]*(?:\r?\n|\\n)[ \t]*(?:[A-Za-z0-9+/=]{16,}|[A-Za-z][A-Za-z0-9-]*: [^\r\n\\]*))+`)
 )
 
 // detectPrivateKey finds complete or open-ended PEM private-key spans using the normalized work
@@ -163,7 +164,9 @@ func urlPasswordOK(user, pass string) bool {
 // ---- Authorization headers and bearer tokens --------------------------------
 
 var (
-	authHeaderRE = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization["']?\s*[:=]\s*["']?(?:(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+)?([^\s"',;<>{}()\[\]]{8,})`)
+	// The header as written in text, in JSON (its quotes escaped when the JSON is itself inside a string) and as a list of values
+	// (Go's http.Header: {"Authorization":["Basic ..."]}).
+	authHeaderRE = regexp.MustCompile(`(?i)\b(?:proxy-)?authorization(?:\\?["'])?\s*[:=]\s*(?:\[\s*)?(?:\\?["'])?(?:(?:bearer|basic|token|digest|negotiate|apikey|api-key)\s+)?([^\s"',;<>{}()\[\]\\]{8,})`)
 	bearerRE     = regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/\-]{20,}={0,2})`)
 )
 
@@ -237,13 +240,20 @@ const kvKeyword = `(?:api[_\-]?key|apikey|(?:secret|access|signing|encryption|ma
 const kvValue = `(?:"((?:[^"\\\r\n]|\\.){12,})"|'((?:[^'\\\r\n]|\\.){12,})'|([^\s"'` + "`" + `,;&)}\]<>]{12,}))`
 
 var (
-	kvRE     = regexp.MustCompile(`(?i)([A-Za-z0-9_.\-]*?` + kvKeyword + `)["']?[ \t]*(:=|=>|=|:)[ \t]*` + kvValue)
-	kvFlagRE = regexp.MustCompile(`(?i)(?:^|[\s"'])--((?:password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?token|auth[_\-]?token|client[_\-]?secret))(?:=|[ \t]+)` + kvValue)
+	kvRE = regexp.MustCompile(`(?i)([A-Za-z0-9_.\-]*?` + kvKeyword + `)["']?[ \t]*(:=|=>|=|:)[ \t]*` + kvValue)
+	// escKVRE is kvRE inside a JSON string, its quotes escaped: {\"api_key\":\"...\"}, as a log or a stored exchange holds it.
+	escKVRE = regexp.MustCompile(`(?i)\\"([A-Za-z0-9_.\-]*?` + kvKeyword + `)\\"[ \t]*:[ \t]*\\"((?:[^"\\\r\n]|\\[^"\r\n]){12,}?)\\"`)
+	// envListRE is a secret in an environment list (Kubernetes, Docker): {"name": "DB_PASSWORD", "value": "..."}.
+	envListRE = regexp.MustCompile(`(?i)"name"\s*:\s*"[A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE_?KEY|CREDENTIALS?)"\s*,\s*"value"\s*:\s*"((?:[^"\\\r\n]|\\.){8,})"`)
+	// curlUserRE and mysqlPassRE are passwords given on a command line: curl -u user:password, mysql -pPASSWORD.
+	curlUserRE  = regexp.MustCompile(`\bcurl\b[^\n]*?\s(?:-u|--user)(?:[ \t]+|=)["']?[^\s:"']+:([^\s"']{6,})`)
+	mysqlPassRE = regexp.MustCompile(`\b(?:mysql|mysqldump|mysqladmin)\b[^\n]*?\s-p([^\s"']{4,})`)
+	kvFlagRE    = regexp.MustCompile(`(?i)(?:^|[\s"'])--((?:password|passwd|pwd|secret|token|api[_\-]?key|access[_\-]?token|auth[_\-]?token|client[_\-]?secret))(?:=|[ \t]+)` + kvValue)
 )
 
 // detectKV finds accepted secret values in key/value assignments and command-line flag forms.
 func detectKV(_ *Redactor, s, work string) []span {
-	if !strings.ContainsAny(work, ":=") && !strings.Contains(work, "--") {
+	if !strings.ContainsAny(work, ":=") && !strings.Contains(work, "--") && !strings.Contains(work, "mysql") {
 		return nil
 	}
 	var out []span
@@ -256,6 +266,18 @@ func detectKV(_ *Redactor, s, work string) []span {
 	for _, m := range kvFlagRE.FindAllStringSubmatchIndex(work, -1) {
 		if sp, ok := kvSpan(s, work, m[4:10], "--"+work[m[2]:m[3]], "="); ok {
 			out = append(out, sp)
+		}
+	}
+	for _, m := range escKVRE.FindAllStringSubmatchIndex(work, -1) {
+		if v := work[m[4]:m[5]]; kvValueOK(v, true, work[m[2]:m[3]], ":") {
+			out = append(out, span{start: m[4], end: m[5], secret: s[m[4]:m[5]]})
+		}
+	}
+	for _, re := range []*regexp.Regexp{envListRE, curlUserRE, mysqlPassRE} {
+		for _, m := range re.FindAllStringSubmatchIndex(work, -1) {
+			if v := work[m[2]:m[3]]; credentialValueOK(v) && !isReference(v) && !isPlaceholder(v) {
+				out = append(out, span{start: m[2], end: m[3], secret: s[m[2]:m[3]]})
+			}
 		}
 	}
 	return out
