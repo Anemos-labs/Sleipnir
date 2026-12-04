@@ -102,14 +102,15 @@ func (r *Repo) Head(ctx context.Context) (string, error) {
 // Branch returns the short name of the checked-out branch, or "" when HEAD is
 // detached.
 func (r *Repo) Branch(ctx context.Context) (string, error) {
-	out, err := r.run(ctx, call{args: []string{"symbolic-ref", "--quiet", "--short", "HEAD"}, okExit: []int{1}})
+	// not --short: where a tag or a remote ref has the branch's name, git shortens it to "heads/<name>" to keep it unambiguous
+	out, err := r.run(ctx, call{args: []string{"symbolic-ref", "--quiet", "HEAD"}, okExit: []int{1}})
 	if err != nil {
 		return "", err
 	}
 	if out.exit != 0 {
 		return "", nil
 	}
-	return out.trimmed(), nil
+	return strings.TrimPrefix(out.trimmed(), "refs/heads/"), nil
 }
 
 // MergeBase returns the best common ancestor of two revisions, or ErrNotFound

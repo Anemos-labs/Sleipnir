@@ -40,3 +40,15 @@ func TestWorktreesAreListedByAGitWithoutDashZ(t *testing.T) {
 		}
 	}
 }
+
+// A tag with the branch's name does not change the branch's name: git's short form would be "heads/feat/x", and a tree checked against
+// its own branch would refuse every commit.
+func TestBranchIsItsNameWhenATagSharesIt(t *testing.T) {
+	dir := newRepo(t)
+	rawGit(t, dir, "checkout", "-q", "-b", "feat/x")
+	rawGit(t, dir, "tag", "feat/x")
+	b, err := openRepo(t, dir).Branch(ctxT(t))
+	if err != nil || b != "feat/x" {
+		t.Fatalf("Branch() = %q, %v", b, err)
+	}
+}
