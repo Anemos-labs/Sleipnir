@@ -76,8 +76,8 @@ stream become ACP `session/update` notifications:
 
 | Run event | ACP update |
 |---|---|
-| `text` | `agent_message_chunk`, with a stable message id per agent that changes on `reset` and at each response |
-| `thinking` | `agent_thought_chunk` |
+| `text` | `agent_message_chunk`, with a stable message id per agent that changes on `reset` and at each response, and differs from every turn's before |
+| `thinking` | `agent_thought_chunk`, with a message id of its own per response, as for `text` |
 | `tool_start` | `tool_call` with a presentation `kind`, a short title and the raw input |
 | `tool_end` | `tool_call_update` with `completed` or `failed` and the tool's output |
 | `notice` | `notice`; an agent message when the client did not advertise notice support |
