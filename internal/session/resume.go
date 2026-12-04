@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
 )
 
@@ -182,6 +183,7 @@ func (s *Session) restore() error {
 	if err := a.Restore(*snap); err != nil {
 		return err
 	}
+	s.resumedNote = resumedNote(afterSnapshot(s.Dir, a.ID()))
 	// What the restored thread points at must still resolve: folded turns (recall
 	// turns=...) and truncated output (recall handle=...) live in the blob store,
 	// their indexes in memory.
@@ -192,6 +194,52 @@ func (s *Session) restore() error {
 		s.notice("", "resume: recall handles could not be restored: "+err.Error())
 	}
 	return nil
+}
+
+// afterSnapshot reads what an agent's log holds past its newest snapshot: the messages it was given and how many tool calls it made.
+// A session that stopped unexpectedly (a crash, a kill, a power loss) did that work, but its restored conversation does not hold it.
+func afterSnapshot(dir, agentID string) (msgs []string, calls int) {
+	_ = events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+		if e.Agent != agentID {
+			return nil
+		}
+		switch e.Type {
+		case events.TypeAgentSnapshot:
+			msgs, calls = nil, 0
+		case events.TypeToolCall:
+			calls++
+		case events.TypeUserInput:
+			var d struct{ Text, Origin string }
+			if json.Unmarshal(e.Data, &d) == nil && strings.TrimSpace(d.Text) != "" && (d.Origin == "" || d.Origin == string(core.OriginUser)) {
+				msgs = append(msgs, d.Text)
+			}
+		}
+		return nil
+	})
+	return msgs, calls
+}
+
+// resumedNote is what heads the first message after a resume whose log holds work past the restored conversation, "" when it holds
+// none: how many tool calls the conversation lacks, with the person's messages it lacks quoted, so that the model checks what is
+// done before it repeats a commit, a push or a message.
+func resumedNote(msgs []string, calls int) string {
+	if len(msgs) == 0 && calls == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("[This session stopped unexpectedly and was resumed. Your conversation is restored from an earlier point")
+	if calls > 0 {
+		fmt.Fprintf(&b, ": %d tool call(s) made after it are not in it, and their effects (file changes, commits, pushes, messages, child agents) may already be there", calls)
+	}
+	b.WriteString(". Check the current state (git status, git log, the files) before you repeat any of it.")
+	if len(msgs) > 0 {
+		b.WriteString(" The person's messages after that point, which your conversation does not hold:")
+		for _, m := range msgs {
+			b.WriteString("\n> " + strings.ReplaceAll(clipRunes(m, 2000), "\n", "\n> "))
+		}
+	}
+	b.WriteString("]\n\n")
+	return b.String()
 }
 
 // EarlierSessions are the directories of the sessions of this project that can be continued, newest first, at most n; the session itself

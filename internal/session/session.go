@@ -361,6 +361,9 @@ type Session struct {
 	// interrupted says that the last turn was cancelled by the person (an interrupt), under mu: the next turn's message is then
 	// headed by InterruptNote, so that it is what the model answers instead of the work that was cut short.
 	interrupted bool
+	// resumedNote heads the first message after a resume whose log holds work past the newest snapshot (restore), under mu: the
+	// restored conversation ends earlier than what was done, and the model is told so before it acts again.
+	resumedNote string
 	// running counts the turns in progress (runTurnWith), under mu: TurnRunning.
 	running int
 }
@@ -1359,8 +1362,9 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	s.turn++
 	turn := s.turn
 	after := s.interrupted
+	resumed := s.resumedNote
 	box := s.box // Close clears it under s.mu
-	s.interrupted = false
+	s.interrupted, s.resumedNote = false, ""
 	s.running++
 	s.mu.Unlock()
 	defer func() {
@@ -1392,6 +1396,9 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	}
 	if after {
 		goal = InterruptNote + goal
+	}
+	if resumed != "" {
+		goal = resumed + goal
 	}
 
 	if first {
