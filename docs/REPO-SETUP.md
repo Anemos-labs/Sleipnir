@@ -41,7 +41,8 @@ recovery. Creating a new tag is allowed, so the release workflow needs no bypass
 
 [AGENTS.md](../AGENTS.md) defines the implementation, validation, review, and merge
 workflow. The development-task issue form captures observable acceptance criteria.
-The PR template records behavior, validation, and compatibility implications.
+The PR template records the change and its reason, the regression test, local checks, regenerated documentation, priced
+prompt-byte changes and security impact.
 
 [CodeRabbit](https://www.coderabbit.ai/oss) provides free reviews for public
 repositories. Install its GitHub App for **Anemos-labs/Sleipnir only** and keep
@@ -112,4 +113,5 @@ attestation against the planned source commit and release workflow.
 - Declare new modules in [deps-allowlist.txt](../scripts/deps-allowlist.txt).
 - Keep the pull request template and protection rules consistent with CI.
 
-`internal/repocheck` tests these relationships. `scripts/check.sh` runs local checks.
+`internal/repocheck` tests action pinning, cross-compilation targets, CODEOWNERS and the rulesets against CI;
+`scripts/check-deps.sh` checks the module allow-list. `scripts/check.sh` runs local checks.

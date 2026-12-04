@@ -35,7 +35,8 @@ on the Plugins page); until then the page shows the row as *applies on restart*.
 
 Writes are minimal: a choice equal to what the profile already gives removes the row instead of writing it, so the file
 holds only what you changed. Switching a plugin on in the project's file needs the project to be trusted
-(`--trust-project`); switching one off never does.
+(`--trust-project`). Without trust the project's file may switch a built-in plugin off, except `hooks`; it cannot switch off
+`hooks` or an installed plugin, either of which may run your own guards.
 
 ### Layers
 
@@ -89,6 +90,8 @@ A slash command that belongs to a plugin that is off answers with the plugin and
 | Agents | `agents` (child agents: the `agent` tool, agent definitions and `/agents`), `goal`, `lessons`, `delivery`, `recon`, `research`, `scan`, `pentest`, `update-check` |
 | Interface | `view:workspace`, `view:cache`, `view:sessions`, `view:tools`, `view:plugins`, `view:memory`, `view:pentest` |
 | Core | `core:kernel`, `core:config`, `core:session-log`, `core:agent-loop`, `core:providers`, `core:web-shell`, `checkpoints` |
+
+Installed plugins are listed under External, after Interface.
 
 `sleipnir plugins list` prints each with its one-line description; `--json` gives the full catalogue (the same rows
 `GET /api/plugins` returns, docs/WEB-API.md).
