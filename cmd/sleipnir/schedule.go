@@ -252,7 +252,7 @@ func cmdDaemon(ctx context.Context, args []string) error {
 		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return ctx.Err() // stopped (ctrl-c, SIGTERM): "interrupted" and the signal's status, as for every command
 		case <-time.After(*every):
 		}
 	}
