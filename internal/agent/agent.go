@@ -899,6 +899,11 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			if err := a.writeSnapshot(true); err != nil {
 				a.cfg.Sink.Notice(a.cfg.ID, "warn", "snapshot: "+err.Error())
 			}
+			if step == 0 { // the one before a fresh agent's first request holds no work: the first tool batch is still saved after it
+				a.mu.Lock()
+				a.lastSnapAt = time.Time{}
+				a.mu.Unlock()
+			}
 		}
 
 		a.retireImages(ctx)

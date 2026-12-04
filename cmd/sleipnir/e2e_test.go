@@ -423,6 +423,10 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 	// interrupted turn is headed by the note that says so
 	front = strings.TrimRight(front, "\n")
 	front = strings.TrimRight(strings.TrimSuffix(front, strings.TrimSpace(session.InterruptNote)), "\n")
+	// and the first goal after a resume whose conversation lacks work by the note that says what it lacks
+	if i := strings.LastIndex(front, session.ResumedNoteStart); i >= 0 && strings.HasSuffix(front, "]") {
+		front = strings.TrimRight(front[:i], "\n")
+	}
 	after := text[at+len(goal):]
 	if (front != "" && !strings.HasSuffix(front, "</role-context>") && !strings.HasSuffix(front, "</my-notes>")) || (after != "" && !strings.HasPrefix(after, "<live board=")) {
 		m.stray = append(m.stray, "…"+front[max(0, len(front)-60):]+"⟦"+goal+"⟧"+oneLineCLI(after, 60))
