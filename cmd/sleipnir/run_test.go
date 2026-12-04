@@ -104,8 +104,7 @@ func TestRunCommandEndToEnd(t *testing.T) {
 	}
 }
 
-// The README says `sleipnir swarm 8 "goal" --verify "make test"`: flags after the
-// prompt must be flags, not more goal.
+// `sleipnir run "goal" --verify "make test"`: flags after the prompt must be flags, not more goal.
 func TestRunTakesFlagsAfterThePrompt(t *testing.T) {
 	var seen string
 	srv := mock.New(mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}, func(c *mock.Call) mock.Reply {
