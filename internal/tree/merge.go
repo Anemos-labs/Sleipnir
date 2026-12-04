@@ -173,6 +173,19 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		if err != nil {
 			return nil, err
 		}
+		// A checkout with CRLF line endings (core.autocrlf, eol=crlf) holds LF in the repository: the parent's file is compared and
+		// merged with LF endings, so that it differs from the stored versions only where it was changed, and what is written goes
+		// back with CRLF.
+		stored, crlf := ours, false
+		if ours.text() && was.text() && !bytes.ContainsRune(was.data, '\r') && allCRLF(ours.data) {
+			stored.data, crlf = bytes.ReplaceAll(ours.data, []byte("\r\n"), []byte("\n")), true
+		}
+		checkout := func(b []byte) []byte {
+			if crlf && !bytes.ContainsRune(b, '\r') {
+				return bytes.ReplaceAll(b, []byte("\n"), []byte("\r\n"))
+			}
+			return b
+		}
 		w := write{rel: rel, entry: theirs, was: ours}
 		w.perm = ours.perm
 		if theirs.exec == was.exec && ours.ok {
@@ -181,18 +194,22 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 		switch {
 		case was.other || theirs.other || ours.other:
 			res.Conflicts = append(res.Conflicts, rel) // a submodule, or something that is no file
-		case ours.same(was):
+		case stored.same(was):
 			// The parent did not touch it: take the child's version.
 			if theirs.ok || ours.ok {
+				if theirs.text() {
+					w.data = checkout(theirs.data)
+				}
 				writes = append(writes, w)
 			}
-		case ours.same(theirs):
+		case stored.same(theirs):
 			// Both made the same change, or both deleted it; the child may have made it executable, too.
 			if ours.ok && w.exec != ours.exec {
+				w.data = ours.data // the content is the parent's already, line endings included
 				writes = append(writes, w)
 			}
-		case ours.text() && theirs.text() && was.text():
-			merged, clean, err := mergeFile(ctx, parentRepo, was.data, ours.data, theirs.data)
+		case stored.text() && theirs.text() && was.text():
+			merged, clean, err := mergeFile(ctx, parentRepo, was.data, stored.data, theirs.data)
 			if err != nil {
 				return nil, err
 			}
@@ -200,7 +217,7 @@ func (t *Trees) Merge(ctx context.Context, child *workspace.Tree, base, parentDi
 				res.Conflicts = append(res.Conflicts, rel)
 				continue
 			}
-			w.data = merged
+			w.data = checkout(merged)
 			writes = append(writes, w)
 		default:
 			// Added on both sides with different content, deleted on one and changed on the other, a link, or binary.
@@ -430,6 +447,12 @@ func working(p string) (entry, error) {
 	}
 	e.other = true
 	return e, nil
+}
+
+// allCRLF reports whether data has line breaks and every one is CRLF.
+func allCRLF(data []byte) bool {
+	n := bytes.Count(data, []byte("\n"))
+	return n > 0 && bytes.Count(data, []byte("\r\n")) == n
 }
 
 // mergeFile merges three versions of a text file with git merge-file. clean is false when the changes overlap.

@@ -1841,3 +1841,54 @@ func TestRebaseKeepsTheChildsVersionOfAConflictedBinaryFile(t *testing.T) {
 		t.Fatalf("the child's binary file after the rebase: %v (its own was %v)", b, bin('c'))
 	}
 }
+
+// A checkout with CRLF line endings (Windows' core.autocrlf, or eol=crlf) holds LF in the repository: a child's edit is applied, not
+// taken for a conflict on every line, whether the parent left the file alone or changed another line, and the file keeps the
+// checkout's line endings.
+func TestAMergeInACRLFCheckout(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	git := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-C", r.dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", args, err, out)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, ".gitattributes"), []byte("*.txt text eol=crlf\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "notes.txt"), []byte("one\r\ntwo\r\nthree\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-A")
+	git("commit", "-qm", "crlf")
+	trees := r.tree.d.Trees
+	base, err := trees.Base(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, dir, err := trees.Create(ctx, "child-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "notes.txt")); string(b) != "one\r\ntwo\r\nthree\r\n" {
+		t.Fatalf("the child's checkout: %q", b)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("ONE\r\ntwo\r\nthree\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "notes.txt"), []byte("one\r\ntwo\r\nTHREE\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := trees.Merge(ctx, wt, base, r.dir, func(string) []string { return []string{"child-1"} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Conflicts) != 0 || len(res.Applied) != 1 {
+		t.Fatalf("merge %+v", res)
+	}
+	if b, _ := os.ReadFile(filepath.Join(r.dir, "notes.txt")); string(b) != "ONE\r\ntwo\r\nTHREE\r\n" {
+		t.Fatalf("the parent's file after the merge: %q", b)
+	}
+}
