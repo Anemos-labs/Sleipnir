@@ -892,7 +892,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			if err := a.writeSnapshot(true); err != nil {
 				return res, fmt.Errorf("save recovery snapshot: %w", err)
 			}
-		} else if step > 0 && a.midTurnSnapshotDue() {
+		} else if (step > 0 || a.noSnapshot()) && a.midTurnSnapshotDue() {
 			// A turn that is killed (kill -9, a crash, the machine going down) saves nothing when it ends; a snapshot here, with
 			// the last tool batch's results in the thread, lets the session be resumed from the work done so far. The log is
 			// flushed with it, before the request: a kill while the model answers must find it on disk. A failure costs a resume.

@@ -682,3 +682,21 @@ func TestPutDurableStoresTheBlob(t *testing.T) {
 		t.Fatalf("Get = %q %v", b, err)
 	}
 }
+
+// An agent's first tool batch may change files: a snapshot is saved before its first request, so a session killed during that step
+// can still be resumed (and told what its conversation lacks).
+func TestTheFirstStepHasASnapshotBeforeItsRequest(t *testing.T) {
+	r := newRig(t, rigOpts{}, workLoop(1))
+	if _, err := r.agent.Run(context.Background(), "make a change"); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.log.All() {
+		switch e.Type {
+		case events.TypeAgentSnapshot:
+			return
+		case events.TypeModelRequest:
+			t.Fatal("the first request was sent before any snapshot")
+		}
+	}
+	t.Fatal("no snapshot at all")
+}

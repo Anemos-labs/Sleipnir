@@ -296,9 +296,9 @@ func (a *Agent) Restore(s Snapshot) error {
 // midTurnSnapshotEvery is how often a long turn saves a snapshot between its tool batches.
 const midTurnSnapshotEvery = time.Minute
 
-// midTurnSnapshotDue says whether a turn should save a snapshot before its next request: once its first tool batch is done when the
-// agent has none yet (a session killed in its first turn after doing something can then be resumed; one killed before it did
-// anything has nothing worth resuming), then at most once a minute. Training logs keep every snapshot, so a rollout saves none here.
+// midTurnSnapshotDue says whether a turn should save a snapshot before its next request: before the first request when the agent has
+// none yet (its first tool batch may change files, and a session killed during it must still be resumable, told what it lacks), then
+// at most once a minute. Training logs keep every snapshot, so a rollout saves none here.
 func (a *Agent) midTurnSnapshotDue() bool {
 	if a.cfg.TrainingLogs {
 		return false
@@ -306,6 +306,13 @@ func (a *Agent) midTurnSnapshotDue() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.lastSnap == "" || time.Since(a.lastSnapAt) >= midTurnSnapshotEvery
+}
+
+// noSnapshot reports whether the agent has saved no snapshot yet.
+func (a *Agent) noSnapshot() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastSnap == ""
 }
 
 // saveSnapshot records a snapshot in the blob store and the log, unless nothing
