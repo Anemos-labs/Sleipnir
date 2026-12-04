@@ -102,3 +102,14 @@ test('a session tab offers Pin or Unpin when the page can pin, and calls it with
   assert.deepEqual(seen, ['b']);
   L.SL.act.pinSession = keep;
 });
+
+test('"Start it again" restarts the session the menu was for, even when another is active by the time OK is clicked', async () => {
+  const L = await boot({ two: true });
+  rclick(L.$('.stab[data-sid="b"]'));
+  pick(L, 'Start it again'); await L.settle();
+  L.SL.act.switchSession('a'); await L.settle();
+  assert.equal(L.SL.sessions.active.id, 'a');
+  L.$('#overlayHost [data-ok]').click(); await L.settle();
+  const restarts = L.posts.filter(p => /\/restart$/.test(p.path)).map(p => p.path);
+  assert.deepEqual(restarts, ['/api/sessions/b/restart']);
+});

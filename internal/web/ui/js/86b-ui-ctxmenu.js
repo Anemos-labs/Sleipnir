@@ -78,7 +78,7 @@
       { label: 'Copy the session id', act: () => copy(S.id, 'session id') },
       { sep: '' },
       { label: 'Stop the run…', off: !live, act: () => ui.confirm({ title: 'Stop the run', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S) + ' The session stays open and its log is kept.', ok: 'Stop the run', danger: true, run: () => did(SL.act.stopAll(S.id)) }) },
-      { label: 'Start it again…', off: !live, act: viaActive(() => ui.confirm({ title: 'Start it again', text: 'Start <b>' + esc(S.name) + '</b> again with the settings it has now? The conversation carries over.', ok: 'Start it again', run: () => did(SL.act.restart([])) })) },
+      { label: 'Start it again…', off: !live, act: viaActive(() => ui.confirm({ title: 'Start it again', text: 'Start <b>' + esc(S.name) + '</b> again with the settings it has now? The conversation carries over.', ok: 'Start it again', run: () => did(SL.act.restart([], S.id)) })) }, /* the session the menu was for, whichever is active by the OK */
       { label: 'Close this session…', hint: 'Del', danger: true, off: S.placeholder, act: () => ui.closeSessionAsk(S) },
     ].filter(Boolean) };
   }
