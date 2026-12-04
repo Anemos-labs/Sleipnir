@@ -554,7 +554,8 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 // permission questions waited for the person, so a redirect a person takes a while to allow is not called a server that never
 // answered; a question waits askTimeout at most, so the navigation does too.
 func (t *Tab) navContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	nctx, cancel := context.WithTimeout(ctx, askTimeout+navTimeout)
+	limit := navTimeout // read once: the watchdog may still tick after the navigation returned
+	nctx, cancel := context.WithTimeout(ctx, askTimeout+limit)
 	go func() {
 		const tick = 100 * time.Millisecond
 		quiet := time.Duration(0)
@@ -571,7 +572,7 @@ func (t *Tab) navContext(ctx context.Context) (context.Context, context.CancelFu
 				if waiting {
 					continue
 				}
-				if quiet += tick; quiet >= navTimeout {
+				if quiet += tick; quiet >= limit {
 					cancel()
 					return
 				}
