@@ -781,7 +781,16 @@ func TestConcurrentMergesIntoOneFileLoseNothing(t *testing.T) {
 	got, _ := os.ReadFile(filepath.Join(r.dir, "many.txt"))
 	for i := range 8 {
 		if !strings.Contains(string(got), fmt.Sprintf("LINE %d", i)) {
-			t.Fatalf("edit %d lost:\n%s", i, got)
+			// what each child's merge said: a conflict, an error or nothing at all tells a lost write from a refused one
+			var states []string
+			for _, s := range r.tree.Snapshot() {
+				line := fmt.Sprintf("%s %s err=%q", s.ID, s.State, s.Error)
+				if s.Merge != nil {
+					line += fmt.Sprintf(" applied=%v conflicts=%v", s.Merge.Applied, s.Merge.Conflicts)
+				}
+				states = append(states, line)
+			}
+			t.Fatalf("edit %d lost:\n%s\nchildren:\n%s", i, got, strings.Join(states, "\n"))
 		}
 	}
 }
