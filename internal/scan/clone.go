@@ -84,6 +84,14 @@ var cloneConfig = []string{
 	"protocol.ssh.allow=always",
 }
 
+// gitEnv is the environment of the git commands a scan runs in a repository it does not trust (the clone, the pull before a rerun):
+// no question for a password, no system configuration, and git-lfs, which the person's own configuration may install as a filter,
+// checks out pointer files as they are instead of fetching their objects from wherever the repository's .lfsconfig points (this
+// machine, the local network, a cloud's metadata service).
+func gitEnv() []string {
+	return append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1", "GIT_LFS_SKIP_SMUDGE=1")
+}
+
 // CloneProgress clones the repository into dir for a scan, without its submodules and with cloneConfig. A dir that exists is
 // refused. It hands each progress line git prints ("Receiving objects:  42% (420/1000), 1.20 MiB | 2.00 MiB/s") to progress as it
 // comes, so that a caller can show the person how far a long clone is; a nil progress clones without reporting.
@@ -112,7 +120,7 @@ func CloneProgress(ctx context.Context, raw, dir string, progress func(line stri
 	}
 	args = append(args, "--", strings.TrimSpace(raw), dir)
 	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = gitEnv()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	if progress != nil {

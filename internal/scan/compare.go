@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -200,7 +199,7 @@ var programKeyRE = regexp.MustCompile(`^(core\.(sshcommand|askpass|gitproxy|page
 func programSettings(ctx context.Context, dir string) ([]string, error) {
 	cmd := exec.CommandContext(ctx, "git", "config", "--local", "--name-only", "--list")
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = gitEnv()
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, err
@@ -235,7 +234,7 @@ func Pull(ctx context.Context, dir string) (string, error) {
 	args = append(args, "pull", "--ff-only", "--no-recurse-submodules", "--no-rebase")
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_NOSYSTEM=1")
+	cmd.Env = gitEnv()
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
 	err := cmd.Run()
