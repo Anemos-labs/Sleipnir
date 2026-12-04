@@ -386,6 +386,14 @@ func cmdFavorites(w io.Writer, args []string) error {
 		return err
 	}
 	favs := slices.Clone(cfg.Models.Favorites)
+	if len(args) > 0 && args[0] != "list" {
+		// a change is written to the user's own file: it starts from that file's list, not from the project's that replaces it
+		own, _, err := config.Load(config.LoadOpts{NoProject: true})
+		if err != nil {
+			return err
+		}
+		favs = slices.Clone(own.Models.Favorites)
+	}
 	if len(args) == 0 || args[0] == "list" {
 		for _, r := range favs {
 			fmt.Fprintln(w, oneLineSafe(r)) // a project's configuration may list them

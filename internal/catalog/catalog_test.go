@@ -386,3 +386,31 @@ func TestKeyOriginSaysWhereTheKeyIs(t *testing.T) {
 		t.Errorf("the environment wins: %q", got)
 	}
 }
+
+// A change to the favourites starts from the user's own list: a project's list (which replaces the user's in the merged
+// configuration) is never saved into the user's file, and the user's own favourites are kept.
+func TestAFavoriteChangeInAProjectKeepsTheUsersOwnList(t *testing.T) {
+	home := isolate(t)
+	if err := config.Save(config.UserConfigPath(home), map[string]any{"models": map[string]any{"favorites": []string{"u/mine"}}}); err != nil {
+		t.Fatal(err)
+	}
+	proj := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(proj, ".sleipnir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".sleipnir", "config.json"), []byte(`{"models":{"favorites":["p/theirs"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(proj)
+	favs, err := EditFavorites(home, true, []string{"x/new"})
+	if err != nil || !slices.Equal(favs, []string{"u/mine", "x/new"}) {
+		t.Fatalf("after add in a project: %v %v", favs, err)
+	}
+	own, _, _ := config.Load(config.LoadOpts{Home: home, NoProject: true})
+	if !slices.Equal(own.Models.Favorites, []string{"u/mine", "x/new"}) {
+		t.Errorf("the user's file holds %v", own.Models.Favorites)
+	}
+}
