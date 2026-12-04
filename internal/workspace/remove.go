@@ -208,6 +208,14 @@ func (m *Manager) removeLocked(ctx context.Context, t *Tree, force bool) error {
 			return err
 		}
 	}
+	if !force && !missing {
+		// commits made with HEAD away from the tree's branch (a detached HEAD) are on no branch: deleting the tree would lose them
+		if n, err := m.headOnlyCommits(ctx, t.repo, t.Branch); err != nil {
+			return err
+		} else if n > 0 {
+			return fmt.Errorf("%w: %s has %d commit(s) at its HEAD that exist nowhere else (merge it, or Remove with force)", ErrUnmerged, t.Path, n)
+		}
+	}
 
 	m.st.lock.Lock()
 	dropOwnerLock(admin)

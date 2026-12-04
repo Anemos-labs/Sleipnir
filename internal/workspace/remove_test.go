@@ -666,3 +666,44 @@ func oldIntegration(t testing.TB, m *Manager, tip string) *Tree {
 	}
 	return &Tree{Path: dest, Base: tip, Agent: integrationName, Mode: m.st.mode, m: m, repo: repo}
 }
+
+// Commits made with HEAD detached from the tree's branch are on no branch: a Remove that is not forced keeps the tree, as Prune does,
+// instead of deleting the only copy of them.
+func TestRemoveKeepsCommitsMadeOnADetachedHead(t *testing.T) {
+	dir := newRepo(t)
+	m := newManager(t, openRepo(t, dir))
+	tr := mustCreate(t, m, "a1")
+	rawGit(t, tr.Path, "checkout", "-q", "--detach")
+	writeFile(t, filepath.Join(tr.Path, "work.txt"), "precious\n")
+	rawGit(t, tr.Path, "add", "-A")
+	rawGit(t, tr.Path, "commit", "-q", "-m", "detached work")
+	if err := tr.Remove(tctx(t), false); !errors.Is(err, ErrUnmerged) {
+		t.Fatalf("Remove(false) = %v, want ErrUnmerged", err)
+	}
+	if !exists(filepath.Join(tr.Path, "work.txt")) {
+		t.Fatal("the tree holding the only copy of a commit was deleted")
+	}
+	if err := tr.Remove(tctx(t), true); err != nil {
+		t.Fatalf("a forced Remove: %v", err)
+	}
+}
+
+// Reset rewinds the tree's own branch only: with one of the person's branches checked out in the tree, resetting would rewind that
+// branch to Base, so it is refused and the branch keeps its commits.
+func TestResetDoesNotRewindAnotherBranch(t *testing.T) {
+	dir := newRepo(t)
+	rawGit(t, dir, "branch", "feature")
+	m := newManager(t, openRepo(t, dir))
+	tr := mustCreate(t, m, "a1")
+	rawGit(t, tr.Path, "checkout", "-q", "feature")
+	writeFile(t, filepath.Join(tr.Path, "f.txt"), "person's work\n")
+	rawGit(t, tr.Path, "add", "-A")
+	rawGit(t, tr.Path, "commit", "-q", "-m", "feature work")
+	tip := rawGit(t, dir, "rev-parse", "feature")
+	if err := tr.Reset(tctx(t)); err == nil {
+		t.Fatal("Reset with another branch checked out was not refused")
+	}
+	if got := rawGit(t, dir, "rev-parse", "feature"); got != tip {
+		t.Fatalf("feature moved from %s to %s", tip, got)
+	}
+}

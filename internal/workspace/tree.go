@@ -215,6 +215,13 @@ func (t *Tree) Reset(ctx context.Context) error {
 	if err := t.check(); err != nil {
 		return err
 	}
+	// reset --hard moves whatever branch HEAD names: with another branch checked out in the tree (one of the person's), that branch
+	// would be rewound to Base. A detached HEAD moves no branch.
+	if cur, err := t.repo.Branch(ctx); err != nil {
+		return err
+	} else if cur != "" && cur != t.Branch {
+		return fmt.Errorf("workspace: the tree of %s has %q checked out, not its branch %s; check out %s again to reset", t.Agent, cur, t.Branch, t.Branch)
+	}
 	if err := t.repo.ResetHard(ctx, t.Base); err != nil {
 		return err
 	}
