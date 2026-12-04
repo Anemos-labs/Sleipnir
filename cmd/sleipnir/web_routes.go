@@ -111,14 +111,17 @@ func (h *webHostImpl) routes(srv *web.Server) {
 		ok(w, map[string]any{"ok": true, "line": line})
 	})
 	h.tabRoute(srv, "DELETE /api/sessions/{id}", web.RouteOpts{NoBody: true, WriteTimeout: closeLimit + time.Minute}, func(w http.ResponseWriter, r *http.Request, t *webTab) {
-		h.mu.Lock()
-		last := len(h.tabs) <= 1
-		h.mu.Unlock()
-		if last {
+		i, allowed := h.detachTab(t)
+		switch {
+		case !allowed:
 			writeErr(w, werr(http.StatusConflict, "last", "the last session cannot be closed: start another first"))
+			return
+		case i < 0: // another close of it is under way
+			ok(w, map[string]any{"ok": true})
 			return
 		}
 		if err := t.unpinClosed(); err != nil { // a pinned tab the person closes does not come back
+			h.reattachTab(t, i)
 			writeErr(w, err)
 			return
 		}

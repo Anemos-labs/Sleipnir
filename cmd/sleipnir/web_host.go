@@ -684,6 +684,32 @@ func (h *webHostImpl) addTabAt(name, cwd string, base session.Options, order *in
 	return t, nil
 }
 
+// detachTab takes t off the strip unless it is the last tab there, in one step: two closes at once cannot both find two tabs and
+// leave none. It returns where t was, -1 when it was not on the strip (a close of it is under way), and false for the last tab. A
+// detached tab counts as closing, so the host's close still waits for it; removeTab ends it, or reattachTab puts it back.
+func (h *webHostImpl) detachTab(t *webTab) (int, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := slices.Index(h.tabs, t)
+	switch {
+	case i < 0:
+		return -1, true
+	case len(h.tabs) <= 1:
+		return i, false
+	}
+	h.tabs = slices.Delete(h.tabs, i, i+1)
+	h.closing[t] = true
+	return i, true
+}
+
+// reattachTab puts a tab that detachTab took off back where it was.
+func (h *webHostImpl) reattachTab(t *webTab, i int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.closing, t)
+	h.tabs = slices.Insert(h.tabs, min(i, len(h.tabs)), t)
+}
+
 // removeTab ends a tab and takes it off the strip.
 func (h *webHostImpl) removeTab(t *webTab, by string) {
 	h.mu.Lock()
