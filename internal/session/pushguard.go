@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -66,15 +68,21 @@ func remotes(ctx context.Context, repo *gitx.Repo) []gitRemote {
 	return out
 }
 
-// remoteOwner is the account a remote's address names: the first part of its path.
-func remoteOwner(url string) string {
-	_, rest, ok := strings.Cut(url, "://")
+// remoteOwner is the account a remote's address names: the first part of its path, read as the transport will send it (escapes
+// decoded, "." and ".." resolved), so that https://host/me/../them/r names them.
+func remoteOwner(addr string) string {
+	_, rest, ok := strings.Cut(addr, "://")
 	if ok {
 		_, rest, _ = strings.Cut(rest, "/")
 	} else {
-		_, rest, _ = strings.Cut(url, ":")
+		_, rest, _ = strings.Cut(addr, ":")
 	}
-	owner, _, _ := strings.Cut(strings.TrimLeft(rest, "/"), "/")
+	rest, _, _ = strings.Cut(rest, "?")
+	if p, err := url.PathUnescape(rest); err == nil {
+		rest = p
+	}
+	rest = strings.ReplaceAll(rest, "\\", "/")
+	owner, _, _ := strings.Cut(strings.TrimLeft(path.Clean("/"+rest), "/"), "/")
 	return owner
 }
 
