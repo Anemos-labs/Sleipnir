@@ -53,8 +53,11 @@ type Tab struct {
 	view     Viewport
 	allowed  map[string]bool // origins this tab may load at the top level
 	ask      Gate
-	asking   int    // permission questions of the gate waiting for the person's answer
-	loader   string // the loader id of the main frame's document (Page.frameNavigated)
+	asking   int               // permission questions of the gate waiting for the person's answer
+	loader   string            // the loader id of the main frame's document (Page.frameNavigated)
+	commits  uint64            // main-frame documents committed so far; each Page.frameNavigated is the next
+	commitOf map[string]uint64 // the commit number of each recent loader id
+	loaded   uint64            // the commit number of the document whose load event came last
 	entries  []entry
 	nextSeq  uint64
 	seenSeq  uint64 // the console action has shown entries up to here
@@ -338,8 +341,17 @@ func (t *Tab) event(ev Event, main bool) {
 		if main && json.Unmarshal(ev.Params, &p) == nil && p.Frame.ParentID == "" {
 			t.mu.Lock()
 			t.url, t.loader = p.Frame.URL, p.Frame.LoaderID
+			t.commits++
+			if t.commitOf == nil || len(t.commitOf) > 64 {
+				t.commitOf = map[string]uint64{}
+			}
+			t.commitOf[p.Frame.LoaderID] = t.commits
+			restored := p.Type == "BackForwardCacheRestore"
+			if restored {
+				t.loaded = t.commits
+			}
 			t.mu.Unlock()
-			if p.Type == "BackForwardCacheRestore" { // a page from the back-forward cache fires no load event
+			if restored { // a page from the back-forward cache fires no load event
 				t.loads.bump()
 			}
 		}
@@ -352,6 +364,9 @@ func (t *Tab) event(ev Event, main bool) {
 		}
 	case "Page.loadEventFired":
 		if main {
+			t.mu.Lock()
+			t.loaded = t.commits // events come in order: the load is the document committed last
+			t.mu.Unlock()
 			t.loads.bump()
 		}
 	case "Page.javascriptDialogOpening":
@@ -506,7 +521,6 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	t.mu.Lock()
 	t.status = 0
 	logBefore := t.nextSeq
-	prevLoader := t.loader // the document the tab holds now: a late load event of it is not this navigation's
 	t.mu.Unlock()
 	loadBefore := t.loads.seq()
 	var r struct {
@@ -546,8 +560,8 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	}
 	loading := false
 	if r.LoaderID != "" {
-		// the load this navigation waits for is of a document it brought (its own, or one its page went on to): a late load event
-		// of the page the tab held before (one a refused redirect left, say) does not count
+		// the load this navigation waits for is of its own document or one committed after it (a page that went on by script): a
+		// late load of a document committed before it (the page the tab held, an error page a refused open left) does not count
 		until := time.Now().Add(navTimeout)
 		for seq := loadBefore; ; {
 			if !t.loads.wait(ctx, seq, time.Until(until)) {
@@ -556,7 +570,8 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 			}
 			seq = t.loads.seq()
 			t.mu.Lock()
-			own := t.loader != prevLoader
+			c := t.commitOf[r.LoaderID]
+			own := c > 0 && t.loaded >= c
 			t.mu.Unlock()
 			if own {
 				break
