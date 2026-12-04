@@ -296,6 +296,46 @@ func TestRealBrowserFailureNamesItsCause(t *testing.T) {
 	}
 }
 
+// TestRealBrowserRedirectWaitsForTheAnswer: an open whose redirect to another site waits for the person's answer is not timed out
+// while the question waits: the person may take longer than a server would to answer, and a yes then opens the page.
+func TestRealBrowserRedirectWaitsForTheAnswer(t *testing.T) {
+	m := realBrowser(t, Config{})
+	defer func(n time.Duration) { navTimeout = n }(navTimeout)
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<title>Other</title>")) }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/away" {
+			http.Redirect(w, r, other.URL+"/", http.StatusFound)
+			return
+		}
+		_, _ = w.Write([]byte("<title>Home</title>"))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	tab, err := m.Tab(ctx, "main", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tab.Navigate(ctx, "main", srv.URL+"/"); err != nil { // the tab's renderer is up: what follows times the redirect alone
+		t.Fatal(err)
+	}
+	navTimeout = 2 * time.Second
+	asked := make(chan struct{}, 4)
+	tab.SetGate(func(context.Context, string) error {
+		asked <- struct{}{}
+		time.Sleep(4 * time.Second) // the person reads the question for longer than navTimeout
+		return nil
+	})
+	pg, err := tab.Navigate(ctx, "main", srv.URL+"/away")
+	if err != nil || pg.Title != "Other" {
+		t.Fatalf("a redirect allowed after a while: %+v %v", pg, err)
+	}
+	if len(asked) != 1 {
+		t.Fatalf("the gate was asked %d times", len(asked))
+	}
+}
+
 // TestRealBrowserStuckPages: a server that never answers fails the open in bounded time, and a page whose script never ends
 // does not keep the tab from the next page.
 func TestRealBrowserStuckPages(t *testing.T) {

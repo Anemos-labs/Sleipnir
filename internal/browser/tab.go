@@ -53,6 +53,7 @@ type Tab struct {
 	view     Viewport
 	allowed  map[string]bool // origins this tab may load at the top level
 	ask      Gate
+	asking   int // permission questions of the gate waiting for the person's answer
 	entries  []entry
 	nextSeq  uint64
 	seenSeq  uint64 // the console action has shown entries up to here
@@ -510,9 +511,11 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 		ErrorText string `json:"errorText"`
 	}
 	t.unstick(ctx)
-	nctx, cancel := context.WithTimeout(ctx, navTimeout)
+	nctx, cancel := t.navContext(ctx)
 	defer cancel()
-	if err := t.call(nctx, "Page.navigate", map[string]any{"url": rawURL}, &r); err != nil {
+	// Page.navigate is answered once the response arrives; a redirect the gate asks the person about waits for that answer, so the
+	// call is bounded by navContext (navTimeout of no answer while no question waits), not by callTimeout.
+	if err := t.conn.Call(nctx, t.session, "Page.navigate", map[string]any{"url": rawURL}, &r); err != nil {
 		if nctx.Err() != nil && ctx.Err() == nil {
 			sctx, c2 := context.WithTimeout(context.Background(), 2*time.Second)
 			_ = t.call(sctx, "Page.stopLoading", nil, nil)
@@ -545,6 +548,37 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	p := t.describe(ctx)
 	p.Moved, p.Loading = true, loading
 	return p, nil
+}
+
+// navContext is ctx for a navigation: it ends once navTimeout has passed with no answer from the page while none of the gate's
+// permission questions waited for the person, so a redirect a person takes a while to allow is not called a server that never
+// answered; a question waits askTimeout at most, so the navigation does too.
+func (t *Tab) navContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	nctx, cancel := context.WithTimeout(ctx, askTimeout+navTimeout)
+	go func() {
+		const tick = 100 * time.Millisecond
+		quiet := time.Duration(0)
+		tk := time.NewTicker(tick)
+		defer tk.Stop()
+		for {
+			select {
+			case <-nctx.Done():
+				return
+			case <-tk.C:
+				t.mu.Lock()
+				waiting := t.asking > 0
+				t.mu.Unlock()
+				if waiting {
+					continue
+				}
+				if quiet += tick; quiet >= navTimeout {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+	return nctx, cancel
 }
 
 // unstick stops a script of the page that keeps its renderer busy (an endless loop), which would keep a new page from the

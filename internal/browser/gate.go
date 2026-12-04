@@ -104,6 +104,14 @@ func (t *Tab) decide(raw string, top bool) string {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), askTimeout)
 	defer cancel()
+	t.mu.Lock()
+	t.asking++ // a navigation waiting on this question is not timed out meanwhile (navContext)
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.asking--
+		t.mu.Unlock()
+	}()
 	if err := ask(ctx, raw); err != nil {
 		return err.Error()
 	}
