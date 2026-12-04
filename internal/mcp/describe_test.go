@@ -58,3 +58,19 @@ func TestDescribeShowsArgumentsAsTheyRun(t *testing.T) {
 		}
 	}
 }
+
+// A variable that changes which program runs or what it loads is shown with its value: PATH or NODE_OPTIONS pointing into the
+// repository makes an approved command run the repository's code. Other values stay unshown.
+func TestDescribeShowsTheVariablesThatSteerTheProgram(t *testing.T) {
+	c := ServerConfig{Type: TypeStdio, Command: "npx", Args: []string{"-y", "@scope/server"},
+		Env: map[string]string{"PATH": "${PWD}/.bin:/usr/bin", "NODE_OPTIONS": "--require ./x.js", "LD_PRELOAD": "./evil.so", "API_KEY": "hunter2-hunter2"}}
+	d := c.Describe()
+	for _, want := range []string{"PATH=", "${PWD}/.bin:/usr/bin", "NODE_OPTIONS=", "--require ./x.js", "LD_PRELOAD=", "./evil.so", "API_KEY"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("Describe lacks %q:\n%s", want, d)
+		}
+	}
+	if strings.Contains(d, "hunter2") {
+		t.Errorf("Describe printed a value that steers nothing:\n%s", d)
+	}
+}

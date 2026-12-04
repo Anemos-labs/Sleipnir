@@ -53,7 +53,16 @@ func (c ServerConfig) Describe() string {
 		}
 	}
 	if names := sortedKeys(c.Env); len(names) > 0 {
-		b.WriteString("; sets environment " + oneLine(strings.Join(names, ", "), argRunes))
+		// a variable that changes which program runs or what it loads is shown with its value, as written (a ${VAR} of the
+		// person's is not expanded): PATH pointing into the repository makes it run a program of the repository's
+		shown := make([]string, len(names))
+		for i, k := range names {
+			shown[i] = k
+			if steersProgram(k) {
+				shown[i] = k + "=" + quotedWord(c.Env[k], argRunes)
+			}
+		}
+		b.WriteString("; sets environment " + oneLine(strings.Join(shown, ", "), lineRunes))
 	}
 	if names := sortedKeys(c.Headers); len(names) > 0 {
 		b.WriteString("; sends headers " + oneLine(strings.Join(names, ", "), argRunes))
@@ -62,6 +71,18 @@ func (c ServerConfig) Describe() string {
 		b.WriteString("; reads your environment: $" + oneLine(strings.Join(refs, ", $"), argRunes))
 	}
 	return b.String()
+}
+
+// steersProgram reports whether an environment variable changes which program a command runs or what it loads into it.
+func steersProgram(k string) bool {
+	k = strings.ToUpper(k)
+	switch k {
+	case "PATH", "NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME", "RUBYOPT", "RUBYLIB", "PERL5OPT",
+		"PERL5LIB", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "BASH_ENV", "ENV", "ZDOTDIR", "GIT_EXEC_PATH",
+		"GCONV_PATH", "HOME", "XDG_CONFIG_HOME":
+		return true
+	}
+	return strings.HasPrefix(k, "LD_") || strings.HasPrefix(k, "DYLD_") || strings.HasPrefix(k, "NPM_CONFIG_")
 }
 
 // shownWord is a command word for an approval prompt: bare when it is plain (letters, digits and a few path characters), else
