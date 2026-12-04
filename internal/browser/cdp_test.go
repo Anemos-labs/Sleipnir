@@ -144,3 +144,12 @@ func TestTheLatestCommitsKeepTheirNumbers(t *testing.T) {
 		}
 	}
 }
+
+// No page of the browser reaches a cloud's metadata service, whichever cloud the machine runs in.
+func TestTheBrowserKnowsEveryCloudsMetadataService(t *testing.T) {
+	for _, h := range []string{"169.254.169.254", "metadata.google.internal", "fd00:ec2::254", "100.100.100.200", "168.63.129.16"} {
+		if !metadataHosts[h] {
+			t.Errorf("%s is not refused", h)
+		}
+	}
+}

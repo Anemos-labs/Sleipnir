@@ -16,6 +16,7 @@ const askTimeout = 10 * time.Minute
 // metadataHosts are the cloud metadata services, which no page of the browser may reach.
 var metadataHosts = map[string]bool{
 	"169.254.169.254": true, "metadata.google.internal": true, "metadata": true, "fd00:ec2::254": true, "100.100.100.200": true,
+	"168.63.129.16": true, // Azure's wire server
 }
 
 // originOf is the scheme, host and port of an http(s) URL ("https://example.com:443"), "" for anything else.
