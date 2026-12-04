@@ -750,8 +750,9 @@ func (t *Tree) mergeNode(ctx context.Context, n *Node) (*MergeResult, error) {
 		return []string{n.ID}
 	}
 	res, err := t.d.Trees.Merge(ctx, n.wt, n.base, parentDir, by)
+	var baseErr error
 	if err == nil && len(res.Conflicts) == 0 && res.Head != "" && res.Head != n.base {
-		_ = n.wt.SetBase(ctx, res.Head) // for a later run that takes the tree back
+		baseErr = n.wt.SetBase(ctx, res.Head) // for a later run that takes the tree back
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -776,7 +777,12 @@ func (t *Tree) mergeNode(ctx context.Context, n *Node) (*MergeResult, error) {
 	if len(res.Conflicts) == 0 && res.Head != "" {
 		n.base = res.Head // later merges bring only what changed since
 	}
-	t.emitLocked(EventMerge, n.ID, map[string]any{"applied": res.Applied, "conflicts": res.Conflicts, "into": n.Parent})
+	data := map[string]any{"applied": res.Applied, "conflicts": res.Conflicts, "into": n.Parent}
+	if baseErr != nil {
+		// this run goes on from the new base; a resumed session would measure the child's changes from the older one
+		data["base_error"] = "the merged state was not recorded for a resumed session: " + baseErr.Error()
+	}
+	t.emitLocked(EventMerge, n.ID, data)
 	if len(res.Applied) > 0 && len(res.Conflicts) == 0 {
 		t.noteMergeLocked(n, len(res.Applied))
 	}

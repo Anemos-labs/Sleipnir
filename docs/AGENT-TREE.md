@@ -200,7 +200,7 @@ result carries a reminder (`agent.narrate`).
 | `agent.spawn` | id, parent, name, work, model, depth, isolation, external, brief, prompt |
 | `agent.state` | id, state (`queued`, `running`, `idle`, `failed`, `cancelled`, `closed`), turn, stop, report, cost, error |
 | `agent.worktree` | id, dir, base |
-| `agent.merge` | id, applied, conflicts, into; or error |
+| `agent.merge` | id, applied, conflicts, into, and base_error when the merged state could not be recorded for a resumed session; or error |
 | `agent.narrate` | the reminder |
 
 A child's own requests, responses and tool calls are logged under its id like any agent's.
