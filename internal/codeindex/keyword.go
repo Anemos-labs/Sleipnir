@@ -1,7 +1,9 @@
 package codeindex
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -96,9 +98,12 @@ func keywordScores(q map[string]int, docs []map[string]int) []float64 {
 	if avg == 0 {
 		avg = 1
 	}
+	// the query's words in one order: float sums taken in map order differ in their last bits from run to run, and chunks of equal
+	// score would change places, and which of them makes the cut, between two runs of the same search
+	words := slices.Sorted(maps.Keys(q))
 	idf := map[string]float64{}
 	var all float64
-	for w := range q {
+	for _, w := range words {
 		d := float64(df[w])
 		idf[w] = math.Log(1 + (n-d+0.5)/(d+0.5))
 		all += idf[w]
@@ -108,7 +113,7 @@ func keywordScores(q map[string]int, docs []map[string]int) []float64 {
 	for i, d := range docs {
 		length := d[""]
 		var cover float64
-		for w := range q {
+		for _, w := range words {
 			tf := float64(d[w])
 			if tf == 0 {
 				continue
