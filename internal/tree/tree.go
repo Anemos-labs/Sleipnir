@@ -636,6 +636,15 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 		err = ctx.Err()
 	}
 	if err == nil && ctx.Err() == nil {
+		// cancelled while it connected: the cancel could not reach a connection that was not made, so the prompt is not sent
+		t.mu.Lock()
+		dropped := n.dropped
+		t.mu.Unlock()
+		if dropped {
+			err = context.Canceled
+		}
+	}
+	if err == nil && ctx.Err() == nil {
 		if t.d.OnStart != nil && n.turns == 1 {
 			if extra := strings.TrimSpace(t.d.OnStart(ctx, n.ID, n.role(), prompt)); extra != "" {
 				prompt += "\n\n" + extra

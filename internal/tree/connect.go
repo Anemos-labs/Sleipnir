@@ -62,6 +62,10 @@ func (t *Tree) connect(n *Node, brief string) {
 		t.mu.Unlock()
 		t.emit(EventWorktree, n.ID, map[string]any{"dir": dir, "base": base})
 	}
+	if ctx.Err() != nil { // closed while its worktree was made: no agent is started
+		n.connErr = errors.New("the child was closed while it was starting")
+		return
+	}
 	var err error
 	// the agent itself lives as long as the tree, not as long as this connection step: it is built and started with the tree's
 	// context, and a close ends it through disconnect

@@ -550,12 +550,13 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	return p, nil
 }
 
-// navContext is ctx for a navigation: it ends once navTimeout has passed with no answer from the page while none of the gate's
-// permission questions waited for the person, so a redirect a person takes a while to allow is not called a server that never
-// answered; a question waits askTimeout at most, so the navigation does too.
+// navContext is ctx for a navigation: it ends once navTimeout has passed with no answer from the page since the last of the
+// gate's permission questions was answered, so a redirect a person takes a while to allow is not called a server that never
+// answered; each question waits askTimeout at most.
 func (t *Tab) navContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	limit := navTimeout // read once: the watchdog may still tick after the navigation returned
-	nctx, cancel := context.WithTimeout(ctx, askTimeout+limit)
+	// no wall-clock cap: each question is bounded by askTimeout already, and a redirect chain may ask more than one
+	nctx, cancel := context.WithCancel(ctx)
 	go func() {
 		const tick = 100 * time.Millisecond
 		quiet := time.Duration(0)
@@ -570,6 +571,7 @@ func (t *Tab) navContext(ctx context.Context) (context.Context, context.CancelFu
 				waiting := t.asking > 0
 				t.mu.Unlock()
 				if waiting {
+					quiet = 0 // the page's time to answer starts again after the person's answer
 					continue
 				}
 				if quiet += tick; quiet >= limit {

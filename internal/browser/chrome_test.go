@@ -301,10 +301,17 @@ func TestRealBrowserFailureNamesItsCause(t *testing.T) {
 func TestRealBrowserRedirectWaitsForTheAnswer(t *testing.T) {
 	m := realBrowser(t, Config{})
 	defer func(n time.Duration) { navTimeout = n }(navTimeout)
-	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("<title>Other</title>")) }))
+	slow := false // set once the tab is warm: each server then takes most of navTimeout to answer, which the two together exceed
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if slow {
+			time.Sleep(1200 * time.Millisecond)
+		}
+		_, _ = w.Write([]byte("<title>Other</title>"))
+	}))
 	defer other.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/away" {
+			time.Sleep(1200 * time.Millisecond)
 			http.Redirect(w, r, other.URL+"/", http.StatusFound)
 			return
 		}
@@ -321,6 +328,7 @@ func TestRealBrowserRedirectWaitsForTheAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	navTimeout = 2 * time.Second
+	slow = true
 	asked := make(chan struct{}, 4)
 	tab.SetGate(func(context.Context, string) error {
 		asked <- struct{}{}
