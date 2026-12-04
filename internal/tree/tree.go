@@ -520,7 +520,7 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 		n.base = base
 		t.mu.Unlock()
 		if len(conflicts) > 0 {
-			prompt = "[harness] Your tree was brought up to date with your parent's files. These files conflicted and hold conflict markers (<<<<<<< / >>>>>>>): " +
+			prompt = "[harness] Your tree was brought up to date with your parent's files. These files conflicted with your parent's changes: a text file holds conflict markers (<<<<<<< / >>>>>>>), any other keeps your version: " +
 				strings.Join(conflicts, ", ") + ". Resolve them first.\n\n" + prompt
 		} else {
 			prompt = "[harness] Your tree was brought up to date with your parent's files.\n\n" + prompt

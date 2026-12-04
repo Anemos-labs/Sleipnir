@@ -1804,3 +1804,40 @@ func TestAMergeDoesNotOverwriteAnEditMadeWhileItRan(t *testing.T) {
 		t.Fatal("a merge that found a conflict wrote some of its files")
 	}
 }
+
+// A binary file both sides changed cannot hold conflict markers: the rebase keeps the child's version (its work is not replaced by
+// the parent's) and still reports the file as conflicted.
+func TestRebaseKeepsTheChildsVersionOfAConflictedBinaryFile(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	bin := func(b byte) []byte { return []byte{0, 1, 2, b, 0, 255} }
+	if err := os.WriteFile(filepath.Join(r.dir, "logo.bin"), bin(0), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trees := r.tree.d.Trees
+	base, err := trees.Base(ctx, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, dir, err := trees.Create(ctx, "child-1", base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "logo.bin"), bin('c'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.dir, "logo.bin"), bin('p'), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, conflicts, err := trees.Rebase(ctx, wt, base, r.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conflicts) != 1 || conflicts[0] != "logo.bin" {
+		t.Fatalf("conflicts %v", conflicts)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "logo.bin")); !bytes.Equal(b, bin('c')) {
+		t.Fatalf("the child's binary file after the rebase: %v (its own was %v)", b, bin('c'))
+	}
+}

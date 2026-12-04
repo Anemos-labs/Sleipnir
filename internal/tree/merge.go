@@ -321,6 +321,20 @@ func (t *Trees) Rebase(ctx context.Context, child *workspace.Tree, oldBase, pare
 	if r, err := repo.Git(ctx, "read-tree", "-u", "--reset", merged); err != nil || r.ExitCode != 0 {
 		return "", nil, gitFailed("read-tree -u", r, err)
 	}
+	// A conflicted file without markers (a binary file, or one a side deleted) holds the parent's version in the merged tree: the
+	// child's own comes back, so that its work is never replaced by the parent's; it is still told the file conflicted.
+	for _, p := range conflicts {
+		b, err := os.ReadFile(filepath.Join(child.Path, filepath.FromSlash(p)))
+		if err == nil && bytes.Contains(b, []byte("<<<<<<< ")) {
+			continue
+		}
+		if r, err := repo.Git(ctx, "cat-file", "-e", work+":"+p); err != nil || r.ExitCode != 0 {
+			continue // the child deleted it
+		}
+		if r, err := repo.Git(ctx, "checkout", work, "--", p); err != nil || r.ExitCode != 0 {
+			return "", nil, gitFailed("checkout "+p, r, err)
+		}
+	}
 	if r, err := repo.Git(ctx, "read-tree", newBase); err != nil || r.ExitCode != 0 {
 		return "", nil, gitFailed("read-tree", r, err)
 	}
