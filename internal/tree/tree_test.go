@@ -1631,3 +1631,35 @@ func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
 		t.Fatalf("Shutdown returned while the child's turn was still running (%d tool calls ended)", n)
 	}
 }
+
+// A parent that answers a child's report at once (the report arrives as the turn ends) starts the child's next turn while the ending
+// turn is still on its way out: that turn releases only its own context, and the next one runs to its end.
+func TestATurnStartedAsTheLastEndsIsNotCancelled(t *testing.T) {
+	var tr atomic.Pointer[Tree]
+	var sent atomic.Bool
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Notify = func(_, child, _ string) {
+			if sent.CompareAndSwap(false, true) {
+				if _, err := tr.Load().Send(context.Background(), "main", child, "TASK<report> again", false); err != nil {
+					t.Errorf("send: %v", err)
+				}
+			}
+		}
+	})
+	tr.Store(r.tree)
+	c, err := r.tree.Spawn("main", SpawnRequest{Name: "c", Work: "research", Prompt: "TASK<report>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for deadline := time.Now().Add(30 * time.Second); !sent.Load(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the first turn never ended")
+		}
+	}
+	st, err := r.tree.Wait(ctx, "main", []string{c.ID}, false)
+	if err != nil || len(st) != 1 || st[0].State != StateIdle || st[0].Turns != 2 {
+		t.Fatalf("the second turn: %+v %v", st, err)
+	}
+}

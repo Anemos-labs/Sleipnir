@@ -616,6 +616,7 @@ func (t *Tree) scheduleLocked() {
 		t.turning.Add(1)
 		go func() {
 			defer t.turning.Done()
+			defer cancel() // this turn's own context: by the time it ends, n.cancel may already be the next turn's
 			t.turn(ctx, n, prompt)
 		}()
 		if len(n.pending) > 0 {
@@ -627,7 +628,6 @@ func (t *Tree) scheduleLocked() {
 
 // turn runs one prompt on a child and records how it ended.
 func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
-	defer n.cancelOnce()
 	var res acp.PromptResponse
 	var err error
 	select {
@@ -734,13 +734,6 @@ func (n *Node) role() string {
 		return ReadOnlyRole
 	}
 	return "worker"
-}
-
-// cancelOnce releases a turn's context.
-func (n *Node) cancelOnce() {
-	if n.cancel != nil {
-		n.cancel()
-	}
 }
 
 // mergeNode merges a worktree child's changes into its parent's directory and records the outcome.
