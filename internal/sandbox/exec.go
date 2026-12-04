@@ -62,6 +62,7 @@ func ExecMain(args []string) int {
 		return 126
 	}
 	id := randomHex(8)
+	settingsBefore := runSettings(wd)
 	cmd := exec.Command(bin, ExecArgs(name, wd, id, os.Environ(), prog)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	sigs := make(chan os.Signal, 2)
@@ -73,6 +74,8 @@ func ExecMain(args []string) int {
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	// whatever the command left in the project, nothing it put in a nested repository's configuration runs on the host (nested.go)
+	defer func() { disarmNested(settingsBefore, runSettings(wd), os.Stderr) }()
 	select {
 	case err := <-done:
 		return exitCode(err)
