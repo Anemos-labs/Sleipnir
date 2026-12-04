@@ -228,7 +228,8 @@ type Session struct {
 	// newSolo builds the single agent again on the session's current Provider and Model (SwitchModel).
 	newSolo func() (*agent.Agent, error)
 	plans   *plan.Store // each agent's plan, which a standing goal reads as its requirements (goal.go)
-	// judgeUSD is what a standing goal's judge has cost (goal.go), under mu.
+	// judgeUSD is the session's spend that is no agent's, under mu: a standing goal's judge (goal.go), the lessons and the memory's
+	// embeddings and reranks, and on a resume what earlier runs spent that the restored agents do not carry (carrySpend).
 	judgeUSD float64
 	// judgeListUSD is the API list-price value of the judge's usage when its model is on a subscription plan, and judgePlan says the
 	// judge used one, under mu.

@@ -92,3 +92,34 @@ func TestAResumeAfterACrashSaysWhatTheConversationLacks(t *testing.T) {
 		t.Fatalf("the first message after the resume:\n%s", got)
 	}
 }
+
+// A resumed session keeps what it had spent: spend that no restored agent carries (a goal's judge, the memory's calls, a child
+// that was closed) still counts against the budget and in every figure.
+func TestAResumedSessionKeepsItsSpend(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	o := opts(t, repo, client, model)
+	o.Dir = filepath.Join(t.TempDir(), "sessions", "20260101-000000-c0ffee")
+	s1, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Run(context.Background(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	s1.AddServiceSpendForTest(0.25)
+	spent := s1.Cost()
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	o2 := opts(t, repo, client, model)
+	o2.Resume = o.Dir
+	s2, err := session.New(context.Background(), o2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if got := s2.Cost(); got < spent-1e-9 || got > spent+1e-9 {
+		t.Fatalf("spent %.6f before the resume, %.6f after it", spent, got)
+	}
+}

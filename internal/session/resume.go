@@ -184,6 +184,7 @@ func (s *Session) restore() error {
 		return err
 	}
 	s.resumedNote = resumedNote(afterSnapshot(s.Dir, a.ID()))
+	s.carrySpend()
 	// What the restored thread points at must still resolve: folded turns (recall
 	// turns=...) and truncated output (recall handle=...) live in the blob store,
 	// their indexes in memory.
@@ -194,6 +195,25 @@ func (s *Session) restore() error {
 		s.notice("", "resume: recall handles could not be restored: "+err.Error())
 	}
 	return nil
+}
+
+// carrySpend keeps what a resumed session had spent before: the restored agent and the children that come back carry their own
+// spend, but a child that was closed, a goal's judge, the lessons and the memory's embeddings and reranks do not, and without this
+// the budget and every figure of the session would start lower than what was spent. The difference to the total the log records
+// (Summarize: the last run's total, and the responses after it of a run that never ended) is the session's own spend.
+func (s *Session) carrySpend() {
+	known := Summarize(filepath.Join(s.Dir, "events.jsonl"))
+	carried := known.CostUSD - s.cost()
+	list, _ := s.listCost()
+	carriedList := known.ListUSD - list
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if carried > 1e-9 {
+		s.judgeUSD += carried
+	}
+	if carriedList > 1e-9 {
+		s.judgeListUSD += carriedList
+	}
 }
 
 // afterSnapshot reads what an agent's log holds past its newest snapshot: the messages it was given and how many tool calls it made.
@@ -219,6 +239,9 @@ func afterSnapshot(dir, agentID string) (msgs []string, calls int) {
 	return msgs, calls
 }
 
+// ResumedNoteStart opens the note that heads the first message after a resume whose conversation lacks work (resumedNote).
+const ResumedNoteStart = "[This session stopped unexpectedly and was resumed."
+
 // resumedNote is what heads the first message after a resume whose log holds work past the restored conversation, "" when it holds
 // none: how many tool calls the conversation lacks, with the person's messages it lacks quoted, so that the model checks what is
 // done before it repeats a commit, a push or a message.
@@ -227,7 +250,7 @@ func resumedNote(msgs []string, calls int) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("[This session stopped unexpectedly and was resumed. Your conversation is restored from an earlier point")
+	b.WriteString(ResumedNoteStart + " Your conversation is restored from an earlier point")
 	if calls > 0 {
 		fmt.Fprintf(&b, ": %d tool call(s) made after it are not in it, and their effects (file changes, commits, pushes, messages, child agents) may already be there", calls)
 	}
