@@ -53,7 +53,8 @@ type Tab struct {
 	view     Viewport
 	allowed  map[string]bool // origins this tab may load at the top level
 	ask      Gate
-	asking   int // permission questions of the gate waiting for the person's answer
+	asking   int    // permission questions of the gate waiting for the person's answer
+	loader   string // the loader id of the main frame's document (Page.frameNavigated)
 	entries  []entry
 	nextSeq  uint64
 	seenSeq  uint64 // the console action has shown entries up to here
@@ -330,12 +331,13 @@ func (t *Tab) event(ev Event, main bool) {
 				ID       string `json:"id"`
 				ParentID string `json:"parentId"`
 				URL      string `json:"url"`
+				LoaderID string `json:"loaderId"`
 			} `json:"frame"`
 			Type string `json:"type"`
 		}
 		if main && json.Unmarshal(ev.Params, &p) == nil && p.Frame.ParentID == "" {
 			t.mu.Lock()
-			t.url = p.Frame.URL
+			t.url, t.loader = p.Frame.URL, p.Frame.LoaderID
 			t.mu.Unlock()
 			if p.Type == "BackForwardCacheRestore" { // a page from the back-forward cache fires no load event
 				t.loads.bump()
@@ -504,6 +506,7 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	t.mu.Lock()
 	t.status = 0
 	logBefore := t.nextSeq
+	prevLoader := t.loader // the document the tab holds now: a late load event of it is not this navigation's
 	t.mu.Unlock()
 	loadBefore := t.loads.seq()
 	var r struct {
@@ -543,7 +546,22 @@ func (t *Tab) Navigate(ctx context.Context, agent, rawURL string) (Page, error) 
 	}
 	loading := false
 	if r.LoaderID != "" {
-		loading = !t.loads.wait(ctx, loadBefore, navTimeout)
+		// the load this navigation waits for is of a document it brought (its own, or one its page went on to): a late load event
+		// of the page the tab held before (one a refused redirect left, say) does not count
+		until := time.Now().Add(navTimeout)
+		for seq := loadBefore; ; {
+			if !t.loads.wait(ctx, seq, time.Until(until)) {
+				loading = true
+				break
+			}
+			seq = t.loads.seq()
+			t.mu.Lock()
+			own := t.loader != prevLoader
+			t.mu.Unlock()
+			if own {
+				break
+			}
+		}
 	}
 	p := t.describe(ctx)
 	p.Moved, p.Loading = true, loading

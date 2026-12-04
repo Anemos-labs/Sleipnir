@@ -163,13 +163,13 @@ func TestSemanticMemoryOption(t *testing.T) {
 	if _, err := s.Run(context.Background(), "go"); err != nil {
 		t.Fatal(err)
 	}
-	found, code, embedded = seen()
-	if !strings.Contains(found, "ranked by meaning") || !strings.Contains(found, "[note, project] Release with make dist") || embedded == 0 {
-		t.Errorf("a search with the embedder role (%d embedded):\n%s", embedded, found)
+	f1, c1, e1 := seen() // locals: the shared variables are written by the mock's handlers only, under mu
+	if !strings.Contains(f1, "ranked by meaning") || !strings.Contains(f1, "[note, project] Release with make dist") || e1 == 0 {
+		t.Errorf("a search with the embedder role (%d embedded):\n%s", e1, f1)
 	}
 	// The code is searched by meaning too, and its vectors are kept for the project under the state directory's cache.
-	if !strings.Contains(code, "server/server.go:") || !strings.Contains(code, "ranked by meaning") || !strings.Contains(code, "this search embedded") {
-		t.Errorf("a search of the code with the embedder role:\n%s", code)
+	if !strings.Contains(c1, "server/server.go:") || !strings.Contains(c1, "ranked by meaning") || !strings.Contains(c1, "this search embedded") {
+		t.Errorf("a search of the code with the embedder role:\n%s", c1)
 	}
 	if _, err := os.Stat(session.CodeIndexPath(home, repo, "vec/acme/embed")); err != nil {
 		t.Errorf("the code index was not kept: %v", err)
@@ -179,15 +179,15 @@ func TestSemanticMemoryOption(t *testing.T) {
 	if mode, e, _ := s.SemanticMemory(); mode != config.SemanticOff || e != "" {
 		t.Errorf("off: %q %q", mode, e)
 	}
-	before := embedded
+	before := e1
 	if _, err := s.Run(context.Background(), "go"); err != nil {
 		t.Fatal(err)
 	}
-	found, code, embedded = seen()
-	if !strings.Contains(found, "ranked by keyword") || embedded != before {
-		t.Errorf("a search with semantic memory off (%d embedded):\n%s", embedded-before, found)
+	f2, c2, e2 := seen()
+	if !strings.Contains(f2, "ranked by keyword") || e2 != before {
+		t.Errorf("a search with semantic memory off (%d embedded):\n%s", e2-before, f2)
 	}
-	if !strings.Contains(code, "server/server.go:") || !strings.Contains(code, "ranked by keyword") {
-		t.Errorf("a search of the code with semantic memory off:\n%s", code)
+	if !strings.Contains(c2, "server/server.go:") || !strings.Contains(c2, "ranked by keyword") {
+		t.Errorf("a search of the code with semantic memory off:\n%s", c2)
 	}
 }
