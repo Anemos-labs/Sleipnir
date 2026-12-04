@@ -270,7 +270,11 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 		a.anomStreak = 0
 	}
 	a.mu.Unlock()
-	a.est.Observe(kv.PromptBytes(r.Prompt), totalIn)
+	// images are billed in the count but have no bytes in PromptBytes: the estimate is calibrated on the text's share alone, and a
+	// prompt that is mostly pictures teaches it nothing
+	if text := totalIn - kv.PromptImageTokens(r.Prompt); text > totalIn/4 {
+		a.est.Observe(kv.PromptBytes(r.Prompt), text)
+	}
 	if a.cfg.Model.Provider == "unknown" { // a model whose window nobody told the harness: a server that cuts the prompt off shows itself here
 		a.noteTruncation(kv.PromptBytes(r.Prompt), totalIn)
 	}

@@ -184,7 +184,7 @@ func BlockTokens(b core.Block, est core.Estimator) int {
 		}
 		return n
 	case core.BlockImage:
-		return 1500
+		return ImageTokens
 	case core.BlockThinking, core.BlockRedactedThinking:
 		if b.Text != "" {
 			return est.Tokens(b.Text)
