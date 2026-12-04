@@ -942,3 +942,27 @@ func TestACompactorCallScoredZeroKeepsItsZero(t *testing.T) {
 		t.Errorf("the sibling's call has advantage %v, want positive", adv)
 	}
 }
+
+// The siblings of one branch point are one group under the default grouping too: siblings of two points that all failed at one and all
+// passed at the other carry no signal about what they did, only about where they started.
+func TestBranchSiblingsAreGroupedByTheirPoint(t *testing.T) {
+	mk := func(id string, sp int, r float64) *rl.Episode {
+		f := &rl.Fork{Parent: "trunk/0", Savepoint: sp}
+		return &rl.Episode{ID: id, TaskID: "t", Group: rl.ForkGroup("t", f), Fork: f, Policy: rl.PolicyRef{Model: "m"},
+			Agents: []rl.Agent{{ID: "main", Role: rl.RoleWorker, Reward: rl.Reward{Total: r},
+				Steps: []rl.Step{{ID: id + "-m", Kind: rl.KindMain, Role: rl.RoleWorker, Trainable: true}}}}}
+	}
+	eps := []*rl.Episode{mk("t/0", 1, 0), mk("t/1", 1, 0), mk("t/2", 2, 1), mk("t/3", 2, 1)}
+	for _, by := range []string{GroupByTaskPolicy, GroupByTask, GroupByGroup} {
+		spec := DefaultSpec()
+		spec.GroupBy = by
+		if _, err := Apply(eps, spec); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range eps {
+			if a := e.Agents[0].Steps[0].Advantage; a != 0 {
+				t.Errorf("group by %s: %s has advantage %v from the point it started at", by, e.ID, a)
+			}
+		}
+	}
+}

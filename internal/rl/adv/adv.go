@@ -296,8 +296,16 @@ func policyKey(ep *rl.Episode) string {
 }
 
 // groupKey groups episodes by task or explicit group when requested, otherwise combining task and
-// policy identity.
+// policy identity. The episodes of a branch (rl branch) are grouped by their branch point whatever by says:
+// siblings that started from different savepoints differ by where they started, and a baseline across points
+// would credit that instead of what each did.
 func groupKey(ep *rl.Episode, by string) string {
+	if ep.Fork != nil && ep.Group != "" {
+		if by == GroupByTask || by == GroupByGroup {
+			return ep.Group
+		}
+		return ep.Group + "@" + policyKey(ep)
+	}
 	switch by {
 	case GroupByTask:
 		return taskKey(ep)

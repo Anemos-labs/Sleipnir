@@ -725,7 +725,8 @@ default; `--keep-flat` keeps them.
 
 Common flags: `--roles worker,readonly,compactor`, `--min-reward`, `--top-k N`, `--select all|best` (sft),
 `--pair reward|best-worst` (dpo; both in section 7.1), `--advantage grpo|rloo|broadcast|anchor|none`
-(default: grpo for steps, tokens and groups), `--group-by task|task+policy|group`, `--keep-flagged` (flagged episodes are
+(default: grpo for steps, tokens and groups), `--group-by task|task+policy|group` (a branch's episodes are grouped by
+their branch point under every choice, by policy too under `task+policy`), `--keep-flagged` (flagged episodes are
 dropped by default), `--keep-flat`, `--keep-weak`, `--no-redact` (redaction is on by default), `--redact-salt`,
 `--teacher MODEL,...` (provider-terms filter), `--licenses`, `--max-prompt-tokens`, `--max-sample-tokens`,
 `--max-drop-rate`, `--drop`, `--role-teacher`, `--exclude`, `--tasks` (section 7.2), `--max-samples`,
