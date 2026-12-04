@@ -246,11 +246,26 @@ func (r *Repo) ApplyHunk(ctx context.Context, path, hunk string, reverse bool) e
 		hunk += "\n"
 	}
 	patch := "--- a/" + p + "\n+++ b/" + p + "\n" + hunk
-	opts := ApplyOptions{Reverse: reverse, Include: []string{p}}
+	// --include takes a pattern: a name with [ ] * ? in it (app/[id]/page.tsx) would not match itself, and git skips the patch
+	// and succeeds
+	opts := ApplyOptions{Reverse: reverse, Include: []string{globEscape(p)}}
 	opts.Check = true
 	if err := r.ApplyWith(ctx, patch, opts); err != nil {
 		return err
 	}
 	opts.Check = false
 	return r.ApplyWith(ctx, patch, opts)
+}
+
+// globEscape is path as a git wildmatch pattern that matches the path itself and nothing else.
+func globEscape(path string) string {
+	var b strings.Builder
+	for _, c := range path {
+		switch c {
+		case '\\', '*', '?', '[', ']':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(c)
+	}
+	return b.String()
 }
