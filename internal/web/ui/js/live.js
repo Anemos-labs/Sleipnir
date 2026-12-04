@@ -69,7 +69,10 @@
     const prev = L.pending[id];
     if (prev && prev.loading) { if (opt && opt.fresh) prev.stale = true; return prev.loading; }
     if (prev && prev.timer) clearTimeout(prev.timer);
-    const rec = L.pending[id] = { frames: prev ? prev.frames : [], metas: prev ? prev.metas : [], rosters: prev ? prev.rosters : [], loading: null, overflow: !!(prev && prev.overflow), stale: false, tries: prev ? prev.tries : 0, timer: null };
+    /* a fresh fetch (a reset, a gap) is of a snapshot newer than every frame buffered so far: those are dropped, not applied over it
+     * (a reset's frames of the old generation would pass the new one's sequence check, which starts again at 1) */
+    const keep = !!prev && !(opt && opt.fresh);
+    const rec = L.pending[id] = { frames: keep ? prev.frames : [], metas: prev ? prev.metas : [], rosters: prev ? prev.rosters : [], loading: null, overflow: !!(keep && prev.overflow), stale: false, tries: prev ? prev.tries : 0, timer: null };
     rec.loading = api().get(api().tab(id) + '/snapshot').then(r => {
       if (L.pending[id] !== rec) return null;
       if (!r.ok) {

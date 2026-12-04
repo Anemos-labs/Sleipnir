@@ -211,3 +211,22 @@ test('a watch tab (w-<sid>) is built from the recorded events, never from a snap
   await SL.act.closeSession(S.id).done;
   assert.ok(state.posts.some(x => x[0] === 'DELETE' && x[1] === '/api/recorded/' + sid + '/watch'));
 });
+
+test('a reset while a failed snapshot waits to be fetched again drops the old generation\'s buffered frames', async () => {
+  const { SL, es, state } = setup();
+  await SL.live.start(); SL.sessions.init();
+  SL.live.RETRY.steps = [60000]; SL.live.RETRY.later = 60000;
+  const good = state.snaps.a;
+  const get = SL.api.get; let fail = true;
+  SL.api.get = (p, o) => fail && /\/a\/snapshot$/.test(p) ? Promise.resolve({ ok: false, status: 500, message: 'x' }) : get(p, o);
+  SL.live.loadTab('a', { fresh: true }); await tick(10);
+  for (let s = 900; s <= 905; s++) es().emit('ev', { tab: 'a', ev: ev(s, 20, 'say', { who: 'you', text: 'OLD #' + s }) }, s);
+  fail = false;
+  state.snaps.a = Object.assign({}, good, { gen: 2, seq: 2, tab: Object.assign({}, good.tab, { gen: 2 }), events: [ev(1, 1, 'say', { who: 'you', text: 'new one' }), ev(2, 2, 'say', { who: 'you', text: 'new two' })] });
+  es().emit('reset', { tab: 'a', gen: 2 }, 1000); await tick(20);
+  es().emit('ev', { tab: 'a', ev: ev(3, 30, 'say', { who: 'you', text: 'new three' }) }, 1001);
+  SL.api.get = get;
+  const S = SL.sessions.get('a'), says = S.log.filter(e => e.k === 'say').map(e => e.text);
+  assert.deepEqual(says, ['new one', 'new two', 'new three'], 'the old generation\'s frames are not applied over the new snapshot');
+  assert.equal(S.lastSeq, 3);
+});

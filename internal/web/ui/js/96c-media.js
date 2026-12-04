@@ -224,7 +224,7 @@
         h += ordered ? '<ol' + (start !== 1 ? ' start="' + start + '"' : '') + '>' + items.map(li).join('') + '</ol>' : '<ul>' + items.map(li).join('') + '</ul>';
         continue;
       }
-      if (/^ {4,}\S/.test(l) && !para.length) { const body = []; while (i < lines.length && (/^ {4,}/.test(lines[i]) || !lines[i].trim())) body.push(lines[i++].slice(4)); while (body.length && !body[body.length - 1].trim()) body.pop(); h += '<pre class="pv-code"><code>' + body.map(esc).join('\n') + '</code></pre>'; continue; }
+      if (/^ {4,}\S/.test(l) && !para.length) { const body = []; while (i < lines.length && (/^ {4,}/.test(lines[i]) || !lines[i].trim())) body.push(lines[i++].slice(4)); while (body.length && !body[body.length - 1].trim()) body.pop(); h += '<pre class="pv-code"><code>' + body.map(b => esc(vis(b))).join('\n') + '</code></pre>'; continue; }
       para.push(l.replace(/^ {0,3}/, '')); i++;
     }
     flush();
@@ -234,7 +234,7 @@
    *  as code. o = {path, tab, at, v}. */
   media.md = function (text, o) {
     const ls = String(text == null ? '' : text).replace(/\r\n?/g, '\n').split('\n'); o = o || {}; let front = '';
-    if (ls[0] === '---') { const e = ls.indexOf('---', 1); if (e > 0) { front = '<pre class="pv-code pv-front"><code>' + ls.slice(1, e).map(esc).join('\n') + '</code></pre>'; ls.splice(0, e + 1); } }
+    if (ls[0] === '---') { const e = ls.indexOf('---', 1); if (e > 0) { front = '<pre class="pv-code pv-front"><code>' + ls.slice(1, e).map(b => esc(vis(b))).join('\n') + '</code></pre>'; ls.splice(0, e + 1); } }
     return front + blocks(ls, Object.assign({}, o, { cells: 0 }), 0);
   };
   media.mdHtml = (text, o) => '<div class="pv"><article class="pv-md">' + media.md(text, o) + '</article></div>';

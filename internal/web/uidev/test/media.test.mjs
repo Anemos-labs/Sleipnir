@@ -128,3 +128,11 @@ test('an ATX heading loses its closing #s, and a long line of blanks is read in 
   md('# a' + ' \t'.repeat(40000) + 'x#');
   assert.ok(Date.now() - t0 < 1000, 'a heading with a long run of blanks took ' + (Date.now() - t0) + 'ms');
 });
+
+test('invisible and reordering characters are marked in every part of Markdown, indented code and front matter included', () => {
+  const rlo = String.fromCodePoint(0x202e);
+  for (const src of ['para a' + rlo + 'b', '```\nfence a' + rlo + 'b\n```', '    indented a' + rlo + 'b', '---\ntitle: a' + rlo + 'b\n---\nbody']) {
+    const h = md(src);
+    assert.ok(!h.includes(rlo), 'an unmarked U+202E in ' + JSON.stringify(src) + ': ' + h);
+  }
+});

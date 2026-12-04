@@ -557,7 +557,14 @@
     }
     sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); keepDraft(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) { inp.value = S.ui.draft || ''; autosize(); } ui.approvals.render(S, S.wm); });
     sc.on('delivery-choice', e => { const S = SL.sessions.active; if (S && S.id === e.sid) { const d = S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; } });
-    sc.on('activated', () => { const S = SL.sessions.active, d = S && S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; TR.m = null; sync(true); });
+    /* what is pasted and attached belongs to the session it was pasted in: kept with it while another is shown, never sent to another */
+    RS.owner = SL.sessions.active;
+    const switchComposer = S => {
+      if (RS.owner === S) return;
+      if (RS.owner) RS.owner.ui.composer = { pasted: RS.pasted, imgs: RS.imgs };
+      const c = (S && S.ui.composer) || {}; RS.pasted = c.pasted || []; RS.imgs = c.imgs || []; RS.hi = -1; RS.owner = S; paintStrip();
+    };
+    sc.on('activated', () => { const S = SL.sessions.active, d = S && S.ui.delivery || {}; switchComposer(S); $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; TR.m = null; sync(true); });
     sc.on('rebuilt', () => { TR.m = null; });
     sc.on('cache-detail', () => { TR.m = null; sync(true); });
     sc.on('files-ready', () => { if (SLASH.mode === 'file' && document.activeElement === inp) updateSlash(); });
