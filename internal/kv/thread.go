@@ -3,6 +3,8 @@ package kv
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -266,11 +268,8 @@ func Validate(turns []core.Turn) error {
 	return nil
 }
 
-// keys returns map keys in unspecified iteration order regardless of their boolean values.
+// keys returns the map's keys in sorted order regardless of their boolean values, so an error that lists them reads the same on
+// every run.
 func keys(m map[string]bool) []string {
-	var out []string
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
+	return slices.Sorted(maps.Keys(m))
 }
