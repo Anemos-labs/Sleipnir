@@ -242,7 +242,10 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	go func() {
 		br := bufio.NewReaderSize(in, 64<<10)
 		for {
-			line, err := mcpserve.ReadLine(br, maxRequestBytes)
+			line, head, err := mcpserve.ReadLineHead(br, maxRequestBytes)
+			if head != nil { // too large to read: answered, not left waiting
+				s.reply(mcpserve.RequestID(head), nil, &rpcError{Code: -32600, Message: fmt.Sprintf("the request is over %d bytes, the most this agent reads", maxRequestBytes)})
+			}
 			if len(line) > 0 {
 				select {
 				case lines <- line:

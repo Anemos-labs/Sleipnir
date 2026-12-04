@@ -31,10 +31,12 @@ const (
 	DefaultMode    = "bypass" // what an unattended `sleipnir run` uses when nothing else is configured
 	maxKeptJobs    = 64       // finished jobs beyond this are forgotten, oldest first
 	maxGoalBytes   = 1 << 20
-	defaultEvents  = 20
-	maxEvents      = 200
-	defaultWait    = 300 * time.Second
-	maxWait        = 1800 * time.Second
+	// maxLineBytes is the longest request line read: room for a goal at its limit even with every byte escaped as \uXXXX
+	maxLineBytes  = 6*maxGoalBytes + 64<<10
+	defaultEvents = 20
+	maxEvents     = 200
+	defaultWait   = 300 * time.Second
+	maxWait       = 1800 * time.Second
 )
 
 // Config is what the person decided when they configured the server. Nothing a
@@ -71,10 +73,11 @@ type Server struct {
 	outMu sync.Mutex
 	out   *json.Encoder
 
-	mu    sync.Mutex
-	jobs  map[string]*Job
-	order []string // job ids, oldest first
-	next  int
+	mu      sync.Mutex
+	jobs    map[string]*Job
+	order   []string // job ids, oldest first
+	next    int
+	closing bool // Serve is ending: no job starts
 }
 
 // New checks cfg and returns a server for it.
@@ -130,9 +133,12 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	go func() {
 		br := bufio.NewReaderSize(in, 64<<10)
 		for {
-			line, err := readLine(br, maxGoalBytes+64<<10)
+			line, head, err := readLineHead(br, maxLineBytes)
 			if len(line) > 0 {
 				lines <- line
+			}
+			if head != nil { // too large to read: answered, not left waiting
+				s.reply(RequestID(head), nil, &rpcError{-32600, fmt.Sprintf("the request is over %d bytes, the most this server reads", maxLineBytes)})
 			}
 			if err != nil {
 				if errors.Is(err, io.EOF) {
@@ -168,6 +174,7 @@ loop:
 // shutdown cancels every running job and waits until they end.
 func (s *Server) shutdown() {
 	s.mu.Lock()
+	s.closing = true // a start still being handled is refused: nothing would cancel the run it began
 	jobs := make([]*Job, 0, len(s.jobs))
 	for _, j := range s.jobs {
 		jobs = append(jobs, j)
@@ -561,6 +568,9 @@ func (s *Server) start(a StartArgs) (any, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closing {
+		return nil, errors.New("this server is shutting down: its client went away")
+	}
 	running := 0
 	for _, j := range s.jobs {
 		if j.running() {
