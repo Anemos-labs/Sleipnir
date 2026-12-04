@@ -3,6 +3,7 @@
 package checkpoint
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"strings"
@@ -167,5 +168,39 @@ func TestConfinedChmodKeepsSetIDOnlyOnTheDirectory(t *testing.T) {
 	}
 	if fi, err := os.Stat(root + "/e"); err != nil || fi.Mode()&fs.ModeSetgid != 0 {
 		t.Errorf("the directory swapped in got the bit: %v %v", fi, err)
+	}
+}
+
+// A file outside the project is restored where it was recorded: a directory of its path that a link replaced since (one that
+// leads to ~/.ssh, say) is refused, and nothing is written or removed where the link leads.
+func TestARewindOutsideTheProjectRefusesALinkPutInTheWay(t *testing.T) {
+	e := newEnv(t)
+	dir := e.base + "/x"
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out := dir + "/authorized_keys"
+	e.write(out, "the recorded content")
+	id := e.s.Begin("turn")
+	e.editAfter("main", out, "changed")
+	elsewhere := e.base + "/elsewhere" // stands for ~/.ssh
+	if err := os.MkdirAll(elsewhere, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, dir); err != nil {
+		t.Fatal(err)
+	}
+	rep, _, err := e.s.RestoreWithUndo(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(elsewhere + "/authorized_keys"); err == nil {
+		t.Fatal("the rewind wrote through the link")
+	}
+	if rep.Count(OutcomeUnrestorable) != 1 || !strings.Contains(fmt.Sprint(rep), "link") {
+		t.Errorf("the rewind did not say why: %+v", rep)
 	}
 }

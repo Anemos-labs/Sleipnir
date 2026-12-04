@@ -682,7 +682,9 @@ func (s *Store) keyFor(abs string) string {
 			return filepath.ToSlash(rel)
 		}
 	}
-	return filepath.ToSlash(abs)
+	// a file outside the project is recorded where it is, its directory's links followed: a rewind then finds a link put in the
+	// way since by the directory no longer resolving to the same place
+	return filepath.ToSlash(filepath.Join(resolveDir(filepath.Dir(abs)), filepath.Base(abs)))
 }
 
 // errEscapes is returned for a manifest path that resolves outside the project root.
@@ -696,12 +698,17 @@ var errEscapes = errors.New("it leads outside the project root (through a symlin
 // are resolved, and the path returned has those symlinks resolved, so writing to
 // it cannot be redirected. The last element is left alone: every operation
 // replaces or removes it rather than following it. An absolute key can only be one
-// this process recorded (load drops the others) for a file outside the project, and
-// is used as is.
+// this process recorded (load drops the others) for a file outside the project, its
+// directory as it resolved then: one that resolves elsewhere now goes through a link
+// put in the way since, which could lead the write anywhere, and is refused.
 func (s *Store) resolveKey(key string) (string, error) {
 	p := filepath.FromSlash(key)
 	if filepath.IsAbs(p) {
-		return filepath.Clean(p), nil
+		p = filepath.Clean(p)
+		if dir := filepath.Dir(p); resolveDir(dir) != dir {
+			return "", errors.New("a link now stands where a directory of the recorded path was")
+		}
+		return p, nil
 	}
 	if key == "" || strings.ContainsRune(key, 0) || !filepath.IsLocal(p) {
 		return "", errors.New("the recorded path is not inside the project root")
