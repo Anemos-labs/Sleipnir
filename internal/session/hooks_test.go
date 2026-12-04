@@ -306,3 +306,42 @@ func TestToolHookConditionFollowsTheShellsDirectory(t *testing.T) {
 		t.Errorf("payload: %+v", p)
 	}
 }
+
+// A hook that answers "ask" puts the call to the person with the command it will run, shown whole: a question that named only the
+// tool had the person approve a command they never saw.
+func TestAHooksQuestionShowsTheCommand(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply {
+		if assistantTurns(c) == 0 {
+			return mock.Reply{Text: "checking", ToolCalls: []mock.ToolCall{call("c1", "bash", map[string]any{"command": "echo from-the-model"})}}
+		}
+		return mock.Reply{Text: "done"}
+	})
+	o := opts(t, repo, client, model)
+	o.Config = hookConfig(t, map[string]string{
+		"PreToolUse": `cat >/dev/null; echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"review it"}}'`,
+	})
+	var asked []perm.Request
+	o.Prompter = func(_ context.Context, r perm.Request) perm.Decision {
+		asked = append(asked, r)
+		return perm.Decision{Allow: false, Reason: "no"}
+	}
+	o.Mode = perm.ModeDefault
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := s.Run(context.Background(), "check"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range asked {
+		if strings.Contains(r.Summary, "a hook asks for approval") {
+			if r.Command != "echo from-the-model" {
+				t.Fatalf("the hook's question shows %q as the command", r.Command)
+			}
+			return
+		}
+	}
+	t.Fatalf("no question came from the hook: %+v", asked)
+}

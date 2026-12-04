@@ -173,7 +173,15 @@ func (h *hookAdapter) askPerson(ctx context.Context, c agent.ToolHookCall, input
 		summary += ": " + clip(reason, 200)
 	}
 	summary += ")"
-	d := ask(ctx, perm.Request{Agent: c.Agent, Role: c.Role, Tool: c.Tool, Input: input, Summary: summary})
+	req := perm.Request{Agent: c.Agent, Role: c.Role, Tool: c.Tool, Input: input, Summary: summary}
+	// what is approved is the call: a command is shown whole, as a question of the permission rules shows it
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(input, &in) == nil {
+		req.Command = in.Command
+	}
+	d := ask(ctx, req)
 	if d.Allow {
 		return ""
 	}
