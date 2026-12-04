@@ -25,9 +25,19 @@ type Worktree struct {
 
 // Worktrees lists the repository's worktrees, main one first.
 func (r *Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
+	// -z came with git 2.36; older ones (MinGitVersion is lower: Ubuntu 22.04 has 2.34) refuse it, and give the same records one
+	// per line. Without -z a path that holds a newline cannot be read, which older git could not say either.
+	sep := "\x00"
 	out, err := r.run(ctx, call{args: []string{"worktree", "list", "--porcelain", "-z"}})
 	if err != nil {
-		return nil, err
+		if ctx.Err() != nil {
+			return nil, err
+		}
+		plain, perr := r.run(ctx, call{args: []string{"worktree", "list", "--porcelain"}})
+		if perr != nil {
+			return nil, err
+		}
+		out, sep = plain, "\n"
 	}
 	var list []Worktree
 	var cur *Worktree
@@ -37,7 +47,7 @@ func (r *Repo) Worktrees(ctx context.Context) ([]Worktree, error) {
 		}
 		cur = nil
 	}
-	for _, tok := range strings.Split(out.text(), "\x00") {
+	for _, tok := range strings.Split(out.text(), sep) {
 		if tok == "" {
 			flush()
 			continue
