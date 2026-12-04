@@ -91,6 +91,13 @@ func TestScheduleAddEditPauseRemove(t *testing.T) {
 	if p := decode[wire.ScheduleJob](t, w); !p.Paused || p.Next != "" {
 		t.Errorf("paused: %s", w.Body.String())
 	}
+	// resuming sets the job to run unattended again: it needs the confirmation of its own scope
+	if w := rg.do(req{method: "POST", path: "/api/schedule/jobs/j1/pause", body: map[string]bool{"paused": false}}); w.Code != http.StatusPreconditionRequired {
+		t.Errorf("resume without a confirmation: %d", w.Code)
+	}
+	if w := rg.do(req{method: "POST", path: "/api/schedule/jobs/j1/pause", body: map[string]bool{"paused": false}, header: map[string]string{"X-Confirm": rg.confirm("job.edit:j1")}}); w.Code != http.StatusForbidden {
+		t.Errorf("resume with another scope's confirmation: %d", w.Code)
+	}
 	view := decode[wire.ScheduleView](t, rg.do(req{method: "GET", path: "/api/schedule"}))
 	if len(view.Jobs) != 1 || !view.Jobs[0].Paused || view.Daemon.Owner != "none" || view.Daemon.Running {
 		t.Errorf("view %+v", view)

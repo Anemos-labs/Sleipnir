@@ -387,6 +387,7 @@ func (s *service) jobError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // handlePause is POST /api/schedule/jobs/{job}/pause {paused}: a paused job is listed and can be run by hand, and the daemon skips it.
+// Resuming one ({"paused": false}) is confirmed for job.resume:<job>.
 func (s *service) handlePause(w http.ResponseWriter, r *http.Request) {
 	id, err := jobParam(r)
 	if err != nil {
@@ -397,6 +398,10 @@ func (s *service) handlePause(w http.ResponseWriter, r *http.Request) {
 		Paused bool `json:"paused"`
 	}
 	if !web.DecodeJSON(w, r, &body) {
+		return
+	}
+	// resuming sets the job to run again unattended, as adding it does: it needs the confirmation of its own scope; pausing does not
+	if !body.Paused && !s.srv.RequireConfirm(w, r, "job.resume:"+id) {
 		return
 	}
 	j, err := s.store().Update(id, func(x *sched.Job) { x.Paused = body.Paused })
