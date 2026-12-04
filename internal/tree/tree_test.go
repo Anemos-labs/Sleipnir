@@ -581,8 +581,11 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
-	if os.Getenv("TREE_FAKE_ACP") == "1" {
-		h := &extAgent{}
+	if mode := os.Getenv("TREE_FAKE_ACP"); mode == "1" || mode == "lazy" {
+		h := &extAgent{lazy: mode == "lazy"}
+		if h.lazy {
+			time.Sleep(time.Second) // slow to start, as a package runner's agent can be
+		}
 		conn := acp.NewAgentConn(os.Stdin, os.Stdout, acp.Implementation{Name: "ext"}, h)
 		_ = conn.Serve(context.Background())
 		os.Exit(0)
@@ -590,7 +593,10 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-type extAgent struct{ cwd string }
+type extAgent struct {
+	cwd  string
+	lazy bool // marks a prompt it was sent with a file of its own (TREE_FAKE_ACP=lazy)
+}
 
 func (e *extAgent) NewSession(_ context.Context, r acp.NewSessionRequest) (string, error) {
 	e.cwd = r.Cwd
@@ -598,6 +604,10 @@ func (e *extAgent) NewSession(_ context.Context, r acp.NewSessionRequest) (strin
 }
 
 func (e *extAgent) Prompt(ctx context.Context, sid, text string, out *acp.AgentConn) (acp.PromptResponse, error) {
+	if e.lazy {
+		_ = os.WriteFile(filepath.Join(e.cwd, ".prompted"), []byte(text), 0o644)
+		return acp.PromptResponse{StopReason: acp.StopEndTurn}, nil
+	}
 	choice, err := out.RequestPermission(ctx, acp.RequestPermissionRequest{SessionID: sid,
 		ToolCall: acp.ToolCallRef{ToolCallID: "t", Kind: "execute", Title: "make", RawInput: json.RawMessage(`{"command":"make"}`)},
 		Options:  acp.DefaultPermissionOptions()})
@@ -1551,5 +1561,33 @@ func TestAChildClosedWhileItWorksStaysClosed(t *testing.T) {
 	}
 	if _, err := r.tree.Send(ctx, "main", slow.ID, "TASK<write:x.txt:x>", false); err == nil {
 		t.Error("a closed child took more work")
+	}
+}
+
+// A child cancelled while it is still connecting is not sent its prompt once it connects: the cancel could not reach a connection
+// that was not made yet, and the turn sends nothing to a child its parent dropped.
+func TestAChildCancelledWhileConnectingIsNotPrompted(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := Policy{Models: []ModelRule{{Ref: "acp:lazy", Work: []string{"code"}, Command: exe, Args: []string{"-test.run=^$"}}}}
+	r := newRig(t, pol, 0, func(d *Deps) { d.ExternalEnv = func() []string { return []string{"TREE_FAKE_ACP=lazy"} } })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "lazy", Work: "code", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tree.Cancel("main", n.ID); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.tree.Wait(ctx, "main", []string{n.ID}, false)
+	if err != nil || st[0].State != StateCancelled {
+		t.Fatalf("the cancelled child: %+v %v", st, err)
+	}
+	time.Sleep(1500 * time.Millisecond) // past the agent's start: a prompt sent at connect would have landed by now
+	if _, err := os.Stat(filepath.Join(st[0].Dir, ".prompted")); !os.IsNotExist(err) {
+		t.Errorf("the cancelled child's agent was sent its prompt (%v)", err)
 	}
 }
