@@ -115,6 +115,11 @@ func (s Store) Save(jobs []Job) error {
 		tmp.Close()
 		return err
 	}
+	// on disk before the rename: a power cut must not leave an empty job file, which no daemon could read
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
 	if err := tmp.Close(); err != nil {
 		return err
 	}
@@ -250,7 +255,7 @@ func Due(jobs []Job, now time.Time) []Job {
 	var due []Job
 	for _, j := range jobs {
 		c, err := ParseCron(j.Cron)
-		if err != nil || j.Paused {
+		if err != nil || j.Paused || j.runningAt(now) {
 			continue
 		}
 		since := j.Created
@@ -263,6 +268,12 @@ func Due(jobs []Job, now time.Time) []Job {
 	}
 	sort.SliceStable(due, func(a, b int) bool { return due[a].ID < due[b].ID })
 	return due
+}
+
+// runningAt reports whether a run of the job recorded its start and may still be going at now: started (by a daemon or from the
+// page) no longer ago than a run can last. A start whose end was never recorded (a daemon that was killed) goes stale after that.
+func (j Job) runningAt(now time.Time) bool {
+	return j.LastExit == "running" && now.Sub(j.LastRun) < JobTimeout+time.Minute
 }
 
 // Next is when the job runs next, for listings; false for a job that will not run (a paused one, or an expression that names no
