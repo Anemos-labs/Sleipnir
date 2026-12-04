@@ -20,9 +20,9 @@ var sensitivePaths = [][]string{
 	{"providers", "*", "dialect"},     // chooses how, and so which credential store, a request is signed
 	{"models", "default"},             // chooses which of the person's providers sees the code, and what it costs
 	{"models", "roles"},
-	{"permissions", "mode"},           // "bypass" and "yolo" turn off the prompts
-	{"permissions", "git"},            // "fork" and "github" let agents publish
-	{"permissions", "allow"},          // pre-approves actions
+	{"permissions", "mode"},  // "bypass" and "yolo" turn off the prompts
+	{"permissions", "git"},   // "fork" and "github" let agents publish
+	{"permissions", "allow"}, // pre-approves actions
 	{"permissions", "roles", "*", "mode"},
 	{"permissions", "roles", "*", "allow"},
 	{"hooks"},                      // runs commands

@@ -2082,3 +2082,33 @@ func TestAChildsTurnClearsWhatItsLastOneLeftUnfinished(t *testing.T) {
 		t.Fatalf("children reset %v; words before a reset from %v", ui.reset, ui.early)
 	}
 }
+
+// An external agent runs on the host: a session whose commands run in a sandbox refuses to start one, and says why.
+func TestNoExternalAgentWhereTheSessionForbidsIt(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pol := Policy{Models: []ModelRule{{Ref: "acp:fake", Work: []string{"code"}, Command: exe, Args: []string{"-test.run=^$"}}}}
+	r := newRig(t, pol, 0, func(d *Deps) {
+		d.ExternalEnv = func() []string { return []string{"TREE_FAKE_ACP=1"} }
+		d.NoExternal = func() string { return "the session's commands run in a sandbox" }
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "ext", Work: "code", Prompt: "go"})
+	if err == nil {
+		st, _ := r.tree.Wait(ctx, "main", []string{n.ID}, false)
+		if len(st) == 0 || st[0].State == StateIdle && !strings.Contains(st[0].Report+st[0].Error, "sandbox") {
+			t.Fatalf("the external agent ran: %+v", st)
+		}
+		if !strings.Contains(st[0].Report+st[0].Error, "sandbox") {
+			t.Errorf("the refusal does not say why: %+v", st[0])
+		}
+	} else if !strings.Contains(err.Error(), "sandbox") {
+		t.Errorf("refused without saying why: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "ext.txt")); err == nil {
+		t.Error("the external agent wrote its file")
+	}
+}

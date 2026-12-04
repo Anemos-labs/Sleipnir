@@ -149,6 +149,11 @@ func (t *Tree) connectNative(ctx context.Context, n *Node, brief string) error {
 
 // connectExternal starts an external ACP agent in the child's directory.
 func (t *Tree) connectExternal(ctx context.Context, n *Node) error {
+	if t.d.NoExternal != nil {
+		if why := t.d.NoExternal(); why != "" {
+			return fmt.Errorf("%s cannot start: %s", n.rule.Ref, why)
+		}
+	}
 	t.mu.Lock()
 	n.costBase = n.cost // a new connection reports its cost from zero
 	t.mu.Unlock()

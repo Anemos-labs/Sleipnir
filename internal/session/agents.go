@@ -204,7 +204,13 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 	}
 	t, err := tree.New(life, tree.Deps{
 		Policy: pol, Root: RootAgent, RootDir: s.opts.Cwd, RootModel: root, Trees: trees, UI: s.opts.Sink, Events: s.Log, Perm: s.agentPerm(),
-		ExternalEnv: func() []string { return append(externalEnv(), s.git.external()...) }, Spent: s.cost, Budget: s.Budget, Reserved: s.usedAgentIDs(),
+		ExternalEnv: func() []string { return append(externalEnv(), s.git.external()...) },
+		NoExternal: func() string {
+			if s.Sandbox() != nil {
+				return "this session's commands run in a sandbox, and an external agent would run on the host, outside it; pick a native model"
+			}
+			return ""
+		}, Spent: s.cost, Budget: s.Budget, Reserved: s.usedAgentIDs(),
 		Notify:     s.notifyAgent,
 		Slots:      s.freeSlots,
 		Assignment: func(spec tree.ChildSpec) string { return childAssignment(spec, pol.WithDefaults().MaxDepth) },

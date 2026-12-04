@@ -96,6 +96,9 @@ type Deps struct {
 	Slots func() string
 	// ExternalEnv is the environment an external agent starts with.
 	ExternalEnv func() []string
+	// NoExternal, when set and not "", says why no external agent may start now (the session's commands run in a sandbox, and an
+	// external agent would run on the host, outside it).
+	NoExternal func() string
 	// Spent is the session's spend so far in USD; Budget its cap now (0: none), which the person may change during the session.
 	Spent, Budget func() float64
 	// Definitions names the agent definitions there are (nil: none).

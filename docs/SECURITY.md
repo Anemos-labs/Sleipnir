@@ -176,7 +176,8 @@ make a project's tool servers start without asking: each entry of a `.mcp.json` 
   `bash`, an edit as `write`, a read as `read`, a fetch as `web_fetch`; a read-only child's under the read-only role), and its file
   requests (`fs/read_text_file`, `fs/write_text_file`) are served only inside its own directory, writes refused for a read-only child.
   What it runs by itself without asking is outside the engine's view, as any program you start is. `agents.models` is read from a
-  project's file only when the project is trusted.
+  project's file only when the project is trusted. It runs on the host: a session whose commands run in a container sandbox
+  (`--sandbox`) refuses to start one.
 
 ### A model that works against you
 
