@@ -325,7 +325,15 @@ func (a *Agent) writeSnapshot(flush bool) error {
 	if err != nil {
 		return err
 	}
-	h, err := a.cfg.Blobs.Put(b)
+	// The blob is synced before the log names it and the previous one is removed: after a power loss the newest snapshot the log
+	// names is whole, or the log does not name it.
+	put := a.cfg.Blobs.Put
+	if d, ok := a.cfg.Blobs.(interface {
+		PutDurable([]byte) (core.Hash, error)
+	}); ok {
+		put = d.PutDurable
+	}
+	h, err := put(b)
 	if err != nil {
 		return err
 	}

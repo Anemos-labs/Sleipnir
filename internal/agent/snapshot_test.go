@@ -619,3 +619,66 @@ func TestAResumedAgentDropsTheSnapshotItWasRestoredFrom(t *testing.T) {
 		t.Error("the snapshot the agent was restored from is kept after a newer one replaced it")
 	}
 }
+
+// durableBlobs counts the snapshots stored durably and those stored without.
+type durableBlobs struct {
+	events.Blobs
+	durable, plain *int
+}
+
+func isSnapshot(data []byte) bool {
+	var snap agent.Snapshot
+	return json.Unmarshal(data, &snap) == nil && snap.Version != 0 && snap.Agent != ""
+}
+
+func (b durableBlobs) Put(data []byte) (core.Hash, error) {
+	if isSnapshot(data) {
+		*b.plain++
+	}
+	return b.Blobs.Put(data)
+}
+
+func (b durableBlobs) PutDurable(data []byte) (core.Hash, error) {
+	if isSnapshot(data) {
+		*b.durable++
+	}
+	return b.Blobs.Put(data)
+}
+
+// A snapshot is what a resume cannot do without: it is stored durably where the store can, so that a power loss after the log names
+// it cannot leave it empty.
+func TestSnapshotsAreStoredDurably(t *testing.T) {
+	var durable, plain int
+	r := newRig(t, rigOpts{snapSteps: true, blobs: durableBlobs{events.NewMemBlobs(), &durable, &plain}}, workLoop(1))
+	if _, err := r.agent.Run(context.Background(), "make a change"); err != nil {
+		t.Fatal(err)
+	}
+	if durable == 0 || plain != 0 {
+		t.Fatalf("snapshots stored durably %d, without %d", durable, plain)
+	}
+}
+
+// PutDurable stores what Put stores, under the same hash, also when the blob is there already.
+func TestPutDurableStoresTheBlob(t *testing.T) {
+	blobs, err := events.NewDirBlobs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, err := blobs.Put([]byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		h, err := blobs.PutDurable([]byte("x"))
+		if err != nil || h != h1 {
+			t.Fatalf("PutDurable = %s %v, Put gave %s", h, err, h1)
+		}
+	}
+	h2, err := blobs.PutDurable([]byte("y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := blobs.Get(h2); err != nil || string(b) != "y" {
+		t.Fatalf("Get = %q %v", b, err)
+	}
+}
