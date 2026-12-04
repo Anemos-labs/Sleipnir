@@ -118,7 +118,9 @@ and the wiki's pages are written in parallel, one page per agent.
 When the run is published, its `context` page (with the snippets it embeds, clipped to a fixed size) becomes a segment of
 the shared prompt layer that every agent reads, marked as unverified web content. This is one declared change of the
 shared layer, made once at publication (`docs/CACHE-DESIGN.md`); a session started later in the project gets the newest
-published research-first run in its shared layer from its first request.
+published research-first run in its shared layer from its first request when the project is trusted. The run lives in the
+project's files, which a repository can carry, so an untrusted project's is left out, with a notice, as its instruction
+files are.
 
 The brief asks for the built wiki to be copied into `docs/research/` (`sleipnir research RUN --export docs/research`,
 which also finds the runs of the main checkout from a child's worktree), linked from the README and cited where a design

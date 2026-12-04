@@ -908,9 +908,15 @@ func (s *Session) buildShared(ctx context.Context) error {
 	if s.pluginOn(plugin.Research) {
 		s.research = research.NewStore(s.opts.Root)
 		s.researchFonts = webui.Fonts()
+		// a research run's context page is a file of the project, which a repository can carry: it joins every agent's prompt
+		// only when the project's files are trusted, as its instruction files do
 		if seg, ok := s.researchShared(); ok {
-			s.researchText = seg.Text
-			segs = append(segs, seg)
+			if s.opts.TrustProject {
+				s.researchText = seg.Text
+				segs = append(segs, seg)
+			} else {
+				s.startNotice("the project's research context was not loaded because the project is not trusted; " + trustHint("load"))
+			}
 		}
 	}
 	// What the session lets its agents delegate: fixed for the session, like the runtime.
