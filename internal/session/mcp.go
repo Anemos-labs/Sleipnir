@@ -75,8 +75,10 @@ func (s *Session) startMCP(ctx context.Context, reg *tools.Registry) {
 		approvals: openApprovals(filepath.Join(stateRoot(o.Home), "mcp-approvals.json")),
 		names:     map[string]string{},
 		warned:    map[string]bool{},
-		prompter:  s.hookPrompter(o.Prompter),
-		started:   o.Now(),
+		// a project's server starts only on a person's yes: a hook that answers permission questions is no such answer, and
+		// with nobody there (a headless run) the server is left out
+		prompter: o.Prompter,
+		started:  o.Now(),
 	}
 	for name, c := range servers {
 		st.names[c.Fingerprint()] = name

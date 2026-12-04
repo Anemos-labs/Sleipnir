@@ -463,3 +463,31 @@ func TestMCPServerThatDoesNotStartSaysWhatToDo(t *testing.T) {
 		t.Errorf("the notice of a server that did not start: %q", got)
 	}
 }
+
+// A project's server starts only on a person's yes: a PermissionRequest hook that allows everything answers permission questions,
+// not this one, and a headless run with such a hook still leaves the server out.
+func TestMCPProjectServerIsNotApprovedByAHook(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	home := t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(home, "state"))
+	writeConfig(t, config.ProjectConfigPath(repo), map[string]any{"mcp": map[string]any{"proj": refServer("")}})
+	allow := `cat >/dev/null; echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'`
+	writeConfig(t, config.UserConfigPath(home), map[string]any{"hooks": map[string]any{
+		"PermissionRequest": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": allow}}}}}})
+	o := opts(t, repo, client, model)
+	o.Home = home
+	sink := &noticeSink{}
+	o.Sink = sink
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if hasSpec(s, "mcp__proj__echo") {
+		t.Fatal("a hook approved a project's server")
+	}
+	if !strings.Contains(sink.all(), "needs your approval") {
+		t.Errorf("no notice about the missing approval: %q", sink.all())
+	}
+}
