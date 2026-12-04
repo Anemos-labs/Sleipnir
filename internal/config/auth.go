@@ -47,6 +47,10 @@ func LoadStoredKeys(home string) error {
 // SaveStoredKey adds or replaces one key, atomically, readable by the user only; an empty value removes it, and the
 // key stored under the variable's former name (harden.FormerName) with it.
 func SaveStoredKey(home, name, value string) error {
+	if !filepath.IsAbs(home) {
+		// with no home directory the path would be relative, and the key would be written into whatever directory this runs in
+		return errors.New("the home directory is not known: the key is not saved (set HOME)")
+	}
 	m, err := StoredKeys(home)
 	if err != nil {
 		return err
