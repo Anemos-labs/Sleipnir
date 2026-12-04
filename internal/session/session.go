@@ -880,7 +880,7 @@ func (s *Session) buildShared(ctx context.Context) error {
 		// The notes of ~/.sleipnir/MEMORY.md are the memory plugin's: --no-memory or the plugin off leaves them out.
 		// The project's and the session's notes are kept by the harness outside the repository: they need no trust.
 		srcs, err = memory.Load(memory.Opts{Root: s.opts.Root, Cwd: s.opts.Cwd, Home: s.opts.Home, NoNotes: s.opts.NoMemory || !s.pluginOn(plugin.MemoryTool),
-			ProjectNotes: ProjectNotesPath(s.opts.Home, s.opts.Root), SessionNotes: SessionNotesPath(s.Dir)})
+			ProjectNotes: ProjectNotesPath(s.opts.Home, s.opts.Root), SessionNotes: SessionNotesPath(s.Dir), Untrusted: !s.opts.TrustProject})
 	}
 	if err != nil {
 		// Unreadable instruction files are reported, never fatal.

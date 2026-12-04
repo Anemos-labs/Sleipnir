@@ -203,6 +203,9 @@ type Opts struct {
 	// harness keeps under its state directory ("" for none). They are read last, shown under ProjectNotesLabel and SessionNotesLabel,
 	// import nothing, and are left out with NoNotes.
 	ProjectNotes, SessionNotes string
+	// Untrusted says the caller will drop the project's files (the project is not trusted): they are still read and returned, so
+	// the caller can name them, but they take no share of the total, so the files that are kept are not cut for their sake.
+	Untrusted bool
 }
 
 // domain is a place instruction files may be read from. A file and everything it
@@ -297,7 +300,7 @@ func Load(opts Opts) ([]Source, error) {
 		ld.notesFile(opts.ProjectNotes, ProjectNotesLabel, ScopeProjectNotes)
 		ld.notesFile(opts.SessionNotes, SessionNotesLabel, ScopeSessionNotes)
 	}
-	ld.applyBudget()
+	ld.applyBudget(opts.Untrusted)
 	if ld.dropped > 0 {
 		ld.errs = append(ld.errs, fmt.Errorf("memory: %d further problems not listed", ld.dropped))
 	}
@@ -476,7 +479,8 @@ func (ld *loader) excludeNotes(extra ...string) {
 // file loads one instruction file (rel is slash-separated, relative to d) and,
 // recursively, its imports.
 func (ld *loader) file(d *domain, rel, scope string, depth int) {
-	if len(ld.out) >= maxSources {
+	// the harness's two notes files import nothing and come last: the project's files using up the count must not leave them out
+	if len(ld.out) >= maxSources && !harnessNotes(scope) {
 		return
 	}
 	name := ld.display(d, rel)
@@ -752,10 +756,13 @@ func (ld *loader) resolveImport(d *domain, importer, spec string) (string, error
 
 // applyBudget enforces MaxTotalBytes. Later sources have higher precedence, so
 // they get the budget first and the earliest ones are cut down or omitted.
-func (ld *loader) applyBudget() {
+func (ld *loader) applyBudget(untrusted bool) {
+	counts := func(s *Source) bool { return !untrusted || s.FromUser() }
 	total := 0
-	for _, s := range ld.out {
-		total += len(s.Text)
+	for i := range ld.out {
+		if counts(&ld.out[i]) {
+			total += len(ld.out[i].Text)
+		}
 	}
 	if total <= MaxTotalBytes {
 		return
@@ -763,6 +770,9 @@ func (ld *loader) applyBudget() {
 	budget := MaxTotalBytes
 	for i := len(ld.out) - 1; i >= 0; i-- {
 		s := &ld.out[i]
+		if !counts(s) {
+			continue // dropped by the caller: it does not push out what is kept
+		}
 		n := len(s.Text)
 		switch {
 		case n <= budget:
