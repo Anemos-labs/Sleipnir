@@ -56,8 +56,10 @@
     const r = MODAL.cur; if (!r) return false; MODAL.cur = null; r.scope.dispose(); r.el.remove(); if (r.onClose) r.onClose();
     if (!quiet) {
       /* back where the dialog was opened from; a dialog nothing opened (the New session dialog of a first visit) or whose opener is gone
-         leaves the focus in the message box when it is shown, never on the page's body */
-      const back = r.prev && r.prev !== document.body && r.prev.focus && document.contains(r.prev) ? r.prev : $('#input');
+         leaves the focus in the message box when it is shown, never on the page's body; on a touch screen it leaves the box alone,
+         since a focused box brings up the on-screen keyboard nobody asked for */
+      const touch = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+      const back = r.prev && r.prev !== document.body && r.prev.focus && document.contains(r.prev) ? r.prev : touch ? null : $('#input');
       if (back && !back.disabled && back.offsetParent !== null) back.focus();
     }
     SL.bus.emit('modal', false); return true;

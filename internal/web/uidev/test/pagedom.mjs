@@ -328,13 +328,14 @@ export async function boot(o) {
     return { ok: status < 300, status, headers: { get: () => null }, json: async () => JSON.parse(JSON.stringify(r)) };
   };
   class ES extends Target { constructor(u) { super(); this.url = u; this.readyState = 0; this.fns = {}; streams.push(this); setT(() => { this.readyState = 1; if (this.onopen) this.onopen({}); }, 0); } addEventListener(t, f) { (this.fns[t] = this.fns[t] || []).push(f); } emit(type, data, id) { (this.fns[type] || []).forEach(f => f({ data: JSON.stringify(data), lastEventId: String(id || '') })); } close() { this.readyState = 2; } }
+  // o.touch: the page runs on a touch screen ((pointer: coarse) matches), as a phone's
   const ctx = {
     console: { log() {}, info() {}, warn() {}, error: (...a) => errors.push(a.map(String).join(' ')) }, setTimeout: setT, clearTimeout: clr, setInterval: (f, ms) => setT(f, ms, true), clearInterval: clr,
     Promise, TextEncoder, AbortController, DOMException, URLSearchParams, URL, crypto: webcrypto, performance, document: doc, fetch, EventSource: ES, Event: FakeEvent, CustomEvent: FakeEvent,
     location: { reload() {}, search: '', href: 'http://127.0.0.1:7777/', host: '127.0.0.1:7777', hash: '' },
     localStorage: { getItem: k => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) },
     navigator: { clipboard: { writeText: () => Promise.resolve() }, webdriver: o.automation !== false }, requestAnimationFrame: () => 1, cancelAnimationFrame() {}, innerWidth: 1280, innerHeight: 800,
-    matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }), getComputedStyle: el => ({ display: el._hid ? 'none' : 'block', visibility: 'visible' }),
+    matchMedia: q => ({ matches: !!(o.touch && /pointer:\s*coarse/.test(q)), addEventListener() {}, addListener() {} }), getComputedStyle: el => ({ display: el._hid ? 'none' : 'block', visibility: 'visible' }),
     getSelection: () => ({ toString: () => '' }), CSS: { escape: s => String(s).replace(/[^\w-]/g, c => '\\' + c) },
     addEventListener: (...a) => win.addEventListener(...a), removeEventListener: (...a) => win.removeEventListener(...a), confirm: () => false,
   };

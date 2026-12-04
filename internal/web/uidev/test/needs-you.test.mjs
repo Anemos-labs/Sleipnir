@@ -214,3 +214,12 @@ test('a dialog nothing opened gives the focus to the message box when it closes,
   assert.ok(!L.SL.ui.hasModal(), 'Esc closed the dialog');
   assert.ok(L.doc.activeElement === L.$('#input'), 'the message box has the focus, not ' + L.doc.activeElement.localName);
 });
+
+test('on a touch screen a dialog nothing opened leaves the message box alone when it closes: no on-screen keyboard pops up', async () => {
+  const L = await boot({ touch: true });
+  L.doc.body.focus();
+  L.SL.ui.dialogs.newSession(); await L.settle();
+  L.press('esc'); await L.settle();
+  assert.ok(!L.SL.ui.hasModal(), 'Esc closed the dialog');
+  assert.ok(L.doc.activeElement !== L.$('#input'), 'the message box did not take the focus');
+});
