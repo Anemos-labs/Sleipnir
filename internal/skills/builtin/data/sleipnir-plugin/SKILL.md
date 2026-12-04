@@ -30,7 +30,6 @@ wrong.
   agents/<name>.md        agent definitions a child agent can be started from: front matter (name, description, tools), then its instructions
   hooks.json              hooks: {"EventName": [{"matcher": "tool", "hooks": [{"type": "command", "command": "..."}]}]}
   mcp.json                tool servers: {"mcpServers": {"name": {"command": "...", "args": [...]}}}
-  web/card.js             a card for the web page (optional web/card.css)
 ```
 
 Only `plugin.json` is required; add only what the request needs. A skill is the cheapest way to teach the agents something; a slash

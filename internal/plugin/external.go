@@ -21,7 +21,7 @@ import (
 //	agents/<name>.md
 //	hooks.json            (or hooks/hooks.json) the "hooks" key's shape: events to matchers
 //	mcp.json              (or .mcp.json) {"mcpServers": {...}} or the servers directly
-//	web/card.js           a card for the web page (optional web/card.css), shown in a sandboxed frame
+//	web/card.js           a card for the web page (optional web/card.css): listed among the plugin's contributions, not shown by the page
 //
 // The manifest names the plugin (id, or name in the Claude Code layout),
 // says what it is (title, description, version) and may declare requires and
