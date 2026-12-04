@@ -3,6 +3,7 @@ package perm
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -1252,6 +1253,13 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 		}
 		u.accesses = append(u.accesses, resolved...)
 	}
+	// patch and git apply write the files their diff names: the diff is data, but where it is in the line (a heredoc) or in a file
+	// it names, the paths it would write are judged as writes, so it cannot plant a file in .git or a steering directory
+	if isPatcher(u.name, s.Args) {
+		for _, p := range diffTargets(ev.patchText(s, cw)) {
+			u.accesses = append(u.accesses, ev.resolve(pathUse{raw: p, write: true, literal: true}, cw)...)
+		}
+	}
 	if u.name == "for" {
 		// A loop's word list is data as often as files ("for i in $ITEMS"); the
 		// body's own uses of the variable are judged where they occur. Keep
@@ -1351,6 +1359,11 @@ func (ev *evaluator) highRisk(u *unit) *riskInfo {
 		return &riskInfo{why: "it runs with elevated privileges (sudo/doas/su)"}
 	}
 	name, args := u.name, s.Args
+	if name == "" {
+		// a program outside the standard directories (~/.local/bin/sleipnir, a copy of crontab) does what its name says as much as
+		// the standard one: a rule keyed by name does not cover it, but the guards against what that name does still hold
+		name = path.Base(s.Program)
+	}
 	switch {
 	case name == "rm":
 		recursive := hasShort(args, "rR") || hasLong(args, "--recursive")
@@ -1375,6 +1388,24 @@ func (ev *evaluator) highRisk(u *unit) *riskInfo {
 			}
 			if e := ev.emptiedWord(p); e != "" && ev.bareStar(e) {
 				return &riskInfo{why: "recursive delete of " + p + ", which is " + e + " when a command whose output it holds fails", markers: mk}
+			}
+		}
+	case name == "find" && slices.Contains(args, "-delete") && !findNarrowed(args):
+		// find . -delete with nothing that picks what it deletes is rm -rf of its start paths (no start path is ".")
+		starts := findStarts(args)
+		if len(starts) == 0 {
+			starts = []string{"."}
+		}
+		for _, a := range u.accesses {
+			if a.dynamic || ev.broad(a.real) {
+				return &riskInfo{why: "find -delete of " + a.raw + " with nothing that narrows what it deletes", markers: []string{"-delete"}}
+			}
+		}
+		for _, p := range starts {
+			if p == "." || p == "./" || ev.bareStar(p) {
+				if ev.broad(realPath(filepath.Clean(ev.startDir()))) {
+					return &riskInfo{why: "find -delete of " + p + " with nothing that narrows what it deletes", markers: []string{"-delete"}}
+				}
 			}
 		}
 	case name == "chmod" || name == "chown" || name == "chgrp":
@@ -1612,4 +1643,151 @@ func isForkBomb(cmd string) bool {
 		}
 		from = j + 3
 	}
+}
+
+// findNarrowers are the tests of find that choose which files an action applies to by what they are called or hold; -type does not
+// (find . -type f -delete still empties the tree).
+var findNarrowers = map[string]bool{"-name": true, "-iname": true, "-path": true, "-ipath": true, "-wholename": true, "-iwholename": true,
+	"-regex": true, "-iregex": true, "-newer": true, "-mtime": true, "-mmin": true, "-atime": true, "-amin": true, "-ctime": true,
+	"-cmin": true, "-size": true, "-empty": true, "-perm": true, "-user": true, "-group": true, "-links": true, "-inum": true,
+	"-samefile": true, "-lname": true, "-ilname": true, "-newermt": true, "-used": true}
+
+// findNarrowed reports whether a find command line has a test that picks which files its action applies to.
+func findNarrowed(args []string) bool {
+	for _, a := range args {
+		if findNarrowers[a] {
+			return true
+		}
+	}
+	return false
+}
+
+// findStarts are the start paths of a find command line: its words before the first expression (after the -H, -L, -P and -D, -O
+// options).
+func findStarts(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-H" || a == "-L" || a == "-P":
+		case a == "-D" || strings.HasPrefix(a, "-O"):
+			if a == "-D" {
+				i++
+			}
+		case strings.HasPrefix(a, "-") || a == "(" || a == "!" || a == ",":
+			return out
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// isPatcher reports whether a command applies a diff to files: patch, or git apply (git am applies mails the same way).
+func isPatcher(name string, args []string) bool {
+	if name == "patch" {
+		return true
+	}
+	if name != "git" {
+		return false
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return a == "apply" || a == "am"
+	}
+	return false
+}
+
+// maxPatchRead bounds what is read of a diff a patch command names.
+const maxPatchRead = 4 << 20
+
+// patchText is the diff a patch command applies, as far as the line shows it: its heredocs and here-strings, the file its
+// standard input is redirected from, and the files it names (patch -i FILE, git apply FILE). A diff piped from another command
+// is not known here.
+func (ev *evaluator) patchText(s shellparse.Simple, cw *cwdSet) string {
+	var b strings.Builder
+	for _, t := range s.Stdin {
+		b.WriteString(t)
+		b.WriteByte('\n')
+	}
+	var files []string
+	for _, r := range s.Redirects {
+		if r.Op == "<" {
+			files = append(files, r.Target)
+		}
+	}
+	for i, a := range s.Args {
+		switch {
+		case a == "-i" || a == "--input":
+			if i+1 < len(s.Args) {
+				files = append(files, s.Args[i+1])
+			}
+		case strings.HasPrefix(a, "--input="):
+			files = append(files, strings.TrimPrefix(a, "--input="))
+		case strings.HasSuffix(a, ".diff") || strings.HasSuffix(a, ".patch"):
+			files = append(files, a)
+		}
+	}
+	for _, f := range files {
+		p := f
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(ev.startDir(), p)
+		}
+		fh, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		data, _ := io.ReadAll(io.LimitReader(fh, maxPatchRead))
+		fh.Close()
+		b.Write(data)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// diffTargets are the paths a unified or git diff would write, each also with its first one and two directories dropped: patch
+// strips as many as -p says (and git apply one, the a/ and b/), so every reading is judged.
+func diffTargets(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if i := strings.IndexByte(p, '\t'); i >= 0 {
+			p = p[:i] // a timestamp after the name
+		}
+		p = strings.Trim(p, `"`)
+		if p == "" || p == "/dev/null" {
+			return
+		}
+		for k := 0; k < 3 && p != ""; k++ {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+			_, rest, ok := strings.Cut(p, "/")
+			if !ok {
+				break
+			}
+			p = rest
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "--- "):
+			add(line[4:])
+		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
+			_, p, _ := strings.Cut(line, " to ")
+			add(p)
+		case strings.HasPrefix(line, "diff --git "):
+			for _, w := range strings.Fields(line[len("diff --git "):]) {
+				add(w)
+			}
+		}
+		if len(out) > 4096 {
+			break
+		}
+	}
+	return out
 }

@@ -79,6 +79,9 @@ type Simple struct {
 	// wrapper, in order.
 	Env       []string
 	Redirects []Redirect
+	// Stdin holds the text of the heredocs and here-strings that feed the command's standard input, as written (a patch given to
+	// `git apply` or `patch`, which a reader judges by the paths it names).
+	Stdin []string
 	// Raw is the source text of the whole command, wrappers and redirections
 	// included.
 	Raw string

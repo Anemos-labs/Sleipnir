@@ -1,6 +1,7 @@
 package perm
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -239,10 +240,8 @@ func gitPersistRisk(sub string, rest []string) *riskInfo {
 	default:
 		return nil
 	}
-	if !hasLong(rest, "--global", "--system", "--file") && !hasShort(rest, "f") {
-		return nil
-	}
-	key := ""
+	outside := hasLong(rest, "--global", "--system", "--file") || hasShort(rest, "f")
+	key, val := "", ""
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		switch {
@@ -258,10 +257,21 @@ func gitPersistRisk(sub string, rest []string) *riskInfo {
 		case key == "" && a == "set":
 		case key == "":
 			key = strings.ToLower(a)
+		case val == "":
+			val = a
 		}
 	}
 	if !gitExecKey(key) {
 		return nil
+	}
+	if !outside && key == "core.hookspath" && val != "" && !filepath.IsAbs(val) && !strings.HasPrefix(val, "~") &&
+		!slices.Contains(strings.Split(filepath.ToSlash(val), "/"), "..") {
+		return nil // the project's own hooks directory (husky's .husky): its hooks are files of the project, as its other code is
+	}
+	if !outside {
+		// in this repository's own configuration (.git/config, written by git, so the guard on writes to .git does not see it): the
+		// person's own git runs what it names here afterwards (core.fsmonitor on every git status), long after the session
+		return &riskInfo{why: "git config sets " + key + " in this repository: the person's own git runs or fetches what it names here afterwards"}
 	}
 	return &riskInfo{why: "git config sets " + key + " outside this repository: git runs or fetches what it names in every repository afterwards",
 		markers: []string{"--global", "--system", "--file", "-f"}}

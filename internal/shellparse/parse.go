@@ -534,6 +534,7 @@ func (p *parser) finish() {
 		p.st.problem("empty command name")
 	}
 	p.scripts(&s)
+	s.Stdin = append([]string(nil), c.bodies...)
 	p.stdinScripts(&s, c.bodies)
 	if len(c.words) == 0 && len(c.bodies) > 0 && p.last >= 0 {
 		// "{ bash; } <<EOF" and "while ...; do sh; done <<<cmd": the body feeds the

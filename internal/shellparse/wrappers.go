@@ -21,6 +21,11 @@ func stdBase(prog string) string {
 	if !strings.Contains(prog, "/") {
 		return prog
 	}
+	if strings.HasPrefix(prog, "/") {
+		// the kernel reads /usr//bin/sudo and /usr/bin/./sudo as /usr/bin/sudo: so is it read here, or a doubled slash would hide the
+		// program's name from every rule and guard keyed by it
+		prog = path.Clean(prog)
+	}
 	dir, base := path.Split(prog)
 	if stdDirs[dir] {
 		return base
