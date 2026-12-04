@@ -430,3 +430,24 @@ func TestNearCommandOffersTheRealOne(t *testing.T) {
 		t.Errorf("nearCommand(xyzzy) = %q, want nothing", got)
 	}
 }
+
+// A flag typed after /restart with one dash (-model x, -mode=plan), as the flag package takes it, replaces the session's own: the
+// session's value is not appended after it, where it would win.
+func TestRestartReadsAFlagTypedWithOneDash(t *testing.T) {
+	for _, typed := range [][]string{{"-mode", "plan"}, {"-mode=plan"}, {"--mode", "plan"}, {"--mode=plan"}} {
+		if !namesFlag(typed, "--mode") || typedFlag(typed, "--mode") != "plan" {
+			t.Errorf("%v: names %v, value %q", typed, namesFlag(typed, "--mode"), typedFlag(typed, "--mode"))
+		}
+		if rest := withoutFlag(append([]string{"--no-mcp"}, typed...), "--mode"); len(rest) != 1 || rest[0] != "--no-mcp" {
+			t.Errorf("%v: without the flag %v", typed, rest)
+		}
+	}
+	if namesFlag([]string{"---mode", "plan"}, "--mode") || namesFlag([]string{"--model", "x"}, "--mode") {
+		t.Error("only the flag itself is named")
+	}
+	s := chatSession(t, false, nil)
+	args, err := restartArgs(s, []string{"-mode", "plan"}, false)
+	if err != nil || count(args, "--mode") != 0 || count(args, "-mode") != 1 {
+		t.Fatalf("the typed -mode is the only mode: %v %v", args, err)
+	}
+}

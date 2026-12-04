@@ -52,14 +52,7 @@ func splitArgs(s string) []string {
 // stays as it is now (the model, the permission mode, the delegation limits), and the conversation comes along (--resume) unless the
 // person selected another session or requested a fresh conversation with /new.
 func restartArgs(s *session.Session, typed []string, fresh bool) ([]string, error) {
-	has := func(name string) bool {
-		for _, a := range typed {
-			if a == name || a == "-"+name || strings.HasPrefix(a, name+"=") || strings.HasPrefix(a, "-"+name+"=") {
-				return true
-			}
-		}
-		return false
-	}
+	has := func(name string) bool { return namesFlag(typed, name) }
 	for _, a := range typed {
 		if !strings.HasPrefix(a, "-") && !looksLikeFlagValue(typed, a) {
 			return nil, errors.New("only flags go after /restart, like --no-mcp or --agents-max 8 (a goal is typed at the prompt)")
@@ -240,4 +233,18 @@ func runChildren(self string, args, first []string, draft string) (int, error) {
 		return 1, err
 	}
 	return 0, nil
+}
+
+// flagIs reports whether the argument a is the flag name (given with or without its dashes) in any spelling the flag package takes:
+// one dash or two, with "=value" or not; value is the inline value when inline is set.
+func flagIs(a, name string) (value string, inline, ok bool) {
+	if !strings.HasPrefix(a, "-") || a == "-" || a == "--" {
+		return "", false, false
+	}
+	bare := strings.TrimPrefix(strings.TrimPrefix(a, "-"), "-")
+	n, v, has := strings.Cut(bare, "=")
+	if n == "" || n != strings.TrimLeft(name, "-") {
+		return "", false, false
+	}
+	return v, has, true
 }

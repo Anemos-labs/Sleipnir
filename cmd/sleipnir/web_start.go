@@ -453,7 +453,7 @@ func (t *webTab) Restart(ctx context.Context, req wire.RestartRequest) error {
 // namesFlag reports whether typed names a flag, in any of the spellings the flag package takes (restartArgs reads it so).
 func namesFlag(typed []string, name string) bool {
 	for _, a := range typed {
-		if a == name || a == "-"+name || strings.HasPrefix(a, name+"=") || strings.HasPrefix(a, "-"+name+"=") {
+		if _, _, ok := flagIs(a, name); ok {
 			return true
 		}
 	}
@@ -464,12 +464,13 @@ func namesFlag(typed []string, name string) bool {
 func withoutFlag(args []string, name string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == name || a == "-"+name:
+		_, inline, ok := flagIs(args[i], name)
+		switch {
+		case ok && !inline:
 			i++ // its value
-		case strings.HasPrefix(a, name+"=") || strings.HasPrefix(a, "-"+name+"="):
+		case ok:
 		default:
-			out = append(out, a)
+			out = append(out, args[i])
 		}
 	}
 	return out
@@ -478,11 +479,12 @@ func withoutFlag(args []string, name string) []string {
 // typedFlag returns the value of a flag in a typed argument list ("" when it is not there).
 func typedFlag(typed []string, name string) string {
 	for i, a := range typed {
-		if a == name && i+1 < len(typed) {
-			return typed[i+1]
-		}
-		if v, ok := strings.CutPrefix(a, name+"="); ok {
+		v, inline, ok := flagIs(a, name)
+		switch {
+		case ok && inline:
 			return v
+		case ok && i+1 < len(typed):
+			return typed[i+1]
 		}
 	}
 	return ""
