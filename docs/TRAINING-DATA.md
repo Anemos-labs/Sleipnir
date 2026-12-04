@@ -716,7 +716,7 @@ default; `--keep-flat` keeps them.
 |---|---|---|---|
 | `steps` | step | `{id, prompt:[messages], completion:[assistant message], tools, reward, advantage, group_id, role, meta}` in HF conversational form (arguments as JSON objects) | TRL GRPO/RLOO/offline RL, custom trainers |
 | `tokens` | step or segment | `{prompt_ids, response_ids, response_mask, old_logprobs, reward, advantage, group_id, role}`; segments are packed only if the prefix property verifies | verl, OpenRLHF, SkyRL, Tinker-style |
-| `groups` | task group | `{task, trajectories:[{messages_and_choices, tools, reward, metrics}]}` | ART / rLLM-style |
+| `groups` | task group | `{task, trajectories:[{messages_and_choices, tools, reward, metrics}]}`; a choice carries logprobs only when its message holds all the tokens they cover (none for a reasoning turn whose reasoning `--reasoning drop` removed) | ART / rLLM-style |
 | `sft` | step or episode | `{messages, tools, weights}` (OpenAI SFT shape; assistant `weight` marks trained turns) of the top-*k* verified episodes per task | rejection-sampling fine-tuning, warm start before RL |
 | `dpo` | step or episode | `{prompt, chosen, rejected}`: same prompt hash with different outcomes (compactor patches, anchor states) or same task with best vs worst episode (dropped when both continuations are equal) | DPO / preference training |
 | `kto` | step | `{prompt, completion, label}` | KTO / BCO |

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/rl"
 	"github.com/anemos-labs/sleipnir/internal/rl/export"
 	"github.com/anemos-labs/sleipnir/internal/rl/traj/trajtest"
@@ -459,5 +460,36 @@ func TestSFTPackedLocatesTurnsThatCarriedReasoning(t *testing.T) {
 	}
 	if fmt.Sprint(assistants) != "[1 1 1 1 1]" || st.Drops["step:choice_misaligned"] != 0 {
 		t.Fatalf("assistant weights %v drops %v: a turn's reasoning kept it from being located", assistants, st.Drops)
+	}
+}
+
+// A choice's logprobs are those of every sampled token, reasoning included. With its reasoning dropped (the default) the message does
+// not hold the text they belong to, so they are left out; kept, they go with it.
+func TestGroupsLeaveOutLogprobsOfDroppedReasoning(t *testing.T) {
+	logprobsOfLast := func(reasoning string) any {
+		srcs := group(t, 4)
+		for _, s := range srcs {
+			st := &s.Episode.Agents[0].Steps[len(s.Episode.Agents[0].Steps)-1]
+			if st.Tokens == nil {
+				st.Tokens = cloneTrace(s.Episode.Agents[0].Steps[0].Tokens, func(*core.TokenTrace) {})
+			}
+			st.Completion.Turn.Blocks = append([]core.Block{{Kind: core.BlockThinking, Text: "think it through"}}, st.Completion.Turn.Blocks...)
+		}
+		out, _ := run(t, srcs, export.Options{Format: export.FormatGroups, DropFlagged: true, Reasoning: reasoning})
+		trajs := decode(t, out)[0]["trajectories"].([]any)
+		mc := asMap(trajs[0])["messages_and_choices"].([]any)
+		var last map[string]any
+		for _, m := range mc {
+			if mm := asMap(m); mm["finish_reason"] != nil {
+				last = mm
+			}
+		}
+		return last["logprobs"]
+	}
+	if lp := logprobsOfLast(""); lp != nil {
+		t.Errorf("reasoning dropped, logprobs kept: %v", lp)
+	}
+	if lp := logprobsOfLast("keep"); lp == nil {
+		t.Error("reasoning kept, logprobs dropped")
 	}
 }
