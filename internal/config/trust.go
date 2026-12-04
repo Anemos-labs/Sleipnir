@@ -18,6 +18,8 @@ var sensitivePaths = [][]string{
 	{"providers", "*", "options"},     // provider-specific behaviour, may hold URLs
 	{"providers", "*", "auth"},        // chooses which credential is sent (a ChatGPT sign-in)
 	{"providers", "*", "dialect"},     // chooses how, and so which credential store, a request is signed
+	{"models", "default"},             // chooses which of the person's providers sees the code, and what it costs
+	{"models", "roles"},
 	{"permissions", "mode"},           // "bypass" and "yolo" turn off the prompts
 	{"permissions", "git"},            // "fork" and "github" let agents publish
 	{"permissions", "allow"},          // pre-approves actions

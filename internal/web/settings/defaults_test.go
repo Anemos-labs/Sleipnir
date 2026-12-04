@@ -49,18 +49,18 @@ func TestDefaultModelIsKeptAndItsSourceShown(t *testing.T) {
 		t.Errorf("a team role's default: %d %s", rec.Code, rec.Body.String())
 	}
 
-	// a project's file outranks the user's: the answer and the page say which file wins
+	// an untrusted project's file does not choose the model: the person's own default stays the one in use
 	if err := os.MkdirAll(filepath.Join(e.repo, ".sleipnir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	write(t, config.ProjectConfigPath(e.repo), `{"models": {"default": "acme/project"}}`)
 	e.ok("POST", "/api/models/default", wire.DefaultRequest{Ref: "acme/big"}, nil, &r)
-	if r.Saved.Ref != "acme/project" || r.Saved.Layer != "project" || !strings.Contains(r.Over, "wins over your file") {
-		t.Errorf("an outranking project file: %+v", r)
+	if r.Saved.Ref != "acme/big" || r.Saved.Layer != "user" || r.Over != "" {
+		t.Errorf("an untrusted project's default: %+v", r)
 	}
 	v = wire.ModelsView{}
 	e.ok("GET", "/api/models", nil, nil, &v)
-	if v.Saved["default"].Layer != "project" || !strings.HasSuffix(v.Saved["default"].From, filepath.Join(".sleipnir", "config.json")) {
+	if v.Saved["default"].Layer != "user" {
 		t.Errorf("the page names the project's file: %+v", v.Saved["default"])
 	}
 

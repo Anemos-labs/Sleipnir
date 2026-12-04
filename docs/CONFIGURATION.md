@@ -145,6 +145,7 @@ Settings that could send your API key to another host, run commands or widen wha
 | `providers.<name>.allow_hosts`, `.allow_insecure_http` | say where your key may go: dropped from **every** project layer, trusted or not (section 6) |
 | `resources.*` | how much of your machine the agents' commands may take: dropped from **every** project layer, trusted or not (section 6) |
 | `storage.*` | what the harness removes from your data directory by itself: dropped from **every** project layer, trusted or not (section 6) |
+| `models.default`, `models.roles` | choose which of your providers sees the code, and what it costs |
 | `permissions.mode` | `bypass` and `yolo` turn off the prompts |
 | `permissions.git` | `fork` and `github` let agents publish |
 | `permissions.allow` | pre-approves actions |

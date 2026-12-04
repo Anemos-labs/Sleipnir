@@ -44,8 +44,8 @@ prompt, tool call and output verbatim.
    any model may, and judge what it does, never what it says (below, "A model that works against you").
 
 **Trusted:** you, your own config under `~/.sleipnir`, the operating system, the providers you configured (each sees everything
-you send it; an untrusted project's `models` setting may pick which of them, and which of their models, a session uses, never a
-provider of its own: docs/CONFIGURATION.md section 4). **Not trusted:** model output, repository content, web content, tool output, other agents' reports and messages, mail from other sessions, project-level config and
+you send it; an untrusted project cannot pick which of them, or which of their models, a session uses (its `models.default`
+and `models.roles` are ignored until you trust it), nor add a provider of its own: docs/CONFIGURATION.md section 4). **Not trusted:** model output, repository content, web content, tool output, other agents' reports and messages, mail from other sessions, project-level config and
 instruction files until you say `--trust-project`, or say yes to exactly those files (`sleipnir trust`; see "Trusting a
 project" below).
 
