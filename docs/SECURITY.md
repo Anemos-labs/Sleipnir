@@ -340,7 +340,12 @@ in it whose rest is only known when the command runs (`"$TMPDIR/$X"`) could leav
 that the variable is the cause.
 
 `bypass` asks nothing: it refuses, with the reason, only the very dangerous: the high-risk class, and a write into a directory whose
-contents steer later sessions (`.sleipnir/`, `.claude/`, `.agents/skills/`); a write inside `.git` is refused in every mode. A file whose name is only known when the command runs (`cat "$F"`, `echo x > "$OUT"`)
+contents steer later sessions (`.sleipnir/`, `.claude/`, `.agents/skills/`); a write inside `.git` is refused in every mode. It also
+refuses (and `yolo` denies) a line that runs a command it does not show as one, since that command would pass every protection
+unseen: a line continuation right after `$` (`"$\<newline>(cmd)"`), an alias the line defines and has expanded (`shopt -s
+expand_aliases`, `set -o posix`), and a command substitution in an array subscript or a prompt expansion, which bash runs even inside
+quotes (`[[ 'a[$(cmd)]' -eq 0 ]]`, `printf -v`, `read`, `test -v`, `${x@P}`). The command a runner runs (`xargs`, `find -exec`,
+`flock`, `watch`) and the script it hands to a shell (`xargs sh -c '...'`) are judged as commands of the line. A file whose name is only known when the command runs (`cat "$F"`, `echo x > "$OUT"`)
 cannot be checked against the built-in protections or the rules, so `bypass` allows it, unless a `deny` rule of the person's may cover
 it: any `Read` rule for a read, any `Edit` rule for a write, since a name with no known beginning may be any file and the unknown part
 of one whose beginning names a directory (`"docs/$X"`, `"$TMPDIR/$X"`) may hold a `../` that leads out of it. Such a name is then

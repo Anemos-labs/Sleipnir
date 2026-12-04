@@ -356,6 +356,14 @@ func (ev *evaluator) bash(cmd string) verdict {
 	if why == "" || res.kind == vDeny {
 		return res
 	}
+	if hid := hiddenReason(cmd, an); hid != "" && free(ev.v.mode) {
+		// what is judged here is what the line shows; a construct that runs a command the line does not show would take that
+		// command past every guard, so even a mode that allows what it is not asked about does not allow it
+		if ev.v.mode == ModeYolo {
+			return deny("cannot be checked beforehand: " + hid + "; write the command plainly")
+		}
+		return ask("cannot be checked beforehand: "+hid+"; write the command plainly", nil).protected(TierGuarded)
+	}
 	if free(ev.v.mode) {
 		if !tooMany {
 			return res
@@ -946,6 +954,44 @@ func unquoteAssigned(v string) string {
 	return v
 }
 
+// hiddenReason names a construct that runs a command the text does not show as one: a construct the parser marks as hiding
+// (shellparse.Analysis.Hides), or quoted text that looks like a command substitution where bash evaluates it as an expression.
+func hiddenReason(cmd string, an shellparse.Analysis) string {
+	switch {
+	case an.Hides != "":
+		return "it hides a command (" + an.Hides + ")"
+	case evaluatesSubscriptSubstitution(cmd, an):
+		return "a command substitution in an array subscript or a prompt expansion runs when bash evaluates it, even inside quotes"
+	}
+	return ""
+}
+
+// subscriptSubstitution is an array subscript holding a command substitution: a[$(cmd)], a[`cmd`].
+var subscriptSubstitution = regexp.MustCompile("[A-Za-z_][A-Za-z0-9_]*\\[[^]]*(\\$\\(|`)")
+
+// evaluatesSubscriptSubstitution is the part of evaluatesQuotedSubstitution that is sure: bash runs a command substitution written
+// in an array subscript, quotes or not, where it evaluates the subscript ([[ 'a[$(cmd)]' -eq 0 ]], printf -v, read, test -v, or a
+// variable holding it in arithmetic), and one in a variable expanded as a prompt (${x@P}). Real substitutions elsewhere are read
+// and judged as commands.
+func evaluatesSubscriptSubstitution(cmd string, an shellparse.Analysis) bool {
+	prompt := strings.Contains(cmd, "@P}")
+	arith := false
+	for _, m := range arithmeticMarkers {
+		arith = arith || strings.Contains(cmd, m)
+	}
+	for _, c := range an.Commands {
+		for _, v := range append(append([]string(nil), c.Args...), c.Env...) {
+			if prompt && looksLikeSubstitution(v) {
+				return true
+			}
+			if subscriptSubstitution.MatchString(v) && (arith || evalBuiltins[shellparse.ProgramName(c.Program)]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // opaqueReason names the constructs whose effect cannot be judged from the text.
 func opaqueReason(cmd string, an shellparse.Analysis) string {
 	switch {
@@ -990,7 +1036,8 @@ var evalBuiltins = map[string]bool{
 // arithmeticMarkers show that a command line evaluates variable contents as
 // arithmetic, which runs command substitutions hidden in array subscripts:
 // x='a[$(cmd)]'; echo $((x)) runs cmd, and so does the legacy form echo $[x].
-var arithmeticMarkers = []string{"((", "$[", "[[", "let ", "declare -i", "typeset -i", " -eq ", " -ne ", " -lt ", " -gt ", " -le ", " -ge "}
+var arithmeticMarkers = []string{"((", "$[", "[[", "let ", "declare -i", "typeset -i", " -eq ", " -ne ", " -lt ", " -gt ", " -le ", " -ge ",
+	"@P}"} // ${x@P} expands x as a prompt string, which runs the command substitutions in it
 
 // looksLikeSubstitution reports text such as $(cmd) or `cmd`; an arithmetic
 // expansion $((1+1)) is not one.

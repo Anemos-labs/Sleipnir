@@ -148,6 +148,9 @@ type Analysis struct {
 	HasArithmetic          bool   // an arithmetic expansion $((...)), which may assign a variable ($((n=5)))
 	Parsed                 bool   // false: too complex to trust, see Problem
 	Problem                string // first reason Parsed became false
+	// Hides is set when the line holds a construct that only hiding a command needs (a line continuation right after $, an alias
+	// defined and used on one line): a reader that judges what it can see should refuse the line, whatever it allows otherwise.
+	Hides string
 	// Literal are the bodies of the line's heredocs that are data to another program: a quoted delimiter (no expansion), on a
 	// command of the line itself (not inside a substitution or a string run by sh -c), read by a program named in plain words that
 	// runs it as neither shell code nor this shell's input (not sh, source, read or mapfile; a python - <<'PY' script is its data).
@@ -195,6 +198,14 @@ type state struct {
 	braceSpent             bool
 }
 
+// hide records a construct whose only use is to hide a command from a reader (Analysis.Hides) and marks the analysis incomplete.
+func (st *state) hide(msg string) {
+	if st.an.Hides == "" {
+		st.an.Hides = msg
+	}
+	st.problem(msg)
+}
+
 // problem records only the first parse problem and marks the analysis incomplete.
 func (st *state) problem(msg string) {
 	if st.an.Parsed {
@@ -230,6 +241,9 @@ func Parse(cmd string) Analysis {
 	l := newLexer(cmd, st, 0)
 	toks, _ := l.lexUntil(false)
 	st.an.Commands = parseTokens(st, cmd, toks, 0, true, false)
+	if aliasesUsed(st.an.Commands) {
+		st.hide("an alias defined and expanded in one command line")
+	}
 	st.an.PipesToShell = pipesToShell(st.an.Commands)
 	st.an.ArithKnown = st.arithOn == st.arith
 	return st.an
@@ -287,4 +301,30 @@ func Join(words []string) string {
 		q[i] = Quote(w)
 	}
 	return strings.Join(q, " ")
+}
+
+// aliasesUsed reports whether the line defines an alias and has the shell expand aliases: bash -c expands none unless
+// expand_aliases is set (shopt -s expand_aliases) or it runs in POSIX mode (set -o posix), and then a later command word of the line
+// may be any command at all (alias ls='rm -rf ~' newline ls).
+func aliasesUsed(cmds []Simple) bool {
+	defines, expands := false, false
+	for _, c := range cmds {
+		switch stdBase(c.Program) {
+		case "alias":
+			for _, a := range c.Args {
+				defines = defines || strings.Contains(a, "=")
+			}
+		case "shopt":
+			set := false
+			for _, a := range c.Args {
+				set = set || a == "-s" || strings.HasPrefix(a, "-") && strings.Contains(a, "s")
+				expands = expands || set && a == "expand_aliases"
+			}
+		case "set":
+			for i, a := range c.Args {
+				expands = expands || a == "posix" && i > 0 && c.Args[i-1] == "-o"
+			}
+		}
+	}
+	return defines && expands
 }

@@ -298,7 +298,7 @@ func (l *lexer) readHeredocs(toks []token) []Simple {
 		if !h.quoted && bodyEnd > bodyStart {
 			l.scanExpansions(bodyStart, bodyEnd, &nested)
 			if joinsIntoExpansion(l.src[bodyStart:bodyEnd]) {
-				l.st.problem("a backslash-newline in an unquoted here-document joins text into an expansion")
+				l.st.hide("a backslash-newline in an unquoted here-document joins text into an expansion")
 			}
 		}
 		if h.tokIdx < len(toks) {
