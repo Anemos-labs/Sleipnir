@@ -306,13 +306,15 @@ func spendOfRange(path string, from, to int64) spend {
 				switch e.Type {
 				case events.TypeModelResponse:
 					s.requests++
-					if e.Agent == "main" {
-						s.main++
-					}
 					var d struct {
 						CostUSD float64 `json:"cost_usd"`
+						Side    bool    `json:"side"` // a compactor's call: not a step of the agent's loop
 					}
-					if json.Unmarshal(e.Data, &d) == nil {
+					ok := json.Unmarshal(e.Data, &d) == nil
+					if e.Agent == "main" && !(ok && d.Side) {
+						s.main++
+					}
+					if ok {
 						s.usd += cleanCost(d.CostUSD)
 					}
 				case events.TypeModelError:

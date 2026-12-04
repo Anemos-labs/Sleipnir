@@ -231,6 +231,29 @@ func TestRemainingBudget(t *testing.T) {
 	}
 }
 
+// The step budget counts the root agent's loop, not its compactor's calls: a resumed run whose kept log holds compactions gets the
+// steps it has left, not fewer.
+func TestACompactorCallIsNotAStepOfTheResumedRun(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "events.jsonl")
+	var lines []string
+	for i, side := range []bool{false, true, false, true} {
+		d, _ := json.Marshal(map[string]any{"cost_usd": 0.5, "side": side})
+		e, _ := json.Marshal(events.Event{Seq: uint64(i + 1), Agent: "main", Type: events.TypeModelResponse, Data: d})
+		lines = append(lines, string(e))
+	}
+	if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := spendOfRange(path, 0, 1<<30)
+	if got.main != 2 || got.requests != 4 || got.usd != 2 {
+		t.Fatalf("spend %+v: two steps, four requests, $2", got)
+	}
+	if b := remainingBudget(rl.Budget{Steps: 10}, got); b.Steps != 8 {
+		t.Errorf("remaining steps %d, want 8", b.Steps)
+	}
+}
+
 // Unbinding the hook ends a savepoint in progress and waits for it.
 func TestUnbindingTheHookEndsASavepointInProgress(t *testing.T) {
 	h := newSavepointHook(time.Minute)
