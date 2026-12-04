@@ -525,6 +525,40 @@ func TestSec_S06_SqueezeOnlyRescuesAThreadWithNothingToFold(t *testing.T) {
 	}
 }
 
+// An excerpt shortens text only. A screenshot with a caption is not "big" for the image's price, and a big result that carries an
+// image keeps it: recall gives back text alone, so an image dropped by a squeeze could never be seen again.
+func TestSec_S06_SqueezeNeverDropsAnImage(t *testing.T) {
+	e := safetyEst()
+	pol := DefaultApplyPolicy()
+	img := core.Block{Kind: core.BlockImage, MediaType: "image/png", MediaRef: "sha256:shot"}
+	th := NewThread()
+	th.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginUser, Blocks: []core.Block{core.Text("look")}})
+	th.Append(core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.ToolUse("s", "screenshot", json.RawMessage(`{}`))}})
+	th.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginTool, Blocks: []core.Block{core.ToolResult("s", false, core.Text("the page"), img)}})
+	th.Append(core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.ToolUse("b", "browser", json.RawMessage(`{}`))}})
+	th.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginTool, Blocks: []core.Block{core.ToolResult("b", false, core.Text(strings.Repeat("dom text ", 4000)), img)}})
+	res, err := SqueezeOnly(stackFor(th), e, pol, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tr := range res.Replacement {
+		for _, b := range tr.Blocks {
+			if b.Kind != core.BlockToolResult {
+				continue
+			}
+			if len(core.ToolResultImages(b)) != 1 {
+				t.Errorf("result %s lost its image: %+v", b.ToolID, b.Result)
+			}
+			if b.ToolID == "s" && strings.HasPrefix(b.PlainText(), excerptPrefix) {
+				t.Errorf("a captioned screenshot was excerpted: %q", b.PlainText())
+			}
+			if b.ToolID == "b" && !strings.HasPrefix(b.PlainText(), excerptPrefix) {
+				t.Errorf("the big result was not excerpted")
+			}
+		}
+	}
+}
+
 // ---- S07: what the user typed survives ---------------------------------------------------
 
 func userTaskThread(text string) *Thread {
