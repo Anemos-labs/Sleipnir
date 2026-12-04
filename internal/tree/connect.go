@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
 	"github.com/anemos-labs/sleipnir/internal/agent"
@@ -190,8 +191,7 @@ func (t *Tree) externalUpdate(n *Node, u acp.SessionUpdate) {
 			return
 		}
 		t.mu.Lock()
-		n.text.WriteString(u.Content.Text)
-		n.last = lastLine(n.text.String())
+		n.addTextLocked(u.Content.Text)
 		t.mu.Unlock()
 		if ui != nil {
 			ui.Text(n.ID, u.Content.Text)
@@ -226,7 +226,7 @@ func (t *Tree) externalUpdate(n *Node, u acp.SessionUpdate) {
 			name = toolName(u)
 		}
 		if ui != nil {
-			ui.ToolEnd(n.ID, core.ToolUse(u.ToolCallID, name, nil), &tools.Result{Text: u.ToolText(), IsError: u.Status == acp.ToolFailed}, 0)
+			ui.ToolEnd(n.ID, core.ToolUse(u.ToolCallID, name, nil), &tools.Result{Text: clipText(u.ToolText(), 4000), IsError: u.Status == acp.ToolFailed}, 0)
 		}
 	case acp.UpdateUsage:
 		if u.Cost > 0 {
@@ -483,8 +483,7 @@ func (s *nativeSink) Text(agentID, delta string) {
 		s.ui.Text(agentID, delta)
 	}
 	s.t.mu.Lock()
-	s.n.text.WriteString(delta)
-	s.n.last = lastLine(s.n.text.String())
+	s.n.addTextLocked(delta)
 	s.t.mu.Unlock()
 	s.update(acp.SessionUpdate{Kind: acp.UpdateMessageChunk, Content: &acp.ContentBlock{Type: "text", Text: delta}})
 }
@@ -572,6 +571,38 @@ func (s *nativeSink) Reset(agentID string) {
 }
 
 // lastLine is the last non-empty line of a text, clipped.
+// maxMessage bounds what a child's current message keeps (its report is the end of it): an agent that streams without end holds
+// no more memory than this, and each chunk costs the length of the chunk, not of the message.
+const maxMessage = 1 << 20
+
+// addTextLocked adds a chunk of a child's message, keeping its last maxMessage bytes, and its last line from the end alone. The
+// tree's lock is held.
+func (n *Node) addTextLocked(s string) {
+	if len(s) > maxMessage {
+		s = clipFront(s, maxMessage/2)
+	}
+	if n.text.Len()+len(s) > maxMessage {
+		kept := clipFront(n.text.String(), maxMessage/2)
+		n.text.Reset()
+		n.text.WriteString(kept)
+	}
+	n.text.WriteString(s)
+	all := n.text.String()
+	n.last = lastLine(clipFront(all, 4096))
+}
+
+// clipFront keeps the last n bytes of s, from a rune's start.
+func clipFront(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	i := len(s) - n
+	for i < len(s) && !utf8.RuneStart(s[i]) {
+		i++
+	}
+	return s[i:]
+}
+
 func lastLine(s string) string {
 	lines := strings.Split(strings.TrimSpace(s), "\n")
 	return oneLine(lines[len(lines)-1], 160)

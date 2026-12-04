@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
 	"github.com/anemos-labs/sleipnir/internal/agent"
@@ -1992,5 +1993,22 @@ func TestAnExternalAgentsQuestionIsJudgedAsWhatItDoes(t *testing.T) {
 		if q := ask(c[0], c[1]); !q.Writes || len(q.Paths) != 0 || q.Tool == "read" {
 			t.Errorf("%q with %s: %+v", c[0], c[1], q)
 		}
+	}
+}
+
+// A child that streams without end holds a bounded message: its last part, and its last line from the end.
+func TestAChildsMessageIsBounded(t *testing.T) {
+	n := &Node{}
+	chunk := strings.Repeat("x", 1000) + "\n"
+	for range 3000 {
+		n.addTextLocked(chunk)
+	}
+	n.addTextLocked("the last line")
+	if n.text.Len() > maxMessage || n.last != "the last line" {
+		t.Fatalf("message of %d bytes, last line %q", n.text.Len(), n.last)
+	}
+	n.addTextLocked(strings.Repeat("é", maxMessage)) // one chunk larger than the bound, cut at a rune
+	if n.text.Len() > maxMessage || !utf8.ValidString(n.text.String()) {
+		t.Fatalf("after a huge chunk: %d bytes, valid %v", n.text.Len(), utf8.ValidString(n.text.String()))
 	}
 }
