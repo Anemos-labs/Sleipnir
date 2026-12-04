@@ -178,6 +178,19 @@ func (c *Client) confined(path string) (string, error) {
 	for dir, rest := p, ""; ; {
 		if r, err := filepath.EvalSymlinks(dir); err == nil {
 			resolved = filepath.Join(r, rest)
+			// what lies below the existing ancestor does not exist, unless it is a link whose target does not (yet): a write would
+			// follow it wherever it points
+			for at, part := r, rest; part != ""; {
+				first, tail, _ := strings.Cut(part, string(filepath.Separator))
+				at, part = filepath.Join(at, first), tail
+				fi, lerr := os.Lstat(at)
+				if lerr != nil {
+					break
+				}
+				if fi.Mode()&os.ModeSymlink != 0 {
+					return "", Errorf(CodeInvalidRequest, "path %s goes through a link whose target does not exist", path)
+				}
+			}
 			break
 		}
 		parent := filepath.Dir(dir)

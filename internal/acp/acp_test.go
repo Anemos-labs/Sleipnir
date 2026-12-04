@@ -255,6 +255,17 @@ func TestFsConfinement(t *testing.T) {
 			t.Fatalf("write of %s was served", p)
 		}
 	}
+	// a link inside the root to a file outside it that does not exist yet: a write would create the file where the link points
+	planted := filepath.Join(outside, "planted")
+	if err := os.Symlink(planted, filepath.Join(root, "dangling")); err != nil {
+		t.Fatal(err)
+	}
+	if err := agentSide.Call(ctx, MethodWriteTextFile, WriteTextFileRequest{Path: filepath.Join(root, "dangling"), Content: "x"}, nil); err == nil {
+		t.Fatal("a write through a dangling link was served")
+	}
+	if _, err := os.Lstat(planted); err == nil {
+		t.Fatal("a write through a dangling link created a file outside the root")
+	}
 }
 
 func TestCallFailsWhenPeerGoes(t *testing.T) {
