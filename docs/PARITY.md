@@ -15,7 +15,7 @@ change:
 3. it is listed under `gaps`: a known difference that is to be closed. A gap is reported on every run, and the test fails as soon
    as it is closed (the entry is then removed) or when a new one appears, so the set of differences can only shrink on purpose.
 
-An entry whose item no longer differs fails as stale. An entry needs a reason of at least a sentence. A contract file is read with
+An entry whose item no longer differs fails as stale. An entry needs a reason of at least 15 characters: a sentence that says why. A contract file is read with
 unknown fields refused.
 
 ## Dimensions
@@ -38,7 +38,8 @@ Lists cannot see a fix: an event read differently, a total that includes one mor
 recordings (`internal/web/translate/testdata`, `internal/parity/testdata/tree.ui.jsonl`, a main agent with a tree of child agents, and
 `plan.ui.jsonl`, a session on a ChatGPT plan) go through both interfaces, and the facts (agents, the main agent's and the children's
 final states, the children by kind of work, the depth of the tree, merges and merge conflicts, tokens, cost, a plan's usage at the
-API list price, cache hit ratio, goal and others) must come out equal. A difference is a failure naming the fact, the recording and both values.
+API list price, cache hit ratio, goal and others) must come out equal. A difference is a failure naming the fact, the recording and both values, unless `contract/facts.json` lists it as
+`<recording>/<fact>` with its reason.
 
 The keys the page tells its users about are held to the same record. The Help sheet and Settings › Look › Keys are read as the page draws them
 (the rows they build themselves and the rows of `SHORTCUTS` in `internal/web/ui/js/11-data-live.js`), and
@@ -70,7 +71,7 @@ flag changed.
 | `X exists in the web interface and not in the terminal interface` | build X in the terminal, or list it under `web_only`, with the reason |
 | `X under <list> is stale` | remove the entry: the difference is gone |
 | `webui.json is out of date` | `sh scripts/gen-webui-inventory.sh`, read the diff |
-| a fact differs | decide which interface is right, fix the other, then run `go test ./internal/parity -run TestTerminalFacts -update` and `go test ./internal/parity -run TestFactsStreamsAreCurrent -update`, and keep both halves equal |
+| a fact differs | decide which interface is right and fix the other (or list the difference in `contract/facts.json` with its reason), then run `go test ./internal/parity -run TestTerminalFacts -update` and `go test ./internal/parity -run TestFactsStreamsAreCurrent -update`, and keep both halves equal |
 | `the Help sheet: the row ... names ..., which the page does nothing with` | give the row the keys the page has (`SHORTCUTS` in `internal/web/ui/js/11-data-live.js`), keep words in its second column, or take the row out |
 | a key typed with nothing focused changes the view, or `ctrl+g` is not listed | remove the key's view shortcut (`internal/web/ui/js/94-keys.js`), or list `ctrl+g` in the Help sheet (`internal/web/ui/js/87-ui-sheets.js`) and the Settings card (`98-ui-settings.js`) |
 | a key differs | build the key in the other interface, or list it in `contract/keys.json`; record the terminal's keys with `go test ./internal/tui/app -run TestKeysParityTerminal -update` and the page's with `node internal/web/uidev/test/keys-parity.test.mjs --update` |

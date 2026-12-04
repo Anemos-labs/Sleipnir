@@ -237,6 +237,7 @@ directory above (a skill of yours with the same name replaces one, with a warnin
 | `sleipnir-plugin` | writing, checking, installing and reloading a Sleipnir plugin of the agent's own ([PLUGINS.md](PLUGINS.md#plugins-the-agents-write)) |
 | `landing-page-design` | a landing page or project website: one primary action, page structure, real copy, a default visual system, a ship checklist |
 | `plain-writing` | documentation and messages without filler or machine-generated tells |
+| `design-audit` | a browser audit of a built page without a model: script errors, empty charts, hidden text, overflow, contrast, generated-UI tells |
 | `shodan` | keyless Shodan lookups: the open ports, hostnames and likely CVEs of a public IP or domain (InternetDB), and CVE, KEV and EPSS data for a product version (CVEDB), with a dependency-free `shodan.mjs` |
 | `vuln-check` | keyless known-vulnerability checks: scan npm, Yarn, pnpm, pip, Poetry, uv, Pipenv, Cargo, Go, Bundler and Composer lockfiles against OSV.dev, look up a package version, a CVE or GHSA id (OSV, NVD) or CISA's exploited list, ranked by KEV and EPSS, with a dependency-free `vulns.mjs` |
 
@@ -428,8 +429,8 @@ provider caches the tool schemas once. A definition's profile can only tighten w
 * `disallowedTools` entries are denied as written.
 
 **Limits and reserved names.** A body over 800 tokens loads with a warning that says what it costs; over 4,000 tokens
-is refused. At most 128 definitions, 64 KB each. A definition may not take the name of a role the session's own agents
-run under (`main`, `worker`, `readonly`), so a repository cannot replace their permission profiles.
+is refused. At most 128 definitions, 64 KB each. A definition may not take the name `main` (the main agent) or of a
+role the session's own agents run under (`worker`, `readonly`), so a repository cannot replace their permission profiles.
 
 ## 5. Hooks
 
@@ -476,7 +477,7 @@ hooks for the session with a notice; the session still starts. Event names may b
 | `SubagentStart` | before a child agent's first turn; the hook's additional context joins that turn's prompt | role (`agent_type`) | `prompt` (the parent's prompt, up to 4,000 characters) |
 | `SubagentStop` | when a child agent is about to end a turn with a final answer; may block it like `Stop` | role (`agent_type`) | `stop_hook_active`, `last_assistant_message` |
 | `PreCompact` | before a compaction is applied: a person's `/compact` (`trigger` `manual`, and the hook may refuse it) or one the agent decided on itself (`auto`, which no hook can refuse: the prompt would only grow) | `trigger` | `trigger`, and for `auto` the planner's `reason` |
-| `PostCompact` | after the compaction was applied | `trigger` | `trigger` |
+| `PostCompact` | after the compaction was applied | `trigger` | `trigger`, and for `auto` the planner's `reason` |
 | `SessionEnd` | when a session that ran at least one goal closes | `reason` | `reason`: `completed` (a `run` that finished), `exit` (`/exit` or Ctrl-D in `chat`), `interrupted` (Ctrl-C ending a `run`, a second Ctrl-C at the prompt of a `chat`, SIGTERM, a hang-up or a closed terminal; one Ctrl-C during a chat turn only cancels the turn), `budget`, `error`, or `other` |
 
 Child agents fire `SubagentStop` where the agent the person talks to fires `Stop`, as in Claude Code, so one file
@@ -543,7 +544,7 @@ and `CLAUDE_PROJECT_DIR` (the project root), `SLEIPNIR_HOOK_EVENT`, `SLEIPNIR_SE
   text on stdout is added as context for the model.
 * `2`: a blocking error, with stderr as the reason, on `PreToolUse` (the call is refused; the model sees `A hook
   blocked this call: <reason>`), `PermissionRequest` (denied), `UserPromptSubmit` (the goal is not sent: `run` stops
-  with `blocked by a hook: <reason>`), `Stop` (the agent is sent back to work; see below) and `PreCompact` (`compact:
+  with `blocked by a hook: <reason>`), `Stop` and `SubagentStop` (the agent is sent back to work; see below) and `PreCompact` (`compact:
   blocked by a hook: <reason>`). On `PostToolUse` and `PostToolUseFailure` the tool has already run, so `2` means "tell
   the model": the reason is appended to the tool result. On other events it is only an error notice.
 * anything else, a crash, a timeout, invalid output: an error notice; nothing is blocked (Claude Code behaviour). Set
@@ -569,7 +570,7 @@ and `CLAUDE_PROJECT_DIR` (the project root), `SLEIPNIR_HOOK_EVENT`, `SLEIPNIR_SE
   question a human would have been asked; it is not remembered as a rule.
 * `continue: false` with `stopReason` stops the tool call or prompt like a block; `systemMessage` shows a notice to you.
 
-All matching hooks of an event run in parallel (at most 8 hooks at once across the session); answers are combined in
+All matching hooks of an event run in parallel (at most 8 at once for one event, and 32 across the session); answers are combined in
 **configuration order**, never completion order: deny beats ask beats allow, reasons and context are concatenated, the
 first rewrite wins. The same command configured twice (two files, two matchers that both match) runs once per event.
 
@@ -750,7 +751,8 @@ compacted (mechanical): 14 turns folded, 16398 → 3644 tokens; the next request
 * Hooks: `PreCompact` runs first (before anything else, even when there is nothing to fold) and can refuse with exit `2`
   or `decision: "block"`: `compact: blocked by a hook: <reason>`. `PostCompact` runs after a successful compaction. Both
   carry `trigger: "manual"`; automatic compactions, which the planner starts by itself when the thread grows past
-  `cache.thread_soft_limit_tokens` and `cache.compact_threshold_tokens`, fire no hooks.
+  `cache.thread_soft_limit_tokens` and `cache.compact_threshold_tokens`, fire both hooks with `trigger: "auto"` and the planner's
+  `reason`, and a `PreCompact` hook cannot refuse them.
 
 ## 8. Config-directory protection
 
