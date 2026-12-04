@@ -291,8 +291,12 @@ func remoteURL(s string) bool {
 	if scheme, _, ok := strings.Cut(s, "://"); ok {
 		return scheme != ""
 	}
-	host, _, ok := strings.Cut(s, ":")
-	return ok && host != "" && !strings.ContainsAny(host, "/\\") && len(host) > 1 // C:\repo is a Windows path
+	host, rest, ok := strings.Cut(s, ":")
+	if !ok || host == "" || strings.ContainsAny(host, "/\\") {
+		return false
+	}
+	// C:\repo and C:/repo are Windows paths; x:owner/repo is a host named x (git reads it so on every system but Windows)
+	return len(host) > 1 || rest != "" && rest[0] != '/' && rest[0] != '\\'
 }
 
 // remoteURLs reads the url and pushurl of remote name from the configuration of the repository at dir. ok is false when it cannot

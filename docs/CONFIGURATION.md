@@ -652,7 +652,11 @@ A session keeps its mode when it is restarted, forked, rewound or resumed, withi
 with the session's mode, or a stricter one (`sleipnir schedule`, docs/CLI.md). `Open issue…` of a deep scan is
 the person's own click on text they edited, and works in every mode.
 
-The mode is held in two places. The permission engine judges each command, git aliases included. Below it, the environment of the
+The mode is held in two places. The permission engine judges each command, git aliases included; a subcommand that may be an alias
+from settings it cannot read (`GIT_CONFIG_GLOBAL`, `GIT_DIR`, `HOME` or `-c include.path` on the command) and a command whose program
+is computed (`"$(command -v git)" push`) are refused when they would publish or cannot be known not to. A push counts as leaving the
+machine unless its destination is a path no `insteadOf` or `pushInsteadOf` rule starts (in the repository's configuration or the
+person's) and none of those files includes another. Below it, the environment of the
 session's commands and of external ACP agents holds what a command runs in turn (a script, a Makefile, a test):
 
 - `core.hooksPath` names a directory of the session whose `pre-push` hook asks the session about every push; with no answer the push
@@ -663,8 +667,9 @@ session's commands and of external ACP agents holds what a command runs in turn 
 - In the `local` and `fork` modes `gh` runs the commands that only read, with the person's login, and refuses the others; git still
   gets its password for `https` from `gh` where it is set up to.
 
-A command that skips the hook (`git push --no-verify`, `-c core.hooksPath=…`) or takes these settings away before something that may
-push is refused. A script that does so itself, with credentials of its own, is not held, and neither are release tools and code
+A push that skips the hook (`--no-verify`, `-c core.hooksPath=…`, `-c include.path=…`) is refused, to a repository on this machine
+as well, and so is a command that takes these settings away (`unset`, `export`, `read` or `printf -v` of `GIT_CONFIG_*`) before
+something that may push. A script that does so itself, with credentials of its own, is not held, and neither are release tools and code
 host requests inside a script. In a sandbox the hook cannot run, so pushes to another machine are refused there in every mode.
 
 In the `fork` and `github` modes a **publish guard** checks what is published, in every permission mode. It must be timeless and

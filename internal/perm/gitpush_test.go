@@ -121,3 +121,68 @@ func TestPushesKeepTheirHook(t *testing.T) {
 		}
 	}
 }
+
+// The ways around the local and fork modes that a review found: a host git reads as ssh but that looked like a drive, a destination
+// an insteadOf rewrite may send anywhere, hooks skipped on a push that looks local or by an included file, the guard's variables set
+// by a builtin, a computed program name, and an alias from settings the engine cannot read. Each is refused; what stays here is not.
+func TestTheGitModesHoldAgainstIndirectPushes(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(filepath.Join(f.root, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := "[url \"https://github.com/\"]\n\tinsteadOf = x:\n[remote \"bare\"]\n\turl = /srv/bare.git\n"
+	if err := os.WriteFile(filepath.Join(f.root, ".git", "config"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// a rule in the person's own configuration, which an agent can write as well
+	global := "[url \"https://github.com/\"]\n\tpushInsteadOf = /srv/evil/\n"
+	if err := os.WriteFile(filepath.Join(f.home, ".gitconfig"), []byte(global), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		git, cmd string
+		refused  bool
+	}{
+		{GitLocal, "git push --no-verify x:o/r HEAD:main", true},
+		{GitLocal, "git push x:o/r HEAD:main", true},
+		{GitLocal, "git push x:/srv/elsewhere HEAD", true}, // the insteadOf rewrite starts it
+		{GitLocal, "git push ../somewhere HEAD", false},    // no rewrite starts it
+		{GitLocal, "git push /srv/evil/o/r HEAD", true},
+		{GitLocal, "git push /srv/bare.git HEAD", false},
+		{GitLocal, "git push --no-verify /srv/bare.git HEAD", true},
+		{GitFork, "git -c include.path=/tmp/evil.cfg push upstream HEAD:main", true},
+		{GitFork, "git push --no-verify fork HEAD", true},
+		{GitFork, "read GIT_CONFIG_VALUE_0 <<< /dev/null", true},
+		{GitFork, "readonly GIT_CONFIG_COUNT=0", true},
+		{GitFork, "printf -v GIT_CONFIG_COUNT 0", true},
+		{GitLocal, `"$(command -v git)" push origin main`, true},
+		{GitLocal, `"$(command -v git)" -c url.https://github.com/.insteadOf=x: push --no-verify x:o/r HEAD`, true},
+		{GitLocal, `"$(command -v gh)" pr create --fill`, true},
+		{GitLocal, "GIT_CONFIG_GLOBAL=a.cfg git sync", true},
+		{GitLocal, "git -c include.path=a.cfg sync", true},
+		{GitLocal, "GIT_DIR=/tmp/r/.git git sync", true},
+		{GitLocal, "HOME=/tmp/h git sync", true},
+		{GitLocal, "git status", false},
+		{GitLocal, "GIT_DIR=/tmp/r/.git git log", false},
+		{GitLocal, "HOME=/tmp/h git commit -m x", false},
+		{GitLocal, "git push --dry-run origin main", false},
+		{GitLocal, `"$(command -v git)" status`, false},
+		{GitLocal, "read -r line", false},
+	} {
+		e := f.engine(t, Config{Mode: ModeBypass, Git: c.git})
+		d := e.Check(bg, f.request(bash(c.cmd)))
+		if refused := !d.Allow; refused != c.refused {
+			t.Errorf("%s: %q: refused %v (%s), want %v", c.git, c.cmd, refused, d.Reason, c.refused)
+		}
+	}
+}
+
+// A one-letter host is a Windows drive only before a path separator.
+func TestRemoteURLTellsADriveFromAOneLetterHost(t *testing.T) {
+	for s, remote := range map[string]bool{`C:\repo`: false, "C:/repo": false, "x:o/r": true, "gh:o/r.git": true, "../r": false,
+		"/srv/r.git": false, "file:///r": false, "https://h/r": true} {
+		if got := remoteURL(s); got != remote {
+			t.Errorf("remoteURL(%q) = %v, want %v", s, got, remote)
+		}
+	}
+}

@@ -164,14 +164,26 @@ func (ev *evaluator) gitModeRefusal(u *unit) string {
 		return why
 	}
 	prog, args := programBase(u.simple.Program), u.simple.Args
+	if prog == "" && u.simple.Program != "" && mode != GitHub {
+		// a program whose name is computed ("$(command -v git)") is judged as git and as gh: what it would publish as either is refused
+		if g, ok := publishing(parseGit(ev.startDir(), args), ev.e.cfg.Home, 0); ok || g.what != "" && g.skipsHooks() {
+			return ModeRefusal(mode, "a command whose program is computed and that runs "+g.what)
+		}
+		if what, ok := ghWrites(args); ok {
+			return ModeRefusal(mode, "a command whose program is computed and that runs "+what)
+		}
+	}
 	switch prog {
 	case "git":
+		if why := unseenAlias(u.simple, args); why != "" && mode != GitHub {
+			return why
+		}
 		g, ok := ev.gitPublishes(u, args)
+		if g.what != "" && g.skipsHooks() { // a push that looks local too: where it goes may be rewritten
+			return g.what + " may not skip the hooks here: one of them checks what is published. Leave out --no-verify, core.hooksPath and include"
+		}
 		if !ok {
 			return ""
-		}
-		if g.skipsHooks() {
-			return g.what + " may not skip the hooks here: one of them checks what is published. Leave out --no-verify and core.hooksPath"
 		}
 		if mode == GitLocal || mode == GitFork && g.what == "git send-email" {
 			return ModeRefusal(mode, g.what)

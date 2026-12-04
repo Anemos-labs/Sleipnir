@@ -115,17 +115,21 @@ func publishing(g gitCall, home string, depth int) (gitCall, bool) {
 	if hasLong(rest, "--dry-run") || sub == "push" && hasShort(rest, "n") {
 		return g, false
 	}
-	return g, !g.staysHere(sub, rest, ops)
+	return g, !g.staysHere(sub, rest, ops, home)
 }
 
-// skipsHooks reports whether a push would run without the hook that checks it.
+// skipsHooks reports whether a push would run without the hook that checks it: --no-verify, a hooksPath of its own, or settings
+// included from a file (which may set one).
 func (g gitCall) skipsHooks() bool {
 	return slices.ContainsFunc(g.args, func(a string) bool { return len(a) > 5 && strings.HasPrefix("--no-verify", a) }) ||
-		slices.ContainsFunc(g.config, func(c string) bool { return strings.HasPrefix(strings.ToLower(c), "core.hookspath") })
+		slices.ContainsFunc(g.config, func(c string) bool {
+			c = strings.ToLower(c)
+			return strings.HasPrefix(c, "core.hookspath") || strings.HasPrefix(c, "include")
+		})
 }
 
 // staysHere reports whether a push is known to go to a repository on this machine: a path, or a remote whose addresses are paths.
-func (g gitCall) staysHere(sub string, rest, ops []string) bool {
+func (g gitCall) staysHere(sub string, rest, ops []string, home string) bool {
 	if slices.ContainsFunc(g.config, func(c string) bool {
 		c = strings.ToLower(c)
 		return strings.HasPrefix(c, "remote.") || strings.HasPrefix(c, "url.") || strings.HasPrefix(c, "branch.") || strings.HasPrefix(c, "include")
@@ -150,6 +154,9 @@ func (g gitCall) staysHere(sub string, rest, ops []string) bool {
 		dest = ops[0]
 	}
 	path := dest != "" && !remoteURL(dest) && (dest[0] == '.' || dest[0] == '~' || strings.ContainsAny(dest, "/\\") || strings.HasPrefix(dest, "file:"))
+	if path && rewrites(g, home, dest) {
+		return false
+	}
 	top := g.top()
 	if top == "" {
 		return path
@@ -176,6 +183,28 @@ func (g gitCall) staysHere(sub string, rest, ops []string) bool {
 		}
 	}
 	return found
+}
+
+// rewrites reports whether git may send a push to dest somewhere else than dest names: an insteadOf or pushInsteadOf of the
+// person's or the repository's configuration starts it, or one of those files includes another (which may hold such a rule).
+func rewrites(g gitCall, home, dest string) bool {
+	files := []string{filepath.Join(home, ".config", "git", "config"), filepath.Join(home, ".gitconfig")}
+	if top := g.top(); top != "" {
+		if common, found := gitCommonDir(top); found {
+			files = append(files, filepath.Join(common, "config"))
+		}
+	}
+	for _, f := range files {
+		for _, e := range readGitConfig(f) {
+			switch {
+			case e.section == "include" || e.section == "includeif":
+				return true
+			case e.section == "url" && (e.key == "insteadof" || e.key == "pushinsteadof") && e.value != "" && strings.HasPrefix(dest, e.value):
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // top is the work tree around the call's directory, "" when there is none or it is not known.
@@ -254,13 +283,47 @@ var (
 	guardEnvRE = regexp.MustCompile(`^GIT_CONFIG_(COUNT|KEY|VALUE|PARAMETERS)`)
 )
 
+// setsVariables are the shell's builtins that set or remove a variable named among their words (printf with -v, read, mapfile).
+var setsVariables = map[string]bool{"unset": true, "export": true, "declare": true, "typeset": true, "readonly": true, "local": true,
+	"read": true, "printf": true, "mapfile": true, "readarray": true, "getopts": true}
+
+// unseenConfig are the variables that make git read settings from somewhere the engine does not look (another global or system
+// file, another repository, another home).
+var unseenConfig = regexp.MustCompile(`^(GIT_CONFIG(_GLOBAL|_SYSTEM)?|GIT_DIR|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=`)
+
+// gitBuiltins are git's own commands that plainGit does not list: never aliases.
+var gitBuiltins = map[string]bool{"am": true, "apply": true, "archive": true, "bisect": true, "blame": true, "bundle": true,
+	"cat-file": true, "check-attr": true, "check-ignore": true, "cherry": true, "describe": true, "diff-files": true,
+	"diff-index": true, "diff-tree": true, "difftool": true, "for-each-ref": true, "format-patch": true, "fsck": true, "gc": true,
+	"hash-object": true, "help": true, "lfs": true, "ls-remote": true, "ls-tree": true, "maintenance": true, "merge-base": true,
+	"mergetool": true, "name-rev": true, "notes": true, "prune": true, "push": true, "range-diff": true, "reflog": true,
+	"repack": true, "rev-list": true, "send-email": true, "send-pack": true, "shortlog": true, "show-ref": true,
+	"sparse-checkout": true, "submodule": true, "subtree": true, "symbolic-ref": true, "update-index": true, "update-ref": true,
+	"var": true, "version": true, "whatchanged": true, "write-tree": true}
+
+// unseenAlias is why a git command is refused whose subcommand may be an alias from settings the engine cannot read (an included
+// file, another global file, repository or home): what it stands for, a push without its hook among them, is not known. "" otherwise.
+func unseenAlias(s *shellparse.Simple, args []string) string {
+	g := parseGit("", args)
+	if len(g.args) == 0 || plainGit[g.args[0]] || gitBuiltins[g.args[0]] {
+		return ""
+	}
+	elsewhere := slices.ContainsFunc(s.Env, unseenConfig.MatchString) || slices.ContainsFunc(args, func(a string) bool {
+		return a == "--git-dir" || strings.HasPrefix(a, "--git-dir=")
+	}) || slices.ContainsFunc(g.config, func(c string) bool { return strings.HasPrefix(strings.ToLower(c), "include") })
+	if !elsewhere { // the settings the engine reads may define it differently from those git will
+		return ""
+	}
+	return "git " + g.args[0] + " may be an alias from settings this cannot read (another configuration file, repository or home), so what it runs is not known here. Run the command it stands for"
+}
+
 // skipsGuard is why a command that takes the session's git settings out of its environment is refused, or "": a push that it or what
 // it runs makes would not be checked. Installing the project's hooks needs them out (a hook manager refuses while core.hooksPath is
 // set), and a git command that does not push may set its own.
 func skipsGuard(s *shellparse.Simple) string {
 	prog := programBase(s.Program)
 	own := slices.ContainsFunc(s.Env, guardEnvRE.MatchString) || dropsEnvRE.MatchString(s.Raw) ||
-		(prog == "unset" || prog == "export" || prog == "declare" || prog == "typeset") && slices.ContainsFunc(s.Args, guardEnvRE.MatchString)
+		setsVariables[prog] && slices.ContainsFunc(s.Args, guardEnvRE.MatchString)
 	words := strings.Join(append([]string{prog}, s.Args...), " ")
 	push := publishRE.MatchString(words)
 	if g := parseGit("", s.Args); prog == "git" && len(g.args) > 0 && plainGit[g.args[0]] {
