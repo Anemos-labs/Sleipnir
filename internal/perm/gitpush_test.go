@@ -191,3 +191,25 @@ func TestRemoteURLTellsADriveFromAOneLetterHost(t *testing.T) {
 		}
 	}
 }
+
+// A session's git credential helper answers with the person's code host login: git runs it, an agent may not run or read it, in
+// bypass mode too.
+func TestTheSessionsCredentialHelperIsProtected(t *testing.T) {
+	f := newFixture(t)
+	p := filepath.Join(f.home, ".sleipnir", "state", "sessions", "s1", "git", "credential")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"sh " + p + " get", p + " get", "cat " + p, "echo protocol=https | sh " + p + " get"} {
+		if d := f.engine(t, Config{Mode: ModeBypass, Git: GitLocal}).Check(bg, f.request(bash(cmd))); d.Allow {
+			t.Errorf("%q was allowed", cmd)
+		}
+	}
+	other := filepath.Join(f.root, "git", "credential") // a project's own file of that name, outside a session
+	if d := f.engine(t, Config{Mode: ModeBypass, Git: GitLocal}).Check(bg, f.request(bash("cat "+other))); !d.Allow {
+		t.Errorf("a project's git/credential was refused: %s", d.Reason)
+	}
+}

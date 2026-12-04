@@ -3,6 +3,7 @@ package perm
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -156,6 +157,12 @@ func (rs *resolver) protectForm(f string, a access) protection {
 				return protection{tierGuarded, shown + " contains ~" + g + ", which holds access tokens; name a narrower path or add an allow rule"}
 			}
 		}
+	}
+
+	// A session's git credential helper answers with the person's gh login when run: by git, for a fetch over https; run by hand,
+	// it prints the token (sessions/<id>/git/credential in the harness's state directory, wherever that is).
+	if n := len(segs); n >= 4 && segs[n-1] == "credential" && segs[n-2] == "git" && (segs[n-4] == "sessions" || slices.Contains(segs, ".sleipnir")) {
+		return protection{tierGuarded, shown + " answers with the person's code host login (git runs it; add an allow rule to use it)"}
 	}
 
 	// Other users' homes (/root/.ssh, /home/bob/.aws) and copies of credential
