@@ -1971,7 +1971,9 @@ func TestAnExternalAgentsQuestionIsJudgedAsWhatItDoes(t *testing.T) {
 	r := newRig(t, Policy{}, 0, func(d *Deps) {
 		d.Perm = permFunc(func(q perm.Request) perm.Decision { got = q; return perm.Decision{Allow: true} })
 	})
-	n := &Node{ID: "ext-1", Dir: "/work/ext"}
+	dir := filepath.Join(t.TempDir(), "ext") // absolute on every system (/work/ext is not, on Windows)
+	n := &Node{ID: "ext-1", Dir: dir}
+	jsonPath := func(p string) string { b, _ := json.Marshal(p); return string(b) }
 	ask := func(kind, raw string) perm.Request {
 		t.Helper()
 		got = perm.Request{}
@@ -1980,10 +1982,10 @@ func TestAnExternalAgentsQuestionIsJudgedAsWhatItDoes(t *testing.T) {
 			Options:  acp.DefaultPermissionOptions()})
 		return got
 	}
-	if q := ask("edit", `{"path":"src/a.go"}`); q.Tool != "write" || !q.Writes || len(q.Paths) != 1 || q.Paths[0] != "/work/ext/src/a.go" || q.Cwd != "/work/ext" {
+	if q := ask("edit", `{"path":"src/a.go"}`); q.Tool != "write" || !q.Writes || len(q.Paths) != 1 || q.Paths[0] != filepath.Join(dir, "src", "a.go") || q.Cwd != dir {
 		t.Errorf("an edit: %+v", q)
 	}
-	if q := ask("read", `{"file_path":"/work/ext/b.go"}`); q.Tool != "read" || q.Writes || q.Paths[0] != "/work/ext/b.go" {
+	if q := ask("read", `{"file_path":`+jsonPath(filepath.Join(dir, "b.go"))+`}`); q.Tool != "read" || q.Writes || q.Paths[0] != filepath.Join(dir, "b.go") {
 		t.Errorf("a read: %+v", q)
 	}
 	if q := ask("execute", `{"command":["rm","-rf","/tmp/x y"]}`); q.Tool != "bash" || q.Command != "rm -rf '/tmp/x y'" || !q.Writes {

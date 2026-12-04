@@ -522,6 +522,9 @@ func replace(exe string, content []byte) error {
 // syncDir flushes a directory's entries (a rename into it) to the disk where the system allows it; Windows does not sync a
 // directory.
 func syncDir(dir string) {
+	if runtime.GOOS == "windows" {
+		return // a directory cannot be opened for syncing there (access is denied); NTFS journals the rename itself
+	}
 	if f, err := os.Open(dir); err == nil {
 		_ = f.Sync()
 		f.Close()
