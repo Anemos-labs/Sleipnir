@@ -654,7 +654,7 @@ so that a parent process that forgot to close our stdin cannot hold the run. Wit
 not a terminal. Input that is not data (a terminal, `/dev/null`) is not input, and more than 8 MiB of it is refused. Progress
 goes to stdout, a one-line summary (time, steps, cost, cache hit ratio, compactions, session directory) to stderr.
 `--quiet` prints only the final answer, on stdout. `--json` streams one JSON object per line on stdout: `text`, `thinking`,
-`reset` (the response in progress is being retried and starts over: drop the text of it you have), `tool_start`, `tool_end`
+`reset` (the response in progress is being retried and starts over, or, for a child agent at the start of its turn, its last turn left one unfinished: drop the text of it you have), `tool_start`, `tool_end`
 (`output` is the whole output up to 64 KiB, `error` the tool's own verdict, `failed` whether the call did not do what it
 was asked, which includes a command that exited with a status other than 0 or ran out of time, and `exit_code` for a
 command), `response`, `notice`, and a final `{"type":"result", ...}` with `text`, `steps`, `cost_usd`, `usage`, `hit_ratio`,

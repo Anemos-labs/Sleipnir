@@ -632,6 +632,11 @@ func (t *Tree) scheduleLocked() {
 
 // turn runs one prompt on a child and records how it ended.
 func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
+	// a message the child's last turn left unfinished (a cancel, a request that failed for good) sends neither its end nor a reset:
+	// the display is told to drop it before this turn's words, on the same channel, so they are not glued to it
+	if r, ok := t.d.UI.(agent.Resetter); ok {
+		r.Reset(n.ID)
+	}
 	var res acp.PromptResponse
 	var err error
 	select {

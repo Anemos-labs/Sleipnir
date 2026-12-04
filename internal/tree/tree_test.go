@@ -2043,3 +2043,42 @@ func TestAChildsTaskIsPartOfItsAssignment(t *testing.T) {
 	}
 	t.Fatal("the child had no input")
 }
+
+// orderUI records, per agent, whether the display was told to drop an unfinished message before the agent's first words.
+type orderUI struct {
+	agent.NopSink
+	mu    sync.Mutex
+	reset map[string]bool
+	early []string // agents whose words came before any reset
+}
+
+func (u *orderUI) Text(a, _ string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if a != "main" && !u.reset[a] && !slices.Contains(u.early, a) {
+		u.early = append(u.early, a)
+	}
+}
+
+func (u *orderUI) Reset(a string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.reset[a] = true
+}
+
+// A child's turn begins by telling the display to drop what its last turn left unfinished (a cancelled or failed request sends neither
+// an end nor a reset), so its next words are not glued to it.
+func TestAChildsTurnClearsWhatItsLastOneLeftUnfinished(t *testing.T) {
+	ui := &orderUI{reset: map[string]bool{}}
+	r := newRig(t, Policy{MaxConcurrent: 2}, 0, func(d *Deps) { d.UI = ui })
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := r.root.Run(ctx, "TASK<fanout:2>"); err != nil {
+		t.Fatal(err)
+	}
+	ui.mu.Lock()
+	defer ui.mu.Unlock()
+	if len(ui.reset) == 0 || len(ui.early) > 0 {
+		t.Fatalf("children reset %v; words before a reset from %v", ui.reset, ui.early)
+	}
+}
