@@ -983,14 +983,27 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 		t.mu.Unlock()
 		return nil
 	}
-	if !discard && !n.scratch() && n.Isolation == IsoWorktree {
+	if !discard {
+		// Its children go with it, so their work that never reached it counts as its own: every tree below it is checked, not only
+		// its own (a closed agent's children are closed with discard once nothing of theirs is left unmerged).
+		subtree := t.subtreeLocked(n)
 		t.mu.Unlock()
-		t.reclaim(ctx, n)
-		if changed, err := t.unmergedFiles(ctx, n); len(changed) > 0 || err != nil {
-			if err != nil {
-				return fmt.Errorf("could not tell whether %s has changes that were never merged: %w; merge them (action merge) or close with discard", id, err)
+		for _, m := range subtree {
+			if m.scratch() || m.Isolation != IsoWorktree {
+				continue
 			}
-			return fmt.Errorf("%s has changes that were never merged (%s); merge them (action merge) or close with discard", id, strings.Join(first(changed, 8), ", "))
+			t.reclaim(ctx, m)
+			changed, err := t.unmergedFiles(ctx, m)
+			whose := m.ID
+			if m != n {
+				whose = m.ID + ", a child below " + id + ","
+			}
+			if err != nil {
+				return fmt.Errorf("could not tell whether %s has changes that were never merged: %w; merge them (action merge) or close %s with discard", whose, err, id)
+			}
+			if len(changed) > 0 {
+				return fmt.Errorf("%s has changes that were never merged (%s); merge them (action merge) or close %s with discard", whose, strings.Join(first(changed, 8), ", "), id)
+			}
 		}
 		t.mu.Lock()
 	}
@@ -1010,6 +1023,17 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 		t.d.Closed(n.ID)
 	}
 	return nil
+}
+
+// subtreeLocked lists n and every agent below it that is not closed, deepest first.
+func (t *Tree) subtreeLocked(n *Node) []*Node {
+	var out []*Node
+	for _, id := range t.order {
+		if c := t.nodes[id]; c.Parent == n.ID && c.state != StateClosed {
+			out = append(out, t.subtreeLocked(c)...)
+		}
+	}
+	return append(out, n)
 }
 
 // release closes a node's connection and removes its tree.

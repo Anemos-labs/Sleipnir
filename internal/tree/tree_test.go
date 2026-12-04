@@ -1685,3 +1685,40 @@ func TestATurnStartedAsTheLastEndsIsNotCancelled(t *testing.T) {
 		t.Fatalf("the second turn: %+v %v", st, err)
 	}
 }
+
+// Closing an agent closes its children too, so their work that never reached it is checked like its own: a close without discard
+// is refused while a grandchild holds unmerged changes, and nothing is closed; with discard it goes.
+func TestClosingAParentKeepsAGrandchildsUnmergedWork(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c, err := r.tree.Spawn("main", SpawnRequest{Name: "lead", Work: "code", Prompt: "TASK<review>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{c.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	g, err := r.tree.Spawn(c.ID, SpawnRequest{Name: "writer", Work: "code", Prompt: "TASK<write:g.txt:grandchild's work>", ManualMerge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.tree.Wait(ctx, c.ID, []string{g.ID}, false); err != nil || st[0].State != StateIdle {
+		t.Fatalf("the grandchild: %+v %v", st, err)
+	}
+	err = r.tree.Close(ctx, "main", c.ID, false)
+	if err == nil || !strings.Contains(err.Error(), g.ID) || !strings.Contains(err.Error(), "g.txt") {
+		t.Fatalf("closing its parent without discard: %v", err)
+	}
+	for _, s := range r.tree.Status("main", nil, true) {
+		if s.State == StateClosed {
+			t.Errorf("%s was closed by a refused close", s.ID)
+		}
+	}
+	if res, err := r.tree.Merge(ctx, c.ID, g.ID); err != nil || len(res.Applied) != 1 {
+		t.Fatalf("the grandchild's work could not be merged after the refusal: %+v %v", res, err)
+	}
+	if err := r.tree.Close(ctx, "main", c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+}
