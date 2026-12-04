@@ -12,7 +12,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// agentFlagSet is the delegation policy's flags (--agents-max, --agents-depth, --agent-model, --no-agents), registered the same way
+// agentFlagSet is the delegation policy's flags (--agents-max, --agents-depth, --agent-model, --no-agents, --review), registered the same way
 // on chat, run and web.
 type agentFlagSet struct {
 	max, depth *int

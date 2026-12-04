@@ -376,7 +376,8 @@ else 64); `--agents-depth N` is how deep delegation goes, the main agent being d
 `--agent-model MODEL=WORK[,WORK...]`, repeatable, names a model children may run on and the kinds of work it may do (`plan`,
 `code`, `test`, `review`, `research`, `docs`, `any`; `MODEL` alone is `any`), in order of preference, and the models given replace
 `agents.models` (an external ACP agent, `acp:ID`, starts as the public ACP registry describes it, `sleipnir acp list`; one with a
-command of its own is named in the configuration); `--no-agents` turns
+command of its own is named in the configuration); `--review cross-family|any|off` is the review an agent's changed code needs
+before it answers (`agents.review`); `--no-agents` turns
 delegation off, so the `agent` tool refuses every start. A child that finishes while the main agent is idle wakes it: the main
 agent takes a turn on the child's report, in the terminal chat, the line chat and the web alike. On a terminal that can be drawn on (stdin and stdout are terminals and `TERM` is not `dumb`) the chat is a
 program: what is said goes into the terminal's own scrollback (so copy, search, tmux and SSH work on it), and the last few rows,
@@ -522,8 +523,8 @@ the confirmation protocol and the event stream the page uses are listed in [Web 
 may change between releases.
 
 The chat flags (`--model`, `--mode`, `--budget-usd`, `--role-model`, `--allow`, `--trust-project`, `--no-mcp`, `--no-memory`,
-`--compact-at`, `--resume`, `--continue`, and the delegation flags `--agents-max`, `--agents-depth`, `--agent-model` and
-`--no-agents`) and `--cwd` are the defaults of the sessions started in the page, and mean what they mean in `chat`: each session
+`--compact-at`, `--resume`, `--continue`, and the delegation flags `--agents-max`, `--agents-depth`, `--agent-model`,
+`--no-agents` and `--review`) and `--cwd` are the defaults of the sessions started in the page, and mean what they mean in `chat`: each session
 is the main agent and the child agents it starts. The delegation policy a new session starts with is the configuration's `agents`
 section with the `--agents-*` flags over it; the New session dialog shows it and may change it for that session, and Run settings
 stage a change for the session's next start (`docs/AGENT-TREE.md`, [Web API](WEB-API.md)). The page loads nothing from the network: its scripts, styles and fonts are in the binary. Sessions run in this
@@ -666,7 +667,7 @@ action that needs approval is refused; in the default mode the run says so befor
 says in its error which flag lets the work through. Slash commands are not expanded in `run`.
 
 The main agent of a run starts child agents within the same delegation policy as a chat: the `agents` section of the
-configuration with `--agents-max`, `--agents-depth`, `--agent-model` and `--no-agents` over it (see `sleipnir chat` and
+configuration with `--agents-max`, `--agents-depth`, `--agent-model`, `--no-agents` and `--review` over it (see `sleipnir chat` and
 `docs/AGENT-TREE.md`). Before the main agent ends its turn with children still working or reports it has not read, the harness
 sends it back to wait for them or cancel them; the run ends when the main agent's turn does. A child that writes works in a git
 worktree of its own and its changes are merged into the checkout when its turn ends well; a merge never commits.

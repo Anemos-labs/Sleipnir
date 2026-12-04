@@ -86,7 +86,8 @@ brief).
 Parent and child speak the Agent Client Protocol (`internal/acp`), so an external
 ACP agent can be a child too. A child that writes works in a git worktree of its
 own and its changes are merged three ways into its parent's directory when its
-turn ends well; planning, review and research children are read-only. Reports
+turn ends well; planning and research children are read-only, and a reviewer of changed code works in a copy of it
+that is never merged. Reports
 and streamed messages reach the parent as tool results. Each agent's live tail
 lists its open children. [Agent tree](AGENT-TREE.md)
 

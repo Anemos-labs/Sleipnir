@@ -95,8 +95,8 @@ Full list and options: [Providers](docs/PROVIDERS.md).
 The agent you talk to decides when a job is worth splitting. It starts child agents with
 the `agent` tool, each for a kind of work (plan, code, test, review, research, docs), and
 each child may start its own. A child that writes works in a git worktree of its own;
-when its turn ends well, its changes are merged into its parent's directory. Planning,
-review and research children are read-only. Every agent works out loud, so the chat
+when its turn ends well, its changes are merged into its parent's directory. Planning
+and research children are read-only; a reviewer of changed code works in a copy of it that is never merged. Every agent works out loud, so the chat
 shows what the children are doing behind a short id.
 
 | Flag | Effect |

@@ -392,7 +392,7 @@ Tuning of the prompt-cache engine. A `0` means "use the engine's default".
 The delegation policy: which models child agents may run on, for which kinds of work, and how far delegation may go. Every
 session is the main agent (id `main`) and the child agents it, and their own children, start with the `agent` tool; the
 harness refuses a start outside the policy and names the allowed choices. [Agent tree](AGENT-TREE.md) is the full contract.
-A zero cap takes the default. The flags `--agents-max`, `--agents-depth`, `--agent-model` and `--no-agents` override the
+A zero cap takes the default. The flags `--agents-max`, `--agents-depth`, `--agent-model`, `--no-agents` and `--review` override the
 fields of this section one by one for a session (section 2), and `sleipnir web`'s New session dialog and Run settings edit
 the same policy for one session.
 

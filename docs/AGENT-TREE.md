@@ -48,8 +48,8 @@ The `agents` section of the configuration ([Configuration](CONFIGURATION.md)) or
 | `off` | false | Delegation is off: the `agent` tool refuses every start. |
 | `review` | `cross-family` | The review an agent's changed code needs before the agent answers: `cross-family`, `any` or `off` (see Review). |
 
-`models`, `max_concurrent` and `max_total` decide what a session spends and which programs it starts, so a project's own
-configuration file sets them only when the project is trusted. The session's budget (`--budget-usd`) caps the whole tree:
+`models`, `max_concurrent`, `max_total` and `review` decide what a session spends, which programs it starts and what checks
+its work, so a project's own configuration file sets them only when the project is trusted. The session's budget (`--budget-usd`) caps the whole tree:
 once it is spent, no child starts.
 
 The policy is in every agent's shared context, word for word, so an agent knows which models it may choose before it asks.
@@ -197,9 +197,9 @@ result carries a reminder (`agent.narrate`).
 
 | Event | Data |
 |---|---|
-| `agent.spawn` | id, parent, name, work, model, depth, isolation, external, brief, prompt |
-| `agent.state` | id, state (`queued`, `running`, `idle`, `failed`, `cancelled`, `closed`), turn, stop, report, cost, error |
-| `agent.worktree` | id, dir, base |
+| `agent.spawn` | id, parent, name, work, model, depth, isolation, external, brief, prompt, manual_merge, definition, fork |
+| `agent.state` | id, state (`queued`, `running`, `idle`, `failed`, `cancelled`, `closed`), turn, stop, report, cost_usd, error; restored for a child a resumed session brought back |
+| `agent.worktree` | id, dir, base; kept when a worktree that holds unmerged work outlives the session |
 | `agent.merge` | id, applied, conflicts, into, and base_error when the merged state could not be recorded for a resumed session; or error |
 | `agent.narrate` | the reminder |
 
@@ -207,7 +207,7 @@ A child's own requests, responses and tool calls are logged under its id like an
 
 ## Limits
 
-* A resumed session restores its children (not closed ones) idle with their reports; each continues its conversation on
+* A resumed session restores its children (not closed ones) in the state they ended in, with their reports; each continues its conversation on
   its next turn. A child that was queued or running when the session stopped comes back cancelled, and a worktree child
   whose worktree is gone gets a new one from its parent's current files. New children never reuse an earlier id.
 * An external agent's tools are its own: Sleipnir sees the permission requests and file requests it makes through the
