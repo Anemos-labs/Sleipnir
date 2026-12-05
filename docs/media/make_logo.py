@@ -94,7 +94,7 @@ WM_W = int(math.ceil(max(NAME_X + WORD["name"]["width"], TAG_X + WORD["tagline"]
 
 def svg_wordmark(pal, text_color, sub_color):
     # the mark at the left, the name and the tagline at the right
-    return ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 %d 520' role='img' aria-label='Sleipnir: one manager brain, many legs'>"
+    return ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 %d 520' role='img' aria-label='Sleipnir: one shared prefix, many legs'>"
             "<title>Sleipnir</title>%s<g transform='translate(-60 20) scale(1.0)'>%s</g>"
             "<path id='name' transform='translate(%d %d)' fill='%s' d='%s'/>"
             "<path id='tagline' transform='translate(%d %d)' fill='%s' d='%s'/></svg>\n"
@@ -142,9 +142,9 @@ if __name__ == "__main__":
               "<path d='M0 560 C320 590 960 590 1280 556' stroke='#d8d0bc' stroke-width='3' stroke-dasharray='5 11' fill='none'/>"
               "<g transform='translate(610 96) scale(0.74)'>%s</g>%s"
               "<text x='80' y='250' font-family=\"%s\" font-size='118' font-weight='800' fill='#24232e' letter-spacing='1'>Sleipnir</text>"
-              "<text x='84' y='316' font-family=\"%s\" font-size='34' font-style='italic' fill='#6b6558'>one manager brain, many legs</text>"
+              "<text x='84' y='316' font-family=\"%s\" font-size='34' font-style='italic' fill='#6b6558'>one shared prefix, many legs</text>"
               "<text x='84' y='420' font-family=\"%s\" font-size='26' fill='#3b3a4a'>A coding-agent harness whose prompt cache</text>"
-              "<text x='84' y='458' font-family=\"%s\" font-size='26' fill='#3b3a4a'>is the shared memory of a team of agents.</text></svg>"
+              "<text x='84' y='458' font-family=\"%s\" font-size='26' fill='#3b3a4a'>is the shared memory of a tree of agents.</text></svg>"
               % (mark(**LIGHT), DEFS, FONT, FONT, FONT, FONT))
     sheet("social.html", social, 1280, 640, bg="#f3eee3")
     sheet("favicon-test.html", "<div style='display:flex;gap:24px;padding:24px;background:#fff;align-items:end'>"

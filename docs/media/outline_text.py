@@ -21,7 +21,7 @@ FONTS = "/usr/share/fonts/truetype/dejavu"
 LINES = {
     # key: (text, font file, size in px, letter spacing in px, slant in degrees)
     "name": ("Sleipnir", "DejaVuSans-Bold.ttf", 190, 2, 0),
-    "tagline": ("one manager brain, many legs", "DejaVuSans.ttf", 46, 0, 12),
+    "tagline": ("one shared prefix, many legs", "DejaVuSans.ttf", 46, 0, 12),
 }
 
 
