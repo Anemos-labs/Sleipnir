@@ -245,7 +245,7 @@ func (g *goalLoop) Pause(s *session.Session, why string) error {
 
 // Resume takes the pause off the goal and returns the continuation to send ("" when there is none: a goal judged met, or paused again,
 // on resuming). A goal paused on a turn that was not judged is judged first (session.GoalResume), and that judgment is reported
-// through emit as a turn's is, as is the note that says why it was not (a board with unfinished tasks); the goal's state is reported
+// through emit as a turn's is, as is the note that says why it was not; the goal's state is reported
 // either way.
 func (g *goalLoop) Resume(ctx context.Context, s *session.Session, emit func(goalEvent)) (string, error) {
 	st := g.State()

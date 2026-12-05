@@ -113,7 +113,7 @@ func (p *pastArchives) open(dir, id string) (*kv.Archive, error) {
 		}
 	}
 	ar := kv.NewArchive(readThrough{mem: events.NewMemBlobs(), past: past})
-	n, err := agent.RebuildArchiveFrom(dir, id, id, ar)
+	n, err := agent.RebuildArchive(dir, id, ar)
 	if err != nil {
 		return nil, fmt.Errorf("session %s could not be read: %v", filepath.Base(dir), err)
 	}

@@ -188,7 +188,7 @@ func (s *Session) restore() error {
 	// What the restored thread points at must still resolve: folded turns (recall
 	// turns=...) and truncated output (recall handle=...) live in the blob store,
 	// their indexes in memory.
-	if _, err := agent.RebuildArchiveFrom(s.Dir, a.ID(), a.ID(), s.archive); err != nil {
+	if _, err := agent.RebuildArchive(s.Dir, a.ID(), s.archive); err != nil {
 		s.notice("", "resume: the archive could not be re-indexed, so recall of folded turns may miss: "+err.Error())
 	}
 	if _, err := agent.RebuildHandles(s.Dir, s.handles); err != nil {

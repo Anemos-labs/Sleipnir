@@ -10,11 +10,10 @@ import (
 
 // Step windows.
 //
-// MaxSteps was a ceiling: the request after the last one the run was allowed ended it, whatever the agent was doing. A
-// worker building a large part of a project spends its allowance on the work itself, and was stopped in the middle of an
-// edit, with nothing said to its successor and an attempt counted against its task; in one twelve-hour team run that
-// happened eighteen times, twelve of them to the workers building its web interface, one of them eight times. The repetition
-// guard (repeat.go) and the budget are what end a run that has gone wrong; the step limit was a third, cruder, backstop.
+// MaxSteps was a ceiling: the request after the last one the run was allowed ended it, whatever the agent was doing. An
+// agent building a large part of a project spends its allowance on the work itself, and was stopped in the middle of an
+// edit, with nothing said to whoever continued its work. The repetition guard (repeat.go) and the budget are what end a run
+// that has gone wrong; the step limit was a third, cruder, backstop.
 //
 // With Config.ExtendSteps, MaxSteps is the length of a window instead. At the end of a window in which the agent made
 // progress (at least stepProgressEdits successful edits it had not made before in this run) the run gets another window,

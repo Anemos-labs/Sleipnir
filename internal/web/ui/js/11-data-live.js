@@ -66,7 +66,7 @@
     modes: MODES, shortcuts: SHORTCUTS,
     rules: [], testsPreset: [],
     skills: [],
-    prices: { mgr: { in: 0, cached: 0, out: 0 }, worker: { in: 0, cached: 0, out: 0 }, sample: false },
+    prices: { main: { in: 0, cached: 0, out: 0 }, child: { in: 0, cached: 0, out: 0 }, sample: false },
     spec: { commands: [], chatSlash: [], exitCodes: [] },
     /** The slash commands of the active tab (GET .../slash), else the spec's built-ins. */
     get slash() { const S = SL.sessions && SL.sessions.active; const own = S && slashOf[S.id]; return own || D.spec.chatSlash || []; },

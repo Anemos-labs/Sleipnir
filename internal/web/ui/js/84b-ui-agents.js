@@ -185,7 +185,7 @@
   /** The tree as rows: the main agent, then every child in tree order, each indented by its depth. */
   function treeHtml(S, m) {
     if (!m) return '';
-    const mainA = m.ag.main, mainLife = M().lifeOf(mainA, m), kids = calc.workers(m);
+    const mainA = m.ag.main, mainLife = M().lifeOf(mainA, m), kids = calc.children(m);
     const counts = {}; kids.forEach(id => { const s = M().lifeOf(m.ag[id], m); counts[s] = (counts[s] || 0) + 1; });
     const sum = kids.length ? Object.keys(LIFE).filter(k => counts[k]).map(k => counts[k] + ' ' + ui.lifeWord(k).toLowerCase()).join(' · ') : '';
     const row = (id, A, life, depth) => '<button type="button" class="at-row" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + (id === 'main' ? ' disabled' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it' : 'show its card in the conversation') + '">' +

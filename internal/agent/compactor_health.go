@@ -7,7 +7,7 @@ import (
 
 // What the session's compactor model (Config.Compactor) is trusted with. A model that keeps writing patches the harness cannot use
 // (JSON that does not parse, a tool call in place of the patch, a patch that does not apply) leaves every agent with the mechanical
-// fallback, which folds old turns into one line each and keeps no summary of them: in a 12-worker run on deepseek-v4-flash the
+// fallback, which folds old turns into one line each and keeps no summary of them: in a run of 12 agents on deepseek-v4-flash the
 // compactor's patch was usable 211 times in 494, and across four sessions that model did no better than 43%. Once most of the
 // compactor's recent patches have failed, the agents compact on their own models (whose fork reads their own cache) and the
 // compactor is asked again every compactorProbeEvery-th compaction (a probe): it is trusted again once its last

@@ -129,7 +129,7 @@
       paintTabs(SL.sessions.active); if (o) fill(SL.sessions.active); else unmountBody();
     }
     function paintTabs(S) {
-      const m = S && S.m, c = S && ui.ws && ui.ws.counts ? ui.ws.counts(S) || {} : {}, act = m ? calc.active(m) : 0, kids = m ? calc.workers(m).length : 0;
+      const m = S && S.m, c = S && ui.ws && ui.ws.counts ? ui.ws.counts(S) || {} : {}, act = m ? calc.active(m) : 0, kids = m ? calc.children(m).length : 0;
       const badge = { agents: act ? String(act) : kids ? String(kids) : '', changes: c.changed ? String(c.changed) : '', checkpoints: c.ckpts ? String(c.ckpts) : '' };
       const h = TABS.map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="panelBody">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
       if (tabsEl._h !== h) { tabsEl._h = h; tabsEl.innerHTML = h; }

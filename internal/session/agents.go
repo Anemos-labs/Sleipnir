@@ -273,7 +273,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 			if snap, serr := agent.LatestSnapshot(s.Dir, spec.ID); serr == nil {
 				if rerr := a.Restore(*snap); rerr != nil {
 					s.notice(spec.ID, "resume: the child's conversation could not be restored, so it starts afresh: "+rerr.Error())
-				} else if _, aerr := agent.RebuildArchiveFrom(s.Dir, spec.ID, spec.ID, s.archive); aerr != nil {
+				} else if _, aerr := agent.RebuildArchive(s.Dir, spec.ID, s.archive); aerr != nil {
 					s.notice(spec.ID, "resume: the child's archive could not be re-indexed, so recall of its folded turns may miss: "+aerr.Error())
 				}
 			}

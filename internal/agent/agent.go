@@ -257,7 +257,7 @@ type Config struct {
 	// OutagePatience is how long the agent keeps repeating a request that fails because the endpoint is down or overloaded
 	// (an HTTP status of 500 or more, or 429; provider.OutageAnswered), counted from the request's first failure. Every
 	// failure gets six attempts; this is what lets such a failure get more. The endpoint answered, so it is there and the
-	// request is not wrong: waiting is what a person would do, and a worker that gives up after forty seconds takes its task
+	// request is not wrong: waiting is what a person would do, and an agent that gives up after forty seconds takes its work
 	// with it. Zero (the default) is the six attempts only. A failure with no status (nothing answered: a refused or reset
 	// connection, no response in time; provider.OutageUnanswered) gets it only with WaitUnreachable or once the endpoint has
 	// answered the agent (it exists: Agent.reached), so a misspelt URL fails as fast as ever.
@@ -368,7 +368,7 @@ type Agent struct {
 	est core.Estimator
 	// reached is set once the agent's endpoint has answered it. From then on the endpoint is known to exist, and a failure in which
 	// nothing answered (a dropped connection, a gateway that timed out) is an outage waited out under OutagePatience, as with
-	// WaitUnreachable: a flaky gateway that drops connections for a minute must not cost a worker its task. Before any answer a
+	// WaitUnreachable: a flaky gateway that drops connections for a minute must not cost an agent its work. Before any answer a
 	// misspelt URL still fails fast.
 	reached atomic.Bool
 	// raisedMaxTokens is the output limit the agent's own requests ask for after a response was cut off (raiseOutputLimit); 0
@@ -1014,7 +1014,7 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, left int) (st
 			b.RLock()
 			defer b.RUnlock()
 		} else {
-			// A savepoint does not wait for it (a manager's wait lasts hours): it
+			// A savepoint does not wait for it (a wait for child agents can last hours): it
 			// records the batch as interrupted where it has got to.
 			a.beginPending(calls)
 		}
@@ -1165,7 +1165,7 @@ const repeatedCallsNudge = "[harness] Your last response was stopped: it wrote t
 	"Make each call once. Take the next step with one or a few distinct calls, then read their results before you go on."
 
 // repeatedCallsText is repeatedCallsNudge naming the tool whose call repeated (when known), and saying that distinct calls in one
-// response are not what was stopped: a manager told to batch independent calls read the bare nudge as at odds with that.
+// response are not what was stopped: an agent told to batch independent calls read the bare nudge as at odds with that.
 func repeatedCallsText(tool string) string {
 	if tool == "" || len(tool) > 40 || strings.IndexFunc(tool, func(r rune) bool {
 		return !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-' || r == '.')

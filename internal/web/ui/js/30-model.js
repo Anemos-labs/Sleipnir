@@ -29,7 +29,7 @@
   /** The id of the main agent. An older log names it "mgr": the reducer reads that as "main". */
   const MAIN = 'main';
   const mainId = id => (id === 'mgr' ? MAIN : id);
-  const priceOf = id => id === MAIN ? D.prices.mgr : D.prices.worker;
+  const priceOf = id => id === MAIN ? D.prices.main : D.prices.child;
 
   /* ---------------- what comes from the server, made plain once (it is data: a log can name anything) ---------------- */
   const { safeId, okId } = SL.u, BAD = SL.u.BAD_ID;
@@ -354,11 +354,11 @@
     /** Seconds of warm cache left on the shared prefix at view time vt (negative = cold). */
     warmLeft(m, vt) { return m.lastReq < -9000 ? 0 : (m.ttl || 25) - (vt - m.lastReq); },
     /** The child agents of the tree, in tree order. */
-    workers(m) { return m.order.filter(id => id !== MAIN); },
+    children(m) { return m.order.filter(id => id !== MAIN); },
     /** Child agents at work now (running, or asking you). */
-    active(m) { return calc.workers(m).filter(id => { const s = lifeOf(m.ag[id], m); return s === 'running' || s === 'waiting'; }).length; },
+    active(m) { return calc.children(m).filter(id => { const s = lifeOf(m.ag[id], m); return s === 'running' || s === 'waiting'; }).length; },
     /** Child agents that have started (any agent event, or a state). */
-    started(m) { return calc.workers(m).filter(id => m.ag[id].spawned).length; },
+    started(m) { return calc.children(m).filter(id => m.ag[id].spawned).length; },
     /** Is a turn running (the main agent is working, or the goal is active with an agent at work)? */
     turnRunning(m) { return turnBusy(m) || (!m.final && m.goal.state === 'active' && calc.active(m) > 0); },
     openQuestion(m) { return m.qs.find(q => !q.answered) || null; },

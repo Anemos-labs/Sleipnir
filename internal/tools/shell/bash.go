@@ -463,7 +463,7 @@ func samePosixMeaning(command string) bool {
 }
 
 // slotHolder is how a heavy command is named to one that waits for its slot: the agent and the command's tool and verb, each
-// only from a fixed list ("be-2: go test", "be-1: npm run build", "be-3: python -m pytest"). The waiting command belongs
+// only from a fixed list ("parser-2: go test", "web-1: npm run build", "api-3: python -m pytest"). The waiting command belongs
 // to another agent, and any word it wrote may be a secret (a flag's value, a header, credentials in a URL, a path or a
 // script's name), so nothing it wrote is copied: a tool or verb not on the list is left out, and a command with neither is
 // "a command". Only the line before its first quote, backslash or "$" is read, and leading KEY=value assignments are skipped.

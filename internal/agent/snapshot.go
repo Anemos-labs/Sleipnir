@@ -227,7 +227,7 @@ func (a *Agent) WriteRecoverable() (core.Hash, error) {
 }
 
 // dropSnapshot removes the agent's superseded snapshot blob prev once the log holds the snapshot that replaces it. A resume
-// reads only an agent's newest snapshot, and a team that snapshots every step wrote gigabytes of old ones. Training logs keep
+// reads only an agent's newest snapshot, and many agents that snapshot every step write gigabytes of old ones. Training logs keep
 // every snapshot, and so do savepoints (Barrier), whose resume may go back to an earlier one. The log is flushed first, so a
 // crash never leaves it naming a snapshot whose blob is gone. A failure costs disk, never the run.
 func (a *Agent) dropSnapshot(prev core.Hash) {
@@ -485,15 +485,11 @@ func (a *Agent) clearPending(id string) {
 // recall keeps working after a resume for the turns compaction folded away before
 // it: the archive's index lives in memory, the turns themselves in the blob store.
 // It returns how many turns it indexed. A damaged tail of the log is not an error
-// (the same rule as LatestSnapshot).
+// (the same rule as LatestSnapshot). An agent that was forked (Fork) also holds the
+// turns it inherited, which the agent it was forked from appended: they are indexed
+// under agentID too, up to the fork, and so on up its ancestors.
 func RebuildArchive(dir, agentID string, ar *kv.Archive) (int, error) {
-	return RebuildArchiveFrom(dir, agentID, agentID, ar)
-}
-
-// RebuildArchiveFrom is RebuildArchive for turns that one agent appended and another now holds: a session of a team resumed as one agent,
-// or the other way round. The turns of from in the log are indexed under to. An agent that was forked (Fork) also holds the turns
-// it inherited, which the agent it was forked from appended: they are indexed too, up to the fork, and so on up its ancestors.
-func RebuildArchiveFrom(dir, from, to string, ar *kv.Archive) (int, error) {
+	from, to := agentID, agentID
 	n := 0
 	below := core.TurnID(math.MaxInt64)
 	for range maxForkDepth {
@@ -534,7 +530,7 @@ func RebuildArchiveFrom(dir, from, to string, ar *kv.Archive) (int, error) {
 	return n, nil
 }
 
-// maxForkDepth bounds how many ancestors RebuildArchiveFrom follows.
+// maxForkDepth bounds how many ancestors RebuildArchive follows.
 const maxForkDepth = 16
 
 // RebuildHandles mints again the recall handles (out_...) that earlier runs of the
