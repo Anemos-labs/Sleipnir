@@ -159,13 +159,7 @@ func TestStopHookSendsTheAgentBackBoundedTimes(t *testing.T) {
 func TestToolErrorKindsAreRecorded(t *testing.T) {
 	tls := []fakeTool{
 		{name: "stale", run: func(json.RawMessage) *tools.Result {
-			return tools.Errorf("a.go changed since you last read it (modified by be-2); read it again before editing")
-		}},
-		{name: "lease", run: func(json.RawMessage) *tools.Result {
-			return tools.Errorf("b.go is being edited by be-2 (last write 3s ago). Work on something else")
-		}},
-		{name: "scope", run: func(json.RawMessage) *tools.Result {
-			return tools.Errorf("c.go is outside the scope of your task T1 (scope: api/**)")
+			return tools.Errorf("a.go changed since you last read it (modified by fix-parser); read it again before editing")
 		}},
 		{name: "denied", run: func(json.RawMessage) *tools.Result {
 			return tools.Errorf("permission denied (bash: rm -rf x): approval required: high risk")
@@ -177,7 +171,7 @@ func TestToolErrorKindsAreRecorded(t *testing.T) {
 			return mock.Reply{Text: "done"}
 		}
 		return mock.Reply{Text: "go", ToolCalls: []mock.ToolCall{
-			{ID: "1", Name: "stale", Args: `{}`}, {ID: "2", Name: "lease", Args: `{}`}, {ID: "3", Name: "scope", Args: `{}`},
+			{ID: "1", Name: "stale", Args: `{}`},
 			{ID: "4", Name: "denied", Args: `{}`}, {ID: "5", Name: "plain", Args: `{}`},
 			{ID: "6", Name: "nosuchtool", Args: `{}`}, {ID: "7", Name: "plain", Args: `{"cut": `},
 		}}
@@ -196,7 +190,7 @@ func TestToolErrorKindsAreRecorded(t *testing.T) {
 		got[m.ID] = k
 	}
 	want := map[string]string{
-		"1": agent.ErrKindStale, "2": agent.ErrKindLease, "3": agent.ErrKindScope, "4": agent.ErrKindPermission,
+		"1": agent.ErrKindStale, "4": agent.ErrKindPermission,
 		"5": "", "6": agent.ErrKindUnknownTool, "7": agent.ErrKindInvalidInput,
 	}
 	for id, w := range want {

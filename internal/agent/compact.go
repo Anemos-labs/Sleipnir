@@ -36,10 +36,6 @@ type compactionState struct {
 // cancellation with the agent or the run it was started for.
 const compactionJobTimeout = 3 * time.Minute
 
-// UnverifiedPrefix starts the text of every promotion handed to OnPromote: the board
-// shows a proposal as it is written, and what a compactor proposes is unverified.
-const UnverifiedPrefix = "(unverified) "
-
 // readyPatch is a validated patch computed against a snapshot. It is committed
 // with a compare-and-swap on the thread epoch, so the agent keeps running while
 // the compactor thinks, and turns appended in the meantime survive the commit
@@ -697,15 +693,6 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		if !l.Empty() {
 			_, _ = a.trainingPut([]byte(l.Text()))
 		}
-	}
-	if len(res.Proposals) > 0 && a.cfg.OnPromote != nil {
-		// What the board shows is the text, so the proposal says what it is in it.
-		props := make([]kv.Promotion, len(res.Proposals))
-		for i, p := range res.Proposals {
-			p.Text = UnverifiedPrefix + p.Text
-			props[i] = p
-		}
-		a.cfg.OnPromote(a.cfg.ID, props)
 	}
 	a.cfg.Sink.Notice(a.cfg.ID, "info", compactNotice(res.RemovedTurns, res.MaskedResults, res.SnapTokens, res.SpineAdded+res.RetainedTokens))
 	a.saveSnapshot()

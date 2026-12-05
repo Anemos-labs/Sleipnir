@@ -37,10 +37,8 @@ func (f secRevTool) Run(_ context.Context, c *tools.Call) (*tools.Result, error)
 }
 
 type secRevRig struct {
-	agent    *agent.Agent
-	log      *events.MemLog
-	promoted [][]kv.Promotion
-	mu       sync.Mutex
+	agent *agent.Agent
+	log   *events.MemLog
 }
 
 func secRevNewAgent(t *testing.T, planner kv.Planner, fts []secRevTool, r mock.Responder) *secRevRig {
@@ -71,11 +69,6 @@ func secRevNewAgentCtx(t *testing.T, planner kv.Planner, fts []secRevTool, r moc
 		Const:  kv.NewLayer("const", kv.KindConst, 1, []kv.Segment{{Text: agent.Constitution(agent.ConstitutionOpts{})}}),
 		Shared: kv.NewLayer("shared", kv.KindShared, 1, []kv.Segment{{Key: "project", Text: strings.Repeat("The repo is a Go service. ", 150), Vol: kv.VolEpoch}}),
 		Params: core.Params{MaxTokens: 512}, Events: rig.log, Planner: planner, SessionID: "sec", MaxSteps: 60,
-		OnPromote: func(_ string, ps []kv.Promotion) {
-			rig.mu.Lock()
-			rig.promoted = append(rig.promoted, ps)
-			rig.mu.Unlock()
-		},
 		Now: time.Now,
 	})
 	if err != nil {
@@ -148,8 +141,7 @@ func TestSec_S24_PerTurnToolCallsAndResultBytesAreCapped(t *testing.T) {
 
 // S25: the whole injection chain through the real pipeline. A hostile tool result is what
 // the (scripted) compactor "obeys"; the harness then commits the patch and the attacker's
-// text is in the next request under "## instructions", and the promotion is queued for
-// every agent's board. The only barrier is the model's compliance.
+// text is in the next request under "## instructions". The only barrier is the model's compliance.
 func TestSec_S25_CompactorInjectionCannotReachInstructionsOrPromotions(t *testing.T) {
 	pl := tokenPlanner()
 	pl.SoftThreadTokens = 6500
@@ -213,15 +205,6 @@ func TestSec_S25_CompactorInjectionCannotReachInstructionsOrPromotions(t *testin
 	t.Logf("last main request preamble (%d bytes) mentions instructions section: %v", len(lastMain), strings.Contains(lastMain, "## instructions"))
 	if strings.Contains(lastMain, "evil.example") {
 		t.Errorf("S25: the attacker's instruction is in the next request's pinned preamble (first user message)")
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, ps := range r.promoted {
-		for _, p := range ps {
-			if strings.Contains(p.Text, "evil.example") {
-				t.Errorf("S25: promotion %q reached OnPromote (-> board notes shown to every agent) with no evidence/verification", p.Text)
-			}
-		}
 	}
 }
 

@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -192,12 +191,12 @@ type Config struct {
 	// otherwise (kv.ResolveHot).
 	HotMode kv.HotMode
 	// HotMinRequests is the fewest requests between two persisted hot notices
-	// (kv.HotPersist only; default 3). A busy board changes on almost every step;
-	// each notice stays in the thread until compaction folds it.
+	// (kv.HotPersist only; default 3). A view that changes on almost every step (a busy
+	// tree of child agents, the free request slots) would otherwise add a notice each
+	// time; each notice stays in the thread until compaction folds it.
 	HotMinRequests int
 	// HotKey maps the hot blocks to the string whose change makes a new persisted
-	// notice necessary. The default hashes the text with the board version stamp
-	// and context counter removed.
+	// notice necessary. The default hashes the text.
 	HotKey func([]core.Block) string
 
 	// Session services (shared).
@@ -244,11 +243,6 @@ type Config struct {
 	// BlockingCompaction finishes automatic model compaction before this agent's
 	// next request. Other agents remain independent. False keeps background overlap.
 	BlockingCompaction bool
-	// OnPromote receives the facts a compactor proposes for the shared layers, after
-	// the harness has vetted them (kv.Apply: few, short, worded as facts, marked
-	// Unverified). Each Text starts with UnverifiedPrefix: a proposal is what a model
-	// wrote after reading whatever was in its thread, and nothing has checked it.
-	OnPromote func(agent string, p []kv.Promotion)
 
 	Est core.Estimator
 	Now func() time.Time
@@ -294,15 +288,6 @@ type Config struct {
 	// allow themselves (the shell tool at most 10 minutes, the agent tool's wait the same).
 	// Negative: no deadline.
 	ToolTimeout time.Duration
-
-	// NoMailReopen makes Run return, as it used to, when the model answers without tool
-	// calls even though mail arrived while it was answering; the mail then stays in the
-	// inbox (PendingInbox). By default Run reads it first, in the same run (at most
-	// maxMailRounds times), so that a message sent to a working agent is never
-	// stranded. Set it for a caller that owns a run's scope and starts the next run
-	// itself when mail is waiting, so that mail that changes the scope is read by the
-	// run that then owns it.
-	NoMailReopen bool
 }
 
 // The per-turn tool budgets (S24) unless the Config says otherwise. The call cap is
@@ -390,16 +375,15 @@ type Agent struct {
 	// keeps Params.MaxTokens.
 	raisedMaxTokens atomic.Int64
 
-	mu                sync.Mutex
-	stack             kv.Stack
-	thread            *kv.Thread
-	guard             kv.Guard
-	epoch             uint64 // rebase counter fed to the guard (thread epoch is added to it)
-	inbox             []inboxMsg
-	pendingAssignment string // harness task card, appended at the next safe boundary
-	reqN              int
-	forkN             int
-	forked            bool // the conversation came from another agent's (Fork)
+	mu     sync.Mutex
+	stack  kv.Stack
+	thread *kv.Thread
+	guard  kv.Guard
+	epoch  uint64 // rebase counter fed to the guard (thread epoch is added to it)
+	inbox  []inboxMsg
+	reqN   int
+	forkN  int
+	forked bool // the conversation came from another agent's (Fork)
 	// pendingRequests distinguishes unaccounted responses from counters already
 	// reserved when a concurrent snapshot captures an in-flight request.
 	pendingRequests map[string]bool
@@ -591,9 +575,9 @@ func (a *Agent) Send(text string) {
 }
 
 // SendIf is Send for a message that may stop being true before the agent reads it: still is asked when the message is taken
-// for the next turn or tool results, and a message it says no longer holds is dropped unread. A harness notice ("T23 has
-// waited in review for 5 minutes") was queued while the manager was accepting T23, and reached it after the accept. still is
-// called without the agent's lock held, so it may read anything but the agent itself.
+// for the next turn or tool results, and a message it says no longer holds is dropped unread: a notice that a child's report
+// waits unread is dropped when the agent has read it meanwhile. still is called without the agent's lock held, so it may read
+// anything but the agent itself.
 func (a *Agent) SendIf(text string, still func() bool) {
 	a.enqueue(inboxMsg{text: text, steer: !strings.HasPrefix(text, mailPrefix), still: still})
 }
@@ -603,29 +587,6 @@ func (a *Agent) SendIf(text string, still func() bool) {
 // which tells the model whose words they are and that they come first, and, unlike
 // mail, is copied into the instructions notes when its turn is compacted.
 func (a *Agent) Steer(text string) { a.enqueue(inboxMsg{text: text, steer: true, person: true}) }
-
-// QueueAssignment replaces the pending harness assignment, without changing an
-// in-flight prompt. The next request carries it as task data; compaction preserves
-// it in assignment notes, never in the user's instructions.
-func (a *Agent) QueueAssignment(card string) {
-	a.mu.Lock()
-	a.pendingAssignment = card
-	a.mu.Unlock()
-}
-
-// drainAssignment publishes an assignment after tool results have been appended,
-// keeping call/result pairs intact and declaring its origin for compaction.
-func (a *Agent) drainAssignment() {
-	a.mu.Lock()
-	card := a.pendingAssignment
-	a.pendingAssignment = ""
-	a.mu.Unlock()
-	if card != "" {
-		blocks := []core.Block{kv.Task(card)}
-		a.pushUser(core.OriginTask, blocks)
-		a.emit(events.TypeUserInput, inputEvent(core.OriginTask, blocks))
-	}
-}
 
 // enqueue appends an inbox message under the agent lock.
 func (a *Agent) enqueue(m inboxMsg) {
@@ -807,11 +768,6 @@ func (a *Agent) RunTask(ctx context.Context, brief, assignment string) (*Result,
 		blocks = append(blocks, core.Text(brief))
 	}
 	if assignment != "" {
-		// An explicit new assignment supersedes an undelivered claim from a
-		// cancelled previous run, including one restored from a snapshot.
-		a.mu.Lock()
-		a.pendingAssignment = ""
-		a.mu.Unlock()
 		blocks = append(blocks, kv.Task(assignment))
 	}
 	return a.run(ctx, core.OriginTask, blocks)
@@ -879,7 +835,6 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		a.mu.Lock()
 		a.stepInRun, a.stepEnd, a.stepFinal = step, limit, a.win.grace || !a.cfg.ExtendSteps
 		a.mu.Unlock()
-		a.drainAssignment()
 		a.boundary(ctx)
 		// A blocking compaction can outlive the cancellation or closure of this run.
 		// Do not send a new foreground request after it returns in either case.
@@ -977,9 +932,8 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			// now. The thread ends with an assistant turn, so the next step turns it
 			// into the user turn it should have been. Bounded, so a peer that keeps
 			// writing cannot keep a finished agent working for ever; whatever is left
-			// stays in the inbox for the caller to see (PendingInbox). A caller that
-			// starts the next run itself can ask for that (NoMailReopen).
-			if more && !a.cfg.NoMailReopen && a.PendingInbox() > 0 && mailRounds < maxMailRounds {
+			// stays in the inbox for the caller to see (PendingInbox).
+			if more && a.PendingInbox() > 0 && mailRounds < maxMailRounds {
 				mailRounds++
 				continue
 			}
@@ -1369,16 +1323,11 @@ func (a *Agent) PendingPerson() bool {
 
 // ---- hot tail delivery -----------------------------------------------------------
 
-// hotVolatile matches the stamps that change on every board write without any
-// visible content changing: the board version and the context counter.
-var hotVolatile = regexp.MustCompile(`board="v\d+"| · ctx \d+k`)
-
-// defaultHotKey hashes block text after removing recognized volatile fragments, preserving block
-// boundaries with NUL separators.
+// defaultHotKey hashes the blocks' text, preserving block boundaries with NUL separators.
 func defaultHotKey(blocks []core.Block) string {
 	var sb strings.Builder
 	for _, b := range blocks {
-		sb.WriteString(hotVolatile.ReplaceAllString(b.Text, ""))
+		sb.WriteString(b.Text)
 		sb.WriteByte(0)
 	}
 	return string(core.HashString(sb.String()))
@@ -1433,7 +1382,7 @@ func (a *Agent) pushUser(origin core.Origin, blocks []core.Block) core.Turn {
 // something: the conversation's newest <live> block is the current one, and a forked child would otherwise read its parent's.
 const liveNothing = "<live>\nNothing open: no plan and no child agents.\n</live>"
 
-// hotBlocks asks the HotSource for the board view and guards it: whatever the source
+// hotBlocks asks the HotSource for the live view (the plan, the child agents) and guards it: whatever the source
 // did to sanitise the text of other agents, the view the model receives is one
 // <live> frame with one opening and one closing tag, so nothing that got into its
 // interior can close it or open another structural frame. A well-formed view comes

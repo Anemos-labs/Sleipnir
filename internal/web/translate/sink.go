@@ -52,7 +52,7 @@ type sinkItem struct {
 	isErr          bool
 	out            string // the first line, or "<n> lines"
 	reason         string // the start of an error's text
-	refused        bool   // a refusal (permission, lease, scope, hook, too many calls)
+	refused        bool   // a refusal (permission, hook, too many calls; lease and scope in an older release's logs)
 	nobody         bool   // a refusal for want of anyone to answer
 	memory         string // the memory tool changed the agents' notes: added or removed (memtool.MetaChange)
 	add, del       int
