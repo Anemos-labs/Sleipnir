@@ -1,0 +1,32 @@
+// tool-images.test.mjs: a picture a tool call returned (a read image, a browser screenshot) is shown in the conversation under the
+// call's row, served by the session (GET /api/sessions/{id}/images/{ref}), and stays in view: a call that returned pictures is not
+// folded into the group of steps around it. A reference that is not a blob hash is dropped.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { boot } from './pagedom.mjs';
+
+const REF = 'ab'.repeat(32);
+const snapshot = events => ({ tab: { id: 'a', sid: 's-a', name: 'a', cwd: '/p/a', gen: 1, order: 0 }, gen: 1, seq: events.length, now: 10, meta: { model: 'm', mode: 'default' },
+  roster: [{ id: 'main', depth: 0, model: 'm' }], keyframe: [], events, hist: [], questions: [] });
+
+test('a picture a tool returned is shown under its row, in view, and opens at full size', async () => {
+  const events = [
+    { seq: 1, t: 1, k: 'say', who: 'you', text: 'look at the render' },
+    { seq: 2, t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'godot --render', out: 'done', ok: true },
+    { seq: 3, t: 3, k: 'tool', id: 'main', name: 'Read', arg: 'shots/look_mid.png', out: 'Image shots/look_mid.png (image/png, 312.5 KB)', ok: true, images: [REF, 'not-a-hash'] },
+    { seq: 4, t: 4, k: 'tool', id: 'main', name: 'Grep', arg: 'material', out: '3 lines', ok: true },
+    { seq: 5, t: 5, k: 'say', who: 'main', text: 'The still shows the fallback checker.', stream: false },
+  ];
+  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? snapshot(events) : undefined });
+  await L.step(3);
+  const imgs = L.doc.querySelectorAll('#talk .msg.toolimg img');
+  assert.equal(imgs.length, 1, 'one picture: the reference that is not a hash is dropped');
+  assert.match(imgs[0].getAttribute('src'), new RegExp('/api/sessions/a/images/' + REF + '$'));
+  const row = imgs[0].closest('.msg.toolimg');
+  assert.match(row.textContent, /Read ?shots\/look_mid\.png/, 'under the Read row');
+  assert.equal(row.closest('.agrp'), null, 'not folded into the group of steps');
+  imgs[0].click(); await L.settle();
+  assert.equal(L.SL.ui.hasModal(), true, 'it opens at full size');
+  assert.match(L.$('.uimg-full').getAttribute('src'), new RegExp(REF));
+  assert.deepEqual(L.errors, []);
+});

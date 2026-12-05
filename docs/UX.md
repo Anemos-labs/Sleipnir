@@ -164,7 +164,9 @@ right that opens when it is wanted.
   limit, and the line that counts the ones held back (`380 more notices`) opens to list them. A tool row shows one line of the
   call; its `⤢` (or a click on the row, when the row does not open a file) opens the whole call read from the session's log, with
   the whole command, the whole output and the arguments as JSON, each with a Copy button. A row that names a file opens it in
-  Changes.
+  Changes. A call that returned pictures (an image an agent read, a browser screenshot) keeps its own row, out of the collapsed
+  steps, with the pictures under it as the agent saw them, each opening at full size; they stay on the page after the model is
+  given their description in their place.
 - **Under the conversation** come, when they apply: the goal plan (its steps weighed by their estimates, the step in hand drawn as an
   outline, with the judge's verdict) and the notices of the session's start, each one collapsed line; a question that waits for an
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first

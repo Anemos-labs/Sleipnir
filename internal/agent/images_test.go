@@ -383,3 +383,49 @@ func TestImageStallFallsBackToDescriptions(t *testing.T) {
 		t.Errorf("requests = %+v, want a stalled one with the image and a second with its description", main)
 	}
 }
+
+// A picture a tool returned is named in its tool.result event by its blob, so that an interface reading the log (a replay, a followed
+// session) shows it beside the call, whatever the model is given in its place later.
+func TestToolResultEventNamesThePicturesTheToolReturned(t *testing.T) {
+	agent.RetryBase = 0
+	blobs, log := events.NewMemBlobs(), events.NewMemLog()
+	h, err := blobs.Put(imgPNG(t, 6, 6, color.RGBA{9, 9, 200, 255}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	reg := tools.NewRegistry()
+	reg.Register(arvFake{name: "shot", run: func() *tools.Result {
+		return &tools.Result{Text: "screenshot taken", Blocks: []core.Block{{Kind: core.BlockImage, MediaType: "image/png", MediaRef: string(h)}}}
+	}})
+	specs, err := reg.Specs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &imgProvider{reply: func(n int, _ imgReq) (core.Turn, *provider.Error) {
+		if n == 0 {
+			return arvTool("c1", "shot", map[string]any{}), nil
+		}
+		return arvText("seen"), nil
+	}}
+	a, err := agent.New(agent.Config{ID: "main", Model: cost.Model{ID: "img-1", ContextTokens: 1_000_000}, Provider: p, Tools: reg, ToolSpecs: specs,
+		Params: core.Params{MaxTokens: 512}, Events: log, Blobs: blobs, MaxSteps: 5, NoCompaction: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	if _, err := a.Run(context.Background(), "take a screenshot"); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, ev := range log.OfType(events.TypeToolResult) {
+		var r struct {
+			Images []string `json:"images"`
+		}
+		if json.Unmarshal(ev.Data, &r) == nil {
+			got = append(got, r.Images...)
+		}
+	}
+	if len(got) != 1 || got[0] != string(h) {
+		t.Fatalf("tool.result images %q, want [%s]", got, h)
+	}
+}

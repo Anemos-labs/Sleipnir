@@ -23,6 +23,12 @@
     if (!S || S.id == null || S.id === '' || S.placeholder || !SL.api) return label;
     return '<span class="uimg"><img src="' + esc(SL.api.tab(S.id) + '/images/' + ref) + '" alt="' + esc(name || 'attached image') + '" loading="lazy" decoding="async">' + label + '</span>';
   }
+  /** The pictures a tool call returned (a read image, a screenshot), served by the session like an attached one; one the session no
+   *  longer has is taken out of the page. */
+  function toolImgs(S, e) {
+    if (!S || S.id == null || S.id === '' || S.placeholder || !SL.api) return '';
+    return '<span class="uimgs timgs">' + e.images.map(ref => '<span class="uimg timg"><img src="' + esc(SL.api.tab(S.id) + '/images/' + ref) + '" alt="' + esc('what ' + (e.name || 'the tool') + ' returned' + (e.arg ? ': ' + e.arg : '')) + '" loading="lazy" decoding="async"></span>').join('') + '</span>';
+  }
   /** A person's text with its paste chips, and its attached images as pictures. */
   const chip = (t, S) => {
     t = String(t == null ? '' : t); let out = '', last = 0, imgs = '';
@@ -34,7 +40,8 @@
   /* an attached picture opens at full size; one the session no longer has leaves its name chip */
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('click', e => {
     const im = e.target && e.target.closest && e.target.closest('.uimg img'); if (!im || !ui.modal) return;
-    ui.modal({ title: im.alt || 'Attached image', kicker: 'image', desc: 'as attached to the message (the model reads its description once it is no longer attached)', wide: true, cls: 'uimgdlg',
+    const tool = !!im.closest('.timg');
+    ui.modal({ title: im.alt || (tool ? 'Image' : 'Attached image'), kicker: 'image', desc: tool ? 'as the tool returned it (the model reads its description once the image leaves its history)' : 'as attached to the message (the model reads its description once it is no longer attached)', wide: true, cls: 'uimgdlg',
       body: '<img class="uimg-full" src="' + esc(im.getAttribute('src')) + '" alt="' + esc(im.alt) + '">' });
   });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.uimg')) t.remove(); }, true);
@@ -113,8 +120,10 @@
   ui.toolIcon = toolIcon;
 
   /* ---------- rows ---------- */
-  /** The picture under a tool row that read or wrote an image of the project (as the file is now), in a session that has a workspace. */
+  /** The picture under a tool row that read or wrote an image of the project (as the file is now), in a session that has a workspace.
+   *  A call that returned its pictures (e.images) shows those instead: what the agent saw, whatever the file holds later. */
   function thumb(e, S) {
+    if (e.images && e.images.length) return '';
     const M = SL.media, f = e.file || (/^read$/i.test(String(e.name)) && typeof e.arg === 'string' ? e.arg : ''), k = f && M ? M.kind(f) : '';
     if ((k !== 'image' && k !== 'svg') || !S || S.id == null || S.id === '' || S.placeholder || S.recorded || S.follow || S.readOnly || !SL.api) return '';
     return M.thumbHtml(M.rawUrl(S.id, f, 'live', String(nm(e.t))), f);
@@ -132,6 +141,7 @@
         if (e.more) return '<div class="msg sys smore"><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><details' + (e.mOpen ? ' open' : '') + '><summary>' + esc(e.text) + '</summary><ul>' + e.more.map(l => '<li><span class="sg" aria-hidden="true">' + esc((l && l.glyph) || '◇') + '</span><span>' + (l && l.ag && String(l.text).indexOf(l.ag) < 0 ? '<b>' + esc(l.ag) + '</b> ' : '') + esc(l && l.text) + '</span></li>').join('') + '</ul></details></div>';
         return '<div class="msg sys"' + (e.ag ? at : '') + '><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + (e.plan ? ' <span class="dim">' + nm(S.plan.length) + ' steps: see the goal plan</span>' : '') + (own(OPEN, e.open) ? ' <button class="btn sm" type="button" data-open-page="' + esc(e.open) + '">' + esc(OPEN[e.open]) + '</button>' : '') + '</span></div>';
       case 'tool': {
+        if (e.images && e.images.length && !e._imgRow) return '<div class="msg toolimg"' + at + '>' + rowHtml(Object.assign({}, e, { _imgRow: true }), S, m) + toolImgs(S, e) + '</div>';
         const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
         if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
         const fl = e.file ? ' data-file="' + esc(e.file) + '"' : '';
@@ -164,7 +174,7 @@
    *  the work (a child's end or merge, an answer, an interruption). Steps that follow one another between two messages are drawn as one
    *  group, so that what the person and the agent say stays easy to find; a harness line with a button (Open Providers) is said, not
    *  grouped, and so is the line that sets a goal's plan. */
-  function isStep(e) { return e.k === 'tool' || (e.k === 'stream' && e.code) || e.k === 'ask' || (e.k === 'sys' && !e.open && !e.plan && !e.origin); }
+  function isStep(e) { return (e.k === 'tool' && !(e.images && e.images.length)) || (e.k === 'stream' && e.code) || e.k === 'ask' || (e.k === 'sys' && !e.open && !e.plan && !e.origin); }
   /** What a group of steps says when it is closed: the tools by how often they were called ("Read 3 · Edit 2 · 1 update"). */
   function stepSum(g) {
     const parts = Object.keys(g.tools).sort((a, b) => g.tools[b] - g.tools[a] || (a < b ? -1 : 1)).slice(0, 4).map(n => esc(n) + (g.tools[n] > 1 ? ' ' + g.tools[n] : ''));

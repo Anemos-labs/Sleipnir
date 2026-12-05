@@ -159,6 +159,7 @@ var absent = map[string]string{
 	"sys.open":   "host rows only", "sys.more": "the row that counts the notices the rate limit held back only (omitempty; TestFeedRowsAreLimited)",
 	"steer.quiet": "optional", "answer.note": "optional",
 	"compact.fallback": "a compaction whose compactor patch could not be used only (omitempty; TestACompactionSaysWhenTheHarnessFoldedIt)",
+	"tool.images":      "a call that returned pictures only (omitempty; TestToolRowsCarryThePicturesTheirCallReturned)",
 }
 
 // Every field the page's reducer reads of an event is in what the server sends, or is listed with the reason it may be absent: the

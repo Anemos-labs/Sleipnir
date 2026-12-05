@@ -181,6 +181,9 @@ type Tool struct {
 	Del     int    `json:"del,omitempty"`
 	TID     string `json:"tid,omitempty"`
 	Mem     string `json:"mem,omitempty"`
+	// Images are the pictures the call returned (a read image, a browser screenshot), by their blob reference: the page shows each
+	// from GET /api/sessions/{id}/images/{ref}. At most maxToolImages.
+	Images []string `json:"images,omitempty"`
 }
 
 // State is what an agent is doing now. S is one of idle, think, tool, edit, wait, ask, done or stuck; Doing is a one-line account of
