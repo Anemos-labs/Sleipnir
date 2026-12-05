@@ -46,3 +46,22 @@ test('a replayed session\'s pictures come from the recorded session\'s own store
   assert.equal(img.getAttribute('src'), '/api/recorded/' + SID + '/images/' + REF, 'served by the recorded route, the replay having no live session');
   assert.deepEqual(L.errors, []);
 });
+
+test('a followed session\'s pictures come from the recorded session\'s own store', async () => {
+  const SID = '20261205-170000-fedcba';
+  const events = [
+    { seq: 1, t: 1, k: 'say', who: 'you', text: 'look' },
+    { seq: 2, t: 2, k: 'tool', id: 'main', name: 'Browser', arg: 'screenshot', out: 'shot', ok: true, images: [REF] },
+  ];
+  const L = await boot({ route: (m, p) => m === 'POST' && p === '/api/recorded/' + SID + '/watch' ? { tab: { id: 'w-' + SID, sid: SID, name: 'followed' } }
+    : p.startsWith('/api/recorded/' + SID + '/events') ? { events, next: null } : undefined });
+  await L.step(1);
+  const r = await L.SL.act.openRecorded(SID, { follow: true }).done; assert.notEqual(r && r.ok, false);
+  await L.step(3);
+  const S = L.SL.sessions.get('w-' + SID); assert.ok(S && S.follow && S.recorded, 'a followed tab');
+  L.SL.act.switchSession(S.id); await L.step(2);
+  const img = L.doc.querySelectorAll('#talk .msg.toolimg img')[0];
+  assert.ok(img, 'the picture is shown in the followed session');
+  assert.equal(img.getAttribute('src'), '/api/recorded/' + SID + '/images/' + REF, 'served by the recorded route, the followed tab having no live session');
+  assert.deepEqual(L.errors, []);
+});
