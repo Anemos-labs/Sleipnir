@@ -3,6 +3,7 @@
 // session tabs', the palette's and the views' all run) against a fake fetch and a fake event stream. Nothing waits for time: the page's
 // timers and clock are moved by the test.
 import fs from 'node:fs';
+import { inspect } from 'node:util';
 import path from 'node:path';
 import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
@@ -116,8 +117,23 @@ export class FakeEvent {
   stopPropagation() { this._stop = true; }
   stopImmediatePropagation() { this._stop = true; this._now = true; }
 }
+/** Make o's own properties keys non-enumerable (they stay writable): the links of a node to the rest of the page. node:assert prints
+ *  the values it compares with their enumerable properties, up to 1000 levels deep and past any custom printer; a node whose parent,
+ *  document and children were enumerable printed the whole page from every node, and one failing assert.equal of two elements grew to
+ *  tens of GB and froze the machine. Hidden, a node prints as its own small fields. */
+function hide(o, ...keys) { for (const k of keys) if (Object.prototype.hasOwnProperty.call(o, k)) Object.defineProperty(o, k, { enumerable: false, writable: true, configurable: true, value: o[k] }); }
 class Target {
-  constructor() { this._ls = []; }
+  constructor() { this._ls = []; hide(this, '_ls'); }
+  /** A node printed (a failed assertion's message, console.log) is its tag, id and classes, never the tree around it: every node links
+   *  to its parent, its document and from there to the whole page, and node:assert prints the values it compares up to 1000 levels
+   *  deep, which for one failing assert.equal of two elements grew to tens of GB and froze the machine. */
+  [inspect.custom]() {
+    if (this.nodeType === 9) return '#document';
+    if (this.nodeType === 3) return '#text ' + JSON.stringify(String(this.data || '').slice(0, 40));
+    if (this.nodeType !== 1) return '#fragment';
+    const id = this.getAttribute && this.getAttribute('id'), cls = this.getAttribute && this.getAttribute('class');
+    return '<' + this.localName + (id ? '#' + id : '') + (cls ? '.' + String(cls).trim().split(/\s+/).join('.') : '') + '>';
+  }
   addEventListener(type, fn, opts) { const capture = typeof opts === 'boolean' ? opts : !!(opts && opts.capture); if (!this._ls.some(l => l.type === type && l.fn === fn && l.capture === capture)) this._ls.push({ type, fn, capture }); }
   removeEventListener(type, fn, opts) { const capture = typeof opts === 'boolean' ? opts : !!(opts && opts.capture); this._ls = this._ls.filter(l => !(l.type === type && l.fn === fn && l.capture === capture)); }
   _fire(ev, phase) {
@@ -146,7 +162,7 @@ class El extends Target {
     });
     this.classList = { add: (...c) => self._cls(s => c.forEach(x => s.add(x))), remove: (...c) => self._cls(s => c.forEach(x => s.delete(x))), contains: c => self._classes().has(c), toggle(c, force) { let on; self._cls(s => { on = force === undefined ? !s.has(c) : !!force; if (on) s.add(c); else s.delete(c); }); return on; } };
     this.dataset = new Proxy({}, { get: (_, k) => typeof k === 'string' && self._attrs.has('data-' + kebab(k)) ? self._attrs.get('data-' + kebab(k)) : undefined, set: (_, k, v) => { self.setAttribute('data-' + kebab(String(k)), v); return true; }, has: (_, k) => self._attrs.has('data-' + kebab(String(k))) });
-    if (this.localName === 'template') this.content = new Frag(doc);
+    if (this.localName === 'template') this.content = linksHidden(new Frag(doc));
   }
   _up() { return this.parentNode; }
   _log(what) { if (this.isConnected) LOG.rows.push(label(this) + ' ' + what); }
@@ -226,6 +242,8 @@ class El extends Target {
   click() { this.dispatchEvent(new FakeEvent('click', { bubbles: true })); }
   scrollIntoView() {} scrollTo() {} setPointerCapture() {} releasePointerCapture() {}
 }
+/** n with its links to the rest of the page hidden from printing (hide). */
+const linksHidden = n => { hide(n, 'ownerDocument', 'parentNode', 'childNodes', '_attrs', 'style', 'classList', 'dataset'); return n; };
 class Text extends Target {
   constructor(doc, data) { super(); this.ownerDocument = doc; this.nodeType = 3; this.data = data; this.parentNode = null; }
   get textContent() { return this.data; } set textContent(v) { this.data = String(v); }
@@ -266,12 +284,13 @@ class Doc extends Target {
     super(); this.nodeType = 9; this.readyState = 'complete'; this.hidden = false; this.title = 'Sleipnir Web'; this.parentNode = null; this.childNodes = []; this.win = win;
     this.documentElement = this.createElement('html'); this.documentElement.parentNode = this; this.childNodes.push(this.documentElement);
     this.body = this.createElement('body'); this.documentElement.appendChild(this.body, true); this.activeElement = this.body;
+    hide(this, 'parentNode', 'childNodes', 'win', 'documentElement', 'body', 'activeElement');
   }
   _up() { return this.win; }
-  createElement(t) { return new El(this, t, null); }
-  createElementNS(ns, t) { return new El(this, t, ns || null); }
-  createTextNode(s) { return new Text(this, String(s)); }
-  createDocumentFragment() { return new Frag(this); }
+  createElement(t) { return linksHidden(new El(this, t, null)); }
+  createElementNS(ns, t) { return linksHidden(new El(this, t, ns || null)); }
+  createTextNode(s) { return linksHidden(new Text(this, String(s))); }
+  createDocumentFragment() { return linksHidden(new Frag(this)); }
   getElementById(id) { return this.documentElement.querySelector('#' + id); }
   querySelector(s) { return this.documentElement.querySelector(s); }
   querySelectorAll(s) { return this.documentElement.querySelectorAll(s); }

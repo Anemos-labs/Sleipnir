@@ -37,6 +37,12 @@ type ModelsView struct {
 	// Embedders are the embedding models of the providers that have a key, by reference: what the embedder role (the lesson
 	// memory's search by meaning) can run on. The filter of Models does not narrow them.
 	Embedders []string `json:"embedders"`
+	// Rerankers are the reranking models of the providers that have a key, by reference: what the reranker role can run on. The
+	// filter of Models does not narrow them.
+	Rerankers []string `json:"rerankers"`
+	// Vision are the chat models of the providers that have a key that take images (or whose catalogue does not say), by reference:
+	// what the vision role, which describes pictures for text-only models, can run on. The filter of Models does not narrow them.
+	Vision    []string `json:"vision"`
 	Efforts   []string `json:"efforts"`
 	FetchedAt int64    `json:"fetchedAt"`
 	// Saved are the default models a new session reads, by role ("default" for models.default, then each service role of

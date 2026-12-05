@@ -232,7 +232,22 @@
 
     /** the options of a model select: every model of the catalogue, with cur first when the catalogue does not have it; blank names the
      *  first option ('' value) when there is one (a service role that runs on the session's model) */
-    const modelOpts = (cur, blank) => (blank ? '<option value=""' + (cur ? '' : ' selected') + '>' + esc(blank) + '</option>' : '') + (cur && !D.models.some(mm => mm.ref === cur) ? '<option selected>' + esc(cur) + '</option>' : '') + D.models.map(mm => '<option' + (mm.ref === cur ? ' selected' : '') + '>' + esc(mm.ref) + '</option>').join('');
+    const modelOpts = (cur, blank, refs, none) => { const l = refs || D.models.map(mm => mm.ref);
+      return (blank ? '<option value=""' + (cur ? '' : ' selected') + '>' + esc(blank) + '</option>' : '') + (cur && l.indexOf(cur) < 0 ? '<option selected>' + esc(cur) + '</option>' : '') +
+        (!l.length && none ? '<option disabled>' + esc(none) + '</option>' : '') + l.map(r => '<option' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join(''); };
+    /** the models a service role can run on: the embedder an embedding model, the reranker a reranking model, the vision role a model
+     *  that takes images; every other role a chat model of the catalogue. null is the catalogue's chat models. */
+    const ROLE_KIND = { embedder: ['embedders', 'no embedding model: no provider with a key offers one'], reranker: ['rerankers', 'no reranking model: no provider with a key offers one'], vision: ['vision', 'no model that takes images: no provider with a key offers one'] };
+    const roleRefs = r => ROLE_KIND[r] ? (D[ROLE_KIND[r][0]] || []) : null;
+    /** what a service role does with no model of its own: the first option of its list */
+    const ROLE_UNSET = { compactor: 'each agent’s own model', judge: 'the session’s model', fallback: 'none', embedder: 'none: search by keyword', reranker: 'none', vision: 'none: each agent’s own model' };
+    /** a role's first choice: what it does with no model of its own; the memory roles' depends on memory.semantic (provider: the
+     *  provider's own model of that kind when its catalogue lists one; off: the roles are not used) */
+    const roleUnset = r => { const sem = D.memorySemantic || 'roles';
+      if ((r === 'embedder' || r === 'reranker') && sem === 'off') return 'none: memory search is by keyword (memory.semantic is off)';
+      if (r === 'embedder' && sem === 'provider') return 'the provider’s embedding model, if it lists one; else search by keyword';
+      if (r === 'reranker' && sem === 'provider') return 'the provider’s reranking model, if it lists one; else none';
+      return ROLE_UNSET[r] || 'the session’s model'; };
     B.models = (S, ST) => {
       const st = ST.models, favs = G.favs || new Set(), all = st.view ? st.view.models : D.models, tgs = targetsOf(); if (!tgs.some(t => t[0] === st.role)) st.role = 'default';
       const tm = targetModel(S, st.role), cur = tm.cur, shown = tm.shown, rows = modelRows(all, st, favs), tgName = roleName(st.role);
@@ -252,7 +267,7 @@
     B.roles = (S, ST) => {
       const ef = ST.eff[S.id] || {}, desc = r => ((D.serviceRoles || []).find(x => x.name === r) || {}).desc || '';
       const rowsH = ALL_ROLES().map(r => { const now = curModel(S, r), cur = shownModel(S, r), pend = cur !== now, unk = cur && (D.model(cur) || {}).in == null;
-        return '<tr' + (pend ? ' class="pend"' : '') + '><td class="bright" style="width:130px"><b>' + esc(roleName(r)) + '</b></td><td class="dim">' + esc(r === 'default' ? 'the main agent, and the child agents the delegation policy leaves on it' : desc(r)) + '</td><td><select data-role="' + esc(r) + '" aria-label="model for ' + esc(roleName(r)) + '">' + modelOpts(cur, r === 'default' ? '' : 'the session’s model') + '</select>' + (pend ? ' ' + tag('now ' + (now || 'the session’s model'), 'warm', 'runs on it until the changes are applied') : '') + (unk ? ' ' + tag('price unknown', 'warm') : '') + '</td></tr>'; }).join('');
+        return '<tr' + (pend ? ' class="pend"' : '') + '><td class="bright" style="width:130px"><b>' + esc(roleName(r)) + '</b></td><td class="dim">' + esc(r === 'default' ? 'the main agent, and the child agents the delegation policy leaves on it' : desc(r)) + '</td><td><select data-role="' + esc(r) + '" aria-label="model for ' + esc(roleName(r)) + '">' + modelOpts(cur, r === 'default' ? '' : roleUnset(r), roleRefs(r), ROLE_KIND[r] && ROLE_KIND[r][1]) + '</select>' + (pend ? ' ' + tag('now ' + (now || 'the session’s model'), 'warm', 'runs on it until the changes are applied') : '') + (unk ? ' ' + tag('price unknown', 'warm') : '') + '</td></tr>'; }).join('');
       const applied = ef.applied && ef.applied !== S.meta.effort ? ' · this model: <b>' + esc(ef.applied) + '</b>' : '';
       return card('settings.roles.roles', 'Service roles', cli('models', 'models'), pendingBar(S) + '<table class="tbl"><tbody>' + rowsH + '</tbody></table><p class="stubnote">A service role serves the session rather than an agent: it folds conversations (compactor), rules on a goal (judge), answers when a model fails (fallback), searches the memory by meaning (embedder, reranker) and reads pictures (vision). One left on the session’s model runs on it. Changes wait until you apply them; the session then starts again once and keeps its conversation. <span class="dim mono">--role-model ROLE=MODEL</span></p>' +
         row('Memory search', seg('semmem', SEM_MODES, D.memorySemantic || 'roles', 'Semantic memory'), esc(SEM_HELP[D.memorySemantic || 'roles'] || SEM_HELP.roles) + '; saved in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ' for the sessions started next', '', 'memory.semantic')) +
