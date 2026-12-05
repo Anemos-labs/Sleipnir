@@ -52,6 +52,13 @@ test('the change of an edit with several edits, of a patch and of a write', asyn
   const write = changeOf({ tool: 'write', input: JSON.stringify({ path: 'n.go', content: 'package n\n' }) });
   assert.deepEqual(plain(write.rows), [['+', 'package n']]); assert.match(write.note, /whole file/);
   assert.equal(changeOf({ tool: 'edit', input: 'not json' }), null);
+  // empty text is no line: an empty write says so, an edit that removes its text adds nothing; "\n" stays one blank line
+  assert.deepEqual(plain(changeOf({ tool: 'write', input: JSON.stringify({ path: 'e', content: '' }) }).rows), [['@', 'an empty file']]);
+  assert.deepEqual(plain(changeOf({ tool: 'write', input: JSON.stringify({ path: 'e', content: '\n' }) }).rows), [['+', '']]);
+  assert.deepEqual(plain(changeOf({ tool: 'edit', input: JSON.stringify({ path: 'x', old_string: 'gone', new_string: '' }) }).rows), [['-', 'gone']]);
+  // an edit of 200,000 lines is read whole (no argument spread, which some engines refuse past ~100,000)
+  const huge = changeOf({ tool: 'edit', input: JSON.stringify({ path: 'x', old_string: 'a', new_string: 'b\n'.repeat(200000) }) });
+  assert.equal(huge.rows.length, 200002, "one removed line, 200,000 added, and the newline added at the end");
   // the last line's ending alone changed: said, not hidden behind an unchanged line
   const eol = changeOf({ tool: 'edit', input: JSON.stringify({ path: 'x', old_string: 'a\n', new_string: 'a' }) });
   assert.deepEqual(plain(eol.rows), [[' ', 'a'], ['@', 'the newline at the end removed']]);

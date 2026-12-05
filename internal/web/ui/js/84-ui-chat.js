@@ -114,13 +114,14 @@
    *  a write's content; null when the arguments say nothing of it. */
   function changeOf(d) {
     let inp; try { inp = JSON.parse(d.input || '{}'); } catch (err) { return null; }
-    const lines = t => String(t == null ? '' : t).replace(/\n$/, '').split('\n');
+    /* empty text is no line at all (an empty write, an edit that removes its text); "\n" is one blank line */
+    const lines = t => { const s = String(t == null ? '' : t); return s === '' ? [] : s.replace(/\n$/, '').split('\n'); };
     if (d.tool === 'edit') {
       const pairs = Array.isArray(inp.edits) && inp.edits.length ? inp.edits : [inp];
       const nl = t => /\n$/.test(String(t));
       const out = []; pairs.forEach((p, k) => {
         if (!p || p.old_string == null || p.new_string == null) return; if (k) out.push(['@', '…']);
-        out.push(...lineDiff(lines(p.old_string), lines(p.new_string)));
+        for (const r of lineDiff(lines(p.old_string), lines(p.new_string))) out.push(r);   // not a spread: an edit can have 100,000s of lines
         /* a change of the last line's ending alone draws no changed line: it is said */
         if (nl(p.old_string) !== nl(p.new_string)) out.push(['@', nl(p.new_string) ? 'a newline added at the end' : 'the newline at the end removed']);
       });
@@ -128,7 +129,7 @@
       return out.length ? { rows: out, note: every ? 'every place the old text was found' : '' } : null;
     }
     if (d.tool === 'apply_patch') { const t = inp.patch || inp.input; if (typeof t !== 'string') return null; return { rows: patchRows(lines(t)), note: '' }; }
-    if (d.tool === 'write' && typeof inp.content === 'string') return { rows: lines(inp.content).map(l => ['+', l]), note: 'the whole file as written' };
+    if (d.tool === 'write' && typeof inp.content === 'string') return { rows: inp.content === '' ? [['@', 'an empty file']] : lines(inp.content).map(l => ['+', l]), note: 'the whole file as written' };
     return null;
   }
   const DIFF_MAX = 600;
