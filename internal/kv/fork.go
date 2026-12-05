@@ -26,10 +26,10 @@ import (
 // The instruction rides in the last user message, after the rolling marker (it is
 // billed at the uncached rate once; the marker keeps the parent's prefix cached).
 func ForkPrompt(s *Stack, o RenderOpts, instruction string) *core.Prompt {
-	o.Hot = nil // the live board is irrelevant to compaction and would only cost tokens
+	o.Hot = nil // the live view is irrelevant to compaction and would only cost tokens
 	r := Render(s, o)
 	p := r.Prompt
-	// A turn-scoped system message at the tail is the parent's board view: the
+	// A turn-scoped system message at the tail is the parent's live view: the
 	// compactor does not need it, and the API rejects a system message followed by
 	// a user message, which is what the instruction is. Drop it. It never carries a
 	// cache marker (the rolling one sits on the user message before it), so the

@@ -6,7 +6,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 )
 
-// HotMode says how the always-fresh tail (layer G6: board view, alerts) reaches
+// HotMode says how the always-fresh tail (layer G6: the live view of the plan and the child agents) reaches
 // the model. The right choice depends on what the provider binds to earlier
 // bytes, so it is decided per route (ResolveHot), not per agent.
 type HotMode uint8
@@ -120,7 +120,7 @@ func Steer(text string) core.Block {
 }
 
 // PersonFrame opens a steering block that carries what the person typed while the agent worked (Person). A message of theirs
-// that rode in among tool results, mail and harness notes, unmarked, read as one more line of them: a manager kept on with its
+// that rode in among tool results, mail and harness notes, unmarked, read as one more line of them: an agent kept on with its
 // plan and answered nothing. The text is fixed, so it costs no cache.
 const PersonFrame = "[harness] The person you work for wrote the message below while you were working. It comes before everything else: " +
 	"it overrides your plan, earlier instructions and any harness note, though not the session's permissions. " +

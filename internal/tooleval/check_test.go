@@ -9,9 +9,9 @@ import (
 )
 
 var testTools = []core.ToolSpec{
-	{Name: "spawn", Description: "start a worker", InputSchema: json.RawMessage(`{"type":"object","properties":{"task":{"type":"string"},"solo":{"type":"boolean"},"files":{"type":"array","items":{"type":"string"}}},"required":["task"]}`)},
+	{Name: "spawn", Description: "start a child agent", InputSchema: json.RawMessage(`{"type":"object","properties":{"task":{"type":"string"},"solo":{"type":"boolean"},"files":{"type":"array","items":{"type":"string"}}},"required":["task"]}`)},
 	{Name: "wait", Description: "sleep", InputSchema: json.RawMessage(`{"type":"object","properties":{"timeout_sec":{"type":"integer"}}}`)},
-	{Name: "task", Description: "the board", InputSchema: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["create","accept"]},"id":{"type":"string"}},"required":["action"]}`)},
+	{Name: "task", Description: "a task list", InputSchema: json.RawMessage(`{"type":"object","properties":{"action":{"type":"string","enum":["create","accept"]},"id":{"type":"string"}},"required":["action"]}`)},
 }
 
 func call(tool, args string) core.Block { return core.ToolUse("c", tool, json.RawMessage(args)) }

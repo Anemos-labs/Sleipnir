@@ -40,30 +40,30 @@ func gap(w Workload) time.Duration {
 	return 12 * time.Minute
 }
 
-// managerBill prices one manager request. Both policies pay for a manager; the
+// parentBill prices one request of the parent agent. Both policies pay for a parent; the
 // layered one also carries the shared pin and a larger hot block. briefOut is the
-// output the manager spends writing an assignment.
-func managerBill(r *runner, now time.Duration, layered bool, mgrThread *[]seg, mgrTok *int, eng int, briefOut int) time.Duration {
-	*mgrThread = append(*mgrThread, seg{id: fmt.Sprintf("mgr:%d", len(*mgrThread)), tokens: 300})
-	*mgrTok += 300
+// output the parent spends writing an assignment.
+func parentBill(r *runner, now time.Duration, layered bool, parentThread *[]seg, parentTok *int, eng int, briefOut int) time.Duration {
+	*parentThread = append(*parentThread, seg{id: fmt.Sprintf("parent:%d", len(*parentThread)), tokens: 300})
+	*parentTok += 300
 	var segs []seg
 	var bp []int
 	if layered {
-		segs = []seg{{"G0", r.w.ConstTokens, false}, {"G1", r.w.SharedTokens, false}, {"G2:mgr", 2000, false}, {"G3:mgr", r.w.AssignTokens, false}}
-		segs = append(segs, *mgrThread...)
+		segs = []seg{{"G0", r.w.ConstTokens, false}, {"G1", r.w.SharedTokens, false}, {"G2:parent", 2000, false}, {"G3:parent", r.w.AssignTokens, false}}
+		segs = append(segs, *parentThread...)
 		if r.p.HotMode == kv.HotInline || r.p.HotMode == kv.HotTurnScoped {
-			segs = append(segs, seg{"hot:mgr", 2000, true})
+			segs = append(segs, seg{"hot:parent", 2000, true})
 		}
 		bp = layeredBP(r.p, segs)
 	} else {
-		segs = []seg{{"G0", r.w.ConstTokens, false}, {"goal", r.w.AssignTokens, false}, {"mgr-explore", r.w.ExploreTokens, false}}
-		segs = append(segs, *mgrThread...)
+		segs = []seg{{"G0", r.w.ConstTokens, false}, {"goal", r.w.AssignTokens, false}, {"parent-explore", r.w.ExploreTokens, false}}
+		segs = append(segs, *parentThread...)
 		bp = []int{0, len(segs) - 1}
 	}
 	return r.bill(now, eng, segs, bp, 260+briefOut)
 }
 
-// firstDispatch is when the manager's dispatch response has finished streaming
+// firstDispatch is when the parent's dispatch response has finished streaming
 // and the child agents can start: nobody runs before the plan that spawns them.
 func firstDispatch(start, mttfb time.Duration) time.Duration { return start + mttfb + 8*time.Second }
 
@@ -77,7 +77,7 @@ type NaiveOptions struct {
 }
 
 // Naive models a conventional harness: every subagent has its own growing
-// history cached end to end, is briefed by the manager, and must explore the
+// history cached end to end, is briefed by the parent, and must explore the
 // project to learn it. System prompt and tools are shared (as in real harnesses);
 // project knowledge is not.
 func Naive(w Workload, p Provider, o NaiveOptions) Result {
@@ -86,13 +86,13 @@ func Naive(w Workload, p Provider, o NaiveOptions) Result {
 		name = fmt.Sprintf("naive + summary compaction @%dk", o.CompactAt/1000)
 	}
 	r := newRunner(w, p, name)
-	var mgrThread []seg
-	mgrTok := 0
+	var parentThread []seg
+	parentTok := 0
 	nWaves, per := waves(w)
 	start := time.Duration(0)
 	for wave := 0; wave < nWaves; wave++ {
 		tp := &pool{next: wave * per, total: min((wave+1)*per, w.Tasks)}
-		t0 := firstDispatch(start, managerBill(r, start, false, &mgrThread, &mgrTok, r.cache.route("mgr"), 0))
+		t0 := firstDispatch(start, parentBill(r, start, false, &parentThread, &parentTok, r.cache.route("parent"), 0))
 
 		var actors []*actor
 		for i := 0; i < w.Agents; i++ {
@@ -153,7 +153,7 @@ func Naive(w Workload, p Provider, o NaiveOptions) Result {
 				if done {
 					active = false
 					r.res.Steps += totalSteps
-					managerBill(r, next, false, &mgrThread, &mgrTok, r.cache.route("mgr"), w.BriefTokens)
+					parentBill(r, next, false, &parentThread, &parentTok, r.cache.route("parent"), w.BriefTokens)
 				}
 				return false, next
 			}
@@ -326,14 +326,14 @@ func Layered(w Workload, p Provider, o LayeredOptions) Result {
 		return fmt.Sprintf("G/%d", agentIdx%shards), fmt.Sprintf("G/%d|R:worker", agentIdx%shards)
 	}
 
-	var mgrThread []seg
-	mgrTok := 0
+	var parentThread []seg
+	parentTok := 0
 	nWaves, per := waves(w)
 	start := time.Duration(0)
 	for wave := 0; wave < nWaves; wave++ {
 		tp := &pool{next: wave * per, total: min((wave+1)*per, w.Tasks)}
-		mttfb := managerBill(r, start, true, &mgrThread, &mgrTok, route(0, "mgr"), w.AssignTokens)
-		// The manager's request primes the constitution and shared pin on its own
+		mttfb := parentBill(r, start, true, &parentThread, &parentTok, route(0, "parent"), w.AssignTokens)
+		// The parent's request primes the constitution and shared pin on its own
 		// engine; other shards still have to prime theirs.
 		mShared, _ := gateKeys(0)
 		gate.touch(mShared, start, mttfb)
@@ -476,7 +476,7 @@ func Layered(w Workload, p Provider, o LayeredOptions) Result {
 				if p.HotMode != kv.HotPersist {
 					hot = w.HotTokens // inline (or turn-scoped): the uncached tail, every request
 				} else if forceHot || sinceHot >= hotEvery {
-					// Persist on change: the board rides in the user turn as a frozen block,
+					// Persist on change: the live view rides in the user turn as a frozen block,
 					// with the task and then every few steps; it stays in the thread until a
 					// commit folds it.
 					hotSeq++
@@ -511,7 +511,7 @@ func Layered(w Workload, p Provider, o LayeredOptions) Result {
 				if si >= total {
 					active = false
 					r.res.Steps += total
-					managerBill(r, next, true, &mgrThread, &mgrTok, route(0, "mgr"), w.AssignTokens)
+					parentBill(r, next, true, &parentThread, &parentTok, route(0, "parent"), w.AssignTokens)
 				}
 				return false, next
 			}

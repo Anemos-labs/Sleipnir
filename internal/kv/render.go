@@ -12,7 +12,7 @@ const RendererVersion = "sleipnir-kv/3"
 // RenderOpts are the per-request inputs to Render that are not part of the
 // agent's persistent stack.
 type RenderOpts struct {
-	// Hot is the always-fresh tail (board view, mailbox headers) in HotInline
+	// Hot is the always-fresh tail (the live view) in HotInline
 	// mode: rendered after the last cache breakpoint and never persisted. In the
 	// other modes the hot text lives in the thread and Hot is ignored.
 	Hot []core.Block

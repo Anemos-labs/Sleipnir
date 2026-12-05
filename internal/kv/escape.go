@@ -187,9 +187,9 @@ func SectionKey(key string) (string, bool) {
 }
 
 // GuardFrame defuses the structural tags inside a harness-written frame such as the
-// hot view ("<live board="v12">...</live>") while keeping the frame's own opening and
-// closing tags. The interior of such a frame is assembled from board state that
-// other agents wrote; whatever sanitising the assembler did, the frame the model
+// live view ("<live agents>...</live>") while keeping the frame's own opening and
+// closing tags. The interior of such a frame is assembled from state that other
+// agents wrote (a child's name); whatever sanitising the assembler did, the frame the model
 // receives has exactly one opening and one closing tag. Text that is not a single
 // well-formed frame is escaped whole. Text without a forged tag comes back unchanged.
 func GuardFrame(text, tag string) string {

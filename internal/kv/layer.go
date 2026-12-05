@@ -11,7 +11,7 @@
 //	G3 notes                  one agent's tenured facts/decisions
 //	G4 spine                  one agent's append-only one-line history
 //	G5 thread                 verbatim recent turns, append-only
-//	G6 hot                    always-fresh board/mailbox view (see HotMode)
+//	G6 hot                    always-fresh live view: plan, child agents (see HotMode)
 //
 // Pins and spine are labelled context, not instructions: only G0 is rendered in
 // the system role, so text distilled from untrusted tool output never gains

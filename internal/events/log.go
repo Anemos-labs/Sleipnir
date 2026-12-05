@@ -1,7 +1,7 @@
 // Package events is Sleipnir's source of truth: an append-only, ordered log of
 // everything that happens in a session, plus a content-addressed blob store.
 //
-// Every other structure (transcripts, layer versions, the task board, mailboxes,
+// Every other structure (transcripts, layer versions, the agent tree,
 // cost reports, training exports) is either written through this log or can be
 // re-derived from it. That single decision buys crash recovery, resume,
 // deterministic replay for offline cache-policy simulation, and training data

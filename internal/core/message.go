@@ -196,7 +196,7 @@ type ToolSpec struct {
 
 	// Scheduling hints for the harness; never rendered to the model. ReadOnly:
 	// the tool changes nothing. NoTreeWrites: the tool changes no file of the
-	// work tree, though it may change other state (a team's board, its mail).
+	// work tree, though it may change other state (child agents, a browser tab).
 	ReadOnly     bool `json:"-"`
 	NoTreeWrites bool `json:"-"`
 }

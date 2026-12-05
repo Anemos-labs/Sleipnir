@@ -50,8 +50,8 @@ func TestBuiltinCasesFitTheBuild(t *testing.T) {
 		if c.Goal != "" && !promptHas(p, c.Goal) {
 			t.Errorf("%s: the goal is not in the prompt", c.ID)
 		}
-		if c.Board != "" && !promptHas(p, c.Board) {
-			t.Errorf("%s: the board is not in the prompt", c.ID)
+		if c.Live != "" && !promptHas(p, c.Live) {
+			t.Errorf("%s: the live view is not in the prompt", c.ID)
 		}
 		for _, r := range append(append(append([]Rule{}, c.Expect.Any...), c.Expect.All...), c.Expect.None...) {
 			tl, ok := tools[r.Tool]

@@ -36,17 +36,17 @@ type Case struct {
 	// there: what a falling pass rate has lost.
 	Source  string `json:"source,omitempty"`
 	Failure string `json:"failure,omitempty"`
-	// Goal replaces the base prompt's objective; Board replaces its live view (the "<live ...>" block), when it has one.
-	Goal  string `json:"goal,omitempty"`
-	Board string `json:"board,omitempty"`
+	// Goal replaces the base prompt's objective; Live replaces its live view (the "<live ...>" block), when it has one.
+	Goal string `json:"goal,omitempty"`
+	Live string `json:"live,omitempty"`
 	// Turns follow the base messages, in order.
 	Turns []Turn `json:"turns,omitempty"`
-	// Prompt is a recorded prompt played as it was (Harvest): the base, Goal, Board and Turns are not used.
+	// Prompt is a recorded prompt played as it was (Harvest): the base, Goal, Live and Turns are not used.
 	Prompt *core.Prompt `json:"prompt,omitempty"`
 	Expect Expect       `json:"expect"`
 }
 
-// Turn is one step of a case's history. Exactly one of its parts is set: a user message (harness text: a live board, a
+// Turn is one step of a case's history. Exactly one of its parts is set: a user message (harness text: a live view, a
 // notice, mail), an assistant turn (its text and its calls), or the results of the assistant's last calls, in order.
 type Turn struct {
 	User      string   `json:"user,omitempty"`

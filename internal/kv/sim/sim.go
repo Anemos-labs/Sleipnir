@@ -55,14 +55,14 @@ type Provider struct {
 func (p Provider) WithHot(m kv.HotMode) Provider {
 	p.HotMode = m
 	if m == kv.HotPersist {
-		p.Name += ", preserved thinking (hot board persisted on change)"
+		p.Name += ", preserved thinking (live view persisted on change)"
 	}
 	return p
 }
 
 // AnthropicPreserved is Anthropic() on a model that enforces preserved thinking
 // (Fable 5.1, Opus 5.5, Sonnet 5.5): an inline hot tail would void every thinking
-// signature, so the board is persisted on change.
+// signature, so the live view is persisted on change.
 func AnthropicPreserved() Provider { return Anthropic().WithHot(kv.HotPersist) }
 
 // Anthropic returns an explicit-breakpoint provider with 5-minute TTL.
@@ -112,7 +112,7 @@ type Workload struct {
 
 	// Without a shared pin, a fresh agent must learn the project by reading:
 	// ExploreSteps extra tool calls returning ExploreTokens in total, on top of the
-	// task's own work steps, and a manager-written brief of BriefTokens.
+	// task's own work steps, and a parent-written brief of BriefTokens.
 	ExploreTokens int
 	ExploreSteps  int
 	BriefTokens   int

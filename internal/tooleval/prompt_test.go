@@ -15,14 +15,14 @@ func testBase() *core.Prompt {
 		System:      []core.Block{core.Text("system")},
 		Breakpoints: []core.Breakpoint{{}},
 		Messages: []core.Message{{Role: core.RoleUser, Blocks: []core.Block{
-			core.Text("<role-context>manager</role-context>"), core.Text(baseGoal), core.Text("<live board=\"v1\">\n</live>"),
+			core.Text("<role-context>main</role-context>"), core.Text(baseGoal), core.Text("<live agents>\n</live>"),
 		}}},
 	}
 }
 
 func TestBuildPlaysTheTurnsOnTheBase(t *testing.T) {
 	base := testBase()
-	c := Case{ID: "x", Goal: "Ship it.", Board: "<live board=\"v9\">T1 todo</live>", Turns: []Turn{
+	c := Case{ID: "x", Goal: "Ship it.", Live: "<live agents>\n- parser (code, m): running\n</live>", Turns: []Turn{
 		{Assistant: "looking", Calls: []Call{{Tool: "task", Args: json.RawMessage(`{"action":"create"}`)}, {Tool: "wait"}}},
 		{Results: []Result{{Text: "created T1"}, {Text: "timed out", Error: true}}},
 		{User: "<notice>hi</notice>"},
@@ -35,8 +35,8 @@ func TestBuildPlaysTheTurnsOnTheBase(t *testing.T) {
 		t.Fatalf("messages: %+v", p.Messages)
 	}
 	first := p.Messages[0].Blocks
-	if first[1].Text != "Ship it." || first[2].Text != c.Board {
-		t.Fatalf("goal and board not in place: %+v", first)
+	if first[1].Text != "Ship it." || first[2].Text != c.Live {
+		t.Fatalf("goal and live view not in place: %+v", first)
 	}
 	calls := p.Messages[1].Blocks
 	if calls[0].Text != "looking" || calls[1].ToolName != "task" || string(calls[2].Input) != `{}` {
