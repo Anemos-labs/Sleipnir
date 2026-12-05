@@ -13,6 +13,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/web/translate"
+	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
 // A recorded session's pictures (attached by a person, returned by a tool) are served to its replayed or followed tab from the
@@ -55,15 +56,11 @@ func TestRecordedSessionsServeTheirPictures(t *testing.T) {
 	}
 }
 
-// The whole way of a picture a tool returned, in a replay: the session's log names its blob in tool.result, the replay of the log
-// (the real translator) carries it on the tool row, and the recorded route serves that blob as the PNG it is.
-func TestAToolsPictureIsServedThroughTheReplayOfItsLog(t *testing.T) {
-	rg := newRig(t, func(o *Options) {
-		o.Replay = func(ctx context.Context, dir string) ([]json.RawMessage, error) {
-			return translate.Replay(ctx, dir, translate.Config{Tab: "recorded"})
-		}
-	})
-	dir := filepath.Join(rg.state, "sessions", sidOld)
+// imageSession writes the recorded session id: a log whose read call returned a picture (tool.result names its blob) and the blob
+// store holding it; it returns the picture's bytes and its ref.
+func imageSession(t *testing.T, rg *rig, id string) ([]byte, string) {
+	t.Helper()
+	dir := filepath.Join(rg.state, "sessions", id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -95,20 +92,75 @@ func TestAToolsPictureIsServedThroughTheReplayOfItsLog(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	page := decode[struct {
-		Events []map[string]any `json:"events"`
-	}](t, rg.do(req{method: "GET", path: "/api/recorded/" + sidOld + "/events"}))
-	var ref string
-	for _, e := range page.Events {
+	return png, string(pic)
+}
+
+// toolImage is the single picture ref of a tool row among evs (UI events as JSON objects), or "".
+func toolImage(evs []map[string]any) string {
+	for _, e := range evs {
 		if l, ok := e["images"].([]any); ok && e["k"] == "tool" && len(l) == 1 {
-			ref, _ = l[0].(string)
+			s, _ := l[0].(string)
+			return s
 		}
 	}
-	if ref != string(pic) {
-		t.Fatalf("the replayed tool row names %q, want %s: %v", ref, pic, page.Events)
-	}
-	w := rg.do(req{method: "GET", path: "/api/recorded/" + sidOld + "/images/" + ref})
+	return ""
+}
+
+// fetchPicture fetches ref through the recorded route and checks it is png.
+func fetchPicture(t *testing.T, rg *rig, id, ref string, png []byte) {
+	t.Helper()
+	w := rg.do(req{method: "GET", path: "/api/recorded/" + id + "/images/" + ref})
 	if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" || !bytes.Equal(w.Body.Bytes(), png) {
 		t.Fatalf("the picture through the recorded route: %d %q %d bytes", w.Code, w.Header().Get("Content-Type"), w.Body.Len())
 	}
+}
+
+// The whole way of a picture a tool returned, in a replay: the session's log names its blob in tool.result, the replay of the log
+// (the real translator) carries it on the tool row, and the recorded route serves that blob as the PNG it is.
+func TestAToolsPictureIsServedThroughTheReplayOfItsLog(t *testing.T) {
+	rg := newRig(t, func(o *Options) {
+		o.Replay = func(ctx context.Context, dir string) ([]json.RawMessage, error) {
+			return translate.Replay(ctx, dir, translate.Config{Tab: "recorded"})
+		}
+	})
+	png, pic := imageSession(t, rg, sidOld)
+	page := decode[struct {
+		Events []map[string]any `json:"events"`
+	}](t, rg.do(req{method: "GET", path: "/api/recorded/" + sidOld + "/events"}))
+	if ref := toolImage(page.Events); ref != pic {
+		t.Fatalf("the replayed tool row names %q, want %s: %v", ref, pic, page.Events)
+	}
+	fetchPicture(t, rg, sidOld, pic, png)
+}
+
+// The same in a followed session: watching the log (the real follower) publishes the tool row with the picture's ref, which the
+// recorded route serves as the PNG it is.
+func TestAToolsPictureIsServedThroughTheFollowOfItsLog(t *testing.T) {
+	rg := newRig(t, func(o *Options) {
+		o.Follow = func(ctx context.Context, tab, dir string, publish func(wire.Frame)) error {
+			return translate.FollowDir(ctx, translate.Config{Tab: tab, Publish: publish}, dir)
+		}
+	})
+	png, pic := imageSession(t, rg, sidOld)
+	if w := rg.do(req{method: "POST", path: "/api/recorded/" + sidOld + "/watch"}); w.Code != http.StatusCreated {
+		t.Fatalf("watch: %d %s", w.Code, w.Body.String())
+	}
+	var ref string
+	for deadline := time.Now().Add(10 * time.Second); ref == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		var evs []map[string]any
+		for _, f := range rg.host.framesOf("ev") {
+			if d, ok := f.Data.(wire.EvFrame); ok {
+				var e map[string]any
+				if json.Unmarshal(d.Ev, &e) == nil {
+					evs = append(evs, e)
+				}
+			}
+		}
+		ref = toolImage(evs)
+	}
+	if ref != pic {
+		t.Fatalf("the followed tool row names %q, want %s", ref, pic)
+	}
+	fetchPicture(t, rg, sidOld, ref, png)
+	_ = rg.do(req{method: "DELETE", path: "/api/recorded/" + sidOld + "/watch"})
 }
