@@ -1619,10 +1619,14 @@ func TestAChildCancelledWhileConnectingIsNotPrompted(t *testing.T) {
 // A session's files go once the tree is shut down: a Sleipnir child whose turn was cancelled has finished that turn by then, even when
 // its tool takes a moment to stop, rather than writing on after the caller's cancelled request returned.
 func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
-	r, _ := lingeringChild(t, 400*time.Millisecond)
+	r, id := lingeringChild(t, 400*time.Millisecond)
+	start := time.Now()
 	r.tree.Shutdown(context.Background())
 	if n := blockEnded.Load(); n != 1 {
-		t.Fatalf("Shutdown returned while the child's turn was still running (%d tool calls ended)", n)
+		// where the cancel went: the child's state and last step, and whether Shutdown waited out the stop grace
+		st := r.tree.Status("main", []string{id}, false)
+		t.Fatalf("Shutdown returned after %s while the child's turn was still running (%d tool calls ended); child: %+v",
+			time.Since(start).Round(time.Millisecond), n, st)
 	}
 }
 
