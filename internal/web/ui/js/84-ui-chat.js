@@ -194,8 +194,8 @@
     const atEdge = () => { const s = scroller(); return s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
     L.toEdge = () => { if (opts.noScroll) return; const s = scroller(); L.programmatic = true; s.scrollTop = s.scrollHeight; requestAnimationFrame(() => { L.programmatic = false; }); };
     if (!opts.noScroll) {
-      el.addEventListener('scroll', () => { if (!L.programmatic) { L.stick = atEdge(); if (L.stick) { L.newCount = 0; if (opts.onAdd) opts.onAdd(0); } } });
-      el.addEventListener('wheel', () => { L.programmatic = false; }, { passive: true });
+      scroller().addEventListener('scroll', () => { if (!L.programmatic) { L.stick = atEdge(); if (L.stick) { L.newCount = 0; if (opts.onAdd) opts.onAdd(0); } } });
+      scroller().addEventListener('wheel', () => { L.programmatic = false; }, { passive: true });
     }
     /** The open group of steps that row e joins: the last one when nothing was said since, else a new one at the end. */
     function groupFor(e, S) {

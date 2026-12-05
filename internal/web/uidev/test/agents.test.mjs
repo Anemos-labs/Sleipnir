@@ -5,7 +5,7 @@
 // cards open). ctrl+g shows and hides the panel on that tab, wherever the focus is.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boot } from './pagedom.mjs';
+import { boot, FakeEvent } from './pagedom.mjs';
 
 const txt = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
 const ROSTER = [
@@ -74,22 +74,68 @@ test('a card says the child\'s state, its work, its model, its last line while i
   assert.deepEqual(L.errors, []);
 });
 
-test('a card opens from its head: the task, its own transcript, its child\'s card inside it; nothing in it takes typing', async () => {
-  const L = await page(), c = card(L, 'cat'), h = c.querySelector('.ac-h');
-  assert.equal(h.getAttribute('aria-expanded'), 'false'); assert.equal(c.querySelector('.ac-b').hidden, true);
+test('a card opens its child in a pane of its own: the task, its transcript, its children\'s cards; back is the conversation where it was', async () => {
+  const L = await page(), S = L.SL.sessions.active, c = card(L, 'cat'), h = c.querySelector('.ac-h');
+  assert.match(h.getAttribute('aria-label'), /Open it in a pane of its own/);
+  assert.equal(L.$('#agentPane').hidden, true);
   h.click(); await L.step(1);
-  assert.equal(h.getAttribute('aria-expanded'), 'true'); assert.equal(c.querySelector('.ac-b').hidden, false);
-  assert.match(txt(c.querySelector('.ac-task')), /Task ?write the catalogue/); assert.match(txt(c.querySelector('.ac-task')), /Role ?you own api\/catalog/);
-  assert.match(txt(c.querySelector('.ac-log')), /Writing the handler\./, 'its own prose');
-  const inner = card(L, 'tests', c);
-  assert.ok(inner, 'its child is a card inside it'); assert.ok(inner.closest('.ac-log'), 'where its spawn row was');
-  assert.equal(L.doc.querySelectorAll('#talk .acard[data-agent="tests"]').length, 1);
-  assert.equal(L.doc.querySelectorAll('#talk .msg.say').filter(m => /Writing the handler/.test(txt(m))).length, 1, 'the child\'s prose is not in the conversation');
+  const P = L.$('#agentPane');
+  assert.equal(P.hidden, false); assert.ok(L.$('#chat').classList.contains('focus'), 'the conversation and its message box give way');
+  assert.equal(S.ui.focus, 'cat'); assert.equal(L.SL.agents.focused, 'cat');
+  assert.match(txt(P.querySelector('.ap-head')), /cat ?code ?big ?Running ?1 agent/);
+  assert.match(txt(P.querySelector('.ap-path')), /Main agent ?› ?cat/);
+  assert.match(txt(P.querySelector('.ac-task')), /Task ?write the catalogue/); assert.match(txt(P.querySelector('.ac-task')), /Role ?you own api\/catalog/);
+  assert.match(txt(P.querySelector('.ac-log')), /Writing the handler\./, 'its own prose');
+  const inner = card(L, 'tests', P);
+  assert.ok(inner, 'its child is a card in its pane');
+  assert.equal(P.querySelectorAll('input, textarea, select, [contenteditable]').length, 0, 'a child is observed, never steered');
+  // a child's card in the pane opens that child's own pane; the path goes back up
   inner.querySelector('.ac-h').click(); await L.step(1);
-  assert.match(txt(inner.querySelector('.ac-log')), /Read ?api\/catalog\/items\.go/, 'the grandchild\'s tool call is in its own card');
-  assert.equal(c.querySelectorAll('input, textarea, select, [contenteditable]').length, 0, 'a child is observed, never steered');
-  h.click(); await L.step(1);
-  assert.equal(h.getAttribute('aria-expanded'), 'false'); assert.equal(card(L, 'tests'), null, 'closed, its transcript leaves the page');
+  assert.equal(S.ui.focus, 'tests');
+  assert.match(txt(P.querySelector('.ap-path')), /Main agent ?› ?cat ?› ?tests/);
+  assert.match(txt(P.querySelector('.ac-log')), /Read ?api\/catalog\/items\.go/, 'the grandchild\'s tool call is in its own pane');
+  P.querySelector('[data-ap-go="cat"]').click(); await L.step(1);
+  assert.equal(S.ui.focus, 'cat', 'a parent of the path opens it');
+  // back: the conversation as it was, its message box again
+  P.querySelector('.ap-back').click(); await L.step(1);
+  assert.equal(P.hidden, true); assert.ok(!L.$('#chat').classList.contains('focus')); assert.equal(S.ui.focus, '');
+  assert.ok(card(L, 'cat'), 'the card is where it was'); assert.equal(c.querySelector('.ac-b').hidden, true, 'nothing opened inside the conversation');
+  // Esc in the pane goes back too
+  h.click(); await L.step(1); assert.equal(P.hidden, false);
+  P.querySelector('.ap-body').dispatchEvent(new FakeEvent('keydown', { bubbles: true, key: 'Escape' })); await L.step(1);
+  assert.equal(P.hidden, true, 'Esc closed it');
+  assert.deepEqual(L.errors, []);
+});
+
+test('the pane keeps the focus on its path when its child changes; the conversation\'s ways in leave the pane', async () => {
+  const L = await page(), S = L.SL.sessions.active, P = L.$('#agentPane');
+  L.SL.agents.open('tests'); await L.step(1);
+  const link = P.querySelector('[data-ap-go="cat"]');
+  await send(L, 'agent', { id: 'tests', s: 'idle', turns: 1, report: 'tables pass' }); await L.step(1);
+  assert.match(txt(P.querySelector('.ap-head')), /Done/);
+  assert.ok(P.querySelector('[data-ap-go="cat"]') === link, 'the path\'s links are the same elements: a status change keeps the focus on one');
+  // Show where it started: the conversation comes back with the card
+  L.SL.agents.reveal('cat'); await L.step(1);
+  assert.equal(S.ui.focus, '', 'the pane gave way'); assert.equal(P.hidden, true);
+  // the message box: a way to write to the main agent leaves the pane
+  L.SL.agents.open('cat'); await L.step(1); assert.equal(P.hidden, false);
+  L.SL.ui.messageManager('About cat: '); await L.step(1);
+  assert.equal(P.hidden, true, 'writing to the main agent shows the message box'); assert.equal(L.$('#input').value, 'About cat: ');
+  // the main agent's row of the Agents tab, from another page, is the conversation
+  L.SL.agents.open('cat'); await L.step(1);
+  L.SL.views.show('plugins'); await L.step(0.5); L.SL.ui.panel.show('agents'); await L.step(0.5);
+  L.doc.querySelectorAll('#panelBody .at-row')[0].click(); await L.step(0.5);
+  assert.equal(L.SL.views.current.name, 'chat', 'back to the conversation'); assert.equal(P.hidden, true);
+  assert.deepEqual(L.errors, []);
+});
+
+test('the pane follows its child: a new line of its transcript and its state as they come', async () => {
+  const L = await page(), P = L.$('#agentPane');
+  card(L, 'cat').querySelector('.ac-h').click(); await L.step(1);
+  await send(L, 'tool', { id: 'cat', name: 'Bash', arg: 'go test ./api/catalog/...', out: 'ok', ok: true }); await L.step(1);
+  assert.match(txt(P.querySelector('.ac-log')), /go test \.\/api\/catalog/);
+  await send(L, 'agent', { id: 'cat', s: 'idle', turns: 1, report: 'catalogue done' }); await L.step(1);
+  assert.match(txt(P.querySelector('.ap-head')), /Done/); assert.match(txt(P.querySelector('.ac-end')), /Report ?catalogue done/);
   assert.deepEqual(L.errors, []);
 });
 
@@ -101,20 +147,25 @@ test('the last line follows the child: its streamed words while it writes, else 
   assert.equal(txt(c.querySelector('.ac-l')), 'now the paging');
 });
 
-test('the Agents tab lists the tree in order, indented by depth; a row shows its card, its ancestors\' cards open', async () => {
+test('the Agents tab lists the tree in order, indented by depth; a row opens its child\'s pane, the main agent\'s row the conversation', async () => {
   const L = await page(), SL = L.SL;
   SL.ui.panel.show('agents'); await L.step(0.5);
   assert.equal(L.$('#app').dataset.panel, 'open'); assert.equal(L.$('#panel').hidden, false);
   assert.equal(L.$('.ptab[data-ptab="agents"]').getAttribute('aria-selected'), 'true');
-  const rows = L.doc.querySelectorAll('#panelBody .at-row');
+  let rows = L.doc.querySelectorAll('#panelBody .at-row');
   assert.deepEqual(rows.map(r => r.dataset.reveal), ['main', 'survey', 'cat', 'tests']);
   assert.deepEqual(rows.map(r => /--d:(\d+)/.exec(r.getAttribute('style'))[1]), ['0', '1', '1', '2']);
   assert.deepEqual(rows.map(r => r.dataset.life), ['idle', 'idle', 'running', 'running']);
   assert.match(txt(L.$('#panelBody .at-head')), /3 child agents/);
+  assert.ok(rows[0].classList.contains('cur'), 'the conversation is the main agent\'s');
   rows[3].click(); await L.step(0.5);
-  assert.equal(SL.sessions.active.ui.open.cat, true, 'its parent\'s card opened');
-  const t = card(L, 'tests'); assert.ok(t && t.closest('.acard[data-agent="cat"]'), 'the card is on screen inside its parent\'s');
-  assert.ok(t.classList.contains('flash'), 'and marked for a moment');
+  assert.equal(SL.sessions.active.ui.focus, 'tests', 'its pane opened');
+  assert.equal(L.$('#agentPane').hidden, false);
+  assert.match(txt(L.$('#agentPane .ap-path')), /Main agent ?› ?cat ?› ?tests/);
+  rows = L.doc.querySelectorAll('#panelBody .at-row');
+  assert.ok(rows[3].classList.contains('cur') && !rows[0].classList.contains('cur'), 'its row is marked');
+  rows[0].click(); await L.step(0.5);
+  assert.equal(L.$('#agentPane').hidden, true, 'the main agent\'s row is the conversation'); assert.equal(SL.sessions.active.ui.focus, '');
   SL.ui.panel.close(); await L.step(0.1);
   assert.equal(L.$('#app').dataset.panel, 'closed');
   assert.deepEqual(L.errors, []);
