@@ -102,6 +102,15 @@ func shortVersion(v string) string {
 
 var pseudoRE = regexp.MustCompile(`^v?(\d+\.\d+\.\d+)[-+]`)
 
+// versionLine is what `sleipnir version` prints: "sleipnir v1.2.3 (3f2a9c1d0e4b)", or without the parentheses when the build
+// records no commit (a `go install ...@v1.2.3` of a module download) or the version already names it (a revision build).
+func versionLine(v, c string) string {
+	if c == "" || c == "none" || strings.Contains(v, c) {
+		return "sleipnir " + v
+	}
+	return "sleipnir " + v + " (" + c + ")"
+}
+
 // buildDescription is the full description of the build: version, commit, toolchain and platform ("v0.2.28 (3f2a9c1d0e4b, go1.25.1,
 // linux/amd64)").
 func buildDescription() string {

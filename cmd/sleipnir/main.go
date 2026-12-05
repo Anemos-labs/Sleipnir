@@ -97,7 +97,7 @@ func main() {
 	case "mock":
 		err = cmdMock(ctx, args)
 	case "version", "--version", "-v":
-		fmt.Printf("sleipnir %s (%s)\n", version, commit)
+		fmt.Println(versionLine(version, commit))
 	case "help", "--help", "-h":
 		usage(os.Stdout) // asked for: it is the output, not a complaint
 	default:

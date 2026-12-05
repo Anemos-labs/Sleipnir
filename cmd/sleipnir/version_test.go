@@ -108,3 +108,19 @@ func TestNewerInstalledCopyIsNamed(t *testing.T) {
 		_ = binaryVersion(exe) // a real Go binary is read without failing
 	}
 }
+
+// `sleipnir version` names the commit when the build recorded one, and prints no empty "(none)" when it did not (a go install
+// of a module download), nor the commit twice when the version is the revision itself.
+func TestVersionLine(t *testing.T) {
+	for _, c := range []struct{ v, c, want string }{
+		{"v1.0.0", "8a77108b23da", "sleipnir v1.0.0 (8a77108b23da)"},
+		{"v1.0.0", "none", "sleipnir v1.0.0"},
+		{"v1.0.0", "", "sleipnir v1.0.0"},
+		{"dev", "none", "sleipnir dev"},
+		{"8a77108b23da+dirty", "8a77108b23da", "sleipnir 8a77108b23da+dirty"},
+	} {
+		if got := versionLine(c.v, c.c); got != c.want {
+			t.Errorf("versionLine(%q, %q) = %q, want %q", c.v, c.c, got, c.want)
+		}
+	}
+}
