@@ -116,6 +116,21 @@
 .tdet-b{flex:none;width:22px;height:20px;border-radius:5px;color:var(--faint);display:grid;place-items:center;opacity:0}
 .msg.tool:hover .tdet-b,.tdet-b:focus-visible{opacity:1}
 .tdet-b:hover{background:var(--line);color:var(--bright)}
+/* an edit's change, opened under its row (its toggle on the row; the row itself opens the whole file) */
+.tdiff-b{flex:none;height:20px;padding:0 7px;border-radius:999px;border:1px solid var(--line);font:500 11.5px/18px var(--f-ui);color:var(--fg2);background:var(--panel)}
+.tdiff-b:hover{color:var(--bright);border-color:var(--line2)}
+.tdiff-b[aria-expanded="true"]{color:var(--accent);border-color:var(--accent)}
+.tdiff-b[aria-expanded="true"] span{display:inline-block;transform:rotate(180deg)}
+.tdiff{margin:2px 0 8px 26px;border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden;background:var(--well)}
+.tdiff .stubnote{margin:8px 12px}
+.tdiff-h{display:flex;align-items:center;gap:10px;padding:5px 12px;border-bottom:1px solid var(--line);background:var(--bg2);font:400 12px var(--f-ui)}
+.tdiff-h .mono{font-size:12px;color:var(--fg2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tdiff-p{margin:0;padding:6px 0;max-height:360px;overflow:auto;font:400 12px/1.55 var(--f-num);white-space:pre;color:var(--fg)}
+.tdiff-p .dl{display:block;padding:0 12px 0 0}
+.tdiff-p .dl i{display:inline-block;width:22px;text-align:center;font-style:normal;color:var(--faint);user-select:none}
+.tdiff-p .dl.add{background:var(--ok-a)}.tdiff-p .dl.add i{color:var(--ok)}
+.tdiff-p .dl.del{background:var(--err-a)}.tdiff-p .dl.del i{color:var(--err)}
+.tdiff-p .dl.hunk{color:var(--dim)}
 .thumb,.mthumb{margin-top:6px;max-width:260px;border-radius:var(--r);border:1px solid var(--line)}
 
 /* ---------- the dock: notices, the plan, what runs now ---------- */

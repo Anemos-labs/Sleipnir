@@ -71,6 +71,54 @@
     if (d.input) h += '<details class="tdsec"><summary class="lab">arguments (JSON)</summary><pre class="tdpre" data-k="in">' + esc(d.input) + '</pre></details>';
     return h;
   }
+  /* ---------- the change of one edit, under its row ---------- */
+  /** The lines of a's change into b, each [op, text] with op ' ', '-' or '+', by their longest common subsequence; a change too large
+   *  to compare line by line is its old lines then its new ones. */
+  function lineDiff(a, b) {
+    const n = a.length, m = b.length, out = [];
+    if (n * m > 400000) { a.forEach(t => out.push(['-', t])); b.forEach(t => out.push(['+', t])); return out; }
+    const L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    let i = 0, j = 0;
+    while (i < n && j < m) { if (a[i] === b[j]) { out.push([' ', a[i]]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) out.push(['-', a[i++]]); else out.push(['+', b[j++]]); }
+    while (i < n) out.push(['-', a[i++]]); while (j < m) out.push(['+', b[j++]]);
+    return out;
+  }
+  /** The change a call made, from its arguments (wire.ToolDetail): an edit's old and new text (each of its edits), a patch's own lines,
+   *  a write's content; null when the arguments say nothing of it. */
+  function changeOf(d) {
+    let inp; try { inp = JSON.parse(d.input || '{}'); } catch (err) { return null; }
+    const lines = t => String(t == null ? '' : t).replace(/\n$/, '').split('\n');
+    if (d.tool === 'edit') {
+      const pairs = Array.isArray(inp.edits) && inp.edits.length ? inp.edits : [inp];
+      const out = []; pairs.forEach((p, k) => { if (!p || p.old_string == null || p.new_string == null) return; if (k) out.push(['@', '…']); out.push(...lineDiff(lines(p.old_string), lines(p.new_string))); });
+      return out.length ? { rows: out, note: inp.replace_all ? 'every place the old text was found' : '' } : null;
+    }
+    if (d.tool === 'apply_patch') { const t = inp.patch || inp.input; if (typeof t !== 'string') return null; return { rows: lines(t).map(l => [/^\+(?!\+\+)/.test(l) ? '+' : /^-(?!--)/.test(l) ? '-' : /^(@@|\*\*\*)/.test(l) ? '@' : ' ', /^[+\- ](?!\+\+|--)/.test(l) ? l.slice(1) : l]), note: '' }; }
+    if (d.tool === 'write' && typeof inp.content === 'string') return { rows: lines(inp.content).map(l => ['+', l]), note: 'the whole file as written' };
+    return null;
+  }
+  const DIFF_MAX = 600;
+  /** The markup of a change under its row: its file (which opens whole in Changes) and its lines. */
+  function changeHtml(file, ch) {
+    const rows = ch.rows.slice(0, DIFF_MAX), more = ch.rows.length - rows.length, cls = { '+': 'add', '-': 'del', '@': 'hunk', ' ': '' };
+    return '<div class="tdiff-h"><span class="mono">' + esc(file) + '</span>' + (ch.note ? '<span class="dim">' + esc(ch.note) + '</span>' : '') + '<span class="sp"></span><button class="lnk" type="button" data-tdiff-file="' + esc(file) + '">open the whole file</button></div>' +
+      '<pre class="tdiff-p">' + rows.map(r => '<span class="dl ' + cls[r[0]] + '"><i aria-hidden="true">' + (r[0] === '@' ? ' ' : esc(r[0])) + '</i>' + esc(r[1]) + '\n</span>').join('') + (more > 0 ? '<span class="dl hunk"><i> </i>' + more + ' more lines: open the whole file\n</span>' : '') + '</pre>';
+  }
+  /** Show or hide the change of the edit row whose toggle btn was clicked, read once from the session's log. */
+  function inlineDiff(btn, S) {
+    const row = btn.closest('.msg.tool'); if (!row || !S) return;
+    const next = row.nextElementSibling;
+    if (next && next.classList.contains('tdiff')) { next.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+    const box = document.createElement('div'); box.className = 'tdiff'; box.innerHTML = '<p class="stubnote">reading the change…</p>';
+    row.parentNode.insertBefore(box, row.nextSibling); btn.setAttribute('aria-expanded', 'true');
+    SL.api.get(SL.api.tab(S.id) + '/tools/' + SL.api.seg(row.dataset.ag) + '/' + SL.api.seg(row.dataset.tid), { timeout: 60000 }).then(r => {
+      if (!box.isConnected) return;
+      const ch = r.ok ? changeOf(r.data || {}) : null;
+      box.innerHTML = ch ? changeHtml(row.dataset.file, ch) : '<p class="stubnote">' + esc(r.ok ? 'this call’s arguments do not say what it changed: open the whole file' : (r.message || 'the call could not be read')) + '</p>';
+    });
+  }
+  ui.inlineDiff = { lineDiff, changeOf };
   /** Opens the Tool call dialog of a clicked tool row (its ⤢, or the row itself when it opens no file); true when it did. */
   ui.toolDetailClick = function (ev, S) {
     const t = ev.target; if (!t || !t.closest) return false;
@@ -135,7 +183,9 @@
         const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
         if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
         const fl = e.file ? ' data-file="' + esc(e.file) + '"' : '';
-        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in Changes"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
+        /* an edit or a write of a live session: its change opens here, under the row (the row itself opens the whole file) */
+        const dfb = e.file && dt && /^(edit|write)$/i.test(String(e.name)) ? '<button class="tdiff-b" type="button" data-tdiff aria-expanded="false" title="show this change here, under the row" aria-label="Show the diff of this change">diff <span aria-hidden="true">▾</span></button>' : '';
+        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in Changes"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + dfb + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
       }
       /* a quiet break (wire.Break.Quiet) is drawn with qbrk: the log shows it only with /verbose on */
       case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ', layer ' + esc(e.layer) : ''; return '<div class="msg break' + qb + '"' + at + ' title="' + esc(ui.breakTitle ? ui.breakTitle(e) : '') + '"><span aria-hidden="true">⚠</span><b>cache break</b><span>' + esc(e.ag) + ' · ' + esc(e.kind) + lay + ' · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected' + '<span class="qfull"> · extra ≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span></span><em>' + esc(e.why) + '</em></div>'; }
@@ -331,6 +381,8 @@
       if (ui.rewind && ui.rewind.click(e, SL.sessions.active)) return true;
       const gh = e.target.closest('[data-agrp]'); if (gh) { L.toggleGroup(gh.parentNode, SL.sessions.active); return true; }
       const c = e.target.closest('[data-cli]'); if (c) { ui.runCli([c.dataset.cli], null, true); return true; }
+      const df = e.target.closest('[data-tdiff]'); if (df) { inlineDiff(df, SL.sessions.active); return true; }
+      const wf = e.target.closest('[data-tdiff-file]'); if (wf && ui.ws) { ui.ws.open(wf.dataset.tdiffFile, 'changes'); return true; }
       const r = e.target.closest('.msg.tool[data-file],.msg.stream.code[data-file]'); if (r && !window.getSelection().toString() && ui.ws) { ui.ws.open(r.dataset.file, 'changes'); return true; }
       return false;
     }
