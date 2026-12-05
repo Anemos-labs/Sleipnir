@@ -705,6 +705,7 @@ type pendTool struct {
 	own            bool // ms is the tool's own time (sinkItem.own)
 	text           string
 	hasText        bool
+	images         []string  // the blob references of the pictures the call returned (tool.result images)
 	slot           int       // the history place kept for the row, or -1
 	rw             time.Time // when its result was read (the translator's clock)
 }
@@ -815,6 +816,7 @@ func (t *Translator) toolResult(e events.Event, ts float64, at int64) {
 		Ms      int64          `json:"ms"`
 		Waited  *int64         `json:"waited_ms"`
 		Meta    map[string]any `json:"meta"`
+		Images  []string       `json:"images"`
 	}
 	if json.Unmarshal(e.Data, &p) != nil {
 		return
@@ -827,6 +829,7 @@ func (t *Translator) toolResult(e events.Event, ts float64, at int64) {
 	}
 	if pt := t.d.pend[callKey(uiID(e.Agent), p.ID)]; pt != nil {
 		pt.hasResult, pt.isErr, pt.refused, pt.meta, pt.ms, pt.own = true, p.Error, p.Refused, p.Meta, p.Ms, p.Waited != nil
+		pt.images = p.Images
 		pt.rw = t.now()
 	}
 }
@@ -905,6 +908,7 @@ func (t *Translator) sendPend(p *pendTool) {
 	if p.refused && p.isErr {
 		it.refused = true
 	}
+	it.images = p.images
 	if t.d.history && p.slot >= 0 {
 		t.d.histSlot = p.slot
 	}

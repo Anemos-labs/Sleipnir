@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/core"
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -313,6 +315,11 @@ func (t *Translator) toolEnd(uid string, it *sinkItem, ts float64, at int64) {
 		row.Refused, row.Reason, row.Out = true, line(it.reason, capReason), ""
 	}
 	row.Mem = it.memory
+	for _, ref := range it.images {
+		if len(row.Images) < maxToolImages && events.ValidHash(core.Hash(ref)) {
+			row.Images = append(row.Images, ref)
+		}
+	}
 	if !it.isErr && it.file != "" {
 		row.File, row.Add, row.Del = line(it.file, capPath), it.add, it.del
 		if it.tool == "write" && !it.created {

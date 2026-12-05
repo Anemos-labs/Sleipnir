@@ -314,6 +314,18 @@ func (a *Agent) seeable(blocks []core.Block) []core.Block {
 	return out
 }
 
+// imageRefs are the blob references of the images among blocks, in order: the pictures a tool returned, which an interface
+// shows beside its row whatever the model is later given in their place.
+func imageRefs(blocks []core.Block) []string {
+	var out []string
+	for _, b := range blocks {
+		if b.Kind == core.BlockImage && b.MediaRef != "" {
+			out = append(out, b.MediaRef)
+		}
+	}
+	return out
+}
+
 // perResultCap bounds a single result even if a tool forgot to truncate; the whole result stays readable through recall when
 // the agent has the recall tool and the result could be saved.
 const perResultCap = 60_000
@@ -366,6 +378,9 @@ func (a *Agent) finishResult(call core.Block, res *tools.Result, took, waited ti
 	}
 	if waited > 0 {
 		result["waited_ms"] = waited.Milliseconds() // ms leaves it out; a reader of an older log, whose ms has it in, finds no waited_ms
+	}
+	if refs := imageRefs(res.Blocks); len(refs) > 0 {
+		result["images"] = refs // the blobs of the pictures the tool returned (a read image, a screenshot): what an interface shows
 	}
 	a.emit(events.TypeToolResult, result)
 	return core.ToolResult(call.ToolID, res.IsError, content...)

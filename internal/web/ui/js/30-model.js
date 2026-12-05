@@ -141,6 +141,8 @@
       case 'tool': {
         if (A) A.calls++; m.steps++;
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
+        /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */
+        if (Array.isArray(ev.images)) { const imgs = ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8); if (imgs.length) e.images = imgs; }
         if (ev.refused) { m.refused++; e.ok = false; }
         if (ev.mem) m.mem++;   // the memory tool saved or removed a note: the Memory page counts it until it is opened
         push(m, chOf(ev.id), e, ev);

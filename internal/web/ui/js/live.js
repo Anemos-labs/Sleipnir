@@ -106,14 +106,15 @@
   /** Build (or rebuild) a watch tab: the recorded events so far, then the frames that arrived meanwhile. */
   function loadWatch(t) {
     const id = t.id; if (L.pending[id] && L.pending[id].loading) return L.pending[id].loading;
-    const rec = L.pending[id] = { frames: [], loading: null, overflow: false };
+    /* the tries go on across a retry (failed): the first waits RETRY.steps[0] and says so once, as a hosted tab's do */
+    const rec = L.pending[id] = { frames: [], loading: null, overflow: false, tries: (L.pending[id] && L.pending[id].tries) || 0 };
     rec.loading = recordedEvents(t.sid, 0).then(got => {
       if (L.pending[id] !== rec) return null;
       if (!got.ok && !(got.events || []).length) return failed(id, rec, got.r || {});
       const events = (got.events || []).filter(e => e && typeof e === 'object').map(inbound).sort((a, b) => a.t - b.t || (a.seq || 0) - (b.seq || 0));
       let S = ss().get(id);
       if (!S) S = ss().make({ id, name: t.name || id, sid: t.sid, cwd: t.cwd, headless: t.headless, order: t.order != null ? t.order : 1000, recorded: true, follow: true, meta: { headless: !!t.headless, model: t.model || '', mode: t.mode || 'default' }, roster: rosterOf(events) });
-      else S.roster = rosterOf(events);
+      else { S.roster = rosterOf(events); S.recorded = true; S.follow = true; S.readOnly = true; }   /* a tab a failed first load made: a followed one all the same */
       const last = events.length ? events[events.length - 1] : null;
       S.reset(events, events.reduce((n, e) => Math.max(n, e.seq || 0), 0), last ? last.t : 0); S.truncated = got.cut ? events.length : 0; S.loading = null;
       delete L.pending[id];
