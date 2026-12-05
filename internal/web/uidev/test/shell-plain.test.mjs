@@ -55,6 +55,10 @@ test('the Settings & tools menu: whole words, every page, the palette and help; 
 
 test('the harness\'s own notices wait in a collapsed line above the conversation', async () => {
   const L = await boot(); await L.step(2); await L.settle();
+  /* start-up lines with nothing to fix take no room: the line appears with the first warning */
+  await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
+  await L.step(2); await L.settle();
+  assert.equal(L.$('#noticeBar').hidden, true, 'no warning, no Notices line');
   await L.event('sys', { glyph: '⚠', text: 'skills: ~/.claude/skills/x/SKILL.md: [startup-hook] the name differs from the directory name "x"; the name is used' });
   await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
   await L.step(2); await L.settle();
