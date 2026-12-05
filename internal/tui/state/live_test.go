@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -76,38 +75,4 @@ func assistantTurns(c *mock.Call) int {
 		}
 	}
 	return n
-}
-
-// toolResults are the results the model is answering: the tool messages after its last message.
-func toolResults(c *mock.Call) string {
-	var out []string
-	for i := len(c.Messages) - 1; i >= 0; i-- {
-		m := c.Messages[i]
-		if m.Role == "assistant" {
-			break
-		}
-		if m.Role == "tool" {
-			out = append([]string{m.Content}, out...)
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
-// jumpClock is the mock endpoint's clock: the real one, plus whatever the script added. Moving it forward ages every entry of the
-// endpoint's cache at once, which is how a session gets a cache that went cold without the harness having waited for it.
-type jumpClock struct {
-	mu  sync.Mutex
-	off time.Duration
-}
-
-func (c *jumpClock) Now() time.Time {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return time.Now().Add(c.off)
-}
-
-func (c *jumpClock) jump(d time.Duration) {
-	c.mu.Lock()
-	c.off += d
-	c.mu.Unlock()
 }

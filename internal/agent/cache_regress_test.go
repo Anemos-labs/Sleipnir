@@ -329,13 +329,6 @@ func cxAnthropicProfile() provider.Profile {
 	return provider.Profile{Name: "fake-anthropic", Dialect: "anthropic", Cache: cost.AnthropicCacheModel(512), ReplayThinking: true, StreamUsage: true}
 }
 
-// cxKeyedProfile is an endpoint that routes by an explicit cache key.
-func cxKeyedProfile() provider.Profile {
-	p := cxAnthropicProfile()
-	p.Cache.KeyRouting = true
-	return p
-}
-
 // cxAppendOnly checks that request cur extends request prev without touching a
 // byte the provider already saw: every earlier message is identical and the
 // last one (the one the model answered) is a prefix of its counterpart.

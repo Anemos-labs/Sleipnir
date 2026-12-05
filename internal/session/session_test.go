@@ -510,8 +510,6 @@ func TestAnExpiredCatalogueStandsInForAFailedDownload(t *testing.T) {
 	}
 }
 
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
-
 func TestReconIgnoresTestdataAndListsOnlyRealBinaries(t *testing.T) {
 	repo := newRepo(t)
 	for name, body := range map[string]string{

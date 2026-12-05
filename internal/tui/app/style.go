@@ -127,12 +127,6 @@ func clean(s string) string {
 	return b.String()
 }
 
-// padRight pads a line with spaces up to w cells (and cuts one that is wider).
-func padRight(l cell.Line, w int) cell.Line {
-	l = fit(l, w)
-	return l.Pad(w, cell.Style{})
-}
-
 // alignRight puts right at the right edge of a line w cells wide, after left; when they do not both fit the left one is cut.
 func alignRight(left, right cell.Line, w int) cell.Line {
 	rw := right.Width()

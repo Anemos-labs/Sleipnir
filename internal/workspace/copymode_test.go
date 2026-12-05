@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -148,19 +147,6 @@ func mustMkdir(t testing.TB, p string) string {
 	t.Helper()
 	must(t, os.MkdirAll(p, 0o755))
 	return p
-}
-
-// applyPatchWithPlainGit applies a patch in a directory that is not a repository,
-// the way a user without our tooling would.
-func applyPatchWithPlainGit(t testing.TB, dir, patch string) {
-	t.Helper()
-	cmd := exec.Command("git", "apply", "-")
-	cmd.Dir = dir
-	cmd.Env = fixtureEnv(t.TempDir())
-	cmd.Stdin = strings.NewReader(patch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git apply in a plain directory: %v\n%s", err, out)
-	}
 }
 
 func TestCopyModeSnapshotIsStableAndReusable(t *testing.T) {

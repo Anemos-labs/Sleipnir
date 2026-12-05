@@ -277,9 +277,8 @@ func isCompactor(c *mock.Call) bool { return strings.Contains(c.LastUser(), "<co
 
 // steps counts the requests of each agent of a script.
 type steps struct {
-	mu    sync.Mutex
-	n     map[string]int
-	marks map[string]bool
+	mu sync.Mutex
+	n  map[string]int
 }
 
 // next returns the agent's step and counts it.
@@ -287,42 +286,11 @@ func (s *steps) next(id string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.n == nil {
-		s.n, s.marks = map[string]int{}, map[string]bool{}
+		s.n = map[string]int{}
 	}
 	n := s.n[id]
 	s.n[id]++
 	return n
-}
-
-// again makes the agent's next request the same step.
-func (s *steps) again(id string) {
-	s.mu.Lock()
-	s.n[id]--
-	s.mu.Unlock()
-}
-
-// mark records a milestone; marked reads it.
-func (s *steps) mark(name string) {
-	s.mu.Lock()
-	if s.marks == nil {
-		s.n, s.marks = map[string]int{}, map[string]bool{}
-	}
-	s.marks[name] = true
-	s.mu.Unlock()
-}
-
-// marked reports whether a milestone was recorded.
-func (s *steps) marked(name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.marks[name]
-}
-
-// begun reports whether an agent has made a request.
-func (s *steps) begun(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.n[id] > 0
 }
 
 // judgeDone is the judge's verdict once the work is done.
@@ -442,7 +410,6 @@ func (f *shopFixture) main(n int) mock.Reply {
 			fixtureSpawn("b4", "smoke", "test", "Write tests/smoke.sh: fill a cart and read the total. Run sh verify.sh."),
 			fixtureWait("w2")}}
 	case 2:
-		f.mark("pieces merged")
 		return mock.Reply{Text: "The four pieces are merged. A reviewer reads the result against AGENTS.md.", ToolCalls: []mock.ToolCall{
 			shopPlan(2),
 			fixtureSpawn("r1", "review", "review", "Check the merged shop against AGENTS.md and run sh verify.sh; report what breaks a rule."),

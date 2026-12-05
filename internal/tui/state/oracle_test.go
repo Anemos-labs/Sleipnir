@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/anemos-labs/sleipnir/internal/cost"
 )
 
 // An oracle is what a log says, counted the plain way: one pass over its lines decoded into generic maps, with none of the State's
@@ -63,18 +61,6 @@ func recordedPrices(evs []obj) prices {
 		return p[0], p[1], ok
 	}
 }
-
-// tablePrices are the repository's own list prices (internal/cost), by model id.
-func tablePrices() prices {
-	tab := cost.Defaults()
-	return func(model string) (float64, float64, bool) {
-		m, ok := tab.Lookup(model)
-		return m.Price.InputPerM, m.Price.CacheReadPerM, ok
-	}
-}
-
-// nobody knows no model's price.
-func nobody(string) (float64, float64, bool) { return 0, 0, false }
 
 type tally struct{ in, read, write, out int64 }
 

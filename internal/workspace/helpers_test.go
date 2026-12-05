@@ -1,7 +1,6 @@
 package workspace
 
 import (
-	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -80,16 +79,6 @@ func readFile(t testing.TB, path string) string {
 func exists(path string) bool {
 	_, err := os.Lstat(path)
 	return err == nil
-}
-
-func hasMarkers(b []byte) bool {
-	for _, l := range bytes.Split(b, []byte("\n")) {
-		l = bytes.TrimRight(l, "\r")
-		if bytes.HasPrefix(l, []byte("<<<<<<< ")) || bytes.HasPrefix(l, []byte(">>>>>>> ")) {
-			return true
-		}
-	}
-	return false
 }
 
 func tctx(t testing.TB) context.Context {

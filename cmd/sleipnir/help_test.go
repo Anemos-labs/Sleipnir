@@ -5,9 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,29 +26,6 @@ func TestHelpIsNotAnError(t *testing.T) {
 	if code := reportError(&buf, errors.New("boom \x1b[31mred")); code != 1 || !strings.HasPrefix(buf.String(), "sleipnir: boom ") || strings.Contains(buf.String(), "\x1b") {
 		t.Errorf("an error must exit 1 and be printed without control characters: %d %q", code, buf.String())
 	}
-}
-
-func runSelf(t *testing.T, test, child, arg string) (string, int) {
-	t.Helper()
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(exe, "-test.run=^"+test+"$", "-test.count=1")
-	cmd.Env = append(os.Environ(), "SLEIPNIR_TEST_CHILD="+child, "SLEIPNIR_TEST_ARG="+arg, "HOME="+filepath.Join(t.TempDir(), "h"))
-	var out bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &out
-	err = cmd.Run()
-	code := 0
-	if err != nil {
-		var ee interface{ ExitCode() int }
-		if errors.As(err, &ee) {
-			code = ee.ExitCode()
-		} else {
-			t.Fatal(err)
-		}
-	}
-	return out.String(), code
 }
 
 // The usage text names every provider that is built in, from the table itself (the plan and the local servers among them), so that a provider

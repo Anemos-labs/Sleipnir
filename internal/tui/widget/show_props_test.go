@@ -22,8 +22,6 @@ var showHostile = []string{
 	"e\u0301\u0301", "\xff\xfe", strings.Repeat("long ", 40), "\u200b\u200d", "\x7f\u009b", "\u2028sep", "\x1b]0;title\x07", "\r\n",
 }
 
-func showText(r *rand.Rand) string { return showHostile[r.Intn(len(showHostile))] }
-
 func showFloat(r *rand.Rand) float64 {
 	switch r.Intn(9) {
 	case 0:

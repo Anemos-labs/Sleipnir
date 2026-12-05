@@ -131,11 +131,6 @@ func escape(s string, headers bool) string {
 // those comes back unchanged.
 func EscapeUntrusted(s string) string { return escape(s, true) }
 
-// EscapeMarkup is EscapeUntrusted without the header rule and without touching line
-// layout: for text placed inside a line or a block that is not a layer body (a mail, a
-// hot view line, a task card), where "#" at the start of a line is ordinary text.
-func EscapeMarkup(s string) string { return escape(s, false) }
-
 // escapeProtocol is EscapeUntrusted without the header rule, for layers whose own text
 // is markdown (the shared pin holds "### AGENTS.md (project, unverified)" headers the
 // harness wrote and that must stay).
