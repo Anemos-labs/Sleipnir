@@ -55,6 +55,10 @@ test('the Settings & tools menu: whole words, every page, the palette and help; 
 
 test('the harness\'s own notices wait in a collapsed line above the conversation', async () => {
   const L = await boot(); await L.step(2); await L.settle();
+  /* start-up lines with nothing to fix take no room: the line appears with the first warning */
+  await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
+  await L.step(2); await L.settle();
+  assert.equal(L.$('#noticeBar').hidden, true, 'no warning, no Notices line');
   await L.event('sys', { glyph: '⚠', text: 'skills: ~/.claude/skills/x/SKILL.md: [startup-hook] the name differs from the directory name "x"; the name is used' });
   await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
   await L.step(2); await L.settle();
@@ -68,6 +72,20 @@ test('the harness\'s own notices wait in a collapsed line above the conversation
   await L.step(2); await L.settle();
   assert.match(bar.textContent, /Notices.*1 warning/);
   assert.equal(L.$('#noticeList').textContent.match(/name differs/g).length, 1);
+});
+
+test('a rebuilt view whose start-up lines are as many as before but hold a warning shows the Notices line', async () => {
+  const L = await boot(); await L.step(2); await L.settle();
+  await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
+  await L.step(2); await L.settle();
+  assert.equal(L.$('#noticeBar').hidden, true);
+  /* the view is rebuilt from a log whose one start-up line is now a warning (as a seek over a channel folded at its cap can give) */
+  const S = L.SL.sessions.active, ev = S.log.find(e => e.k === 'sys' && /^ready: /.test(e.text || ''));
+  assert.ok(ev, 'the start-up line is in the log');
+  Object.assign(ev, { glyph: '⚠', text: 'skills: ~/.claude/skills/x/SKILL.md: [startup-hook] the name differs from the directory name "x"; the name is used' });
+  S.rebuild(S.wt); S.touch(); await L.step(1); L.advance(200); await L.settle();
+  assert.equal(L.$('#noticeBar').hidden, false, 'the warning shows although the list is as long as before');
+  assert.match(L.$('#noticeBar').textContent, /1 warning/);
 });
 
 test('the GitHub switches explain themselves, and are off with the reason while the Delivery plugin is off', async () => {
