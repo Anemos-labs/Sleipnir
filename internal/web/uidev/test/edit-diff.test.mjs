@@ -62,4 +62,23 @@ test('the change of an edit with several edits, of a patch and of a write', asyn
   assert.deepEqual(plain(uni.rows), [['@', '--- a/f'], ['@', '+++ b/f'], ['@', '@@ -1 +1 @@'], ['-', '--old'], ['+', '++new'], [' ', 'keep']]);
   const add = changeOf({ tool: 'apply_patch', input: JSON.stringify({ patch: '*** Begin Patch\n*** Add File: n.go\n+package n\n+++x\n*** End Patch' }) });
   assert.deepEqual(plain(add.rows), [['@', '*** Begin Patch'], ['@', '*** Add File: n.go'], ['+', 'package n'], ['+', '++x'], ['@', '*** End Patch']]);
+  // a patch indented as a whole (the patch tool takes it) is read without that indent; the indent inside a line stays
+  const ind = changeOf({ tool: 'apply_patch', input: JSON.stringify({ patch: '  *** Begin Patch\n  *** Add File: n.go\n  +package n\n  +\tx := 1\n  *** End Patch' }) });
+  assert.deepEqual(plain(ind.rows), [['@', '*** Begin Patch'], ['@', '*** Add File: n.go'], ['+', 'package n'], ['+', '\tx := 1'], ['@', '*** End Patch']]);
+});
+
+test('a write too large for the call\'s shown arguments says so, with the whole file a click away', async () => {
+  const big = '{\n  "path": "big.json",\n  "content": "' + 'x'.repeat(260 << 10);   /* cut by the server: not JSON any more */
+  const events = [
+    { seq: 1, t: 1, k: 'say', who: 'you', text: 'write it' },
+    { seq: 2, t: 2, k: 'tool', id: 'main', name: 'Write', arg: 'big.json', out: 'Created', ok: true, file: 'big.json', add: 1, tid: 'w1' },
+  ];
+  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? snapshot(events) : p === '/api/sessions/a/tools/main/w1' ? { agent: 'main', tid: 'w1', tool: 'write', name: 'Write', input: big } : undefined });
+  await L.step(3);
+  const row = L.$('#talk .msg.tool[data-file="big.json"]');
+  row.querySelector('[data-tdiff]').click(); await L.settle(); L.advance(100); await L.settle();
+  const box = row.nextElementSibling;
+  assert.match(txt(box), /too large to show here/);
+  assert.ok(box.querySelector('[data-tdiff-file="big.json"]'), 'the whole file is a click away');
+  assert.deepEqual(L.errors, []);
 });

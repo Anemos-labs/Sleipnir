@@ -88,6 +88,9 @@
    *  `diff`, `index`, `--- a/x` and `+++ b/x` before its first hunk) and its hunk marks (`@@`) are said apart; any other line's first
    *  character is its operation, so a removed `--x` (`---x`) or an added `++x` (`+++x`) inside a hunk stays a change. */
   function patchRows(ls) {
+    /* the patch tool takes a patch indented as a whole (every line with the indent of its Begin line): read it without that indent */
+    const at = ls.findIndex(l => /^\s*\*\*\* Begin Patch\s*$/.test(l)), indent = at >= 0 ? ls[at].match(/^[ \t]*/)[0] : '';
+    if (indent) ls = ls.map(l => l.startsWith(indent) ? l.slice(indent.length) : l);
     let body = false; const out = [];
     for (const l of ls) {
       if (/^\*\*\* /.test(l)) { out.push(['@', l]); body = /^\*\*\* Add File:/.test(l); continue; }   // an added file's lines follow at once
@@ -119,6 +122,8 @@
     return null;
   }
   const DIFF_MAX = 600;
+  /** How much of a call's arguments the server shows (translate.DetailMaxInput, less its marks): arguments this long were cut. */
+  const INPUT_SHOWN = 250 << 10;
   /** The markup of a change under its row: its file (which opens whole in Changes) and its lines. */
   function changeHtml(file, ch) {
     const rows = ch.rows.slice(0, DIFF_MAX), more = ch.rows.length - rows.length, cls = { '+': 'add', '-': 'del', '@': 'hunk', ' ': '' };
@@ -135,7 +140,9 @@
     SL.api.get(SL.api.tab(S.id) + '/tools/' + SL.api.seg(row.dataset.ag) + '/' + SL.api.seg(row.dataset.tid), { timeout: 60000 }).then(r => {
       if (!box.isConnected) return;
       const ch = r.ok ? changeOf(r.data || {}) : null;
-      box.innerHTML = ch ? changeHtml(row.dataset.file, ch) : '<p class="stubnote">' + esc(r.ok ? 'this call’s arguments do not say what it changed: open the whole file' : (r.message || 'the call could not be read')) + '</p>';
+      /* the server shows at most 256 KB of a call's arguments: a larger write or patch is cut and cannot be read here */
+      const cut = r.ok && !ch && String((r.data && r.data.input) || '').length >= INPUT_SHOWN;
+      box.innerHTML = ch ? changeHtml(row.dataset.file, ch) : '<p class="stubnote">' + esc(cut ? 'this change is too large to show here' : r.ok ? 'this call’s arguments do not say what it changed' : (r.message || 'the call could not be read')) + (r.ok ? ': <button class="lnk" type="button" data-tdiff-file="' + esc(row.dataset.file) + '">open the whole file</button>' : '') + '</p>';
     });
   }
   ui.inlineDiff = { lineDiff, changeOf };
