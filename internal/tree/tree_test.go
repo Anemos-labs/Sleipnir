@@ -1623,7 +1623,13 @@ func TestAChildCancelledWhileConnectingIsNotPrompted(t *testing.T) {
 func TestShutdownWaitsForAChildsCancelledTurn(t *testing.T) {
 	r, id := lingeringChild(t, 400*time.Millisecond)
 	start := time.Now()
-	r.tree.Shutdown(context.Background())
+	done := make(chan struct{})
+	go func() { r.tree.Shutdown(context.Background()); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("Shutdown has not returned after 30s; child: %+v", r.tree.Status("main", []string{id}, false))
+	}
 	if n := blockEnded.Load(); n != 1 {
 		// where the cancel went: the child's state and last step, and whether Shutdown waited out the stop grace
 		st := r.tree.Status("main", []string{id}, false)
