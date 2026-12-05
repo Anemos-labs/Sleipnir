@@ -18,7 +18,7 @@ import (
 // ToolName is the research tool's name.
 const ToolName = "research"
 
-// Tool is the research tool: the only writer of a run's ledger and pages. Every agent of a session shares one, so a team works
+// Tool is the research tool: the only writer of a run's ledger and pages. Every agent of a session shares one, so the agents work
 // one ledger whatever worktree each agent is in.
 type Tool struct {
 	store  *Store
@@ -520,8 +520,8 @@ func (t *Tool) search(ctx context.Context, env *tools.Env, in input) (string, er
 	return b.String(), nil
 }
 
-// pastGatherLine is what a search made after the gather phase is over says, "" while the run still gathers. A team whose manager
-// kept every worker busy went on searching past the bars, and the run did not end: the line tells the agent that new sources no
+// pastGatherLine is what a search made after the gather phase is over says, "" while the run still gathers. A parent that kept
+// every child busy went on searching past the bars, and the run did not end: the line tells the agent that new sources no
 // longer move the run on, so it finishes its task with what the ledger has.
 func pastGatherLine(phase string) string {
 	switch phase {

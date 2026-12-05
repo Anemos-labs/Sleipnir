@@ -22,9 +22,9 @@ function scan(t) {
     verdicts: [{ confirm: true }, { confirm: i % 3 > 0 }], trace: [{ file: 'pkg/f' + i + '.go', line: 10 + i }] }));
   const problems = Array.from({ length: 6 + t }, (_, i) => ({ phase: i % 2 ? 'hunt' : 'map', text: 'shard s' + i + ' has no map yet' }));
   const counts = { files: 791, funcs: 7459, lines: 264518, points: nPoints, edges: 365 + t, leads: nLeads, confirmed: 94, reproduced: 47 };
-  const run = { slug: 'scan-20261030-2033-66434ce', commit: '66434ce30e9f', depth: 'deep', active: true, phase: 'hunt', team: 32, workers: 24, files: 791, funcs: 7459,
+  const run = { slug: 'scan-20261030-2033-66434ce', commit: '66434ce30e9f', depth: 'deep', active: true, phase: 'hunt', wanted: 32, workers: 24, files: 791, funcs: 7459,
     shards: nShards, mapped: 250 + t * 10, hunted: 120 + t * 10, leads: nLeads, open: 9, confirmed: 94, created: 2, bySeverity: { critical: 3, high: 20 + t } };
-  const older = { slug: 'scan-20261001-0900-1111111', commit: '111111111111', depth: 'standard', phase: 'done', team: 16, files: 780, funcs: 7400, shards: 380, mapped: 380,
+  const older = { slug: 'scan-20261001-0900-1111111', commit: '111111111111', depth: 'standard', phase: 'done', wanted: 16, files: 780, funcs: 7400, shards: 380, mapped: 380,
     hunted: 380, leads: 60, open: 0, confirmed: 50, created: 1 };
   const detail = Object.assign({}, run, { counts, shards, points, findings, problems, moreProblems: t, verifiers: 3, defender: true, proveFrom: 'medium', sandbox: true,
     reportDir: '/home/u/.sleipnir/scans/' + run.slug });

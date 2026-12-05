@@ -18,7 +18,7 @@ type Run struct {
 	Base    string   `json:"base,omitempty"`
 	Changes []Change `json:"changes,omitempty"`
 	// Previous is the scan this one reruns: the same code, depth and focus, taken again at a later HEAD, so that the two can be
-	// compared (Compare) and the team re-checks what the previous scan found.
+	// compared (Compare) and the agents re-check what the previous scan found.
 	Previous string `json:"previous,omitempty"`
 
 	Inventory Inventory `json:"inventory"`

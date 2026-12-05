@@ -50,7 +50,7 @@ func TestScanViewReadsTheProjectsScans(t *testing.T) {
 		t.Fatal(err)
 	}
 	runs := s.ScanRuns()
-	if len(runs) != 1 || runs[0].Slug != r.Slug || runs[0].Files != 1 || runs[0].Leads != 1 || runs[0].Team != 8 || !runs[0].Active {
+	if len(runs) != 1 || runs[0].Slug != r.Slug || runs[0].Files != 1 || runs[0].Leads != 1 || runs[0].Wanted != 8 || !runs[0].Active {
 		t.Fatalf("runs: %+v", runs)
 	}
 	d, err := s.ScanDetail(r.Slug)

@@ -148,7 +148,7 @@ func (h *webHostImpl) scanClone(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, werr(http.StatusBadRequest, "bad_scan", "cloned into "+dir+", but the scan was not created: "+err.Error()))
 		return
 	}
-	ok(w, map[string]any{"ok": true, "dir": dir, "slug": run.Slug, "team": run.Team(), "shards": len(run.Shards),
+	ok(w, map[string]any{"ok": true, "dir": dir, "slug": run.Slug, "wanted": run.Wanted(), "shards": len(run.Shards),
 		"goal": scan.Objective(run, filepath.Join(dir, filepath.FromSlash(scan.BriefPath(run.Slug))))})
 }
 

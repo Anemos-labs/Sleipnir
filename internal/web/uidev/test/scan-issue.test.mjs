@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { boot, FakeEvent } from './pagedom.mjs';
 
 const plain = x => JSON.parse(JSON.stringify(x));
-const run = { slug: 'scan-1', commit: 'abc', depth: 'standard', phase: 'done', team: 4, files: 3, funcs: 9, shards: 1, mapped: 1, hunted: 1,
+const run = { slug: 'scan-1', commit: 'abc', depth: 'standard', phase: 'done', wanted: 4, files: 3, funcs: 9, shards: 1, mapped: 1, hunted: 1,
   leads: 1, open: 0, confirmed: 1, created: 1 };
 const detail = Object.assign({}, run, { counts: { files: 3, funcs: 9, lines: 90, points: 1, edges: 0, leads: 1, confirmed: 1, reproduced: 1 },
   shards: [], points: [], problems: [], verifiers: 2, sandbox: true, reportDir: '/home/u/.sleipnir/scans/scan-1',

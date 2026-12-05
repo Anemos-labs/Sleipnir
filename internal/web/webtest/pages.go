@@ -110,7 +110,7 @@ type ResearchView struct {
 	On     bool                 `json:"on"`
 }
 
-// Research is the Research page of the canned tab: one run the team works on now, with a gap still open, and an earlier
+// Research is the Research page of the canned tab: one run the agents work on now, with a gap still open, and an earlier
 // one that is published.
 func Research() ResearchView {
 	return ResearchView{On: true, Depths: session.ResearchDepths(), Runs: []wire.ResearchRun{

@@ -311,11 +311,12 @@ func thousands(n int) string {
 	return sign + s
 }
 
-// teamIDRE matches the ids a team's agents go by (mgr, be-1, rv-12) wherever an agent wrote one into a note.
-var teamIDRE = regexp.MustCompile(`\b(?:mgr|[a-z]{2,4}-\d{1,3})\b`)
+// agentIDRE matches the ids child agents go by (sc-3, rv-12), and mgr of an older release's notes, wherever an agent wrote one
+// into a note.
+var agentIDRE = regexp.MustCompile(`\b(?:mgr|[a-z]{2,4}-\d{1,3})\b`)
 
 // redactor is what keeps agent names out of a report's text: it replaces every name the ledger records an agent by, and every
-// word in the form of a team's agent id, with "a reviewer". A report says what was checked, not which agent did it. Code
+// word in the form of an agent id, with "a reviewer". A report says what was checked, not which agent did it. Code
 // (quotes) is never rewritten, and a recorded name that is an ordinary word (several letters and no digit, like "main") is left
 // alone, since it would also be a word of the text.
 func (r *Run) redactor() func(string) string {
@@ -367,6 +368,6 @@ func (r *Run) redactor() func(string) string {
 		if own != nil {
 			s = own.ReplaceAllString(s, "a reviewer")
 		}
-		return teamIDRE.ReplaceAllString(s, "a reviewer")
+		return agentIDRE.ReplaceAllString(s, "a reviewer")
 	}
 }

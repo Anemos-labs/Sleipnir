@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-// Depth is how much research a run does: its team, its rounds and the bars its wiki is held to.
+// Depth is how much research a run does: its agents, its rounds and the bars its wiki is held to.
 type Depth struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`

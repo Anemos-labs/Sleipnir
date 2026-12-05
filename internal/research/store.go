@@ -195,7 +195,7 @@ func BriefPath(slug string) string {
 }
 
 // Store is the runs of one project, loaded on demand and written back after every change. It is safe for concurrent use; one
-// session holds one Store, so every agent of a team writes the same ledger.
+// session holds one Store, so every agent of the session writes the same ledger.
 type Store struct {
 	root string
 	mu   sync.Mutex

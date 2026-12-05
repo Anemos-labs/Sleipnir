@@ -263,7 +263,7 @@ func StatusText(r *Run) string {
 	if r.Focus != "" {
 		w(" below %s", r.Focus)
 	}
-	w("\nPhase: %s · child agents wanted: %d at a time\n", rep.Phase, r.Team())
+	w("\nPhase: %s · child agents wanted: %d at a time\n", rep.Phase, r.Wanted())
 	w("Inventory: %d files, %d functions, %d lines, complexity %d, in %d shards\n", c.Files, c.Funcs, c.Lines, c.Complexity, c.Shards)
 	if r.IsReview() {
 		w("Lines the change wrote (a lead needs a step on one):\n%s", changeList(r, 20))

@@ -40,7 +40,7 @@ func brief(r *Run, prev *Run) string {
 	}
 	w("The harness counted %d files, %d functions and %d lines (complexity %d), and split them into %d shards of at most %d functions or %d lines. ",
 		c.Files, c.Funcs, c.Lines, c.Complexity, c.Shards, d.ShardFuncs, d.ShardLines)
-	w("The work is sized by that, not by a clock: this scan wants about %d child agents at a time, every shard in someone's hands.\n\n", r.Team())
+	w("The work is sized by that, not by a clock: this scan wants about %d child agents at a time, every shard in someone's hands.\n\n", r.Wanted())
 	if prev != nil {
 		writePrevious(&b, prev)
 	}

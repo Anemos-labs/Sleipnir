@@ -53,7 +53,7 @@ func Issue(r *Run, l *Lead) (title, body string, err error) {
 	return title, b.String(), nil
 }
 
-// FixObjective is the goal that has a team fix a finding: the cause, a regression test, and the reproducer run again on the
+// FixObjective is the goal that has the agents of a session fix a finding: the cause, a regression test, and the reproducer run again on the
 // fixed tree.
 func FixObjective(r *Run, l *Lead) (string, error) {
 	if err := fixable(r, l); err != nil {

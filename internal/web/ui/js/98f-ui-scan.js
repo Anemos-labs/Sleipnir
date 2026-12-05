@@ -90,9 +90,9 @@
     }).join('');
   }
   /** The child agents of a scan: how many this session runs it with, and how many the scan asks for when that differs. */
-  function teamText(r) {
-    if (!r.workers) return 'asks for ' + plural(r.team, 'agent') + ' at a time';
-    return plural(r.workers, 'agent') + ' running' + (r.workers !== r.team ? ' (the scan asks for ' + r.team + ')' : '');
+  function agentsText(r) {
+    if (!r.workers) return 'asks for ' + plural(r.wanted, 'agent') + ' at a time';
+    return plural(r.workers, 'agent') + ' running' + (r.workers !== r.wanted ? ' (the scan asks for ' + r.wanted + ')' : '');
   }
 
   function runHtml(r, sel) {
@@ -101,7 +101,7 @@
     const sev = SEV.filter(s => r.bySeverity && r.bySeverity[s]).map(s => sevPill(s) + '<b class="mono">' + r.bySeverity[s] + '</b>').join(' ');
     return '<button type="button" class="sc-run' + (r.slug === sel ? ' sel' : '') + '" data-scan="' + esc(r.slug) + '" data-key="' + esc(r.slug) + '">' +
       '<span class="sc-rtop"><b class="mono">' + esc(r.slug) + '</b><span class="chip">' + esc(r.depth) + '</span>' + (r.active ? '<span class="chip rs-live">this session</span>' : '') + (r.previous ? '<span class="chip" title="a rerun of ' + esc(r.previous) + '">rerun</span>' : '') + (done ? '<span class="chip rs-ok">done</span>' : '') + '</span>' +
-      '<span class="sc-rmeta mono dim">' + esc(short(r.commit)) + (r.focus ? ' · ' + esc(r.focus) : '') + ' · ' + plural(r.files, 'file') + ' · ' + plural(r.funcs, 'function') + ' · ' + plural(r.shards, 'shard') + ' · ' + esc(teamText(r)) + '</span>' +
+      '<span class="sc-rmeta mono dim">' + esc(short(r.commit)) + (r.focus ? ' · ' + esc(r.focus) : '') + ' · ' + plural(r.files, 'file') + ' · ' + plural(r.funcs, 'function') + ' · ' + plural(r.shards, 'shard') + ' · ' + esc(agentsText(r)) + '</span>' +
       '<ol class="rs-steps sc-steps">' + steps + '</ol>' +
       '<span class="sc-rnums">' + r.mapped + '/' + r.shards + ' mapped · ' + r.hunted + '/' + r.shards + ' hunted · ' + (r.seamsDue ? (r.seamsChecked | 0) + '/' + r.seamsDue + ' seams · ' : '') + plural(r.leads, 'lead') + (r.leads ? ' (' + Math.max(0, r.leads - (r.open | 0)) + ' ruled on)' : '') + ' · ' + r.confirmed + ' confirmed' + (r.unproven ? ' · ' + r.unproven + ' unproven' : '') + (r.rejected ? ' · ' + r.rejected + ' rejected' : '') + '</span>' +
       (sev ? '<span class="sc-rsev">' + sev + '</span>' : '') + '</button>';
@@ -181,7 +181,7 @@
     const c = d.counts || {}, fs = arr(d.findings);
     const head = '<div class="sc-dhead"><span class="dim">commit <span class="mono">' + esc(short(d.commit)) + '</span>' + (d.focus ? ' · ' + esc(d.focus) : '') +
       ' · ' + esc(d.depth) + ': ' + plural(d.verifiers, 'reviewer') + ' per lead' + (d.defender ? ' with a defender' : '') + (d.proveFrom ? ', reproduced from ' + esc(d.proveFrom) + ' up' : '') +
-      ' · ' + [[c.files, 'file'], [c.lines, 'line'], [c.points, 'point'], [c.edges, 'edge']].map(([n, w]) => plural(n | 0, w).replace(/^\d+/, m => Number(m).toLocaleString('en-US'))).join(' · ') + ' · ' + esc(teamText(d)) + '</span>' +
+      ' · ' + [[c.files, 'file'], [c.lines, 'line'], [c.points, 'point'], [c.edges, 'edge']].map(([n, w]) => plural(n | 0, w).replace(/^\d+/, m => Number(m).toLocaleString('en-US'))).join(' · ') + ' · ' + esc(agentsText(d)) + '</span>' +
       (d.proveFrom && !d.sandbox ? '<p class="sc-warn">This session has no sandbox, so nothing can be reproduced here: start one with <span class="mono">--sandbox docker</span> (the <b>sandbox</b> field of New session).</p>' : '') + '</div>';
     const probs = arr(d.problems);
     const needs = d.phase === 'done' ? '' : '<details class="sc-needs"><summary>What the scan still needs <span class="dim">' + (probs.length + (d.moreProblems || 0)) + '</span>' + intakeText(d) + '</summary><ul>' +

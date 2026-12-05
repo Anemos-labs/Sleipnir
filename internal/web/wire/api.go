@@ -500,7 +500,7 @@ type ScanRun struct {
 	Focus   string `json:"focus,omitempty"`
 	Phase   string `json:"phase"`
 	Created string `json:"created"` // RFC 3339
-	Team    int    `json:"team"`    // the agents the scan asks for
+	Wanted  int    `json:"wanted"`  // the child agents the scan asks for at a time
 	// Workers is the child agents of this session running now, on the scan the session works on now; 0 otherwise.
 	Workers  int `json:"workers,omitempty"`
 	Problems int `json:"problems"`

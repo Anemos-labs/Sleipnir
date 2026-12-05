@@ -15,8 +15,8 @@ func (r *webRig) startTeam(project string, budget *float64) string {
 	return created.Tab.ID
 }
 
-// teamBudget is the budget a session started with that of the request runs with (0: no limit).
-func (r *webRig) teamBudget(project string, budget *float64) float64 {
+// startBudget is the budget a session started with that of the request runs with (0: no limit).
+func (r *webRig) startBudget(project string, budget *float64) float64 {
 	r.t.Helper()
 	return r.h.tab(r.startTeam(project, budget)).session().Budget()
 }
@@ -33,14 +33,14 @@ func TestSessionsOfThePageHaveNoCapUnlessOneIsAsked(t *testing.T) {
 	if hello.Defaults == nil || hello.Defaults.Budget != nil {
 		t.Errorf("the dialog starts with a budget: %+v", hello.Defaults)
 	}
-	if got := r.teamBudget(project, nil); got != 0 {
+	if got := r.startBudget(project, nil); got != 0 {
 		t.Errorf("a team started with no budget in the request has the cap %v", got)
 	}
 	zero, twenty := 0.0, 20.0
-	if got := r.teamBudget(project, &zero); got != 0 {
+	if got := r.startBudget(project, &zero); got != 0 {
 		t.Errorf("off: %v", got)
 	}
-	if got := r.teamBudget(project, &twenty); got != 20 {
+	if got := r.startBudget(project, &twenty); got != 20 {
 		t.Errorf("$20: %v", got)
 	}
 	tab := r.startTeam(project, &twenty)

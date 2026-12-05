@@ -69,9 +69,9 @@ func (r *Run) DepthInfo() Depth {
 	return d
 }
 
-// Team is the team the scan wants: enough agents that every shard is in someone's hands, at least 8 so that verifiers are
-// never the filers, at most 32.
-func (r *Run) Team() int {
+// Wanted is how many child agents the scan wants at a time: enough that every shard is in someone's hands, at least 8 so
+// that verifiers are never the filers, at most 32.
+func (r *Run) Wanted() int {
 	n := (len(r.Shards) + 1) / 2
 	return min(max(n, 8), 32)
 }

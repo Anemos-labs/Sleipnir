@@ -180,7 +180,7 @@ func Baseline(root string, cur *Run) *Run {
 }
 
 // Rerun creates a new scan of what prev scanned, at the repository's HEAD now: the same depth and focus, or for a review, the
-// change from the same base. The new scan names prev as its previous one; its brief lists prev's findings for the team to check
+// change from the same base. The new scan names prev as its previous one; its brief lists prev's findings for the agents to check
 // again, and Compare tells what changed.
 func Rerun(ctx context.Context, st *Store, repo *gitx.Repo, prev *Run) (*Run, error) {
 	if prev.IsReview() {
