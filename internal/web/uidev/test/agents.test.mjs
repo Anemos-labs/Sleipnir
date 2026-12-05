@@ -113,7 +113,7 @@ test('the pane keeps the focus on its path when its child changes; the conversat
   const link = P.querySelector('[data-ap-go="cat"]');
   await send(L, 'agent', { id: 'tests', s: 'idle', turns: 1, report: 'tables pass' }); await L.step(1);
   assert.match(txt(P.querySelector('.ap-head')), /Done/);
-  assert.equal(P.querySelector('[data-ap-go="cat"]'), link, 'the path\'s links are the same elements: a status change keeps the focus on one');
+  assert.ok(P.querySelector('[data-ap-go="cat"]') === link, 'the path\'s links are the same elements: a status change keeps the focus on one');
   // Show where it started: the conversation comes back with the card
   L.SL.agents.reveal('cat'); await L.step(1);
   assert.equal(S.ui.focus, '', 'the pane gave way'); assert.equal(P.hidden, true);
