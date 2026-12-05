@@ -48,6 +48,8 @@ type Settings struct {
 	Priority string
 	// Unlimited turns every limit off: no slots, no worker counts, no memory guard, normal priority.
 	Unlimited bool
+	// NoMemoryLimit turns the hard memory ceiling of the agents' commands off (MemoryPrefix); the memory guard stays.
+	NoMemoryLimit bool
 }
 
 // Budget is the share of the machine the agents' commands live in. It is safe for concurrent use.
@@ -68,6 +70,9 @@ type Budget struct {
 	poll time.Duration
 	// memWait bounds a heavy command's wait for memory: memory another program holds must not stop the agents for good.
 	memWait time.Duration
+
+	hard bool     // a hard memory ceiling is wanted (MemoryPrefix)
+	lim  memLimit // the ceiling, found the first time a command starts
 
 	mu   sync.Mutex
 	held map[int]holder // slots this process holds (the file lock alone does not exclude a second open where locks are not used)
@@ -130,7 +135,7 @@ func newBudget(s Settings, dir string, total int, memory int64, avail func() (in
 	return &Budget{
 		cpus: cpus, total: total, slots: slots, jobs: max(1, cpus/slots),
 		reserve: reserve, memory: memory,
-		low: s.Priority != "normal", dir: dir,
+		low: s.Priority != "normal", dir: dir, hard: !s.NoMemoryLimit,
 		avail: avail, poll: 500 * time.Millisecond, memWait: 2 * time.Minute,
 		held: map[int]holder{},
 	}

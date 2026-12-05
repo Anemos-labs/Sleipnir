@@ -103,6 +103,7 @@ func TestTheMemoryGuardStopsTheCommandUsingTheMost(t *testing.T) {
 		t.Skip("memory is read from /proc")
 	}
 	b := machine.Fixed(machine.Settings{MemoryReserveMB: 1024}, "", 4, 16<<30, func() (int64, bool) { return 100 << 20, true })
+	b.SetMemoryLimit(nil, 0, 0) // the guard alone: no hard ceiling from the system
 	h := newHarness(t, Options{Machine: b, MemoryCheck: 50 * time.Millisecond})
 	small := make(chan string, 1)
 	go func() {
@@ -119,5 +120,32 @@ func TestTheMemoryGuardStopsTheCommandUsingTheMost(t *testing.T) {
 	}
 	if got := <-small; !strings.Contains(got, "small done") {
 		t.Errorf("the small command was stopped too:\n%s", got)
+	}
+}
+
+// Under a hard memory ceiling every command, foreground or background, starts through the ceiling's prefix, and a command the kernel
+// killed (SIGKILL from nobody of the harness's) says in its result what the ceiling is.
+func TestCommandsRunUnderTheHardMemoryCeiling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script prefix")
+	}
+	dir := t.TempDir()
+	log, wrap := filepath.Join(dir, "ran"), filepath.Join(dir, "wrap")
+	if err := os.WriteFile(wrap, []byte("#!/bin/sh\necho x >> '"+log+"'\nshift\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := machine.Fixed(machine.Settings{}, "", 4, 16<<30, nil)
+	b.SetMemoryLimit([]string{wrap, "--"}, 12<<30, 6<<30)
+	h := newHarness(t, Options{Machine: b})
+	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "echo hello"})
+	if !strings.Contains(res.Text, "hello") {
+		t.Fatalf("the command did not run through the prefix: %q", res.Text)
+	}
+	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "kill -9 $$"})
+	if !strings.Contains(res.Text, "6.0 GB") || !strings.Contains(res.Text, "12.0 GB") {
+		t.Errorf("a command killed under the ceiling does not say what it is: %q", res.Text)
+	}
+	if b, _ := os.ReadFile(log); strings.Count(string(b), "x") != 2 {
+		t.Errorf("the prefix ran %d times for 2 commands", strings.Count(string(b), "x"))
 	}
 }

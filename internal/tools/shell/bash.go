@@ -398,6 +398,12 @@ func (m *Manager) runForeground(ctx context.Context, env *tools.Env, sh shellInf
 		if n := selfKillNote(command, st.signal, reason); n != "" {
 			marks = append(marks, n)
 		}
+		if st.signal == 9 && reason == killNone {
+			// killed by nobody of the harness's: under the hard memory ceiling the kernel kills a command over its limit
+			if n := m.opts.Machine.MemoryKilledNote(); n != "" {
+				marks = append(marks, n)
+			}
+		}
 	} else {
 		marks = append(marks, "[exit code unknown: the process did not exit after SIGKILL]")
 	}

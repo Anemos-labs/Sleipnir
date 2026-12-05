@@ -334,6 +334,10 @@ type Resources struct {
 	MemoryReserveMB int `json:"memory_reserve_mb"`
 	// Priority of the agents' commands: "low" (the default) or "normal".
 	Priority string `json:"priority,omitempty"`
+	// MemoryLimit is "on" (the default, also for "") or "off": whether the agents' commands run under a hard memory ceiling the
+	// operating system holds (on Linux a slice of the systemd user manager), the machine's memory less the reserve, at most half of it
+	// for one command.
+	MemoryLimit string `json:"memory_limit,omitempty"`
 	// Unlimited turns every limit off.
 	Unlimited bool `json:"unlimited"`
 }
