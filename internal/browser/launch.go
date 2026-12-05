@@ -17,8 +17,10 @@ import (
 	"time"
 )
 
-// startTimeout bounds the browser's start: the process running and its debugging port written.
-const startTimeout = 30 * time.Second
+// startTimeout bounds the browser's start: the process running and its debugging port written. A first start on a slow or
+// busy machine (fonts cached, a profile created, a D-Bus call that waits for its own timeout) can take well over half a
+// minute; a variable so a test can shorten it.
+var startTimeout = 90 * time.Second
 
 // process is a running browser: the program, its private profile directory and the address of its protocol endpoint.
 type process struct {
@@ -105,8 +107,12 @@ func launchOnce(ctx context.Context, bin string, noSandbox bool) (*process, erro
 			p.stop()
 			return nil, fmt.Errorf("the browser %s exited before it was ready: %s", bin, clip(lastLines(out, 4), 600))
 		case <-deadline.C:
+			out := strings.TrimSpace(errBuf.String())
 			p.stop()
-			return nil, fmt.Errorf("the browser %s was not ready after %s", bin, startTimeout)
+			if out == "" {
+				return nil, fmt.Errorf("the browser %s was not ready after %s and printed nothing", bin, startTimeout)
+			}
+			return nil, fmt.Errorf("the browser %s was not ready after %s: %s", bin, startTimeout, clip(lastLines(out, 4), 600))
 		case <-ctx.Done():
 			p.stop()
 			return nil, ctx.Err()
