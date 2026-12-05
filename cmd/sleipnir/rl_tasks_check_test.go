@@ -66,7 +66,7 @@ func TestRLTasksCheckCompositeReferenceSolutions(t *testing.T) {
 		}
 		return b
 	}
-	tasks[0].Kind, tasks[0].Team = rl.TaskSwarm, rl.Team{Mode: "swarm", Agents: 2}
+	tasks[0].Kind, tasks[0].Team = rl.TaskTree, rl.Team{Mode: rl.ModeTree, Agents: 2}
 	t.Chdir(out)
 	for _, tc := range []struct {
 		name   string

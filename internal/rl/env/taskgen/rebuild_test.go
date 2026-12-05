@@ -210,7 +210,7 @@ func sealedFiles(t *testing.T, task *rl.Task) map[string]string {
 // checkRebuildTask checks what both tiers share.
 func checkRebuildTask(t *testing.T, task *rl.Task, rep *RebuildReport, tier string) {
 	t.Helper()
-	if task.Kind != rl.TaskSwarm || task.Team.Mode != "swarm" || task.Team.Agents != 3 || task.Budget.WallS != 6*3600 {
+	if task.Kind != rl.TaskTree || task.Team.Mode != rl.ModeTree || task.Team.Agents != 3 || task.Budget.WallS != 6*3600 {
 		t.Errorf("kind %s, team %+v, budget %+v", task.Kind, task.Team, task.Budget)
 	}
 	for _, tag := range []string{"long", "rebuild", "harvested", "go", "rebuild-" + tier, "rb"} {

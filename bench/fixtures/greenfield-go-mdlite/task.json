@@ -7,7 +7,7 @@
   "verify": "go test -count=1 ./...",
   "timeout_s": 300,
   "protected": ["mdlite_test.go"],
-  "team": {"mode": "swarm", "agents": 3},
+  "team": {"mode": "tree", "agents": 3},
   "tags": ["go", "greenfield", "hard", "fixture"],
   "budget": {"steps": 80, "requests": 160, "wall_s": 1800}
 }

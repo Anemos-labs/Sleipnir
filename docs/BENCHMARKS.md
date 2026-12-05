@@ -10,7 +10,7 @@ the suite under `BENCH_HOME` (default `~/.sleipnir-bench`).
 `bench/build.sh --check` checks reproducibility with the same toolchain.
 
 Tasks include standard-library mutations, repository-derived fixes, small
-language fixtures, multi-part tasks (tagged `swarm`), and memory/recall tasks.
+language fixtures, multi-part tasks (tagged `tree`), and memory/recall tasks.
 Code-task admission requires the verifier to fail on the starting tree and pass
 on the reference solution. Composite tasks apply all recorded component patches
 before checking the solution. Inspect `admit.json`: tasks without reference
@@ -42,7 +42,7 @@ script's key-file option. Do not commit credentials or run directories.
 
 ```sh
 bench/build.sh
-scripts/bench.sh run --model PROVIDER/MODEL --tag '!swarm,!long' --group 3 \
+scripts/bench.sh run --model PROVIDER/MODEL --tag '!tree,!long' --group 3 \
     --concurrency 3 --rpm 110 --budget-usd 0.25 --max-spend-usd 3 --out RUNDIR
 scripts/bench.sh ab --model PROVIDER/MODEL --bin-a OLD --bin-b NEW --group 3
 scripts/bench.sh status RUNDIR

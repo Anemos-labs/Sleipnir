@@ -253,8 +253,8 @@ func (s FixtureSpec) validate(dirName string) error {
 		return bad("prompt is required")
 	case strings.TrimSpace(s.Verify) == "":
 		return bad("verify is required")
-	case s.Team.Mode != "" && s.Team.Mode != "single" && s.Team.Mode != "swarm":
-		return bad("team.mode %q: want single or swarm", s.Team.Mode)
+	case s.Team.Mode != "" && s.Team.Mode != rl.ModeSingle && !rl.IsTree(s.Team.Mode):
+		return bad("team.mode %q: want single or tree", s.Team.Mode)
 	}
 	return nil
 }

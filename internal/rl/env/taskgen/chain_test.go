@@ -86,7 +86,7 @@ func TestFromChainsEndToEnd(t *testing.T) {
 	task := tasks[0]
 
 	// The task.
-	if task.ID != "calc-arith" || task.Kind != rl.TaskSwarm || !reflect.DeepEqual(task.Team, rl.Team{Mode: "swarm", Agents: 2}) {
+	if task.ID != "calc-arith" || task.Kind != rl.TaskTree || !reflect.DeepEqual(task.Team, rl.Team{Mode: rl.ModeTree, Agents: 2}) {
 		t.Errorf("identity: %s %s %+v", task.ID, task.Kind, task.Team)
 	}
 	if task.Budget.WallS != 6*3600+18*36/10 || task.Budget.Steps != 300 || task.Budget.Requests != 2*task.Budget.WallS*teamRequestsPerAgentHour/3600 {

@@ -188,7 +188,7 @@ type ChainCheck struct {
 	Dropped int `json:"dropped"`
 }
 
-// FromChains turns each chain of repoPath into a long task of several parts (kind swarm):
+// FromChains turns each chain of repoPath into a long task of several parts (kind tree):
 //
 //   - the start is the first commit's first parent, and every commit's first
 //     parent must be the commit before it;
@@ -587,11 +587,11 @@ func buildChain(ctx context.Context, r *repo, repoDir, repoName string, ch Chain
 	}
 	t := &rl.Task{
 		ID:     opts.IDPrefix + "-" + ch.ID,
-		Kind:   rl.TaskSwarm,
+		Kind:   rl.TaskTree,
 		Repo:   rl.RepoSpec{Path: repoDir, Commit: start, License: license},
 		Setup:  setup,
 		Prompt: BuildChainPrompt(milestones),
-		Team:   rl.Team{Mode: "swarm", Agents: chainAgents(n)},
+		Team:   rl.Team{Mode: rl.ModeTree, Agents: chainAgents(n)},
 		Verifier: rl.Verifier{
 			Hidden: hiddenRefs, Protected: protected,
 		},

@@ -132,8 +132,8 @@ func TestATaskOfSeveralPartsRunsAsOneAgent(t *testing.T) {
 	pol := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "done on my own"} })
 	h := &harness.Harness{NewProvider: injected(pol.url)}
 	sp := spec(t, repo, "fix it")
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 3}
+	sp.Task.Kind = rl.TaskTree
+	sp.Task.Team = rl.Team{Mode: rl.ModeTree, Agents: 3}
 	res, err := h.Run(context.Background(), sp)
 	if err != nil || res.Claimed != "done" {
 		t.Fatalf("%+v %v", res, err)

@@ -62,7 +62,7 @@ var (
 	scpURLRe   = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^\s]+$`)
 	knownKinds = map[string]bool{
 		rl.TaskFix: true, rl.TaskFeature: true, rl.TaskRefactor: true,
-		rl.TaskSwarm: true, rl.TaskRecall: true, rl.TaskCompaction: true,
+		rl.TaskTree: true, rl.EarlierTree: true, rl.TaskRecall: true, rl.TaskCompaction: true,
 	}
 )
 
@@ -102,7 +102,7 @@ func validateTask(t rl.Task) []*TaskError {
 		add("id", "must match %s (it becomes a directory name)", taskIDRe)
 	}
 	if !knownKinds[t.Kind] {
-		add("kind", "unknown kind %q (want fix, feature, refactor, swarm, recall or compaction)", t.Kind)
+		add("kind", "unknown kind %q (want fix, feature, refactor, tree, recall or compaction)", t.Kind)
 	}
 	if strings.TrimSpace(t.Prompt) == "" {
 		add("prompt", "is required")
@@ -148,14 +148,14 @@ func validateTask(t rl.Task) []*TaskError {
 	}
 
 	// team
-	switch t.Team.Mode {
-	case "", "single":
+	switch {
+	case t.Team.Mode == "" || t.Team.Mode == rl.ModeSingle:
 		if t.Team.Agents > 1 {
 			add("team.agents", "is %d but team.mode is %q", t.Team.Agents, t.Team.Mode)
 		}
-	case "swarm":
+	case rl.IsTree(t.Team.Mode):
 	default:
-		add("team.mode", "unknown mode %q (want single or swarm)", t.Team.Mode)
+		add("team.mode", "unknown mode %q (want single or tree)", t.Team.Mode)
 	}
 	if t.Team.Agents < 0 {
 		add("team.agents", "must not be negative")

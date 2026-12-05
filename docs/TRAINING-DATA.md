@@ -81,11 +81,11 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
 ```json
 {
  "id": "gorilla-mux-0187",
- "kind": "fix",                      // fix | feature | refactor | swarm | recall | compaction
+ "kind": "fix",                      // fix | feature | refactor | tree | recall | compaction
  "repo": {"path": "/data/repos/mux", "commit": "a1b2c3d", "license": "BSD-3-Clause"},
  "setup": ["go mod download"],       // run once per task snapshot, result cached
  "prompt": "Requests with an encoded slash in the path 404. Fix it.",
- "team": {"mode": "single"},         // or {"mode":"swarm","agents":6}: a task of several parts; agents bounds the child
+ "team": {"mode": "single"},         // or {"mode":"tree","agents":6}: a task of several parts; agents bounds the child
                                      // agents running at once
  "verifier": {
    "cmd": "go test ./... -run 'TestEncodedSlash|TestRoute' -count=1",
@@ -106,10 +106,11 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
   directory. The verifier runs in a *separate clean checkout* with the agent's diff applied minus protected paths,
   plus the hidden files, so tampering with tests or the verifier has no effect (and is flagged).
 * **Several parts.** `team` describes how much parallel work a task holds; it does not shape who works on it. Every
-  task is given to one agent, which starts child agents as it sees fit. `team.mode` `swarm` labels a task of several
+  task is given to one agent, which starts child agents as it sees fit. `team.mode` `tree` labels a task of several
   independent parts (the composite, chain and rebuild generators write it); `team.agents`, when set, bounds the child
-  agents a rollout runs at once (with `single` it may be at most 1). `team.roles` and `team.owns` are accepted in task files
-  and configure nothing.
+  agents a rollout runs at once (with `single` it may be at most 1). Task files of earlier versions spell `tree` as
+  `swarm`, for `kind` and for `team.mode`; they load and run unchanged. `team.roles` and `team.owns` are accepted in such
+  files and configure nothing.
 * **Container tasks.** A task with `container` runs the agents' shell commands and its `setup`
   through `docker run` in `container.image` instead of on the host, for tasks whose toolchain and dependencies come with an image
   (a dataset that ships one image per task). The workspace's tree is mounted writable at its own path and, when `workdir` is
@@ -302,7 +303,7 @@ oldest first, each one's first parent being the one before; optionally an issue 
   weight of all of them (within 0.02), and the end exactly 1. The scores are printed and kept in the report
   (`chains`: `want`, `got`); a chain that fails is rejected. Recording costs (pull requests + 1) × `--repeats` runs of
   the whole suite, and the check pull requests + 1 more.
-* **Task.** `kind` `swarm`, `team` `{"mode": "swarm", "agents": n}` with n one fewer than pull requests (2 to 6),
+* **Task.** `kind` `tree`, `team` `{"mode": "tree", "agents": n}` with n one fewer than pull requests (2 to 6),
   `budget.wall_s` 6 hours, 45 minutes more per pull request beyond the third and an hour more per 1000 changed lines,
   at most 12 hours; `budget.requests` 250 for each of the n agents and hour of that wall clock (the session counts every agent's
   requests against it, so the wall clock ends a run whose agents keep working); tags `long`, `chain`, `harvested`, the languages and the id prefix. `meta.commits` lists the pull
@@ -379,7 +380,7 @@ for a library written again from its specification, as it is at a version of the
   `go.work`; `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, lock files, `tox.ini`), `API.md`, and
   the test file names of the scope's directories, where the hidden tests are written; the prompt asks for tests of the
   agent's own in a directory of their own.
-* **Task.** `kind` `swarm`; `team` `{"mode": "swarm", "agents": n}` with n from 3 for 2,000 lines up to 6 for 10,000;
+* **Task.** `kind` `tree`; `team` `{"mode": "tree", "agents": n}` with n from 3 for 2,000 lines up to 6 for 10,000;
   `budget.wall_s` from 6 hours for 2,000 lines up to 12 hours for 10,000; `budget.requests` 250 for each of the n agents and
   hour of that wall clock, as for chains; tags `long`, `rebuild`, `harvested`, the
   language, `rebuild-<tier>` and the id prefix. The prompt lists the packages in dependency order with their sizes and

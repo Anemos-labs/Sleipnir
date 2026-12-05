@@ -13,7 +13,6 @@
 #   --bin PATH         the sleipnir binary (default: $SLEIPNIR, else sleipnir on PATH)
 #   --tag EXPR         tasks to run: comma-separated tags, ! excludes (default: smoke)
 #   --group N          samples per task (default 1; in ab mode, the number of rounds)
-#   --mode MODE        single | swarm:N | empty for what each task's team says (default: empty)
 #   --concurrency N    rollouts in flight (default 4)
 #   --rpm N            policy requests per minute for this process (default 120; the endpoint allows 600 in all)
 #   --budget-usd X     spend cap of one rollout (default 0.25)
@@ -46,7 +45,7 @@ cmd=${1:-}
 shift || true
 
 SUITE=$BENCH_HOME/suite OUT= LABEL= BIN=${SLEIPNIR:-} BIN_A= BIN_B=
-MODEL= TAG=smoke GROUP=1 MODE= CONC=4 RPM=120 BUDGET=0.25 CAP=2 SEED=1 ATTEMPTS=24
+MODEL= TAG=smoke GROUP=1 CONC=4 RPM=120 BUDGET=0.25 CAP=2 SEED=1 ATTEMPTS=24
 KEYFILE= KEYENV=HEIMDALLM_API_KEY KEYENV_SET= PIN= MINFREE=3 EXTRA=
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -59,7 +58,6 @@ while [ "$#" -gt 0 ]; do
     --model) shift; MODEL=${1:?} ;;
     --tag) shift; TAG=${1:?} ;;
     --group) shift; GROUP=${1:?} ;;
-    --mode) shift; MODE=${1:?} ;;
     --concurrency) shift; CONC=${1:?} ;;
     --rpm) shift; RPM=${1:?} ;;
     --budget-usd) shift; BUDGET=${1:?} ;;
@@ -150,7 +148,7 @@ rollout() {
   ( cd "$SUITE" && pin "$_bin" rl rollout --tasks tasks.jsonl --blobs blobs --model "$MODEL" --group "$_group" --out "$_run" \
       --work-dir "$BENCH_HOME/work" --set-env "GOCACHE=$GOCACHE_DIR" --set-env GOFLAGS=-mod=mod --set-env GOTOOLCHAIN=local \
       --tag "$TAG" --concurrency "$CONC" --rpm "$RPM" --budget-usd "$BUDGET" --max-spend-usd "$CAP" --seed "$_seed" \
-      ${MODE:+--mode "$MODE"} $EXTRA ) >>"$_run/bench.log" 2>&1
+      $EXTRA ) >>"$_run/bench.log" 2>&1
 }
 
 # settle BIN RUN_DIR GROUP SEED: rollout until nothing is unfinished, pausing when the endpoint or the disk needs time.

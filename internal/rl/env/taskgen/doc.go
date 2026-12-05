@@ -8,7 +8,7 @@
 //	           off-by-one, negated condition, inverted boolean) injected into Go and
 //	           Python, with the project's own tests as the verifier.
 //	Composite  k independent tasks of one commit combined into a task of several
-//	           parts (kind swarm) whose verifier needs all of them.
+//	           parts (kind tree) whose verifier needs all of them.
 //	RecallGenerator  a documented hook only.
 //	WriteSuite a task's verifier made the whole-suite scorer: the weighted share of
 //	           the repository's test suite that passes, with guards, from the

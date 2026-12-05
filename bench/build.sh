@@ -144,7 +144,7 @@ if want fixtures && ! have fixtures; then
     log "fixtures"
     "$BIN" rl taskgen fixture --dir "$FDIR" --repo-root "$OUT/repos" --repo-path-prefix repos \
       -o "$OUT/parts/fixtures.raw.jsonl" --blobs "$OUT/blobs" >/dev/null
-    jq -c 'if (.tags | any(. == "smoke" or . == "core" or . == "long" or . == "swarm")) then . else .tags += ["core"] end' \
+    jq -c 'if (.tags | any(. == "smoke" or . == "core" or . == "long" or . == "tree")) then . else .tags += ["core"] end' \
       "$OUT/parts/fixtures.raw.jsonl" > "$OUT/parts/fixtures.jsonl"
   else
     log "no fixtures in $FDIR yet"
@@ -152,13 +152,13 @@ if want fixtures && ! have fixtures; then
   fi
 fi
 
-# 5. Composite tasks: k independent mutation tasks of one repository, for a manager and workers.
+# 5. Composite tasks: k independent mutation tasks of one repository, which the agent may split among child agents.
 if want composite && ! have composite; then
   [ -s "$OUT/parts/mut.jsonl" ] || { echo "bench/build.sh: composite tasks need the mutations part" >&2; exit 2; }
   log "composite tasks"
   "$BIN" rl taskgen composite -k "$(cfg .parts.composite.k)" --max "$(cfg .parts.composite.max)" --seed "$(cfg .parts.composite.seed)" \
     -o "$OUT/parts/composite.raw.jsonl" "$OUT/parts/mut.raw.jsonl" >/dev/null
-  jq -c '.tags = ((.tags + ["swarm"]) | unique)' "$OUT/parts/composite.raw.jsonl" > "$OUT/parts/composite.jsonl"
+  jq -c '.tags = ((.tags + ["tree"]) | unique)' "$OUT/parts/composite.raw.jsonl" > "$OUT/parts/composite.jsonl"
 fi
 
 # 6. Memory tasks: read a fact, read a dozen files, state the fact; the window is small, so the history is compacted.
@@ -170,14 +170,14 @@ if want recall && ! have recall; then
   jq -c '.tags = ((.tags + ["long"]) | unique)' "$OUT/parts/recall.raw.jsonl" > "$OUT/parts/recall.jsonl"
 fi
 
-# 7. Assemble, in a fixed order, with the recipe's budget caps applied to single-agent tasks: every model gets the same allowance.
+# 7. Assemble, in a fixed order, with the recipe's budget caps applied to single-part tasks: every model gets the same allowance.
 : > "$OUT/tasks.all.jsonl"
 for p in mut mined fixtures composite recall; do
   [ -s "$OUT/parts/$p.jsonl" ] && cat "$OUT/parts/$p.jsonl" >> "$OUT/tasks.all.jsonl"
 done
 jq -c --argjson c "$(jq -c .budget_caps "$RECIPE")" '
   def cap($k): if has($k) and .[$k] != null and .[$k] > 0 then .[$k] = ([.[$k], $c[$k]] | min) else .[$k] = $c[$k] end;
-  if .team.mode == "swarm" then . else .budget = ((.budget // {}) | cap("steps") | cap("requests") | cap("wall_s")) end' \
+  if .team.mode == "tree" then . else .budget = ((.budget // {}) | cap("steps") | cap("requests") | cap("wall_s")) end' \
   "$OUT/tasks.all.jsonl" > "$OUT/tasks.all.capped" && mv "$OUT/tasks.all.capped" "$OUT/tasks.all.jsonl"
 [ -s "$OUT/tasks.all.jsonl" ] || { echo "bench/build.sh: nothing was built" >&2; exit 1; }
 dups=$(jq -r .id "$OUT/tasks.all.jsonl" | sort | uniq -d)

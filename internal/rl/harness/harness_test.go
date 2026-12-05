@@ -626,8 +626,8 @@ func TestAChildAgentRunsOnThePolicyAndIsRecorded(t *testing.T) {
 	h := &harness.Harness{Config: cfg, PolicyAllowInsecureHTTP: true}
 	sp := spec(t, repo, "look into the code")
 	sp.Policy = env.PolicySpec{Model: "policy-model", BaseURL: policy.url, APIKeyEnv: "RL_TEST_POLICY_KEY"}
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 2}
+	sp.Task.Kind = rl.TaskTree
+	sp.Task.Team = rl.Team{Mode: rl.ModeTree, Agents: 2}
 	if res, err := h.Run(context.Background(), sp); err != nil || res.Claimed != "done" {
 		t.Fatalf("%+v %v", res, err)
 	}

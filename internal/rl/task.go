@@ -7,10 +7,23 @@ const (
 	TaskFix        = "fix"
 	TaskFeature    = "feature"
 	TaskRefactor   = "refactor"
-	TaskSwarm      = "swarm"
+	TaskTree       = "tree" // a task of several independent parts, which the agent may split among child agents
 	TaskRecall     = "recall"
 	TaskCompaction = "compaction"
 )
+
+// Team modes.
+const (
+	ModeSingle = "single"
+	ModeTree   = "tree" // a task of several independent parts (the generators' composite, chain and rebuild tasks)
+)
+
+// EarlierTree is how task files written by earlier versions spell TaskTree and ModeTree ("swarm"). It is read as
+// "tree": IsTree accepts both, so such files load, validate and run unchanged.
+const EarlierTree = "swarm"
+
+// IsTree reports whether a task kind or team mode is TaskTree or ModeTree, in either spelling.
+func IsTree(s string) bool { return s == TaskTree || s == EarlierTree }
 
 // Task is one environment instance: a repository state, a goal and a way to
 // check the result. A tasks file holds one JSON Task per line.
@@ -72,11 +85,11 @@ type RepoSpec struct {
 
 // Team describes how much parallel work a task holds. Every task is given to one
 // agent, which starts child agents as it sees fit; Agents, when set, bounds the
-// child agents a rollout runs at once. Mode "swarm" marks a task of several
+// child agents a rollout runs at once. Mode "tree" (ModeTree) marks a task of several
 // independent parts (the generators' composite, chain and rebuild tasks). Roles
-// and Owns are accepted in task files and configure nothing.
+// and Owns are accepted in task files of earlier versions and configure nothing.
 type Team struct {
-	Mode   string   `json:"mode"`             // single | swarm
+	Mode   string   `json:"mode"`             // single | tree
 	Agents int      `json:"agents,omitempty"` // child agents running at once
 	Roles  []string `json:"roles,omitempty"`
 	// Owns maps a role name to repository globs.

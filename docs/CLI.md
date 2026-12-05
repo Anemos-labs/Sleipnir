@@ -1645,7 +1645,7 @@ flags:
 
 ### `sleipnir rl taskgen chain`
 
-Make one long multi-part task (`team.mode` `swarm`) of each chain of 3 to 8 pull requests merged one after another on first-parent history: the
+Make one long multi-part task (`team.mode` `tree`) of each chain of 3 to 8 pull requests merged one after another on first-parent history: the
 task starts before the first and asks for all of them, in order, as milestones. A line of the `--chains` file is
 
 ```json
@@ -1852,7 +1852,7 @@ flags:
 
 ### `sleipnir rl taskgen composite`
 
-Combine independent tasks of one repository into multi-part tasks (`team.mode` `swarm`) whose parts the agent can delegate to child agents.
+Combine independent tasks of one repository into multi-part tasks (`team.mode` `tree`) whose parts the agent can delegate to child agents.
 
 <!-- flags: rl taskgen composite -->
 ```text
@@ -1945,7 +1945,7 @@ flags:
 
 ### `sleipnir rl taskgen rebuild`
 
-Make one long multi-part task (`team.mode` `swarm`) of rebuilding a library from its specification: the packages of `--scope` at `--commit` (Go
+Make one long multi-part task (`team.mode` `tree`) of rebuilding a library from its specification: the packages of `--scope` at `--commit` (Go
 package directories relative to the repository, `dir/...` with every package below it, or Python package names) are
 reduced to stubs (`--tier stubs`: declarations, signatures, types, constants and documentation kept, function bodies
 `panic("not implemented")` or `raise NotImplementedError`) or removed and documented in `API.md` (`--tier spec`). Their
@@ -2233,7 +2233,7 @@ Budgets and cost accounting, for runs against a real endpoint:
   `--concurrency` multiplies the endpoint's limit.
 * Every task is given to one agent, which starts child agents on the policy model as it sees fit. A task's `team.agents`,
   when set, bounds the child agents of a rollout running at once (else the default of the agent tree, 64); `team.mode`
-  `swarm` marks a task of several independent parts and changes nothing else.
+  `tree` marks a task of several independent parts and changes nothing else.
 * Rerunning into an `--out` that holds a run of another policy, seed or verifier is refused (`--force` starts over):
   finished rollouts are resumed, and mixing them with new ones reports two experiments as one.
 

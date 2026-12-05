@@ -30,10 +30,10 @@ func TestChildAgentsRunOnThePolicy(t *testing.T) {
 		team rl.Team
 		want int
 	}{
-		{"a task of several parts", rl.Team{Mode: "swarm", Agents: 3}, 3},
-		{"no size: the tree's own limit", rl.Team{Mode: "swarm"}, 0},
+		{"a task of several parts", rl.Team{Mode: rl.ModeTree, Agents: 3}, 3},
+		{"no size: the tree's own limit", rl.Team{Mode: rl.ModeTree}, 0},
 		{"a single task", rl.Team{Mode: "single"}, 0},
-		{"roles and owns configure nothing", rl.Team{Mode: "swarm", Agents: 2, Roles: []string{"backend"}, Owns: map[string][]string{"frontend": {"*.css"}}}, 2},
+		{"roles and owns configure nothing", rl.Team{Mode: rl.ModeTree, Agents: 2, Roles: []string{"backend"}, Owns: map[string][]string{"frontend": {"*.css"}}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: tc.team}})
@@ -157,7 +157,7 @@ func TestTheThreadSoftLimitReachesTheConfig(t *testing.T) {
 
 // --no-agents runs each rollout's agent alone: the baseline a run with child agents is compared with.
 func TestNoAgentsTurnsDelegationOff(t *testing.T) {
-	o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm", Agents: 3}}, NoAgents: true})
+	o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: rl.ModeTree, Agents: 3}}, NoAgents: true})
 	if o.Agents == nil || !o.Agents.Off {
 		t.Fatalf("delegation still on: %+v", o.Agents)
 	}

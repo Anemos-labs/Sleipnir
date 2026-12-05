@@ -743,7 +743,7 @@ func TestScoreWithRealisticTree(t *testing.T) {
 	ep := mkEpisode("tree/0", mgr, mkWorker("w1", 5*time.Second), mkWorker("w2", 8*time.Second))
 	ep.Edges = []rl.Edge{{Kind: rl.EdgeSpawn, From: "m.1", To: "w1"}, {Kind: rl.EdgeSpawn, From: "m.1", To: "w2"}}
 	ep.Signals = map[string]float64{rl.SigSteps: 8, rl.SigSpawns: 2, rl.SigCompactions: 2}
-	task := &rl.Task{Kind: rl.TaskSwarm, Budget: rl.Budget{ITE: 500000, Steps: 30, Requests: 40}}
+	task := &rl.Task{Kind: rl.TaskTree, Budget: rl.Budget{ITE: 500000, Steps: 30, Requests: 40}}
 	cfg := DefaultConfig()
 	cfg.Probes = false
 	mustScore(t, ep, task, cfg, nil)

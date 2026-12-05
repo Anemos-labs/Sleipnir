@@ -592,11 +592,11 @@ func rebuildTask(ctx context.Context, r *repo, lib *rebuildLib, opts RebuildOpti
 	tags := append([]string{"long", "rebuild", "harvested", lib.lang, "rebuild-" + opts.Tier, opts.IDPrefix}, opts.Tags...)
 	return &rl.Task{
 		ID:       in.id,
-		Kind:     rl.TaskSwarm,
+		Kind:     rl.TaskTree,
 		Repo:     rl.RepoSpec{Path: repoPath, Commit: in.start, License: in.license},
 		Setup:    setup,
 		Prompt:   rebuildPrompt(lib, opts.Tier, in.apiPath),
-		Team:     rl.Team{Mode: "swarm", Agents: rebuildAgents(in.loc)},
+		Team:     rl.Team{Mode: rl.ModeTree, Agents: rebuildAgents(in.loc)},
 		Verifier: rl.Verifier{Hidden: hidden, Protected: dedupe(protected)},
 		Budget:   rebuildBudget(in.loc, opts.Budget),
 		Tags:     dedupe(tags),

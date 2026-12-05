@@ -44,8 +44,8 @@ func TestWrapBlock(t *testing.T) {
 		{"text that fits is left as it was, blank lines and the final newline too", "one\n\n  two  words\n", "one\n\n  two  words\n"},
 		{"a long line goes on flush left", "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk", "aaaa bbbb cccc dddd eeee ffff\ngggg hhhh iiii jjjj kkkk"},
 		{"an indented line goes on under its first word", "    aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii", "    aaaa bbbb cccc dddd eeee\n    ffff gggg hhhh iiii"},
-		{"a table row goes on under its text, so the table keeps its columns", "  taskgen    make tasks from git history, compose swarm tasks or mutations",
-			"  taskgen    make tasks from\n             git history,\n             compose swarm\n             tasks or\n             mutations"},
+		{"a table row goes on under its text, so the table keeps its columns", "  taskgen    make tasks from git history, compose multi-part tasks or mutations",
+			"  taskgen    make tasks from\n             git history,\n             compose\n             multi-part tasks\n             or mutations"},
 		{"a usage line goes on under the command", "usage: sleipnir rl rollout --tasks tasks.jsonl --model MODEL", "usage: sleipnir rl rollout\n       --tasks tasks.jsonl\n       --model MODEL"},
 		{"a word wider than the width stays whole", "  /a/very/long/path/that/cannot/be/broken/anywhere/at/all/really and more", "  /a/very/long/path/that/cannot/be/broken/anywhere/at/all/really\n  and more"},
 		// A paragraph broken by hand at the margin, whose last line runs a little over: flowed again, with no word left alone on a line.

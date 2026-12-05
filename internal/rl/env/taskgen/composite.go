@@ -39,7 +39,7 @@ type component struct {
 }
 
 // Composite combines k independent tasks of one repository into tasks of
-// several parts (kind swarm): one repository state with k problems in it, which
+// several parts (kind tree): one repository state with k problems in it, which
 // an agent can only solve quickly by delegating the parts to child agents, and
 // whose verifier passes only when every component verifier does (its score is
 // the fraction that pass). This is the natural training ground for delegation
@@ -122,7 +122,7 @@ func Composite(tasks []rl.Task, k int, seed int64, opts ...CompositeOption) ([]r
 }
 
 func prepareComponent(t rl.Task, seed int64) (component, bool) {
-	if t.Kind == rl.TaskSwarm || t.Kind == rl.TaskRecall || env.HasExpect(t.Verifier) {
+	if rl.IsTree(t.Kind) || t.Kind == rl.TaskRecall || env.HasExpect(t.Verifier) {
 		return component{}, false
 	}
 	if t.Verifier.Pass != "" && t.Verifier.Pass != "exit0" {
@@ -256,7 +256,7 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 
 	var files []string
 	seenFile := map[string]bool{}
-	tags := []string{"composite", "swarm", "k" + strconv.Itoa(k)}
+	tags := []string{"composite", "tree", "k" + strconv.Itoa(k)}
 	var latest time.Time
 	var golds []string
 	allGold := true
@@ -289,11 +289,11 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 
 	t := rl.Task{
 		ID:     fmt.Sprintf("composite-%d-%s", k, hex.EncodeToString(sum[:5])),
-		Kind:   rl.TaskSwarm,
+		Kind:   rl.TaskTree,
 		Repo:   first.Repo,
 		Setup:  setup,
 		Prompt: strings.TrimSpace(pb.String()),
-		Team:   rl.Team{Mode: "swarm", Agents: k},
+		Team:   rl.Team{Mode: rl.ModeTree, Agents: k},
 		Verifier: rl.Verifier{
 			Cmd: "sh " + compositeScriptPath, TimeoutS: timeout, Pass: "json-score", Hidden: hidden, Protected: protected,
 		},
