@@ -92,7 +92,8 @@
     const q = S.wm && S.wm.qs ? S.wm.qs.find(x => !x.answered && x.agent === id) : null, A = S.m.ag[id];
     return { title: 'Agent · ' + (A.name || id), items: [
       q ? { label: 'Answer its question', sub: U.clip1(q.cmd || '', 60), act: () => ui.approvals.goto(S.id, q.id) } : null,
-      { label: 'Show its card', act: () => SL.agents && SL.agents.reveal(id) },
+      { label: 'Open it', sub: 'its own pane', act: () => SL.agents && SL.agents.open(id) },
+      { label: 'Show where it started', act: () => SL.agents && SL.agents.reveal(id) },
       { label: 'Ask the main agent about it', act: () => compose('About ' + (A.name || id) + ': ') },
       { label: 'Copy its name', act: () => copy(A.name || id, 'name') },
     ].filter(Boolean) };

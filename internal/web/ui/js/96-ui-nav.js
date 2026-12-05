@@ -174,7 +174,7 @@
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = TABS.findIndex(t => t[0] === P.tab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
       e.preventDefault(); show(n); const b = $('[data-ptab="' + n + '"]', tabsEl); if (b) b.focus();
     });
-    sc.listen(body, 'click', e => { if (e.target.closest('[data-treefold]')) { const S = SL.sessions.active; S.ui.treeFold = !S.ui.treeFold; fill(S); return; } const r = e.target.closest('[data-reveal]'); if (r && SL.agents) SL.agents.reveal(r.dataset.reveal); });
+    sc.listen(body, 'click', e => { if (e.target.closest('[data-treefold]')) { const S = SL.sessions.active; S.ui.treeFold = !S.ui.treeFold; fill(S); return; } const r = e.target.closest('[data-reveal]'); if (r && SL.agents) { if (r.dataset.reveal === 'main') SL.agents.close(); else SL.agents.open(r.dataset.reveal); fill(SL.sessions.active); } });
     sc.update(S => { if (!S) return; paintTabs(S); if (open()) { if (P.sid !== S.id) { unmountBody(); } fill(S); } });
     sc.on('activated', () => { unmountBody(); if (open()) fill(SL.sessions.active); });
     sc.listen(window, 'resize', () => { paintSide(); paintPanel(); });
@@ -196,7 +196,7 @@
     ui.nav = { go, pages: PAGES.filter(Boolean).map(p => p[0]).filter((id, i, a) => a.indexOf(id) === i), toggleSide, closeSide, menu: openMenu, closeMenu, ICONS };
     paintSide(); paintPanel(); paintView();
   }
-  /** An agent was picked (a row of the Agents tab, a mention): its card in the conversation opens and comes into view. */
-  ui.focusAgent = function (id) { if (id && SL.agents) SL.agents.reveal(id); };
+  /** An agent was picked (a row of the Agents tab, a mention): a child opens in a pane of its own; the main agent is the conversation. */
+  ui.focusAgent = function (id) { if (!id || !SL.agents) return; if (id === 'main') SL.agents.close(); else SL.agents.open(id); };
   ui.navMount = mount;
 })(SL);

@@ -88,17 +88,15 @@ const scenarios = {
     await shot(page, 'phone-agents');
     await page.close();
   },
-  // fanout: a child's card open, with its own children's cards nested in it
+  // fanout: a child in its own pane, with its own children's cards in it
   async fanout(browser, url) {
     const page = await open(browser, url, { height: 1100 });
     await until(page, () => document.querySelectorAll('#talk .acard').length >= 8 && !SL.calc.turnRunning(SL.sessions.active.wm), 180000);
     await settle(page, 1500);
-    // the first child whose card says it started agents of its own: opened, and scrolled to the top of the view
+    // the first child whose card says it started agents of its own, opened in its pane
     await page.evaluate(`(() => { const c = [...document.querySelectorAll('#talk .acard')].find(x => /3 agents/.test(x.textContent)); if (!c) return 'none of ' + document.querySelectorAll('#talk .acard').length; const h = c.querySelector(':scope > .ac-h') || c.querySelector('.ac-h') || c; h.click(); return c.getAttribute('data-agent'); })()`);
-    await settle(page, 1200);
-    await page.evaluate(`(() => { const c = [...document.querySelectorAll('#talk .acard')].find(x => /3 agents/.test(x.textContent)); if (c) c.scrollIntoView({block: 'start'}); })()`);
-    await settle(page, 800);
-    await shot(page, 'agents-nested');
+    await settle(page, 1500);
+    await shot(page, 'agent-pane');
     await page.close();
   },
   // browser: the Browser tab widened, with a box drawn around the button and the note for the agent

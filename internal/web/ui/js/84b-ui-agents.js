@@ -3,9 +3,10 @@
  * panel. A card names the child, its kind of work and its model, says what it is now (queued, running, waiting for an answer, done,
  * failed, cancelled, closed) with its last line while it runs and its report when it ends, and what it cost (with its children, when
  * they cost something, said apart). A click
- * opens it: what its parent told it, its own transcript (its prose and its tool calls, the steps folded as in the conversation), its
- * children, its report or error and how its worktree was merged. A child is observed, never steered: a card has nothing to type into.
- * Which cards are open is per session (S.ui.open). Children that are simply at work or queued, FOLD of them or more side by side, are one
+ * opens the child in a pane of its own, in place of the conversation (S.ui.focus, per session): the way back up through its parents,
+ * what its parent told it, its own transcript (its prose and its tool calls, the steps folded as in the conversation), its children's
+ * cards, its report or error and how its worktree was merged. A child is observed, never steered: neither a card nor the pane has
+ * anything to type into. Children that are simply at work or queued, FOLD of them or more side by side, are one
  * row ("12 working") that opens, in the conversation and in the Agents tab: what needs an answer, failed or ended stays in view. */
 (function (SL) {
   'use strict';
@@ -74,6 +75,10 @@
     el._card = rec; CARDS.set(el, rec); paint(S, S.m, rec);
     return el;
   }
+  /** The head of a child, on its card and over its pane: its state, name, kind of work, model, state word, children and cost. */
+  const headHtml = (A, life, name, kids, cost) => '<span class="ac-st" title="' + esc((LIFE[life] || LIFE.queued)[1]) + '">' + ui.lifeMark(life) + '</span><span class="ac-n">' + esc(name) + '</span>' + (A.work ? '<span class="ac-w">' + esc(WORK[A.work] || A.work) + '</span>' : '') +
+    '<span class="ac-m" title="' + esc(A.model) + (A.external ? ' (an external agent)' : '') + '">' + esc(modelName(A.model)) + '</span><span class="ac-s">' + esc(ui.lifeWord(life)) + '</span>' + (kids ? '<span class="ac-k" title="child agents it started">' + kids + ' agent' + (kids === 1 ? '' : 's') + '</span>' : '') +
+    '<span class="sp"></span>' + (cost ? '<span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(cost) + '</span>' : '');
   /** Draw a card's head and last line from the model (only what changed). */
   function paint(S, m, rec) {
     const A = m && m.ag[rec.id]; if (!A) return;
@@ -81,10 +86,8 @@
     const name = label(m, A.id), sig = life + '|' + open + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model;
     if (rec.sig !== sig) {
       rec.sig = sig; rec.el.dataset.life = life; rec.el.classList.toggle('open', open); rec.head.setAttribute('aria-expanded', String(open));
-      rec.head.innerHTML = '<span class="ac-st" title="' + esc((LIFE[life] || LIFE.queued)[1]) + '">' + ui.lifeMark(life) + '</span><span class="ac-n">' + esc(name) + '</span>' + (A.work ? '<span class="ac-w">' + esc(WORK[A.work] || A.work) + '</span>' : '') +
-        '<span class="ac-m" title="' + esc(A.model) + (A.external ? ' (an external agent)' : '') + '">' + esc(modelName(A.model)) + '</span><span class="ac-s">' + esc(ui.lifeWord(life)) + '</span>' + (kids ? '<span class="ac-k" title="child agents it started">' + kids + ' agent' + (kids === 1 ? '' : 's') + '</span>' : '') +
-        '<span class="sp"></span>' + (cost ? '<span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(cost) + '</span>' : '') + '<span class="ac-chev" aria-hidden="true">›</span>';
-      rec.head.setAttribute('aria-label', name + ', ' + (A.work ? A.work + ' agent, ' : '') + ui.lifeWord(life) + '. ' + (open ? 'Hide its transcript' : 'Show its transcript'));
+      rec.head.innerHTML = headHtml(A, life, name, kids, cost) + '<span class="ac-chev" aria-hidden="true">›</span>';
+      rec.head.setAttribute('aria-label', name + ', ' + (A.work ? A.work + ' agent, ' : '') + ui.lifeWord(life) + '. Open it in a pane of its own');
     }
     const lt = clip1(line, 300); if (rec.line._t !== lt) { rec.line._t = lt; rec.line.textContent = lt; rec.line.title = line.length > 300 ? clip1(line, 2000) : ''; }
     rec.line.hidden = !lt || open;
@@ -96,7 +99,8 @@
     if (!rec.log) {
       rec.body.hidden = false; rec.placed = new Set();
       rec.body.innerHTML = '<div class="ac-task"></div><div class="ac-log" role="log" aria-label="' + esc(label(m, A.id) + '’s transcript') + '"></div><div class="ac-kids"></div><div class="ac-end"></div>';
-      rec.log = SL.chat.makeLog($('.ac-log', rec.body), { ch: A.id, cap: 160, noScroll: true, reset: () => rec.placed.clear(),
+      /* in the pane the transcript is longer and keeps to its end while it runs (the pane's body scrolls); in a card it stays put */
+      rec.log = SL.chat.makeLog($('.ac-log', rec.body), { ch: A.id, cap: rec.pane ? 600 : 160, noScroll: !rec.pane, scroller: rec.pane ? () => rec.body : undefined, reset: () => rec.placed.clear(),
         empty: () => '<div class="msg sys"><span class="sg">·</span><span>' + (life === 'queued' ? 'It has not started yet.' : 'Nothing to show yet.') + '</span></div>',
         card: (e, S2, m2) => {
           if (e.k !== 'tool' || !e.spawn || e.ag !== A.id) return null; const kid = childNamed(m2, A.id, e.spawn); if (!kid) return null;
@@ -156,10 +160,11 @@
   /** Bring every card on screen in line with the model; true when cards were folded or shown. */
   function update(S, m) {
     CARDS.forEach((rec, el) => { if (!el.isConnected) { CARDS.delete(el); return; } paint(S, m, rec); });
+    paneSync(S, m, false);
     return foldCards(S, m);
   }
   /** Streaming text of the open cards' transcripts. */
-  function frame(vt) { CARDS.forEach(rec => { if (rec.log && rec.el.isConnected) rec.log.frame(vt); }); }
+  function frame(vt) { CARDS.forEach(rec => { if (rec.log && rec.el.isConnected) rec.log.frame(vt); }); if (PANE.rec && PANE.rec.log) PANE.rec.log.frame(vt); }
   function toggle(id, S) {
     S = S || SL.sessions.active; if (!S) return; S.ui.open = S.ui.open || {}; S.ui.open[id] = !S.ui.open[id];
     CARDS.forEach(rec => { if (rec.id === id) { rec.sig = ''; paint(S, S.m, rec); } });
@@ -181,6 +186,72 @@
     return true;
   }
 
+  /* ---------- a child in a pane of its own ---------- */
+  /** The child the chat column shows in place of the conversation (S.ui.focus, per session): its head, the way back up through its
+   *  parents, then what a card's body shows (the task, its transcript, its children's cards, how it ended), the transcript kept to its
+   *  end while it runs. Nothing in it takes typing: the message box is the main agent's and waits under the conversation. */
+  const PANE = { id: '', sid: '', m: null, rec: null, hsig: '' };
+  const paneEl = () => $('#agentPane');
+  /** The ancestors of id, the main agent first. */
+  const ancestors = (m, id) => { const out = []; for (let p = m.ag[id] && m.ag[id].parent, n = 0; p && m.ag[p] && n < 40; p = m.ag[p].parent, n++) out.unshift(p); return out; };
+  /** Open child id of S in the pane (the conversation's view shown, the phone's side panel closed). */
+  function open(id, S) {
+    S = S || SL.sessions.active; const m = S && S.m; if (!m || !m.ag[id] || id === 'main') return false;
+    S.ui.focus = id;
+    if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat');
+    if (ui.panel && ui.panel.phone && ui.panel.phone()) ui.panel.close();
+    paneSync(S, m, true);
+    const b = $('#agentPane .ap-back'); if (b) b.focus({ preventScroll: true });
+    SL.loop.dirty = true; return true;
+  }
+  /** Back to the conversation, where it was left. */
+  function close(S) {
+    S = S || SL.sessions.active; if (!S || !S.ui.focus) return false;
+    S.ui.focus = ''; paneSync(S, S.m, true); SL.loop.dirty = true;
+    const t = $('#talk'); if (t) t.focus({ preventScroll: true });
+    return true;
+  }
+  /** Bring the pane in line with S's model: shown with its child when S.ui.focus names one, hidden otherwise. */
+  function paneSync(S, m, force) {
+    const el = paneEl(), chat = $('#chat'); if (!el || !chat) return;
+    const id = S && m && S.ui.focus && m.ag[S.ui.focus] ? S.ui.focus : '';
+    if (!id) {
+      if (force || !el.hidden) { el.hidden = true; el.innerHTML = ''; chat.classList.remove('focus'); Object.assign(PANE, { id: '', sid: '', m: null, rec: null, hsig: '' }); }
+      return;
+    }
+    const A = m.ag[id], life = M().lifeOf(A, m);
+    if (force || PANE.id !== id || PANE.sid !== S.id || PANE.m !== m) {
+      el.innerHTML = '<div class="ap-top"><button type="button" class="ap-back" data-ap-back title="Back to the conversation (Esc)"><span aria-hidden="true">‹</span> Conversation</button><nav class="ap-path" aria-label="Its parents"></nav></div>' +
+        '<div class="ap-head" data-life="' + life + '" style="--ac:' + agCol(id) + '"></div><div class="ap-line"></div><div class="ap-body" tabindex="0"></div>' +
+        '<p class="ap-note">You follow this agent; you write to the main agent. <button type="button" class="lnk" data-ap-back>Back to the conversation</button></p>';
+      el.hidden = false; chat.classList.add('focus');
+      Object.assign(PANE, { id, sid: S.id, m, hsig: '', rec: { id, el, pane: true, body: $('.ap-body', el), log: null, sig: '', bsig: '', placed: new Set() } });
+      el.setAttribute('aria-label', label(m, id) + ', a child agent');
+    }
+    const kids = M().children(m, id).length, cost = spend(m, id), name = label(m, id), line = life === 'running' || life === 'waiting' ? lastLine(m, A, life) : '';
+    const path = ancestors(m, id).map(p => '<button type="button" class="ap-crumb" data-ap-go="' + esc(p) + '">' + esc(p === 'main' ? 'Main agent' : label(m, p)) + '</button><span class="ap-sep" aria-hidden="true">›</span>').join('') + '<span class="ap-crumb cur" aria-current="page">' + esc(name) + '</span>';
+    const hsig = life + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model + '|' + path + '|' + line;
+    if (PANE.hsig !== hsig) {
+      PANE.hsig = hsig; const h = $('.ap-head', el); h.dataset.life = life; h.innerHTML = headHtml(A, life, name, kids, cost);
+      $('.ap-path', el).innerHTML = path; const l = $('.ap-line', el); l.textContent = clip1(line, 300); l.hidden = !line;
+    }
+    body(S, m, PANE.rec, A, life);
+  }
+  /** The pane's clicks and keys: back, a parent of the path, a child's card (its own pane), the files of a merge, the transcript's rows. */
+  function mountPane(sc) {
+    const el = paneEl(); if (!el) return;
+    sc.listen(el, 'click', e => {
+      if (e.target.closest('[data-ap-back]')) { close(); return; }
+      const g = e.target.closest('[data-ap-go]'); if (g) { if (g.dataset.apGo === 'main') close(); else open(g.dataset.apGo); return; }
+      const fr = e.target.closest('.acfold'); if (fr) { const S = SL.sessions.active; S.ui.folds[fr.dataset.fold] = !S.ui.folds[fr.dataset.fold]; foldCards(S, S.m); return; }
+      const c = e.target.closest('.acard'), h = e.target.closest('.ac-h'); if (c && h && h.parentNode === c) { open(c._card.id); return; }
+      const f = e.target.closest('.ac-file[data-file]'); if (f) { if (ui.ws) ui.ws.open(f.dataset.file, 'changes'); return; }
+      if (PANE.rec && PANE.rec.log && e.target.closest('.ac-log') && ui.chat) ui.chat.logClick(PANE.rec.log, e);
+    });
+    sc.listen(el, 'keydown', e => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); close(); } });
+    sc.on('activated', () => { const S = SL.sessions.active; paneSync(S, S && S.m, true); });
+  }
+
   /* ---------- the Agents tab of the side panel: the whole tree ---------- */
   /** The tree as rows: the main agent, then every child in tree order, each indented by its depth. */
   function treeHtml(S, m) {
@@ -188,7 +259,7 @@
     const mainA = m.ag.main, mainLife = M().lifeOf(mainA, m), kids = calc.children(m);
     const counts = {}; kids.forEach(id => { const s = M().lifeOf(m.ag[id], m); counts[s] = (counts[s] || 0) + 1; });
     const sum = kids.length ? Object.keys(LIFE).filter(k => counts[k]).map(k => counts[k] + ' ' + ui.lifeWord(k).toLowerCase()).join(' · ') : '';
-    const row = (id, A, life, depth) => '<button type="button" class="at-row" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + (id === 'main' ? ' disabled' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it' : 'show its card in the conversation') + '">' +
+    const row = (id, A, life, depth) => '<button type="button" class="at-row' + ((S.ui.focus || 'main') === id ? ' cur' : '') + '" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + ((S.ui.focus || 'main') === id ? ' aria-current="true"' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it; shows the conversation' : 'open it in a pane of its own') + '">' +
       '<span class="ac-st">' + ui.lifeMark(life) + '</span><span class="at-t"><span class="at-1"><span class="ac-n">' + esc(id === 'main' ? 'Main agent' : label(m, id)) + '</span>' + (A.work ? '<span class="ac-w">' + esc(A.work) + '</span>' : '') + '<span class="sp"></span><span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(spend(m, id) || '') + '</span></span>' +
       '<span class="at-2"><span class="ac-m">' + esc(modelName(A.model)) + '</span><span class="at-l">' + esc(clip1(id === 'main' ? (mainA.doing || '') : lastLine(m, A, life), 160)) + '</span></span></span></button>';
     let h = '<div class="at-head"><b>' + kids.length + ' child agent' + (kids.length === 1 ? '' : 's') + '</b>' + (sum ? '<span class="dim">' + esc(sum) + '</span>' : '') + '</div><div class="at-list" role="list">' + row('main', mainA, mainLife, 0);
@@ -201,15 +272,15 @@
   }
   /** Mount the cards' clicks on the conversation (shell scope): open and close, the steps and tool calls inside, the files of a merge. */
   function mount(sc) {
-    const talk = $('#talk');
+    const talk = $('#talk'); mountPane(sc);
     sc.listen(talk, 'click', e => {
       const fr = e.target.closest('.acfold'); if (fr) { const S = SL.sessions.active; S.ui.folds[fr.dataset.fold] = !S.ui.folds[fr.dataset.fold]; foldCards(S, S.m); return; }
       const c = e.target.closest('.acard'); if (!c) return;
       const rec = c._card, h = e.target.closest('.ac-h');
-      if (h && h.parentNode === c) { toggle(rec.id); return; }
+      if (h && h.parentNode === c) { open(rec.id); return; }
       const f = e.target.closest('.ac-file[data-file]'); if (f) { if (ui.ws) ui.ws.open(f.dataset.file, 'changes'); return; }
       const logEl = e.target.closest('.ac-log'), owner = logEl && logEl.closest('.acard'); if (owner && owner._card && owner._card.log && ui.chat) ui.chat.logClick(owner._card.log, e);
     });
   }
-  SL.agents = { card, update, frame, toggle, reveal, treeHtml, mount, childNamed, lastLine, label, LIFE, get cards() { return CARDS; } };
+  SL.agents = { card, update, frame, toggle, reveal, open, close, get focused() { return PANE.id; }, treeHtml, mount, childNamed, lastLine, label, LIFE, get cards() { return CARDS; } };
 })(SL);

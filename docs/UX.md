@@ -195,19 +195,21 @@ failed, cancelled, closed) with a mark (a spinner while it runs, a check, a cros
 failed, is also a pill, and a waiting card is tinted), shows its last line while it runs (its streamed
 words, else what its state says it does) and its report or error when it ends, and what it cost itself and, when its children cost
 something, what it and every agent below it cost together (`$0.0038 · $0.02 with children`), as the terminal's Agents page says it. A click opens
-the card: what its parent told it (its task and its role), its own transcript (its words and its tool calls, the steps folded as in
-the conversation), its children's cards (nested in it, where it started them), its report or its error, how its worktree was merged
-into its parent's directory (the files, or the conflicts left to resolve, which open in Changes) and where it works. A nested card
-sits on a tinted ground so that the tree reads at a glance.
+the child in a pane of its own, in place of the conversation and its message box: its head, the way back up through its parents
+(`Main agent › cat › tests`, each a link), what its parent told it (its task and its role), its own transcript (its words and its tool
+calls, the steps folded as in the conversation), kept to its end while it runs, its children's cards (where it started them; a click
+opens a child's own pane), its report or its error, how its worktree was merged into its parent's directory (the files, or the
+conflicts left to resolve, which open in Changes) and where it works. The pane has nothing to type into; a question a child asks is
+still answered under it. `Conversation` (or `Esc`) goes back to the conversation where it was left.
 
 Four or more children side by side that are simply at work or queued are one row (`12 working · 3 queued`) that opens, in the
-conversation and in the Agents tab; a child that needs an answer, failed or ended, and one whose card is open, stays in view.
+conversation and in the Agents tab; a child that needs an answer, failed or ended stays in view.
 
-![A child's card open, with its own child's card nested in it](media/web/agents-nested.png)
+![A child in its own pane, with its own children's cards in it](media/web/agent-pane.png)
 
 The side panel's **Agents** tab (`ctrl+g`, `/agents`, the header's count) lists the whole tree: the main agent, then every child in
 the order it started, indented by its depth, each with its state, kind of work, model, cost and last line. A click on a child opens
-the cards around it and brings its card into view.
+its pane, and the row of the child shown is marked; the main agent's row is the conversation.
 
 ![The Agents tab of the side panel](media/web/panel-agents.png)
 
@@ -430,7 +432,7 @@ place of the browser's. It has a section for each thing under the pointer, the c
 | Under the pointer | Entries |
 |---|---|
 | a session of the sidebar | switch to it, rename, pin or unpin it (it opens again when Sleipnir starts), open it in a new browser tab, copy its id, stop the run, start it again, close |
-| an agent (a card, a row of the Agents tab, a row of its transcript) | answer its open question, show its card, ask the main agent about it, copy its name (the main agent: write to it, show the agents, interrupt its turn) |
+| an agent (a card, a row of the Agents tab, a row of its transcript) | answer its open question, open it in its pane, show where it started (its card in the conversation), ask the main agent about it, copy its name (the main agent: write to it, show the agents, interrupt its turn) |
 | a file or a folder of the side panel, or a tool row that names a file | open its changes, the whole file or its preview, mention it in a message (`@path`), copy the path |
 | a message of a transcript | copy its text, quote it in a reply; your own line: edit it and send it again |
 

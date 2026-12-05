@@ -33,7 +33,7 @@ test('a session of the sidebar has its own section: switch, rename, a new browse
   assert.ok(menuRows(L).includes('(off) Switch to it'), 'the active tab cannot be switched to');
 });
 
-test('a child agent\'s card has its section: show its card, ask the main agent about it, copy its name; the main agent has its own', async () => {
+test('a child agent\'s card has its section: open it, show where it started, ask the main agent about it, copy its name; the main agent has its own', async () => {
   const roster = [{ id: 'main', depth: 0, model: 'm' }, { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'm' }];
   const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? { tab: { id: 'a', sid: 's-a', name: 'a', cwd: '/p/a', gen: 1, order: 0 }, gen: 1, seq: 2, now: 10, meta: { model: 'm', mode: 'default' }, roster, keyframe: [],
     events: [{ seq: 1, t: 1, k: 'say', who: 'you', text: 'hi' }, { seq: 2, t: 2, k: 'sys', ch: 'main', glyph: '+', text: 'started be-1 (code, m)', ag: 'be-1' }], hist: [], questions: [] } : undefined });
@@ -41,7 +41,7 @@ test('a child agent\'s card has its section: show its card, ask the main agent a
   const c = L.$('.acard[data-ag="be-1"]'); assert.ok(c, 'the conversation draws a card for be-1');
   rclick(c.querySelector('.ac-h'));
   const r = menuRows(L);
-  assert.equal(r[0], '# Agent · be-1'); for (const want of ['Show its card', 'Ask the main agent about it', 'Copy its name']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
+  assert.equal(r[0], '# Agent · be-1'); for (const want of ['Open it', 'Show where it started', 'Ask the main agent about it', 'Copy its name']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
   assert.ok(!r.some(x => /Stop this worker|details/.test(x)), 'a child is observed, never steered from here');
   pick(L, 'Ask the main agent about it'); L.advance(100); await L.settle();
   assert.equal(L.$('#input').value, 'About be-1: ');
