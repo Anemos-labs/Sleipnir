@@ -645,6 +645,8 @@ func TestServiceRolesAreOfferedModelsOfTheirKind(t *testing.T) {
 			{Ref: "acme/see", Entry: gateway.Entry{Model: cost.Model{ID: "acme/see", ContextTokens: 1000}, Modality: "text+image->text"}},
 			{Ref: "acme/rerank-v2", Entry: gateway.Entry{Model: cost.Model{ID: "acme/rerank-v2"}, Modality: "text->rerank"}},
 			{Ref: "local/bge-reranker", Entry: gateway.Entry{Model: cost.Model{ID: "bge-reranker"}}},
+			// a plan's model, as the plan catalogue makes it: text->text stands in, for the plan's list says nothing of images
+			{Ref: "chatgpt/gpt-plan", Entry: gateway.Entry{Model: cost.Model{ID: "gpt-plan", Provider: catalog.PlanProvider, Plan: true}, Modality: "text->text"}},
 		} {
 			res.Entries = append(res.Entries, en)
 			res.Rows = append(res.Rows, catalog.RowOf(en))
@@ -659,8 +661,8 @@ func TestServiceRolesAreOfferedModelsOfTheirKind(t *testing.T) {
 	if want := []string{"acme/rerank-v2", "local/bge-reranker"}; !slices.Equal(v.Rerankers, want) {
 		t.Errorf("rerankers %q, want %q", v.Rerankers, want)
 	}
-	if want := []string{"acme/see", "local/ids-only"}; !slices.Equal(v.Vision, want) {
-		t.Errorf("vision %q, want %q (a text-only chat model is left out, one whose catalogue does not say is kept)", v.Vision, want)
+	if want := []string{"acme/see", "chatgpt/gpt-plan", "local/ids-only"}; !slices.Equal(v.Vision, want) {
+		t.Errorf("vision %q, want %q (a text-only chat model is left out; one whose catalogue does not say, a plan's included, is kept)", v.Vision, want)
 	}
 	// a tab's session with no compactor model: the role has no model in the view, not the text that stands in for none
 	e.startSession(session.Options{})

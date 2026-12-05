@@ -219,7 +219,8 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 			v.Embedders = append(v.Embedders, row.Ref)
 		case e.IsReranker():
 			v.Rerankers = append(v.Rerankers, row.Ref)
-		case e.IsChat() && e.TakesImages():
+		case e.IsChat() && (e.TakesImages() || e.Model.Plan):
+			// a plan's model list says nothing of images: its text->text is a stand-in, and unknown counts as yes
 			v.Vision = append(v.Vision, row.Ref)
 		}
 		if !f.Keep(e, fav) {

@@ -221,14 +221,21 @@ test('a service role that needs a kind of model is offered only that kind, and i
   D.models = MODELS; D.serviceOrder = ['compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'];
   D.embedders = ['e/embed-small']; D.rerankers = []; D.vision = ['v/see'];
   S.meta.roleModels = {};
-  const html = T.parts.roles(S, T.newState({ page: 'roles' }));
-  const opts = r => { const m = new RegExp('<select data-role="' + r + '"[^>]*>(.*?)</select>').exec(html); assert.ok(m, 'a list for ' + r); return [...m[1].matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map(x => x[1]); };
+  const opts = r => { const html = T.parts.roles(S, T.newState({ page: 'roles' })), m = new RegExp('<select data-role="' + r + '"[^>]*>(.*?)</select>').exec(html); assert.ok(m, 'a list for ' + r); return [...m[1].matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map(x => x[1]); };
   assert.deepEqual(opts('embedder'), ['none: search by keyword', 'e/embed-small'], 'the embedder is offered the embedding models only');
   assert.deepEqual(opts('reranker'), ['none', 'no reranking model: no provider with a key offers one'], 'no reranker: said, and no chat model offered');
   assert.deepEqual(opts('vision'), ['none: each agent’s own model', 'v/see'], 'the vision role is offered the models that take images');
   assert.deepEqual(opts('judge'), ['the session’s model', 'a/cheap', 'a/big', 'b/unknown', 'b/fav'], 'the judge is offered the chat models');
   assert.equal(opts('compactor')[0], 'each agent’s own model');
   assert.equal(opts('fallback')[0], 'none');
+  // the memory roles' first choice follows memory.semantic: provider takes the provider's own model of the kind, off uses neither
+  D.memorySemantic = 'provider';
+  assert.equal(opts('embedder')[0], 'the provider’s embedding model, if it lists one; else search by keyword');
+  assert.equal(opts('reranker')[0], 'the provider’s reranking model, if it lists one; else none');
+  D.memorySemantic = 'off';
+  assert.match(opts('embedder')[0], /memory\.semantic is off/);
+  assert.match(opts('reranker')[0], /memory\.semantic is off/);
+  D.memorySemantic = 'roles';
   // a model a role already has stays in its list even when the catalogue does not offer it now
   S.meta.roleModels = { embedder: 'x/old-embed' };
   assert.ok(opts.call(null, 'embedder') && T.parts.roles(S, T.newState({ page: 'roles' })).includes('<option selected>x/old-embed</option>'));
