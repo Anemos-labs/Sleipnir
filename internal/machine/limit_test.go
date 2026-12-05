@@ -77,3 +77,34 @@ func TestTheHardCeilingIsSizedOnTheMachine(t *testing.T) {
 		t.Errorf("the guard's reserve is still the cgroup's (%d), want 1 GiB", b.Reserve())
 	}
 }
+
+// A command whose environment lacks what the prefix needs to reach the system (a rollout's scrubbed environment has no
+// XDG_RUNTIME_DIR) starts the prefix with it and has it taken away again inside, so it sees the environment it was given; a command
+// that has it, or that inherits this process's environment, starts through the prefix as it is.
+func TestTheCeilingReachesTheSystemFromAScrubbedEnvironment(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/7")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/7/bus")
+	stubLimit(t, []string{"wrap", "--"}, nil)
+	b := Fixed(Settings{}, t.TempDir(), 4, 16<<30, nil)
+	path, args := b.MemoryCommand([]string{"PATH=/bin", "XDG_RUNTIME_DIR=/x"}, "/bin/bash", []string{"-c", "true"})
+	got := path + " " + strings.Join(args, " ")
+	envProg := b.lim.envProg
+	if envProg == "" {
+		t.Skip("no env program")
+	}
+	want := envProg + " DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/7/bus wrap -- " + envProg + " -u DBUS_SESSION_BUS_ADDRESS -- /bin/bash -c true"
+	if got != want {
+		t.Fatalf("scrubbed:\n got %s\nwant %s", got, want)
+	}
+	path, args = b.MemoryCommand([]string{"XDG_RUNTIME_DIR=/x", "DBUS_SESSION_BUS_ADDRESS=y"}, "/bin/bash", []string{"-c", "true"})
+	if got := path + " " + strings.Join(args, " "); got != "wrap -- /bin/bash -c true" {
+		t.Errorf("an environment that has them: %s", got)
+	}
+	path, args = b.MemoryCommand(nil, "/bin/bash", nil)
+	if got := path + " " + strings.Join(args, " "); got != "wrap -- /bin/bash" {
+		t.Errorf("the inherited environment: %s", got)
+	}
+	if path, args := Fixed(Settings{NoMemoryLimit: true}, t.TempDir(), 4, 16<<30, nil).MemoryCommand([]string{}, "/bin/bash", []string{"-c"}); path != "/bin/bash" || len(args) != 1 {
+		t.Errorf("no ceiling: %s %q", path, args)
+	}
+}

@@ -151,6 +151,27 @@ func TestCommandsRunUnderTheHardMemoryCeiling(t *testing.T) {
 	}
 }
 
+// A command whose environment was prepared without what the ceiling's prefix needs to reach the system (a rollout's: no
+// XDG_RUNTIME_DIR) still runs inside the ceiling, and sees the environment it was given, not the variable the prefix was handed.
+func TestAScrubbedCommandStillRunsUnderTheCeiling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script prefix")
+	}
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/7")
+	dir := t.TempDir()
+	wrap := filepath.Join(dir, "wrap")
+	if err := os.WriteFile(wrap, []byte("#!/bin/sh\n[ -n \"$XDG_RUNTIME_DIR\" ] || { echo 'Failed to connect to bus'; exit 1; }\nshift\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := machine.Fixed(machine.Settings{}, "", 4, 16<<30, nil)
+	b.SetMemoryLimit([]string{wrap, "--"}, 12<<30, 6<<30)
+	h := newHarness(t, Options{Machine: b, BaseEnv: []string{"PATH=" + os.Getenv("PATH"), "PREPARED=1"}})
+	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "echo \"run:${XDG_RUNTIME_DIR:-none}:$PREPARED\""})
+	if !strings.Contains(res.Text, "run:none:1") {
+		t.Fatalf("the scrubbed command: %q", res.Text)
+	}
+}
+
 // The hard ceiling as the system holds it (Linux with a systemd user manager; run with SLEIPNIR_TEST_SYSTEMD=1, which changes the
 // person's sleipnir-agents.slice for the test and lifts it after): on a 4 GiB machine one command may hold 1.5 GiB, and one that takes
 // 2 GiB is killed by the kernel, with the note, while the machine keeps its memory.

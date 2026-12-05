@@ -2,7 +2,10 @@ package machine
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -25,7 +28,14 @@ type memLimit struct {
 	ceiling   int64    // bytes every agent command together may hold
 	perCmd    int64    // bytes one command may hold
 	setUpLast error    // why there is no hard limit, when the system could not give one
+	reach     []string // NAME=value of the variables the prefix needs to reach the system (reachVars) as they were at set-up
+	envProg   string   // the env program, which takes them away again inside the limits; "" where there is none
 }
+
+// reachVars are what systemd-run needs in its environment to reach the user manager. A command's environment may lack them (an
+// environment prepared for an agent, a rollout's scrubbed one): the prefix is then given them and the command has them taken away
+// again (MemoryCommand), so it sees the environment it was given.
+var reachVars = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 
 // limitSetUp sets the slice's ceiling and returns the prefix that runs a command in a scope of the slice with perCmd as its own
 // limit; an error says why there is no hard limit here. A variable so that a test never touches the person's systemd.
@@ -49,8 +59,60 @@ func (b *Budget) MemoryPrefix() []string {
 			return
 		}
 		b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, ceiling, per
+		b.lim.findReach()
 	})
 	return b.lim.prefix
+}
+
+// MemoryCommand is the program and arguments that run path with args inside the hard memory ceiling when its environment is env (nil:
+// this process's), or path and args as they are where there is no ceiling. A variable the ceiling's prefix needs to reach the system
+// and env lacks is given to the prefix alone: the command runs through the env program, which takes it away again.
+func (b *Budget) MemoryCommand(env []string, path string, args []string) (string, []string) {
+	pre := b.MemoryPrefix()
+	if len(pre) == 0 {
+		return path, args
+	}
+	var give, take []string
+	if env != nil {
+		for _, kv := range b.lim.reach {
+			k := kv[:strings.IndexByte(kv, '=')+1]
+			if !hasVar(env, k) {
+				give, take = append(give, kv), append(take, "-u", k[:len(k)-1])
+			}
+		}
+	}
+	out := append([]string(nil), pre[1:]...)
+	if len(give) == 0 || b.lim.envProg == "" {
+		return pre[0], append(append(out, path), args...)
+	}
+	out = append(append(give, pre...), b.lim.envProg)
+	out = append(append(append(out, take...), "--", path), args...)
+	return b.lim.envProg, out
+}
+
+// findReach keeps the variables of this process the prefix needs to reach the system (reachVars), and the env program that takes
+// them away from a command that was not given them.
+func (l *memLimit) findReach() {
+	envProg, err := exec.LookPath("env")
+	if err != nil {
+		return
+	}
+	l.envProg = envProg
+	for _, k := range reachVars {
+		if v, ok := os.LookupEnv(k); ok {
+			l.reach = append(l.reach, k+"="+v)
+		}
+	}
+}
+
+// hasVar reports whether env sets the variable whose NAME= is k.
+func hasVar(env []string, k string) bool {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // SetMemoryLimit gives b a hard ceiling the caller set up itself, prefix starting a command inside it (nil: none), in place of the
@@ -61,6 +123,10 @@ func (b *Budget) SetMemoryLimit(prefix []string, ceiling, perCommand int64) {
 	}
 	b.lim.once.Do(func() {})
 	b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, ceiling, perCommand
+	b.lim.reach, b.lim.envProg = nil, ""
+	if prefix != nil {
+		b.lim.findReach()
+	}
 }
 
 // MemoryLimits are the hard ceiling of every agent command together and of one, in bytes, once a command has started (MemoryPrefix);
