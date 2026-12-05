@@ -215,3 +215,21 @@ test('an empty list says what will appear there and what puts it there', () => {
   SL.D.models = []; assert.match(text(T.parts.models(S, ST)), /The catalogue is empty: the models of every provider you are signed in to appear here/);
 });
 
+
+test('a service role that needs a kind of model is offered only that kind, and its first choice says what it does without one', () => {
+  const { SL } = page({ modules: WITH_SHEETS }), D = SL.D, S = session(), T = SL.toolkit.settings;
+  D.models = MODELS; D.serviceOrder = ['compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'];
+  D.embedders = ['e/embed-small']; D.rerankers = []; D.vision = ['v/see'];
+  S.meta.roleModels = {};
+  const html = T.parts.roles(S, T.newState({ page: 'roles' }));
+  const opts = r => { const m = new RegExp('<select data-role="' + r + '"[^>]*>(.*?)</select>').exec(html); assert.ok(m, 'a list for ' + r); return [...m[1].matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map(x => x[1]); };
+  assert.deepEqual(opts('embedder'), ['none: search by keyword', 'e/embed-small'], 'the embedder is offered the embedding models only');
+  assert.deepEqual(opts('reranker'), ['none', 'no reranking model: no provider with a key offers one'], 'no reranker: said, and no chat model offered');
+  assert.deepEqual(opts('vision'), ['none: each agent’s own model', 'v/see'], 'the vision role is offered the models that take images');
+  assert.deepEqual(opts('judge'), ['the session’s model', 'a/cheap', 'a/big', 'b/unknown', 'b/fav'], 'the judge is offered the chat models');
+  assert.equal(opts('compactor')[0], 'each agent’s own model');
+  assert.equal(opts('fallback')[0], 'none');
+  // a model a role already has stays in its list even when the catalogue does not offer it now
+  S.meta.roleModels = { embedder: 'x/old-embed' };
+  assert.ok(opts.call(null, 'embedder') && T.parts.roles(S, T.newState({ page: 'roles' })).includes('<option selected>x/old-embed</option>'));
+});

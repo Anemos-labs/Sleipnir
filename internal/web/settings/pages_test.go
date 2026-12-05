@@ -634,6 +634,46 @@ func TestModelsOfAProviderWithoutAKeyAreNotOffered(t *testing.T) {
 	}
 }
 
+// The service roles that need a kind of model are offered that kind: the embedder the embedding models, the reranker the reranking
+// models, the vision role the chat models that take images (and those whose catalogue does not say); none of them is narrowed by
+// the page's filter, and none holds a chat model that takes text only.
+func TestServiceRolesAreOfferedModelsOfTheirKind(t *testing.T) {
+	e := newEnv(t, nil)
+	e.svc.fetch = func(_ context.Context, o catalog.Options) catalog.Result {
+		res := fakeCatalogue(time.Unix(1_700_000_000, 0))
+		for _, en := range []catalog.Entry{
+			{Ref: "acme/see", Entry: gateway.Entry{Model: cost.Model{ID: "acme/see", ContextTokens: 1000}, Modality: "text+image->text"}},
+			{Ref: "acme/rerank-v2", Entry: gateway.Entry{Model: cost.Model{ID: "acme/rerank-v2"}, Modality: "text->rerank"}},
+			{Ref: "local/bge-reranker", Entry: gateway.Entry{Model: cost.Model{ID: "bge-reranker"}}},
+		} {
+			res.Entries = append(res.Entries, en)
+			res.Rows = append(res.Rows, catalog.RowOf(en))
+		}
+		return res
+	}
+	var v wire.ModelsView
+	e.ok("GET", "/api/models?q=big", nil, nil, &v)
+	if want := []string{"acme/embed"}; !slices.Equal(v.Embedders, want) {
+		t.Errorf("embedders %q, want %q", v.Embedders, want)
+	}
+	if want := []string{"acme/rerank-v2", "local/bge-reranker"}; !slices.Equal(v.Rerankers, want) {
+		t.Errorf("rerankers %q, want %q", v.Rerankers, want)
+	}
+	if want := []string{"acme/see", "local/ids-only"}; !slices.Equal(v.Vision, want) {
+		t.Errorf("vision %q, want %q (a text-only chat model is left out, one whose catalogue does not say is kept)", v.Vision, want)
+	}
+	// a tab's session with no compactor model: the role has no model in the view, not the text that stands in for none
+	e.startSession(session.Options{})
+	var tv wire.ModelsView
+	e.ok("GET", "/api/models?tab=t1", nil, nil, &tv)
+	if m, ok := tv.RoleModels["compactor"]; ok {
+		t.Errorf("the compactor with no model of its own is %q in the view", m)
+	}
+	if tv.RoleModels["default"] == "" {
+		t.Errorf("the tab's session model is missing: %v", tv.RoleModels)
+	}
+}
+
 // The git mode: the Permissions page says the mode a new session reads (local by default) and where it is set; POST
 // /api/permissions/git keeps one as permissions.git in the user's file, and refuses anything but local, fork or github.
 func TestGitModeIsReadAndSaved(t *testing.T) {

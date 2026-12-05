@@ -204,7 +204,7 @@ func (s *service) commentsNote() string {
 // favourites, why some catalogues could not be read, and the service roles, their models and the effort levels of the tab.
 func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.Config, tc *tabCtx) wire.ModelsView {
 	fav := catalog.Favorites(cfg)
-	v := wire.ModelsView{Models: []wire.ModelRow{}, Favs: []string{}, RoleModels: map[string]string{}, Embedders: []string{}, FetchedAt: res.AsOf.UnixMilli()}
+	v := wire.ModelsView{Models: []wire.ModelRow{}, Favs: []string{}, RoleModels: map[string]string{}, Embedders: []string{}, Rerankers: []string{}, Vision: []string{}, FetchedAt: res.AsOf.UnixMilli()}
 	if cfg != nil {
 		v.Favs = append(v.Favs, cfg.Models.Favorites...)
 	}
@@ -214,8 +214,13 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 		if s.needsKey(cfg, row.Provider, keyless) {
 			continue
 		}
-		if e.IsEmbedding() {
+		switch {
+		case e.IsEmbedding():
 			v.Embedders = append(v.Embedders, row.Ref)
+		case e.IsReranker():
+			v.Rerankers = append(v.Rerankers, row.Ref)
+		case e.IsChat() && e.TakesImages():
+			v.Vision = append(v.Vision, row.Ref)
 		}
 		if !f.Keep(e, fav) {
 			continue
@@ -232,6 +237,8 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 		return v.Models[i].Ref < v.Models[j].Ref
 	})
 	sort.Strings(v.Embedders)
+	sort.Strings(v.Rerankers)
+	sort.Strings(v.Vision)
 	refs := make([]string, 0, len(v.Models))
 	for _, m := range v.Models {
 		refs = append(refs, m.Ref)
@@ -249,6 +256,9 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 	model := ""
 	if tc != nil && tc.sess != nil {
 		for _, rm := range tc.sess.RoleModels() {
+			if strings.HasPrefix(rm.Model, "(") {
+				continue // what stands in for a role with no model ("(each agent's own)"): the page's list names that case itself
+			}
 			v.RoleModels[rm.Role] = rm.Model
 		}
 		model = tc.sess.ModelRef()
