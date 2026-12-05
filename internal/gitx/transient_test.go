@@ -364,3 +364,57 @@ func TestConcurrentWorktreeCommandsDoNotFail(t *testing.T) {
 		t.Fatalf("branches left behind: %+v", refs)
 	}
 }
+
+// On Windows, git processes writing the same loose object at once can find it held by another: "unable to write file
+// .git/objects/xx/...: Permission denied" (a session's children recording one parent's files). An object-only command
+// that fails so is run again a few times with short waits; a failure that persists ends after those few, a caller that
+// does not wait for locks gets no retry, and a command that changes more than objects (merge) is not run again.
+func TestObjectWriteHeldByAnotherGitIsRetriedBriefly(t *testing.T) {
+	const busy = `echo "error: unable to write file C:\\Temp\\r\\.git/objects/76/a39c189b3c55806fe4b9601dc051e42226a58f: Permission denied" >&2; exit 128`
+	for _, tc := range []struct {
+		name     string
+		script   string
+		lockWait time.Duration
+		attempts int
+		succeeds bool
+	}{
+		{name: "race", script: `[ "$n" -le 2 ] && { ` + busy + `; }`, lockWait: time.Minute, attempts: 3, succeeds: true},
+		{name: "persistent", script: busy, lockWait: time.Minute, attempts: 1 + objectRetries},
+		{name: "no wait", script: `[ "$n" -le 1 ] && { ` + busy + `; }`, lockWait: 0, attempts: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newRepo(t)
+			gitShim, evidence := shim(t, `
+case "$*" in
+  *commit-tree*)
+    echo attempt >> "$D/attempts"
+    n=$(grep -c attempt "$D/attempts")
+    `+tc.script+`
+    ;;
+esac
+exec "$REAL" "$@"`)
+			r := openRepo(t, dir, WithGitPath(gitShim), WithLockWait(tc.lockWait))
+			ctx := ctxT(t)
+			tree, err := r.SnapshotTree(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			_, err = r.CommitTree(ctx, tree, nil, "base", Author{Name: "Snap", Email: "snap@example.com"})
+			attempts := strings.Count(readFile(t, filepath.Join(evidence, "attempts")), "attempt\n")
+			if attempts != tc.attempts || (err == nil) != tc.succeeds {
+				t.Fatalf("attempts=%d (want %d) error=%v", attempts, tc.attempts, err)
+			}
+			if took := time.Since(start); took > 3*time.Second {
+				t.Fatalf("took %v, want under 3s", took)
+			}
+		})
+	}
+	err := &Error{Kind: KindOther, ExitCode: 128, Stderr: "error: unable to write file .git/objects/76/a3: Permission denied"}
+	if !objectFileBusy(err) || objectWriters["merge"] {
+		t.Fatalf("objectFileBusy=%v, merge retried=%v", objectFileBusy(err), objectWriters["merge"])
+	}
+	if objectFileBusy(&Error{Kind: KindOther, ExitCode: 128, Stderr: "error: unable to write file out.txt: Permission denied"}) {
+		t.Fatal("a file outside the object store is not an object race")
+	}
+}
