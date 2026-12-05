@@ -74,13 +74,14 @@ func (p putTool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	return &tools.Result{Text: "wrote " + a.Path}, nil
 }
 
-// blockTool blocks until its call is cancelled, then holds on for blockLinger (a command finishing its cleanup) and counts its end in
-// blockEnded.
+// blockTool counts its start in blockStarted, blocks until its call is cancelled, then holds on for blockLinger (a command
+// finishing its cleanup) and counts its end in blockEnded.
 type blockTool struct{}
 
 var (
-	blockLinger atomic.Int64 // nanoseconds
-	blockEnded  atomic.Int64
+	blockLinger  atomic.Int64 // nanoseconds
+	blockStarted atomic.Int64
+	blockEnded   atomic.Int64
 )
 
 func (blockTool) Spec() core.ToolSpec {
@@ -88,6 +89,7 @@ func (blockTool) Spec() core.ToolSpec {
 }
 
 func (blockTool) Run(ctx context.Context, _ *tools.Call) (*tools.Result, error) {
+	blockStarted.Add(1)
 	<-ctx.Done()
 	time.Sleep(time.Duration(blockLinger.Load()))
 	blockEnded.Add(1)
@@ -1645,19 +1647,22 @@ func TestClosingAChildWaitsNoLongerThanTheCaller(t *testing.T) {
 	}
 }
 
-// lingeringChild starts a child whose tool, once cancelled, takes linger to stop, and returns when the child is inside it.
+// lingeringChild starts a child whose tool, once cancelled, takes linger to stop, and returns when the child is inside it: the
+// tool's body has started, not only its call been announced (a status shows the call before the permission check and the run,
+// and a call cancelled in between never runs).
 func lingeringChild(t *testing.T, linger time.Duration) (*rig, string) {
 	t.Helper()
 	blockLinger.Store(int64(linger))
 	t.Cleanup(func() { blockLinger.Store(0) })
 	blockEnded.Store(0)
+	blockStarted.Store(0)
 	r := newRig(t, Policy{MaxConcurrent: 2}, 0, nil)
 	slow, err := r.tree.Spawn("main", SpawnRequest{Name: "slow", Prompt: "TASK<slow>"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; {
-		if st := r.tree.Status("main", []string{slow.ID}, false); strings.HasPrefix(st[0].Last, "block") {
+		if blockStarted.Load() > 0 {
 			break
 		}
 		if time.Now().After(deadline) {
