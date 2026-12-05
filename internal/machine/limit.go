@@ -37,8 +37,9 @@ type memLimit struct {
 // again (MemoryCommand), so it sees the environment it was given.
 var reachVars = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 
-// limitSetUp sets the slice's ceiling and returns the prefix that runs a command in a scope of the slice with perCmd as its own
-// limit; an error says why there is no hard limit here. A variable so that a test never touches the person's systemd.
+// limitSetUp gives the shared slice a ceiling of at most want and returns the prefix that runs a command in a scope of it with half of
+// the ceiling as its own limit, and the ceiling the slice holds (lower than want when another process set a lower one); an error says
+// why there is no hard limit here. A variable so that a test never touches the person's systemd.
 var limitSetUp = platformLimit
 
 // MemoryPrefix is what goes before a command's program so that it runs inside the hard memory ceiling of the agents' commands, or nil
@@ -52,13 +53,12 @@ func (b *Budget) MemoryPrefix() []string {
 		if ceiling < 1<<30 {
 			return // a machine too small to give the agents a ceiling of their own: the guard decides
 		}
-		per := ceiling / 2
-		prefix, err := limitSetUp(ceiling, per)
+		prefix, held, err := limitSetUp(ceiling)
 		if err != nil {
 			b.lim.setUpLast = err
 			return
 		}
-		b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, ceiling, per
+		b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, held, held/2
 		b.lim.findReach()
 	})
 	return b.lim.prefix
@@ -149,4 +149,4 @@ func (b *Budget) MemoryKilledNote() string {
 }
 
 // gib is n bytes in GiB with one decimal.
-func gib(n int64) string { return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64) + " GB" }
+func gib(n int64) string { return strconv.FormatFloat(float64(n)/(1<<30), 'f', 1, 64) + " GiB" }

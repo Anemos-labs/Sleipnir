@@ -6,12 +6,19 @@ import (
 	"testing"
 )
 
-// stubLimit replaces the system's set-up for the test: it records the limits asked for and returns prefix (or err).
+// stubLimit replaces the system's set-up for the test: it records the ceiling asked for (asked[0]) and returns prefix (or err) with
+// the ceiling asked for as the one held, or asked[1] when the test sets it (a lower one another process set).
 func stubLimit(t *testing.T, prefix []string, err error) *[2]int64 {
 	t.Helper()
 	asked := &[2]int64{}
 	old := limitSetUp
-	limitSetUp = func(ceiling, per int64) ([]string, error) { asked[0], asked[1] = ceiling, per; return prefix, err }
+	limitSetUp = func(want int64) ([]string, int64, error) {
+		asked[0] = want
+		if asked[1] > 0 {
+			return prefix, asked[1], err
+		}
+		return prefix, want, err
+	}
 	t.Cleanup(func() { limitSetUp = old })
 	return asked
 }
@@ -24,8 +31,8 @@ func TestTheHardMemoryCeilingIsTheMachineLessTheReserve(t *testing.T) {
 	if p := b.MemoryPrefix(); strings.Join(p, " ") != "wrap --" {
 		t.Fatalf("prefix %q", p)
 	}
-	if asked[0] != 56<<30 || asked[1] != 28<<30 {
-		t.Errorf("ceiling %d per command %d, want 56 and 28 GiB", asked[0]>>30, asked[1]>>30)
+	if asked[0] != 56<<30 {
+		t.Errorf("ceiling %d GiB, want 56", asked[0]>>30)
 	}
 	asked[0] = 0
 	b.MemoryPrefix()
@@ -35,7 +42,7 @@ func TestTheHardMemoryCeilingIsTheMachineLessTheReserve(t *testing.T) {
 	if c, p, ok := b.MemoryLimits(); !ok || c != 56<<30 || p != 28<<30 {
 		t.Errorf("limits %d %d %v", c, p, ok)
 	}
-	if n := b.MemoryKilledNote(); !strings.Contains(n, "28.0 GB") || !strings.Contains(n, "56.0 GB") {
+	if n := b.MemoryKilledNote(); !strings.Contains(n, "28.0 GiB") || !strings.Contains(n, "56.0 GiB") {
 		t.Errorf("note %q", n)
 	}
 }
@@ -106,5 +113,20 @@ func TestTheCeilingReachesTheSystemFromAScrubbedEnvironment(t *testing.T) {
 	}
 	if path, args := Fixed(Settings{NoMemoryLimit: true}, t.TempDir(), 4, 16<<30, nil).MemoryCommand([]string{}, "/bin/bash", []string{"-c"}); path != "/bin/bash" || len(args) != 1 {
 		t.Errorf("no ceiling: %s %q", path, args)
+	}
+}
+
+// The slice is shared by every Sleipnir process of the user: where another holds a lower ceiling, this one keeps it and says it,
+// one command at most half of it.
+func TestALowerCeilingAnotherProcessSetIsKept(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	asked[1] = 32 << 30
+	b := Fixed(Settings{}, t.TempDir(), 8, 64<<30, nil)
+	b.MemoryPrefix()
+	if c, p, ok := b.MemoryLimits(); !ok || c != 32<<30 || p != 16<<30 {
+		t.Errorf("limits %d %d %v, want the 32 GiB another process set and 16 per command", c>>30, p>>30, ok)
+	}
+	if n := b.MemoryKilledNote(); !strings.Contains(n, "16.0 GiB") || !strings.Contains(n, "32.0 GiB") {
+		t.Errorf("note %q", n)
 	}
 }

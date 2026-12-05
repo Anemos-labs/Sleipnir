@@ -143,11 +143,22 @@ func TestCommandsRunUnderTheHardMemoryCeiling(t *testing.T) {
 		t.Fatalf("the command did not run through the prefix: %q", res.Text)
 	}
 	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "kill -9 $$"})
-	if !strings.Contains(res.Text, "6.0 GB") || !strings.Contains(res.Text, "12.0 GB") {
+	if !strings.Contains(res.Text, "6.0 GiB") || !strings.Contains(res.Text, "12.0 GiB") {
 		t.Errorf("a command killed under the ceiling does not say what it is: %q", res.Text)
 	}
 	if b, _ := os.ReadFile(log); strings.Count(string(b), "x") != 2 {
 		t.Errorf("the prefix ran %d times for 2 commands", strings.Count(string(b), "x"))
+	}
+	// a background job the kernel killed says the same when it is read
+	id := h.startJob(h.env("a"), "sleep 0.2; kill -9 $$")
+	var out string
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if out = h.output(h.env("a"), id).Text; !strings.Contains(out, "running") {
+			break
+		}
+	}
+	if !strings.Contains(out, "6.0 GiB") || !strings.Contains(out, "12.0 GiB") {
+		t.Errorf("a background job killed under the ceiling does not say what it is: %q", out)
 	}
 }
 
@@ -182,16 +193,29 @@ func TestTheSystemHoldsTheHardMemoryCeiling(t *testing.T) {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("no python3 to take memory with")
 	}
+	// the slice is shared with any running Sleipnir session: its limits are put back as they were, not lifted
+	was, err := exec.Command("systemctl", "--user", "show", "--property=MemoryMax", "--property=MemorySwapMax", "sleipnir-agents.slice").Output()
+	if err != nil {
+		t.Skipf("no systemd user manager: %v", err)
+	}
+	t.Cleanup(func() {
+		args := []string{"--user", "set-property", "--runtime", "sleipnir-agents.slice"}
+		for _, l := range strings.Fields(string(was)) {
+			if k, v, ok := strings.Cut(l, "="); ok && (k == "MemoryMax" || k == "MemorySwapMax") && v != "" {
+				args = append(args, k+"="+v)
+			}
+		}
+		if out, err := exec.Command("systemctl", args...).CombinedOutput(); err != nil {
+			t.Errorf("the slice's limits were not put back (%s): %v %s", was, err, out)
+		}
+	})
 	b := machine.Fixed(machine.Settings{MemoryReserveMB: 1024}, "", 4, 4<<30, nil)
 	if b.MemoryPrefix() == nil {
 		t.Fatal("no hard ceiling: is a systemd user manager running?")
 	}
-	t.Cleanup(func() {
-		_ = exec.Command("systemctl", "--user", "set-property", "--runtime", "sleipnir-agents.slice", "MemoryMax=infinity").Run()
-	})
 	h := newHarness(t, Options{Machine: b})
 	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "python3 -c 'b = bytearray(2 << 30); print(len(b))'"})
-	if strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, "1.5 GB") {
+	if strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, "1.5 GiB") {
 		t.Fatalf("a command over its limit: %q", res.Text)
 	}
 	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "cat /proc/self/cgroup"})

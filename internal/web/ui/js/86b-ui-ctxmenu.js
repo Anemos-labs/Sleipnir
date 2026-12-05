@@ -116,14 +116,16 @@
       { label: 'Copy the path', act: () => copy(path, 'path') },
     ] };
   }
-  function messageSection(row, S) {
-    const text = rowText(row), mine = row.classList.contains('you'); if (!text) return null;
+  /** A message's section; one of a child agent's pane (inPane) is copied or quoted to the main agent, never edited, rewound or forked
+   *  from, which are the main conversation's. */
+  function messageSection(row, S, inPane) {
+    const text = rowText(row), mine = row.classList.contains('you') && !inPane; if (!text) return null;
     const ro = !S || S.replay || S.recorded || S.placeholder, go = k => { const b = row.querySelector('[data-' + k + ']'); return b && ui.rewind ? { label: k === 'rewind' ? 'Rewind to before it…' : 'Fork from before it', act: () => b.click() } : null; };
     return { title: mine ? 'Your message' : 'Message', items: [
       { label: 'Copy the text', act: () => copy(text, 'text') },
       { label: 'Quote it in a reply', off: ro, act: () => compose(text.split('\n').map(l => '> ' + l).join('\n') + '\n\n') },
       mine ? { label: 'Edit and send again', off: ro, act: () => compose(text, true) } : null,
-      go('rewind'), go('fork'),
+      inPane ? null : go('rewind'), inPane ? null : go('fork'),
     ].filter(Boolean) };
   }
   function pageSection(S) {
@@ -144,7 +146,7 @@
     for (let el = t; el && el !== document.body; el = el.parentElement) {
       if (!el.dataset) continue;
       if (el.dataset.sid && el.classList.contains('stab')) push('sid', sessionSection(el));
-      if (el.classList.contains('msg') && el.closest('#talk')) push('msg', messageSection(el, S));
+      if (el.classList.contains('msg') && el.closest('#talk,#agentPane')) push('msg', messageSection(el, S, !!el.closest('#agentPane')));
       if (el.dataset.file) push('file', fileSection(el));
       if (el.dataset.dir) push('dir', dirSection(el));
       if (el.dataset.ag) push('ag', agentSection(el, S));

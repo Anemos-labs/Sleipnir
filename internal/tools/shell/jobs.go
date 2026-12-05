@@ -416,6 +416,11 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		if n := selfKillNote(j.command, signal, reason); n != "" {
 			sb.WriteString("\n" + n)
 		}
+		if _, _, exit := j.snapshot(); (signal == 9 || exit == 137) && reason == killNone { // a SIGKILL nobody of the harness's sent
+			if n := t.m.opts.Machine.MemoryKilledNote(); n != "" {
+				sb.WriteString("\n" + n)
+			}
+		}
 	}
 
 	res := env.Finish(sb.String(), false)

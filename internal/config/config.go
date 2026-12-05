@@ -335,8 +335,9 @@ type Resources struct {
 	// Priority of the agents' commands: "low" (the default) or "normal".
 	Priority string `json:"priority,omitempty"`
 	// MemoryLimit is "on" (the default, also for "") or "off": whether the agents' commands run under a hard memory ceiling the
-	// operating system holds (on Linux a slice of the systemd user manager), the machine's memory less the reserve, at most half of it
-	// for one command.
+	// operating system holds, the machine's memory less the reserve, at most half of it for one command. "on" asks for it; it holds
+	// only where the system can give one (Linux with a systemd user manager whose set-up succeeds); elsewhere, or when the set-up fails,
+	// the commands run without it and the memory guard is all there is.
 	MemoryLimit string `json:"memory_limit,omitempty"`
 	// Unlimited turns every limit off.
 	Unlimited bool `json:"unlimited"`
@@ -421,6 +422,8 @@ func (t Tools) MaxTimeout() time.Duration { return time.Duration(t.MaxTimeoutSec
 func Defaults() *Config {
 	return &Config{
 		Permissions: Permissions{Mode: string(perm.ModeDefault)},
+		// the defaults of the settings whose zero value is a word, so that a page of the configuration lists them
+		Resources: Resources{Priority: "low", MemoryLimit: "on"},
 		Cache: Cache{
 			SharedTTL:             "5m",
 			MinLayerForBreakpoint: 1500, // kv.DefaultPolicy

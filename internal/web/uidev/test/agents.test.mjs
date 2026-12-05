@@ -217,3 +217,16 @@ test('children that share a name are told apart by their ids, as their questions
   assert.deepEqual(['wr-1', 'wr-2', 'lead-1'].map(id => txt(card(L, id).querySelector('.ac-n'))), ['wr-1', 'wr-2', 'lead']);
   assert.deepEqual(L.errors, []);
 });
+
+test('a message of a child agent\'s pane has the message entries of the right-click menu: copy it, quote it to the main agent', async () => {
+  const L = await page(), P = L.$('#agentPane');
+  L.SL.agents.open('cat'); await L.step(1);
+  const msg = P.querySelector('.msg'); assert.ok(msg, 'the pane draws the child\'s line');
+  msg.dispatchEvent(new FakeEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 40, clientY: 40 }));
+  const items = L.$('.ctxmenu').querySelectorAll('.dmh,.dmi'), labels = items.map(n => txt(n));
+  assert.deepEqual(labels.slice(0, 3), ['Message', 'Copy the text', 'Quote it in a reply'], labels.join(' | '));
+  assert.ok(!labels.some(l => /Edit and send|Rewind|Fork/.test(l)), 'nothing of the main conversation: ' + labels.join(' | '));
+  items.find(n => txt(n) === 'Quote it in a reply').dispatchEvent(new FakeEvent('click', { bubbles: true })); L.advance(100); await L.settle();
+  assert.equal(P.hidden, true, 'quoting writes to the main agent, which leaves the pane');
+  assert.match(L.$('#input').value, /^> Writing the handler\./);
+});
