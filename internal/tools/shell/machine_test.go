@@ -5,6 +5,7 @@ package shell
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -103,6 +104,7 @@ func TestTheMemoryGuardStopsTheCommandUsingTheMost(t *testing.T) {
 		t.Skip("memory is read from /proc")
 	}
 	b := machine.Fixed(machine.Settings{MemoryReserveMB: 1024}, "", 4, 16<<30, func() (int64, bool) { return 100 << 20, true })
+	b.SetMemoryLimit(nil, 0, 0) // the guard alone: no hard ceiling from the system
 	h := newHarness(t, Options{Machine: b, MemoryCheck: 50 * time.Millisecond})
 	small := make(chan string, 1)
 	go func() {
@@ -119,5 +121,60 @@ func TestTheMemoryGuardStopsTheCommandUsingTheMost(t *testing.T) {
 	}
 	if got := <-small; !strings.Contains(got, "small done") {
 		t.Errorf("the small command was stopped too:\n%s", got)
+	}
+}
+
+// Under a hard memory ceiling every command, foreground or background, starts through the ceiling's prefix, and a command the kernel
+// killed (SIGKILL from nobody of the harness's) says in its result what the ceiling is.
+func TestCommandsRunUnderTheHardMemoryCeiling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a shell script prefix")
+	}
+	dir := t.TempDir()
+	log, wrap := filepath.Join(dir, "ran"), filepath.Join(dir, "wrap")
+	if err := os.WriteFile(wrap, []byte("#!/bin/sh\necho x >> '"+log+"'\nshift\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := machine.Fixed(machine.Settings{}, "", 4, 16<<30, nil)
+	b.SetMemoryLimit([]string{wrap, "--"}, 12<<30, 6<<30)
+	h := newHarness(t, Options{Machine: b})
+	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "echo hello"})
+	if !strings.Contains(res.Text, "hello") {
+		t.Fatalf("the command did not run through the prefix: %q", res.Text)
+	}
+	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "kill -9 $$"})
+	if !strings.Contains(res.Text, "6.0 GB") || !strings.Contains(res.Text, "12.0 GB") {
+		t.Errorf("a command killed under the ceiling does not say what it is: %q", res.Text)
+	}
+	if b, _ := os.ReadFile(log); strings.Count(string(b), "x") != 2 {
+		t.Errorf("the prefix ran %d times for 2 commands", strings.Count(string(b), "x"))
+	}
+}
+
+// The hard ceiling as the system holds it (Linux with a systemd user manager; run with SLEIPNIR_TEST_SYSTEMD=1, which changes the
+// person's sleipnir-agents.slice for the test and lifts it after): on a 4 GiB machine one command may hold 1.5 GiB, and one that takes
+// 2 GiB is killed by the kernel, with the note, while the machine keeps its memory.
+func TestTheSystemHoldsTheHardMemoryCeiling(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getenv("SLEIPNIR_TEST_SYSTEMD") != "1" {
+		t.Skip("set SLEIPNIR_TEST_SYSTEMD=1 on a Linux desktop to try the systemd user slice")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 to take memory with")
+	}
+	b := machine.Fixed(machine.Settings{MemoryReserveMB: 1024}, "", 4, 4<<30, nil)
+	if b.MemoryPrefix() == nil {
+		t.Fatal("no hard ceiling: is a systemd user manager running?")
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("systemctl", "--user", "set-property", "--runtime", "sleipnir-agents.slice", "MemoryMax=infinity").Run()
+	})
+	h := newHarness(t, Options{Machine: b})
+	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "python3 -c 'b = bytearray(2 << 30); print(len(b))'"})
+	if strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, "1.5 GB") {
+		t.Fatalf("a command over its limit: %q", res.Text)
+	}
+	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "cat /proc/self/cgroup"})
+	if !strings.Contains(res.Text, "sleipnir-agents.slice") {
+		t.Errorf("the command did not run in the slice: %q", res.Text)
 	}
 }

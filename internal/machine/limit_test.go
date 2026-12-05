@@ -1,0 +1,79 @@
+package machine
+
+import (
+	"errors"
+	"strings"
+	"testing"
+)
+
+// stubLimit replaces the system's set-up for the test: it records the limits asked for and returns prefix (or err).
+func stubLimit(t *testing.T, prefix []string, err error) *[2]int64 {
+	t.Helper()
+	asked := &[2]int64{}
+	old := limitSetUp
+	limitSetUp = func(ceiling, per int64) ([]string, error) { asked[0], asked[1] = ceiling, per; return prefix, err }
+	t.Cleanup(func() { limitSetUp = old })
+	return asked
+}
+
+// The hard ceiling of the agents' commands is the machine's memory less the reserve, one command at most half of it; it is set up
+// once, and the result of a command the kernel killed under it names both numbers.
+func TestTheHardMemoryCeilingIsTheMachineLessTheReserve(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	b := Fixed(Settings{}, t.TempDir(), 24, 64<<30, nil) // reserve: 15% of 64 GiB, capped at 8 GiB
+	if p := b.MemoryPrefix(); strings.Join(p, " ") != "wrap --" {
+		t.Fatalf("prefix %q", p)
+	}
+	if asked[0] != 56<<30 || asked[1] != 28<<30 {
+		t.Errorf("ceiling %d per command %d, want 56 and 28 GiB", asked[0]>>30, asked[1]>>30)
+	}
+	asked[0] = 0
+	b.MemoryPrefix()
+	if asked[0] != 0 {
+		t.Error("the ceiling was set up a second time")
+	}
+	if c, p, ok := b.MemoryLimits(); !ok || c != 56<<30 || p != 28<<30 {
+		t.Errorf("limits %d %d %v", c, p, ok)
+	}
+	if n := b.MemoryKilledNote(); !strings.Contains(n, "28.0 GB") || !strings.Contains(n, "56.0 GB") {
+		t.Errorf("note %q", n)
+	}
+}
+
+// No ceiling when it is turned off, when every limit is, on a machine of unknown size, and where the system cannot hold one: the
+// commands then run as they are and a killed one says nothing of a ceiling.
+func TestNoHardMemoryCeilingWhereThereCanBeNone(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	for name, b := range map[string]*Budget{
+		"off":     Fixed(Settings{NoMemoryLimit: true}, t.TempDir(), 8, 16<<30, nil),
+		"unknown": Fixed(Settings{}, t.TempDir(), 8, 0, nil),
+		"nil":     Fixed(Settings{Unlimited: true}, t.TempDir(), 8, 16<<30, nil),
+	} {
+		if p := b.MemoryPrefix(); p != nil {
+			t.Errorf("%s: prefix %q", name, p)
+		}
+	}
+	if asked[0] != 0 {
+		t.Error("the system was asked for a ceiling that is not wanted")
+	}
+	stubLimit(t, nil, errors.New("no user manager"))
+	b := Fixed(Settings{}, t.TempDir(), 8, 16<<30, nil)
+	if p := b.MemoryPrefix(); p != nil || b.MemoryKilledNote() != "" {
+		t.Errorf("a system without a ceiling: prefix %q note %q", p, b.MemoryKilledNote())
+	}
+}
+
+// The ceiling is sized on the whole machine, not on the cgroup the process that sets it runs in: every Sleipnir process gives the
+// shared slice the same size, and one run under a small limit (a test, a container) does not shrink every other's.
+func TestTheHardCeilingIsSizedOnTheMachine(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	b := Fixed(Settings{}, t.TempDir(), 8, 6<<30, nil) // the process's own view: a 6 GiB cgroup
+	b.host = 64 << 30                                  // the machine: 64 GiB
+	b.MemoryPrefix()
+	if asked[0] != 56<<30 {
+		t.Errorf("ceiling %d GiB, want 56 (64 less an 8 GiB reserve), not one sized on the 6 GiB cgroup", asked[0]>>30)
+	}
+	if b.Reserve() != 1<<30 {
+		t.Errorf("the guard's reserve is still the cgroup's (%d), want 1 GiB", b.Reserve())
+	}
+}

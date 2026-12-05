@@ -89,6 +89,10 @@ func (m *Manager) startProc(sp procSpec) (*proc, error) {
 	if w := m.opts.Wrap; len(w) > 0 {
 		args := append(append([]string(nil), w[1:]...), sp.path)
 		sp.args, sp.path = append(args, sp.args...), w[0]
+	} else if pre := m.opts.Machine.MemoryPrefix(); len(pre) > 0 {
+		// inside the hard memory ceiling of the agents' commands (a sandbox's wrapper keeps the commands in a container of its own)
+		args := append(append([]string(nil), pre[1:]...), sp.path)
+		sp.args, sp.path = append(args, sp.args...), pre[0]
 	}
 	cmd := exec.Command(sp.path, sp.args...)
 	cmd.Dir = sp.dir

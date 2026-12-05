@@ -329,6 +329,9 @@ func (v *validator) resources(r Resources) {
 	v.nonNegative(seg("resources", "cpus"), r.CPUs)
 	v.nonNegative(seg("resources", "heavy_slots"), r.HeavySlots)
 	v.nonNegative(seg("resources", "memory_reserve_mb"), r.MemoryReserveMB)
+	if r.MemoryLimit != "" && r.MemoryLimit != "on" && r.MemoryLimit != "off" {
+		v.err(seg("resources", "memory_limit"), "must be \"on\" or \"off\", got %q", r.MemoryLimit)
+	}
 	if r.Priority != "" && r.Priority != "low" && r.Priority != "normal" {
 		v.err(seg("resources", "priority"), "must be \"low\" or \"normal\", got %q", r.Priority)
 	}

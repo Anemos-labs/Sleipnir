@@ -110,7 +110,7 @@ func TestSectionsMatchTheSpecifiedFields(t *testing.T) {
 		"Agents":      {"models", "max_concurrent", "max_total", "max_depth", "max_children", "off", "review"},
 		"AgentModel":  {"model", "work", "max_concurrent", "family", "command", "args"},
 		"Config":      {"providers", "models", "permissions", "cache", "agents", "tools", "resources", "storage", "memory", "plugins", "hooks", "mcp"},
-		"Resources":   {"cpus", "heavy_slots", "memory_reserve_mb", "priority", "unlimited"},
+		"Resources":   {"cpus", "heavy_slots", "memory_reserve_mb", "priority", "memory_limit", "unlimited"},
 		"Storage":     {"clean", "worktree_idle"},
 		"Memory":      {"semantic"},
 		"Plugins":     {"profile", "enabled", "settings"},

@@ -492,12 +492,20 @@ using it keeps a machine that answers:
   resident memory, at least 64 MiB, is stopped, one at a time with a pause of five seconds; its result says why
   (`[stopped by Sleipnir: the machine was running out of memory ...]`) and a job's status reads
   `killed (the machine was running out of memory)`.
+- **Memory has a hard ceiling** (Linux, with a systemd user manager: a desktop session). Every agent command, in every
+  session and every Sleipnir process of the user, runs in a scope of the user slice `sleipnir-agents.slice`, whose limit
+  is the machine's memory less `memory_reserve_mb` (at least 1 GiB kept), without swap; one command may hold at most half
+  of it. The guard above looks once a second; the ceiling is the kernel's, so a command that grows faster than the guard
+  can act, or many that grow together, are killed inside the slice instead of the machine running out of memory. A command
+  killed that way says so in its result. A command run inside a container sandbox is held by the container instead.
+  Without `systemd-run` or a user manager (a container, a server without a session, macOS, Windows) the guard is all there is.
 
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
 | `cpus` | integer | all but a quarter of the cores, at least two left free | at start | Cores the agents' commands may use together. The cores are those the harness may run on, within its cgroup's CPU limit |
 | `heavy_slots` | integer | `cpus / 4`, at least 1 | at start | Builds, test runs, installs and verification runs at once on the machine |
 | `memory_reserve_mb` | integer | 15% of the memory, between 1024 and 8192, at most half of it | at start | Memory kept free for the rest of the machine (MiB) |
+| `memory_limit` | `"on"` or `"off"` | `"on"` | at start | The hard memory ceiling of the agents' commands, where the system can hold one |
 | `priority` | `"low"` or `"normal"` | `"low"` | at start | Scheduling and I/O priority of the agents' commands |
 | `unlimited` | boolean | `false` | at start | Turns every limit above off |
 

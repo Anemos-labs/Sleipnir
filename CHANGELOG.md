@@ -7,6 +7,11 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The agents' commands run under a hard memory ceiling on Linux desktops: each starts in a transient scope of the systemd user
+  slice `sleipnir-agents.slice` (`systemd-run --user --scope`, which keeps the command's process id), whose limit is the
+  machine's memory less `resources.memory_reserve_mb`, without swap; one command may hold half of it. A command over its limit
+  is killed by the kernel inside the slice and its result says so. `resources.memory_limit` (`on` by default, user file only)
+  turns it off; without `systemd-run` or a user manager, and in a container sandbox, nothing changes (docs/CONFIGURATION.md).
 - Every agent has a `browser` tool over one headless Chrome or Chromium per session (docs/BROWSER.md): it opens a dev server, a
   project file or a public page, takes screenshots, reads the accessibility tree with element refs, clicks, types and reads the
   console. Opening a page is network access under the rules of `web_fetch` (a `WebFetch` rule covers it; `accept-edits` also opens
