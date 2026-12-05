@@ -80,3 +80,17 @@ func TestThePlansListIsKeptForSessionsAndShownOffline(t *testing.T) {
 		t.Errorf("an offline listing is as of when the list was kept, not %v", off.AsOf)
 	}
 }
+
+// A plan's model list says nothing of images, so its entries are marked as a plan's: a chat model whose text->text is a stand-in. The
+// browser's Settings › Service roles offers them to the vision role on that mark (internal/web/settings, the vision list), and a
+// session never marks them text only.
+func TestPlanEntriesAreChatModelsMarkedAsAPlans(t *testing.T) {
+	for _, e := range planEntries([]chatgptauth.Model{{Slug: "gpt-x", ContextWindow: 400_000}, {Slug: "gpt-x-mini"}}) {
+		if !e.Model.Plan || e.Model.Provider != PlanProvider {
+			t.Errorf("%s is not marked as a plan's model: %+v", e.Model.ID, e.Model)
+		}
+		if !e.IsChat() || e.IsEmbedding() || e.IsReranker() {
+			t.Errorf("%s is not a chat model: modality %q", e.Model.ID, e.Modality)
+		}
+	}
+}
