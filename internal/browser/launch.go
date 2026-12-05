@@ -60,7 +60,10 @@ func launchArgs(profile, origin string, noSandbox bool) []string {
 func launch(ctx context.Context, bin string) (p *process, noSandbox bool, err error) {
 	noSandbox = runtime.GOOS == "linux" && os.Geteuid() == 0 // Chrome refuses to run as root with its sandbox
 	p, err = launchOnce(ctx, bin, noSandbox)
-	if err != nil && !noSandbox && runtime.GOOS == "linux" && strings.Contains(err.Error(), "sandbox") {
+	// Only a browser that exited at its start is judged by what it printed: a hung one's output is quoted in its error too,
+	// and a word in it must not turn the sandbox off.
+	var exited *exitedEarly
+	if err != nil && !noSandbox && runtime.GOOS == "linux" && errors.As(err, &exited) && strings.Contains(exited.out, "sandbox") {
 		noSandbox = true
 		p, err = launchOnce(ctx, bin, true)
 	}
@@ -105,7 +108,7 @@ func launchOnce(ctx context.Context, bin string, noSandbox bool) (*process, erro
 		case <-p.exited:
 			out := strings.TrimSpace(errBuf.String())
 			p.stop()
-			return nil, fmt.Errorf("the browser %s exited before it was ready: %s", bin, clip(lastLines(out, 4), 600))
+			return nil, &exitedEarly{bin: bin, out: out}
 		case <-deadline.C:
 			out := strings.TrimSpace(errBuf.String())
 			p.stop()
@@ -118,6 +121,16 @@ func launchOnce(ctx context.Context, bin string, noSandbox bool) (*process, erro
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// exitedEarly is a browser that exited before it was ready, with what it printed.
+type exitedEarly struct {
+	bin, out string
+}
+
+// Error names the browser and quotes the last lines it printed.
+func (e *exitedEarly) Error() string {
+	return fmt.Sprintf("the browser %s exited before it was ready: %s", e.bin, clip(lastLines(e.out, 4), 600))
 }
 
 // readPortFile reads the DevToolsActivePort file the browser writes into its profile: the port, then the path of the
