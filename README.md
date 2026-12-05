@@ -14,23 +14,6 @@ agent can start child agents for parts of its job, each with the same tools, in 
 worktree of its own when it writes; their changes are merged back when they finish.
 You decide which models may do which kind of work and how far delegation may go.
 
-### Benchmark
-
-[Aider Polyglot](https://github.com/Aider-AI/polyglot-benchmark), 60 tasks in six languages. Each harness ran
-with the same model on the same endpoint, given the same prompt, and was graded by the same tests.
-
-| Muse Spark Open | Pass rate | $ per solved task | Cache hit rate | Median time |
-|---|---|---|---|---|
-| **Sleipnir** | **96.7%** | **0.0093** | **90%** | **304s** |
-| Claude Code | 92.7% | 0.0157 | 79% | 461s |
-| opencode | 89.1% | 0.0147 | 85% | 400s |
-| aider | 70.3% | 0.0155 | 47% | 1066s |
-
-On DeepSeek V4.1 Flash, Sleipnir, opencode and Claude Code finish within two points of each other (95.0% to 96.7%),
-and Sleipnir and opencode are the cheapest.
-Single-agent mode, 145 to 180 runs per harness and model. The method, the per-language results and the caveats are in
-[Benchmarks](docs/BENCHMARKS.md#against-other-harnesses).
-
 **Contents:** [Install](#install) · [First run](#first-run) · [Child agents](#child-agents) ·
 [Goals](#goals) · [Browser interface](#browser-interface) · [Automation](#automation) ·
 [Safety](#safety) · [Documentation](#documentation) · [Development](#development)
