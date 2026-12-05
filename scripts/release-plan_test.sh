@@ -475,6 +475,18 @@ BODY='Release-As: 1.0.0' commit "$d" "docs: one" docs/a.md
 BODY='Release-As: 1.2.0' commit "$d" "docs: two" docs/b.md
 verdict "$d" "the highest Release-As wins" v1.2.0
 d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 2.0.0' commit "$d" "build(deps): bump x from 1 to 2" go.mod
+verdict "$d" "a Release-As pasted into a build(deps) body is not read" v0.4.76
+d=$(newrepo)
+commit "$d" "chore: start" LICENSE docs/a.md
+BODY='Release-As: 0.0.5' commit "$d" "docs: low first" docs/b.md
+verdict "$d" "a Release-As below the first version on a docs-only history does not release" -
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 0.4.76' commit "$d" "docs: equal" docs/release.md
+verdict "$d" "a docs-only Release-As equal to the computed version does not release" -
+d=$(seed)
 released "$d" v1.0.0
 BODY='Release-As: 1.0.0' commit "$d" "fix: again" internal/core/core.go
 verdict "$d" "a Release-As equal to the last release is ignored" v1.0.1

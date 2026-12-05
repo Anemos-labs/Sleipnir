@@ -29,7 +29,8 @@
 #      dependency's own release notes into its bodies (write build(deps)!: to declare a dependency update breaking).
 #   4a. A "Release-As: X.Y.Z" footer line (or vX.Y.Z) in a commit since previous asks for that version: the highest one
 #      named is used when it is above both previous and the version rule 4 computed, and the release then happens even
-#      when rule 3 found nothing user-facing. A lower or malformed one is ignored and said so on stderr. This is how a
+#      when rule 3 found nothing user-facing. A lower, equal or malformed one is ignored and said so on stderr. Like the
+#      BREAKING CHANGE footer, it is not read in a build(deps) commit. This is how a
 #      major version (1.0.0 above all) is chosen: the rules above never leave 0.x on their own.
 #   5. The tag already exists on a commit that is not in this history: release=false.
 #   6. AUTO_RELEASE is not exactly "true": release=false. Nothing publishes itself until the owner sets that variable.
@@ -142,6 +143,7 @@ note "since $since: $ncommits commits; $n_break breaking subjects, $footer break
 release_as=$(git log --no-merges --format='%x1e%B' "$range" | awk -v RS='\036' '
   {
     n = split($0, l, "\n")
+    if (l[1] ~ /^[Bb]uild\(deps[^)]*\)/) next
     for (i = 2; i <= n; i++) {
       line = l[i]; sub(/\r$/, "", line)
       if (line ~ /^Release-As: v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) { v = line; sub(/^Release-As: v?/, "", v); print v }
@@ -162,16 +164,6 @@ above() {
   [ -z "$2" ] && return 0
   [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
 }
-if [ -n "$release_as" ] && ! above "$release_as" "${previous#v}"; then
-  note "Release-As $release_as is not above $previous: ignored"
-  release_as=""
-fi
-
-if [ -z "$release_as" ] && [ "$n_user" -eq 0 ] && [ $((n_feat + n_fix + breaking)) -eq 0 ]; then
-  emit false "" "" "$previous" "docs/tests/CI only since $since: nothing user-facing changed"
-  exit 0
-fi
-
 # 4. The next version.
 if [ -z "$previous" ]; then
   bump=first
@@ -194,13 +186,21 @@ else
     *) next="$major.$minor.$((patch + 1))" ;;
   esac
 fi
+# A Release-As counts only above both the last release and the version the rules computed.
 if [ -n "$release_as" ]; then
-  if above "$release_as" "$next"; then
+  if above "$release_as" "${previous#v}" && above "$release_as" "$next"; then
     bump=release-as
     next=$release_as
-  elif [ "$release_as" != "$next" ]; then
-    note "Release-As $release_as is not above v$next: ignored"
+  else
+    note "Release-As $release_as is not above ${previous:-no release} and v$next: ignored"
+    release_as=""
   fi
+fi
+
+# 3 (continued). Nothing user-facing, and no Release-As above both bounds: no release.
+if [ -z "$release_as" ] && [ "$n_user" -eq 0 ] && [ $((n_feat + n_fix + breaking)) -eq 0 ]; then
+  emit false "" "" "$previous" "docs/tests/CI only since $since: nothing user-facing changed"
+  exit 0
 fi
 tag=v$next
 if [ "$bump" = release-as ]; then
