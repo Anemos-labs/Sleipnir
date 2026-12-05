@@ -11,7 +11,7 @@ import (
 )
 
 // startSandbox starts the session's container (Options.Sandbox) and points every shell command at it: the project root, and the
-// directory this session's trees are made in when the team works in trees, are mounted at their own paths, and the shell's argument
+// directory this session's child worktrees are made in, are mounted at their own paths, and the shell's argument
 // prefix becomes the exec helper. A session that asked for a sandbox and cannot have one does not start: running its commands on
 // the host instead would be the opposite of what was asked.
 func (s *Session) startSandbox(ctx context.Context) error {
@@ -26,13 +26,12 @@ func (s *Session) startSandbox(ctx context.Context) error {
 	if s.opts.Cwd != "" && !inside(s.opts.Root, s.opts.Cwd) {
 		mounts = append(mounts, s.opts.Cwd)
 	}
-	if s.iso != nil {
-		// this session's trees only: the directory above holds every other session's, of every project
-		if err := os.MkdirAll(s.iso.dir, 0o700); err != nil {
-			return fmt.Errorf("--sandbox: %w", err)
-		}
-		mounts = append(mounts, s.iso.dir)
+	// this session's child worktrees only: the directory above holds every other session's, of every project
+	trees := s.treesDir()
+	if err := os.MkdirAll(trees, 0o700); err != nil {
+		return fmt.Errorf("--sandbox: %w", err)
 	}
+	mounts = append(mounts, trees)
 	// The helper runs on the host for every command. A binary inside a mounted directory (a build of the project itself) could be
 	// replaced from inside the container, so a private copy outside every mount is run instead.
 	exe, cleanup, err := helperOutside(exe, mounts)

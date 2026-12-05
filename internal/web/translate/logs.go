@@ -3,14 +3,13 @@ package translate
 import (
 	"bufio"
 	"bytes"
-	"crypto/sha256"
-	"encoding/base32"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,10 +17,12 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/plan"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
+
+// ActionOrigin is the web.action event that says what the conversation after it is a fork or a rewind of.
+const ActionOrigin = "origin"
 
 // maxHistoryBytes is the largest events.jsonl whose history is translated when a session is resumed; a longer one is shown by its
 // resumed row alone (its history is in Replay).
@@ -185,7 +186,7 @@ func (t *Translator) logTime(ts time.Time) (float64, int64) {
 }
 
 // finishHistory journals the history of a resumed log: its events at t 0 (the newest History of them), then the state the whole
-// log folds to (the agents' token tables, ratio series, layers and states, the tasks, the mail counts) at t 0, then the resumed
+// log folds to (the agents' token tables, ratio series, layers, states and lives in the agent tree) at t 0, then the resumed
 // row.
 func (t *Translator) finishHistory() {
 	t.flushPend(time.Time{}, true)
@@ -215,10 +216,6 @@ func (t *Translator) finishHistory() {
 			continue
 		}
 		uid := uiID(hid)
-		if t.agentOutOf(uid).service {
-			t.noteSvc(hid)
-			continue
-		}
 		t.sendUse(hid, 0, true)
 		t.sendLayers(hid, 0, true)
 		hits := t.st.Hits(hid)
@@ -232,17 +229,10 @@ func (t *Translator) finishHistory() {
 			t.put(&ReqX{Req: wire.Req{ID: uid, Ratio: r, Hist: true}, Mark: reqMark(at)}, 0, 0, nil)
 		}
 		if a, ok := t.st.AgentLite(hid); ok {
+			t.syncAgent(uid, a, 0, true)
 			t.sendState(uid, t.agentOutOf(uid), t.stateOf(uid, a), 0)
 		}
 	}
-	for _, id := range t.st.TaskIDs() {
-		t.syncTask(id, 0, true)
-	}
-	if len(t.d.svc) > 0 {
-		t.sendSvc(0, true)
-	}
-	t.syncMailStat(0)
-	t.syncAlerts(nil, 0)
 	t.put(&wire.Say{Who: "sys", Glyph: "↺", Text: t.resumedText()}, 0, 0, nil)
 	t.d.logOnly = false
 }
@@ -283,123 +273,53 @@ func (t *Translator) applyLog(e events.Event) {
 		t.d.lastTS = e.TS
 	}
 	ts, at := t.logTime(e.TS)
-	isAlert := e.Type == events.TypeBoardOp && !t.d.history && alertOp(e.Data)
-	var alerts []state.Alert
-	if isAlert {
-		alerts = t.st.Board().Alerts
-	}
-	t.chA, t.chT = t.chA[:0], t.chT[:0]
+	t.chA = t.chA[:0]
 	t.st.Apply(e)
 	t.d.fed, t.d.feedN = t.st.FeedSince(t.d.feedN)
-	agents, tasks := append([]string(nil), t.chA...), append([]string(nil), t.chT...)
+	agents := append([]string(nil), t.chA...)
+	if model, known := t.rosterModel(uiID(e.Agent)); rosterEvent(e, model, known) {
+		t.syncRoster()
+	}
 	for _, id := range agents {
 		t.seen(id)
 	}
 	t.publishRoster()
 	t.derive(e, ts, at)
 	t.d.fed = nil
-	if isAlert {
-		t.syncAlerts(alerts, ts)
-	}
-	if t.d.history {
-		return
-	}
-	for _, id := range tasks {
-		t.syncTask(id, ts, false)
-	}
 	for _, id := range agents {
 		if !nonAgent(id) {
 			t.refreshAgent(id, ts, false)
 		}
 	}
-	if len(tasks) > 0 || len(agents) > 0 {
-		if h := t.harnessID("mgr"); !containsStr(agents, h) {
-			t.refreshAgent(h, ts, false)
-		}
-	}
-	if rosterEvent(e, t.d.ros.ents[uiID(e.Agent)]) {
-		t.syncRoster()
-	}
 }
 
-// managerDecide sends a worker's question that the manager settled (perm.decide by "manager") as the ask and its answer, by
-// "manager", together: the question was never the person's, so no card stays open on the page. The answer's choice is 1 for a yes
-// and 3 for a no, with the manager's instruction as its note. Every other perm.decide is the shared State's.
-func (t *Translator) managerDecide(e events.Event, ts float64, at int64) {
-	var p struct {
-		Allow   bool   `json:"allow"`
-		By      string `json:"by"`
-		Tool    string `json:"tool"`
-		Command string `json:"command"`
-		Reason  string `json:"reason"`
-	}
-	if json.Unmarshal(e.Data, &p) != nil || p.By != state.PermByManager {
-		return
-	}
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s", e.Agent, e.Seq, p.Command)))
-	id := "q_" + strings.ToLower(base32.StdEncoding.WithPadding(base32.NoPadding).EncodeToString(sum[:]))[:26]
-	kind, what := "other", "this request"
-	if p.Command != "" {
-		kind, what = "command", "this command"
-	}
-	q := wire.Question{ID: id, Agent: uiID(e.Agent), Cmd: cutBytes(firstNonEmpty(p.Command, p.Tool), capQuestionCmd), Cwd: ".",
-		Why: "a routine question of a worker, answered by the manager", What: what, Kind: kind, Tool: p.Tool}
-	choice, note := 1, ""
-	if !p.Allow {
-		choice = 3
-		if _, n, ok := strings.Cut(p.Reason, managerSays); ok {
-			note = line(n, capNote)
+// rosterModel is the model the roster names for an agent, and whether it names the agent at all.
+func (t *Translator) rosterModel(uid string) (string, bool) {
+	for _, e := range t.d.ros.list {
+		if e.ID == uid {
+			return e.Model, true
 		}
 	}
-	t.put(&wire.Ask{Q: q}, ts, at, nil)
-	t.put(&wire.Answer{QID: id, Choice: choice, Note: note, By: state.PermByManager}, ts, at, nil)
+	return "", false
 }
 
-// managerSays begins the manager's instruction in the reason of its no (perm.DeclinedByManager).
-const managerSays = " The manager says: "
-
-// rosterEvent reports whether an event can change the roster: an agent started or given work, the session's start, a board operation
-// that moves a task between agents or changes its files, or the first request of an agent whose model the roster does not know. The
-// roster is rebuilt only then, so that the work per event stays constant.
-func rosterEvent(e events.Event, ent *wire.RosterEntry) bool {
+// rosterEvent reports whether an event can change the roster: a child agent started, the session's start, an agent restored, or the
+// first request of an agent whose model the roster does not know (model is what the roster names, known whether it names the agent).
+// The roster is rebuilt only then, so that the work per event stays small.
+func rosterEvent(e events.Event, model string, known bool) bool {
 	switch e.Type {
-	case events.TypeAgentSpawn, "agent.assign", events.TypeSessionStart, events.TypeAgentRestore:
+	case events.TypeAgentSpawn, events.TypeSessionStart, events.TypeAgentRestore:
 		return true
 	case events.TypeModelRequest:
-		return ent == nil || ent.Model == ""
-	case events.TypeBoardOp:
-		var p struct {
-			Op string `json:"op"`
-		}
-		if json.Unmarshal(e.Data, &p) != nil {
-			return false
-		}
-		switch p.Op {
-		case "claim", "assign", "reserve", "scope", "requeue", "finish", "block", "resume", "agent-remove":
-			return true
-		}
+		return !known || model == ""
 	}
 	return false
-}
-
-// containsStr reports whether s holds x.
-func containsStr(s []string, x string) bool {
-	for _, v := range s {
-		if v == x {
-			return true
-		}
-	}
-	return false
-}
-
-// alertOp reports whether a board.op payload is one of the alert operations.
-func alertOp(data json.RawMessage) bool {
-	return bytes.Contains(data, []byte(`"op":"alert`))
 }
 
 // derive sends the events one log event means, by its type.
 func (t *Translator) derive(e events.Event, ts float64, at int64) {
 	hid := e.Agent
+	t.d.mark.See(e)
 	switch e.Type {
 	case events.TypeUserInput:
 		t.userInput(e, ts, at)
@@ -435,66 +355,35 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		if json.Unmarshal(e.Data, &p) == nil {
 			uid := uiID(hid)
 			if nonAgent(hid) {
-				uid = "mgr"
+				uid = mainID
 			}
 			t.noticeAt(uid, p.Level, firstNonEmpty(p.Msg, p.Message), ts, at, false)
 		}
-	case events.TypeLease:
-		t.lease(e, ts, at)
-	case events.TypePermDecide:
-		t.managerDecide(e, ts, at)
-	case events.TypeSwarmStall:
-		t.stall(e, ts, at)
-	case events.TypeSwarmHandover:
-		t.handover(e, ts, at)
-	case events.TypeAgentEnd:
-		var p struct {
-			ID       string `json:"id"`
-			Evidence string `json:"evidence"`
+	case events.TypeAgentEnd, events.TypeAgentCancel:
+		if t.d.logOnly {
+			t.flushPendOf(uiID(hid), ts)
 		}
-		if !t.d.history && json.Unmarshal(e.Data, &p) == nil && p.Evidence != "" {
-			uid := uiID(firstNonEmpty(p.ID, hid))
-			if !t.agentOutOf(uid).service && !nonAgent(uid) {
-				var task string
-				if a, ok := t.st.AgentLite(firstNonEmpty(p.ID, hid)); ok {
-					task = a.Task
-				}
-				t.put(&wire.Note{ID: uid, G: "done", Text: line(p.Evidence, capNote), Task: task}, ts, at, nil)
+	case events.TypeAgentState:
+		// A child's turn ends with its state, not with a request or an agent.end: its last tool rows are complete then.
+		if t.d.logOnly {
+			var p struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(e.Data, &p) == nil && p.ID != "" {
+				t.flushPendOf(uiID(p.ID), ts)
 			}
 		}
-		if t.d.logOnly {
-			t.flushPendOf(uiID(hid), ts)
-		}
-	case events.TypeAgentCancel:
-		if t.d.logOnly {
-			t.flushPendOf(uiID(hid), ts)
-		}
-	case events.TypeMailSend, events.TypeMailDigest, events.TypeMailRoute, events.TypeMailDeliver, "mail.drop", events.TypeMailAck,
-		events.TypeMailDirect, events.TypeMailBatch, events.TypeMailmanState:
-		t.mail(e, ts, at)
-	case events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail, events.TypeMergeRolledBack,
-		events.TypeMergeRejected, events.TypeTaskMerge:
-		t.merge(e, ts, at)
-	case events.TypeCompactReject, events.TypeLayerCommit, "sink.panic", events.TypeSwarmHold, events.TypeSwarmUnfinished, events.TypeSwarmWake,
-		events.TypeSwarmWakePaused, events.TypeSwarmWakeLimit, events.TypeSwarmStop, "swarm.shutdown", events.TypeToolJob:
 		t.feedRows(e, ts, at)
-	case "swarm.budget":
-		var p struct {
-			BudgetUSD float64 `json:"budget_usd"`
-			SpentUSD  float64 `json:"spent_usd"`
+		var c struct {
+			Cost float64 `json:"cost_usd"`
 		}
-		if json.Unmarshal(e.Data, &p) == nil {
-			t.sysRow("mgr", "⚠", fmt.Sprintf("⚠ budget reached: $%.2f of $%.2f spent; running workers were stopped", p.SpentUSD, p.BudgetUSD), "", "", ts, at)
+		if !t.d.history && !nonAgent(hid) && json.Unmarshal(e.Data, &c) == nil && c.Cost > 0 {
+			// the cost a state reports (an external agent's, which makes no requests of the session's) reaches the agent's figures now
+			t.sendUse(hid, ts, false)
 		}
-	case "swarm.budget_low":
-		var p struct {
-			BudgetUSD float64 `json:"budget_usd"`
-			SpentUSD  float64 `json:"spent_usd"`
-			Workers   int     `json:"workers"`
-		}
-		if json.Unmarshal(e.Data, &p) == nil {
-			t.sysRow("mgr", "⚠", fmt.Sprintf("⚠ budget nearly spent: $%.2f of $%.2f; nothing new starts and %d running worker(s) were asked to hand in", p.SpentUSD, p.BudgetUSD, max(p.Workers, 0)), "", "", ts, at)
-		}
+	case events.TypeAgentSpawn, state.TypeAgentMerge, events.TypeCompactReject, events.TypeLayerCommit, "sink.panic", events.TypeToolJob,
+		"swarm.budget", "swarm.budget_low": // the last two: an older release's budget rows, read from its logs
+		t.feedRows(e, ts, at)
 	case "agent.panic", "tool.panic", "supervisor.panic":
 		var p struct {
 			ID    string `json:"id"`
@@ -504,11 +393,14 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		}
 		if json.Unmarshal(e.Data, &p) == nil {
 			who := uiID(firstNonEmpty(p.ID, p.Agent, hid))
-			what := firstNonEmpty(who, "the swarm")
+			if nonAgent(who) {
+				who = ""
+			}
+			what := firstNonEmpty(who, "the session")
 			if e.Type == "tool.panic" {
 				what = "tool " + firstNonEmpty(p.Name, "a tool")
 			}
-			t.sysRow("mgr", "⚠", "⚠ "+what+" crashed: "+firstLine(p.Panic), who, "", ts, at)
+			t.sysRow(mainID, "⚠", "⚠ "+what+" crashed: "+firstLine(p.Panic), who, ts, at)
 		}
 	case events.TypeCacheAnomaly:
 		var p struct {
@@ -532,7 +424,7 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			show, capped := t.d.breaks.Say(an, false)
 			b.Quiet = !show
 			if capped {
-				t.sysRow("mgr", "⚠", "⚠ "+state.EndpointBreaksCapped+" (the Cache view has each one)", "", "", ts, at)
+				t.sysRow(mainID, "⚠", "⚠ "+state.EndpointBreaksCapped+" (the Cache view has each one)", "", ts, at)
 			}
 			t.put(b, ts, at, nil)
 		}
@@ -551,14 +443,14 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 					off += fmt.Sprintf(" and %d more", len(p.Off)-24)
 				}
 			}
-			t.sysRow("mgr", "◇", line("plugins: profile "+firstNonEmpty(p.Profile, "standard")+"; off: "+off, capWhy), "", "", ts, at)
+			t.sysRow(mainID, "◇", line("plugins: profile "+firstNonEmpty(p.Profile, "standard")+"; off: "+off, capWhy), "", ts, at)
 		}
 	case state.TypePluginState:
 		var p struct {
 			ID, State, Reason string
 		}
 		if json.Unmarshal(e.Data, &p) == nil && p.ID != "" {
-			t.sysRow("mgr", "⚠", line("plugin "+p.ID+" is "+p.State+": "+p.Reason, capWhy), "", "", ts, at)
+			t.sysRow(mainID, "⚠", line("plugin "+p.ID+" is "+p.State+": "+p.Reason, capWhy), "", ts, at)
 		}
 	case state.TypeGoalState:
 		t.goalState(e, ts, at)
@@ -573,17 +465,24 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 				Files []string `json:"files"`
 			}
 			if json.Unmarshal(e.Data, &p) == nil {
-				t.sysRow("mgr", "↺", fmt.Sprintf("↺ restored %s: %d files", cidOf(p.ID), len(p.Files)), "", "", ts, at)
+				t.sysRow(mainID, "↺", fmt.Sprintf("↺ restored %s: %d files", cidOf(p.ID), len(p.Files)), "", ts, at)
 			}
 		}
 	case state.TypeWebAction:
 		if t.d.logOnly {
 			var p struct {
-				Action string `json:"action"`
-				Detail string `json:"detail"`
+				Action      string  `json:"action"`
+				Detail      string  `json:"detail"`
+				Carried     float64 `json:"carried"`
+				CarriedList float64 `json:"carried_list"`
+				CarriedFrom string  `json:"carried_from"`
+				Continues   string  `json:"continues"`
 			}
-			if json.Unmarshal(e.Data, &p) == nil {
-				t.sysRow("mgr", "❯", strings.TrimSpace(p.Action+": "+p.Detail), "", "", ts, at)
+			if json.Unmarshal(e.Data, &p) == nil && p.Action == ActionOrigin {
+				t.put(&wire.Say{Who: "sys", Glyph: "⑂", Text: line(p.Detail, capReason), Origin: true, Carried: max(p.Carried, 0), CarriedList: max(p.CarriedList, 0),
+					CarriedFrom: line(p.CarriedFrom, 100), Continues: line(p.Continues, 100)}, ts, at, nil)
+			} else if p.Action != "" {
+				t.sysRow(mainID, "❯", strings.TrimSpace(p.Action+": "+p.Detail), "", ts, at)
 			}
 		}
 	case events.TypeUserSteer:
@@ -593,24 +492,23 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 				To   string `json:"to"`
 			}
 			if json.Unmarshal(e.Data, &p) == nil && p.Text != "" {
-				t.put(&wire.Steer{To: uiID(firstNonEmpty(p.To, "mgr")), Text: line(p.Text, capReason)}, ts, at, nil)
+				t.put(&wire.Steer{To: uiID(firstNonEmpty(p.To, mainID)), Text: line(p.Text, capReason)}, ts, at, nil)
 			}
-		}
-	case swarm.EventVerifyRun:
-		var p struct {
-			Cmd string `json:"cmd"`
-		}
-		if json.Unmarshal(e.Data, &p) == nil && p.Cmd != "" {
-			t.d.queue.gate = line(p.Cmd, capArg)
 		}
 	case events.TypeSessionStart:
 		t.d.ended = false
 		var p struct {
-			Root string `json:"root"`
-			Cwd  string `json:"cwd"`
+			Root  string `json:"root"`
+			Cwd   string `json:"cwd"`
+			Model string `json:"model"`
 		}
-		if t.d.root == "" && json.Unmarshal(e.Data, &p) == nil {
-			t.d.root = firstNonEmpty(p.Root, p.Cwd)
+		if json.Unmarshal(e.Data, &p) == nil {
+			if t.d.root == "" {
+				t.d.root = firstNonEmpty(p.Root, p.Cwd)
+			}
+			if p.Model != "" {
+				t.publishWatchedMeta(wire.MetaPatch{Model: &p.Model})
+			}
 		}
 	case events.TypeSessionEnd:
 		t.d.ended = true
@@ -621,7 +519,19 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		}
 		if json.Unmarshal(e.Data, &p) == nil {
 			t.d.permMode, t.d.permRules = p.Mode, len(p.Allow)
+			if p.Mode != "" {
+				t.publishWatchedMeta(wire.MetaPatch{Mode: &p.Mode})
+			}
 		}
+	}
+}
+
+// publishWatchedMeta tells the read-only tab of a session another process runs (Follow) what the session runs on and how far it may
+// go, as the log says it: the tab has no session of its own to ask. The history of a tab's own session says nothing: its meta is the
+// session's now.
+func (t *Translator) publishWatchedMeta(p wire.MetaPatch) {
+	if t.d.logOnly && !t.d.history && t.cfg.Publish != nil {
+		t.cfg.Publish(wire.Frame{Type: "meta", Tab: t.cfg.Tab, Data: wire.MetaFrame{Tab: t.cfg.Tab, Patch: p}, Critical: true})
 	}
 }
 
@@ -633,12 +543,62 @@ func (t *Translator) setSide(key string, side bool) {
 	t.d.reqSide[key] = side
 }
 
-// isMain reports whether the agent is the one the person talks to.
+// isMain reports whether the agent is the one the person talks to ("mgr" is an older host's name for it).
 func isMain(hid string) bool { return hid == "main" || hid == "mgr" }
+
+// MessageMark finds where each message to the main agent starts in a session's log. A message is recorded as the beginning of the
+// checkpoint of its turn (one that holds no file yet; the others tell of the files of an earlier turn), its turn and then its user.input: a rewind or fork "before the message" is before the first of them, as the host's own point is
+// (a point at the user.input would leave the message itself in the conversation). See takes every event in order, and Point, at a
+// user.input, ends the message.
+type MessageMark struct {
+	from uint64 // where the message being read starts, 0 between messages
+}
+
+// See takes the next event of the log.
+func (m *MessageMark) See(e events.Event) {
+	first := func() {
+		if m.from == 0 {
+			m.from = e.Seq
+		}
+	}
+	switch {
+	case e.Type == state.TypeCheckpoint:
+		var c struct {
+			Count int `json:"count"`
+		}
+		if json.Unmarshal(e.Data, &c) == nil && c.Count == 0 {
+			m.from = e.Seq
+		}
+	case !isMain(e.Agent):
+	case e.Type == events.TypeTurnAppend:
+		var turn core.Turn
+		if json.Unmarshal(e.Data, &turn) == nil && turn.Role == core.RoleUser && !slices.ContainsFunc(turn.Blocks, func(b core.Block) bool { return b.Kind == core.BlockToolResult }) {
+			first()
+		} else {
+			m.from = 0
+		}
+	case e.Type != events.TypeUserInput:
+		m.from = 0
+	}
+}
+
+// Point is the point of the message whose user.input e is, and ends the message.
+func (m *MessageMark) Point(e events.Event) uint64 {
+	if !isMain(e.Agent) {
+		return e.Seq
+	}
+	point := m.from
+	m.from = 0
+	if point == 0 {
+		point = e.Seq
+	}
+	return point
+}
 
 // userInput is user.input: the person's line to the main agent (a say you row in a log-only translation; always a line of the
 // composer's history) and, in a followed log, the start of a turn.
 func (t *Translator) userInput(e events.Event, ts float64, at int64) {
+	point := t.d.mark.Point(e)
 	var p struct {
 		Text   string   `json:"text"`
 		Origin string   `json:"origin"`
@@ -657,15 +617,15 @@ func (t *Translator) userInput(e events.Event, ts float64, at int64) {
 			say += " " + agent.ImageToken(core.Hash(ref), "") // the page shows the picture the person attached
 		}
 	}
-	t.put(&wire.Say{Who: "you", Text: say}, ts, at, nil)
+	t.put(&wire.Say{Who: "you", Text: say, Point: point}, ts, at, nil)
 	if !t.d.history {
 		t.put(&wire.Turn{S: "start"}, ts, at, nil)
 		t.d.turnOpen = true
 	}
 }
 
-// turnAppend is turn.append: in a log-only translation, the main agent's answer (a say row) and the output of tool calls (the rows
-// waiting for it).
+// turnAppend is turn.append: in a log-only translation, the main agent's answer (a say row), a child agent's message (a stream that
+// names it) and the output of tool calls (the rows waiting for it).
 func (t *Translator) turnAppend(e events.Event, ts float64, at int64) {
 	if !t.d.logOnly {
 		return
@@ -677,7 +637,7 @@ func (t *Translator) turnAppend(e events.Event, ts float64, at int64) {
 	uid := uiID(e.Agent)
 	switch turn.Role {
 	case core.RoleAssistant:
-		if !isMain(e.Agent) {
+		if nonAgent(e.Agent) {
 			return
 		}
 		var b strings.Builder
@@ -693,10 +653,14 @@ func (t *Translator) turnAppend(e events.Event, ts float64, at int64) {
 				calls = true
 			}
 		}
-		t.sayMessage(b.String(), ts, at)
+		if !isMain(e.Agent) {
+			t.wholeMessage(uid, b.String(), ts, at)
+			return
+		}
+		t.wholeMessage(mainID, b.String(), ts, at)
 		if !calls {
 			// an answer that calls no tool ends the turn
-			t.put(&wire.Final{}, ts, at, nil)
+			t.put(&wire.Final{Spent: t.spentNow()}, ts, at, nil)
 			if !t.d.history && t.d.turnOpen {
 				t.put(&wire.Turn{S: "end"}, ts, at, nil)
 				t.d.turnOpen = false
@@ -738,6 +702,7 @@ type pendTool struct {
 	refused        bool
 	meta           map[string]any
 	ms             int64
+	own            bool // ms is the tool's own time (sinkItem.own)
 	text           string
 	hasText        bool
 	slot           int       // the history place kept for the row, or -1
@@ -781,8 +746,7 @@ func (t *Translator) toolCall(e events.Event, ts float64, at int64) {
 	t.d.pend[callKey(uid, p.ID)] = pt
 }
 
-// planCall is a call of the plan tool by the main agent: the whole plan, normalized as the tool does (a team's manager, "mgr",
-// may have several steps doing).
+// planCall is a call of the plan tool by the main agent: the whole plan, normalized as the tool does.
 func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float64, at int64) {
 	var in struct {
 		Items []plan.Item `json:"items"`
@@ -790,7 +754,7 @@ func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float6
 	if json.Unmarshal(input, &in) != nil {
 		return
 	}
-	items, err := plan.NormalizeSaved(in.Items, agent == "mgr")
+	items, err := plan.NormalizeSaved(in.Items, false)
 	if err != nil {
 		return
 	}
@@ -849,6 +813,7 @@ func (t *Translator) toolResult(e events.Event, ts float64, at int64) {
 		Error   bool           `json:"error"`
 		Refused bool           `json:"refused"`
 		Ms      int64          `json:"ms"`
+		Waited  *int64         `json:"waited_ms"`
 		Meta    map[string]any `json:"meta"`
 	}
 	if json.Unmarshal(e.Data, &p) != nil {
@@ -861,7 +826,7 @@ func (t *Translator) toolResult(e events.Event, ts float64, at int64) {
 		return
 	}
 	if pt := t.d.pend[callKey(uiID(e.Agent), p.ID)]; pt != nil {
-		pt.hasResult, pt.isErr, pt.refused, pt.meta, pt.ms = true, p.Error, p.Refused, p.Meta, p.Ms
+		pt.hasResult, pt.isErr, pt.refused, pt.meta, pt.ms, pt.own = true, p.Error, p.Refused, p.Meta, p.Ms, p.Waited != nil
 		pt.rw = t.now()
 	}
 }
@@ -931,9 +896,9 @@ func sortPend(ps []*pendTool) {
 // sendPend sends a log-only tool row, at the time of its call.
 func (t *Translator) sendPend(p *pendTool) {
 	in := decodeInput(p.input)
-	it := sinkItem{op: opToolEnd, tid: p.tid, tool: p.name, isErr: p.isErr, took: time.Duration(p.ms) * time.Millisecond}
-	if p.name == "spawn" && !p.isErr {
-		it.spawned = spawnedIn(p.text)
+	it := sinkItem{op: opToolEnd, tid: p.tid, tool: p.name, isErr: p.isErr, took: time.Duration(p.ms) * time.Millisecond, own: p.own}
+	if p.name == "agent" && !p.isErr {
+		it.spawned = str(p.meta["id"])
 	}
 	it.arg = argOf(t.root(), p.name, &in, it.spawned)
 	resultDetails(&it, t.root(), p.name, &in, p.text, p.meta)

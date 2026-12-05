@@ -9,8 +9,8 @@ Use `/effort` in chat to inspect the setting, or `/effort high` to change it.
 Choices are `default`, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and
 `max`. Unsupported levels map to the nearest accepted level, choosing the lower
 level on a tie. For example, `medium` maps to `low` on a model accepting only
-`low`, `high`, and `max`. The command reports the primary model's mapping; team
-roles use their own model's range.
+`low`, `high`, and `max`. The command reports the primary model's mapping; child
+agents and service roles on other models use their own model's range.
 
 The change applies to subsequent agent requests and compaction, preserves the
 conversation, and is restored with the session. A request already in flight keeps
@@ -70,7 +70,9 @@ to check the selected route. See [cache design](CACHE-DESIGN.md) and
 Each model's context window is the one its provider reports: a catalogue's
 `context_length`, or the ChatGPT plan's model list. Where none is reported, the
 built-in table's window or a conservative 200k applies.
-Local routes default to an 8192-token context window and zero monetary cost.
+Local routes cost nothing. Their window is the one the server says it serves the
+model with (vLLM's catalogue, llama.cpp's `/props`, the model LM Studio has
+loaded, Ollama's `num_ctx` or its running model), else 8192 tokens.
 Set `options.context_window` to match the server; it overrides what a provider
 reports. Server configuration determines
 whether prefix caching is enabled and how requests share it.

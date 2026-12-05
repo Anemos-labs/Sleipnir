@@ -1,13 +1,12 @@
 package main
 
 // Starting, restarting and closing the sessions of `sleipnir web`'s tabs, in process: what `sleipnir chat` does by ending its
-// process and starting another (restartArgs, runAgain) is done here by closing the tab's session (an isolated team's run is finished
-// first, up to five minutes) and building the next one from the same chat arguments with the same parser.
+// process and starting another (restartArgs, runAgain) is done here by closing the tab's session and building the next one from the
+// same chat arguments with the same parser.
 
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -22,23 +21,22 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
+	"github.com/anemos-labs/sleipnir/internal/web/translate"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
 // startSpec says how a generation of a tab starts.
 type startSpec struct {
-	args        []string // chat arguments
-	name        string   // a name the person gave (New session dialog)
-	goalText    string   // a first goal, set once the session has started
-	effort      string   // a reasoning effort, set once the session has started
-	note        string   // a row shown once the session has started
-	integration string   // how the previous generation's isolated run ended
-	restart     bool     // a restart: the new generation says so
-	carry       carryOn  // what the previous generation was doing that the next one takes up again
-	first       bool     // the first tab of the server: if it cannot start, it is removed
+	args     []string // chat arguments
+	name     string   // a name the person gave (New session dialog)
+	goalText string   // a first goal, set once the session has started
+	effort   string   // a reasoning effort, set once the session has started
+	note     string   // a row shown once the session has started
+	restart  bool     // a restart: the new generation says so
+	carry    carryOn  // what the previous generation was doing that the next one takes up again
+	first    bool     // the first tab of the server: if it cannot start, it is removed
 	// trusted is the footprint of the project's files that the person confirmed with this start (the New session dialog's trust
 	// step); nil when there was none.
 	trusted *trust.Footprint
@@ -110,40 +108,33 @@ func mergeOptions(base session.Options, f chatFlags, defaultCwd string) session.
 	if o.Model != "" {
 		out.Model = o.Model
 	}
-	out.Mode, out.Swarm, out.Workers, out.TrustProject = o.Mode, o.Swarm, o.Workers, o.TrustProject || base.TrustProject
+	out.Mode, out.AgentLimits, out.TrustProject = o.Mode, o.AgentLimits, o.TrustProject || base.TrustProject
+	if o.Git != "" {
+		out.Git = o.Git
+	}
 	out.BudgetUSD, out.Resume, out.NoMCP = o.BudgetUSD, o.Resume, o.NoMCP || base.NoMCP
 	out.NoMemory = o.NoMemory || base.NoMemory
 	out.Sandbox = o.Sandbox
 	out.TrainingLogs = o.TrainingLogs || base.TrainingLogs
 	out.CompactAtPercent = o.CompactAtPercent
-	out.Verify, out.Isolation, out.Commit, out.Mailman = o.Verify, o.Isolation, o.Commit, o.Mailman
 	out.RoleModels, out.Allow, out.Interactive = o.RoleModels, o.Allow, true
-	out.Team, out.AutoDocs, out.DefaultTeam, out.ManagerApproves = o.Team, o.AutoDocs, o.DefaultTeam, o.ManagerApproves
-	if o.ManagerAnswersAfter != 0 { // otherwise sleipnir web's own flags (base), else the configuration; negative is never
-		out.ManagerAnswersAfter = o.ManagerAnswersAfter
-	}
-	if o.ManagerAnswersUpTo != "" {
-		out.ManagerAnswersUpTo = o.ManagerAnswersUpTo
-	}
 	out.ID, out.Dir = "", ""
 	out.Sink, out.NewSink, out.Prompter = nil, nil, nil
 	return out
 }
 
-// describeAgent gives a question the agent's task and the globs of its scope.
-func describeAgent(s *session.Session, id string) (task, scope string) {
-	if s == nil || s.Swarm == nil {
-		return "", ""
+// agentWorktree is the directory of a child agent's own worktree, as a question about it shows it ("" for an agent that works in its
+// parent's directory).
+func agentWorktree(s *session.Session, id string) string {
+	if s == nil || s.Tree == nil || id == "" || id == session.RootAgent {
+		return ""
 	}
-	snap := s.Swarm.Board.Snapshot()
-	a, ok := snap.Agent(id)
-	if !ok || a.Task == "" {
-		return "", ""
+	for _, st := range s.Tree.Snapshot() {
+		if st.ID == id && st.Isolation == "worktree" {
+			return tildePath(st.Dir)
+		}
 	}
-	if t, ok := snap.Task(a.Task); ok && len(t.Files) > 0 {
-		return a.Task, strings.Join(t.Files, ", ")
-	}
-	return a.Task, ""
+	return ""
 }
 
 // prompter is the perm.Prompter of the tab: the approvals bridge, which refuses the project's own files and tool servers while the
@@ -154,11 +145,11 @@ func (t *webTab) prompter(root string) perm.Prompter {
 		defer t.mu.Unlock()
 		return t.starting
 	}
-	p := t.h.bridge.Prompter(t.id, root, func(agent string) (string, string) { return describeAgent(t.session(), agent) }, starting)
+	p := t.h.bridge.Prompter(t.id, root, func(agent string) string { return agentWorktree(t.session(), agent) }, starting)
 	return func(ctx context.Context, r perm.Request) perm.Decision {
 		d := p(ctx, r)
 		if r.Tool == perm.ToolMCPServer && !d.Allow && starting() {
-			t.sys("⚠", "a tool server of this project was not started: it needs your approval (Settings › Connections); it starts when the team starts again")
+			t.sys("⚠", "a tool server of this project was not started: it needs your approval (Settings › Connections); it starts when the session starts again")
 		}
 		return d
 	}
@@ -181,12 +172,6 @@ func (t *webTab) startGen(spec startSpec) error {
 	cwd := t.h.d.Cwd
 	tr := newTranslator(translatorConfig{
 		Tab: t.id, Gen: gen, StartedAt: started, Publish: t.publishGen, Now: time.Now, Session: t.session,
-		Verify: func() (string, bool) {
-			if s := t.session(); s != nil {
-				return s.Options().Verify, s.WorktreeIsolation()
-			}
-			return "", false
-		},
 	})
 	t.tr, t.startedAt, t.starting, t.startErr, t.args, t.resumed = tr, started, true, "", append([]string(nil), spec.args...), nil
 	t.lastRoster = nil
@@ -196,9 +181,6 @@ func (t *webTab) startGen(spec startSpec) error {
 		t.h.Publish(wire.Frame{Type: "reset", Tab: t.id, Data: wire.ResetFrame{Tab: t.id, Gen: gen}, Critical: true})
 	}
 	t.h.Publish(wire.Frame{Type: "tab", Data: wire.TabFrame{Op: "update", Tab: sum}, Critical: true})
-	if spec.integration != "" {
-		tr.Emit(&wire.Sys{Ch: "mgr", Glyph: "◇", Text: clip(spec.integration, 2000)})
-	}
 	if spec.restart {
 		tr.Emit(&wire.Say{Who: "sys", Glyph: "↺", Text: clip("started again: sleipnir chat "+commandLine(spec.args), 4000)})
 	}
@@ -228,12 +210,13 @@ func (t *webTab) startGen(spec startSpec) error {
 		if o.AskTimeout == 0 {
 			o.AskTimeout = t.h.askTimeout
 		}
-		if o.ManagerAnswersAfter == 0 {
-			o.ManagerAnswersAfter = t.h.d.ManagerAnswersAfter
+		t.mu.Lock()
+		if t.agents != nil {
+			p := *t.agents
+			o.Agents = &p
 		}
-		if o.ManagerAnswersUpTo == "" {
-			o.ManagerAnswersUpTo = t.h.d.ManagerAnswersUpTo
-		}
+		t.mu.Unlock()
+		o.Wake = t.wakeMain // a child's report that waits while the main agent is idle runs a turn on it (web_peers.go)
 		s, err = session.New(t.ctx, o)
 	}
 	if err == nil {
@@ -311,6 +294,23 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 		s.SetEffort(spec.effort)
 		t.refreshView(s) // still starting: nothing else calls into the session
 	}
+	t.mu.Lock()
+	origin := t.origin
+	t.origin = originLine{}
+	t.mu.Unlock()
+	if origin.text != "" {
+		t.emit(&wire.Say{Who: "sys", Glyph: "⑂", Text: origin.text, Origin: true, Carried: origin.carried, CarriedList: origin.carriedList, CarriedFrom: origin.from, Continues: origin.continues})
+		if s.Log != nil { // the history of a later resume shows the line again
+			d := map[string]any{"action": translate.ActionOrigin, "detail": clip(origin.text, 300)}
+			if origin.carried > 0 || origin.carriedList > 0 {
+				d["carried"], d["carried_list"], d["carried_from"] = origin.carried, origin.carriedList, origin.from
+			}
+			if origin.continues != "" {
+				d["continues"] = origin.continues
+			}
+			_, _ = s.Log.Emit("", "web.action", d)
+		}
+	}
 	if spec.note != "" {
 		t.sys("◇", spec.note)
 	}
@@ -328,7 +328,8 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 	t.publishMeta()
 	t.publishRoster()
 	if g := strings.TrimSpace(spec.goalText); g != "" {
-		if _, err := t.goalAction(t.ctx, s, wire.GoalRequest{Action: "set", Text: g}, true); err != nil {
+		// shown as the words typed: the person wrote a goal into the New session dialog, not a /goal command
+		if _, err := t.goalActionShown(t.ctx, s, wire.GoalRequest{Action: "set", Text: g}, true, firstGoalShown(g)); err != nil {
 			t.sys("⚠", "could not start goal: "+err.Error())
 		}
 	}
@@ -354,12 +355,9 @@ func (t *webTab) carryOn(s *session.Session, c carryOn) {
 		}
 		t.sys("↺", said)
 	case c.turn && s.Resumed():
-		text, said := carryOnText, "the team goes on: it was working when the models changed"
+		text, said := carryOnText, "the session goes on: it was working when the models changed"
 		if c.reload {
 			text, said = reloadCarry(s, c.why)
-		}
-		if s.Swarm != nil && !c.reload {
-			text += carryOnTeam
 		}
 		if _, _, _, err := t.enqueue(queued{text: "go on after the restart", prompt: text}); err != nil {
 			return
@@ -369,17 +367,16 @@ func (t *webTab) carryOn(s *session.Session, c carryOn) {
 }
 
 // carryOn is what a restart for a change of settings (a model, a role's model) takes up again in the next generation: the goal that was
-// active, or the turn that was running. Any other restart leaves the goal paused and the team waiting, as a resumed session does.
+// active, or the turn that was running. Any other restart leaves the goal paused and the session waiting, as a resumed session does.
 type carryOn struct {
 	goal   bool   // a goal was active: it is resumed
-	turn   bool   // a turn or a worker was running, with no active goal: the agent is told to go on
+	turn   bool   // a turn or a child agent was running, with no active goal: the agent is told to go on
 	reload bool   // the agent asked for the restart (the sleipnir tool's reload): it is told why it is back
 	why    string // what the reload applies, in the agent's words
 }
 
-// restartCarries are the restart kinds that change only who works and what the agents run on (a saved team loaded is one): the
-// work they were doing goes on after them.
-var restartCarries = map[string]bool{"model": true, "roles": true, "team": true, "reload": true}
+// restartCarries are the restart kinds that change only what the agents run on: the work they were doing goes on after them.
+var restartCarries = map[string]bool{"model": true, "roles": true, "reload": true}
 
 // carryOnText is the message that sends the agent on after a restart for a change of models, when no goal does.
 const carryOnText = "The session was started again to change the models the agents run on, and your conversation carried over. Go on with the work you were doing."
@@ -396,20 +393,14 @@ func reloadCarry(s *session.Session, why string) (text, said string) {
 		text += " Did not start: " + trouble + ". Fix it, install it again with replace, and reload."
 		said += "; did not start: " + trouble
 	}
-	if s.Swarm != nil {
-		text += carryOnTeam
-	}
 	return text, said
 }
 
 // reloadText is the message that sends the agent on after the reload it asked for.
 const reloadText = "The session was started again, as you asked (sleipnir reload), so that the plugin and configuration changes apply; your conversation carried over. Check that what you changed is there (sleipnir help, or try it), then go on with the person's request."
 
-// carryOnTeam is what carryOnText adds for a team's manager.
-const carryOnTeam = " The board carried over too: tasks that were in progress are back in todo, so assign them again."
-
 // restartTyped is the restart request as the flags a person would type after /restart, and whether the chat starts empty: /new and
-// /clear always do; /swarm, Run settings Apply and "run it again" carry the conversation unless the request says fresh.
+// /clear always do; /restart, Run settings Apply and "run it again" carry the conversation unless the request says fresh.
 func restartTyped(req wire.RestartRequest) (typed []string, fresh bool, err error) {
 	for _, f := range req.Flags {
 		if len(f) > 4000 {
@@ -419,11 +410,6 @@ func restartTyped(req wire.RestartRequest) (typed []string, fresh bool, err erro
 	switch req.Kind {
 	case "new", "clear":
 		return nil, true, nil
-	case "swarm":
-		if req.Swarm == nil || *req.Swarm < 0 {
-			return nil, false, werr(http.StatusBadRequest, "bad_flags", "a team restart names its number of workers (0 is a single agent)")
-		}
-		return append([]string{"--swarm", strconv.Itoa(*req.Swarm)}, req.Flags...), req.Fresh, nil
 	case "restart":
 		return append([]string(nil), req.Flags...), req.Fresh, nil
 	case "model":
@@ -432,11 +418,11 @@ func restartTyped(req wire.RestartRequest) (typed []string, fresh bool, err erro
 		}
 		return append([]string{"--model", req.Model}, req.Flags...), req.Fresh, nil
 	case "roles":
-		if len(req.RoleModels) == 0 && len(req.Team) == 0 {
-			return nil, false, werr(http.StatusBadRequest, "bad_flags", "a roles restart names a role and its model, or a team")
+		if len(req.RoleModels) == 0 {
+			return nil, false, werr(http.StatusBadRequest, "bad_flags", "a roles restart names a role and its model")
 		}
 		if m := strings.TrimSpace(req.Model); m != "" {
-			typed = append(typed, "--model", m) // the team's model with the roles', in the same restart
+			typed = append(typed, "--model", m) // the main agent's model with the roles', in the same restart
 		}
 		roles := make([]string, 0, len(req.RoleModels))
 		for r := range req.RoleModels {
@@ -447,44 +433,16 @@ func restartTyped(req wire.RestartRequest) (typed []string, fresh bool, err erro
 			if r == "" || req.RoleModels[r] == "" {
 				return nil, false, werr(http.StatusBadRequest, "bad_flags", "a role and its model are both needed")
 			}
-			if len(req.Team) > 0 && !serviceRole(r) {
-				continue // the team carries the worker roles' models: an entry of its own would be read as one more slot
-			}
 			typed = append(typed, "--role-model", r+"="+req.RoleModels[r])
-		}
-		if len(req.Team) > 0 { // the whole team, slot by slot: its size, and each slot's model when it has one of its own
-			typed = append(typed, "--swarm", strconv.Itoa(len(req.Team)))
-			for _, ts := range req.Team {
-				if ts.Role == "" || strings.ContainsAny(ts.Role, "= \t") {
-					return nil, false, werr(http.StatusBadRequest, "bad_flags", "a slot of the team names a role")
-				}
-				if ts.Model != "" {
-					typed = append(typed, "--role-model", ts.Role+"="+ts.Model)
-				} else {
-					typed = append(typed, "--role-model", ts.Role)
-				}
-			}
 		}
 		return append(typed, req.Flags...), req.Fresh, nil
 	}
-	return nil, false, werr(http.StatusBadRequest, "bad_flags", "the kind is new, clear, swarm, restart, model or roles")
+	return nil, false, werr(http.StatusBadRequest, "bad_flags", "the kind is new, clear, restart, model or roles")
 }
 
-// Restart is the restart family (/new, /clear, /swarm, /restart, a team's model or role change): it answers at once and the tab
-// starts its next generation in the background. A team (a roles restart's Team) is checked as the model route checks it (teamSlots).
+// Restart is the restart family (/new, /clear, /restart, a change of model or of a service role's model): it answers at once and the
+// tab starts its next generation in the background.
 func (t *webTab) Restart(ctx context.Context, req wire.RestartRequest) error {
-	if s := t.session(); s != nil && req.Kind == "roles" && len(req.Team) > 0 {
-		// the team is checked against the session before anything closes: an unknown role would otherwise end the session for good
-		roles := maps.Clone(req.RoleModels)
-		if roles == nil {
-			roles = map[string]string{}
-		}
-		team, err := teamSlots(s, req.Team, roles)
-		if err != nil {
-			return err
-		}
-		req.Team, req.RoleModels = team, roles
-	}
 	typed, fresh, err := restartTyped(req)
 	if err != nil {
 		return err
@@ -495,7 +453,7 @@ func (t *webTab) Restart(ctx context.Context, req wire.RestartRequest) error {
 // namesFlag reports whether typed names a flag, in any of the spellings the flag package takes (restartArgs reads it so).
 func namesFlag(typed []string, name string) bool {
 	for _, a := range typed {
-		if a == name || a == "-"+name || strings.HasPrefix(a, name+"=") || strings.HasPrefix(a, "-"+name+"=") {
+		if _, _, ok := flagIs(a, name); ok {
 			return true
 		}
 	}
@@ -506,12 +464,13 @@ func namesFlag(typed []string, name string) bool {
 func withoutFlag(args []string, name string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
-		switch a := args[i]; {
-		case a == name || a == "-"+name:
+		_, inline, ok := flagIs(args[i], name)
+		switch {
+		case ok && !inline:
 			i++ // its value
-		case strings.HasPrefix(a, name+"=") || strings.HasPrefix(a, "-"+name+"="):
+		case ok:
 		default:
-			out = append(out, a)
+			out = append(out, args[i])
 		}
 	}
 	return out
@@ -520,11 +479,12 @@ func withoutFlag(args []string, name string) []string {
 // typedFlag returns the value of a flag in a typed argument list ("" when it is not there).
 func typedFlag(typed []string, name string) string {
 	for i, a := range typed {
-		if a == name && i+1 < len(typed) {
-			return typed[i+1]
-		}
-		if v, ok := strings.CutPrefix(a, name+"="); ok {
+		v, inline, ok := flagIs(a, name)
+		switch {
+		case ok && inline:
 			return v
+		case ok && i+1 < len(typed):
+			return typed[i+1]
 		}
 	}
 	return ""
@@ -632,7 +592,14 @@ func (t *webTab) restart(ctx context.Context, kind string, typed []string, fresh
 	}
 	t.restarting = true
 	t.gen++
-	t.staged, t.teamBudget = wire.LaunchPatch{}, nil
+	if fresh {
+		t.runKind = "" // a new chat is no research, scan or pentest
+	}
+	if t.staged.Agents != nil { // the policy staged for the next start is the tab's from now on
+		p := treePolicyOf(*t.staged.Agents)
+		t.agents = &p
+	}
+	t.staged = wire.LaunchPatch{}
 	t.queue = nil
 	t.mu.Unlock()
 	webAction(s, "restart", kind+" "+commandLine(args))
@@ -680,9 +647,6 @@ func (t *webTab) checkResumeTarget(spec, dir string, s *session.Session) error {
 // doRestart ends the current generation and starts the next, which takes up again what carry says.
 func (t *webTab) doRestart(old *session.Session, args []string, carry carryOn) {
 	t.sys("↺", "restarting: sleipnir chat "+commandLine(args))
-	if old != nil && old.WorktreeIsolation() {
-		t.sys("◇", "closing the run first: its verified work is applied to your checkout (this can take a few minutes)")
-	}
 	t.mu.Lock()
 	if t.cancel != nil {
 		t.cancel()
@@ -702,14 +666,14 @@ func (t *webTab) doRestart(old *session.Session, args []string, carry carryOn) {
 		t.prevSID = old.ID // still hosted until the next generation holds its session (sessionIDs)
 	}
 	t.mu.Unlock()
-	rep := closeSession(old, session.EndExit)
+	closeSession(old, session.EndExit)
 	if detach != nil {
 		detach()
 	}
 	if oldTr != nil {
 		oldTr.Close()
 	}
-	_ = t.startGen(startSpec{args: args, integration: integrationText(rep), restart: true, carry: carry})
+	_ = t.startGen(startSpec{args: args, restart: true, carry: carry})
 	t.mu.Lock()
 	t.restarting = false
 	t.cond.Broadcast()
@@ -718,30 +682,26 @@ func (t *webTab) doRestart(old *session.Session, args []string, carry carryOn) {
 	t.publishMeta()
 }
 
-// closeSession ends a session as the chat does: an isolated team's verified work is applied first (bounded), then the session is
-// closed. It returns the report of an isolated run (nil for any other).
-func closeSession(s *session.Session, reason string) *swarm.IntegrationReport {
+// closeSession ends a session as the chat does, with reason as its end reason.
+func closeSession(s *session.Session, reason string) {
 	if s == nil {
-		return nil
+		return
 	}
 	s.SetEndReason(reason)
-	rep := finishRun(context.Background(), s)
 	s.Close()
-	return rep
 }
 
 // webCloseSession is closeSession for a tab that closes; a test makes it slow.
 var webCloseSession = closeSession
 
-// shutdown ends the tab: what runs is cancelled, its questions are refused, its turn goroutine stops, and its session is closed (an
-// isolated run is finished first) with reason as its end reason. It returns how an isolated run ended. A second call, from anywhere,
-// waits until the first has ended and returns nil.
-func (t *webTab) shutdown(by, reason string) *swarm.IntegrationReport {
+// shutdown ends the tab: what runs is cancelled, its questions are refused, its turn goroutine stops, and its session is closed with
+// reason as its end reason. A second call, from anywhere, waits until the first has ended.
+func (t *webTab) shutdown(by, reason string) {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
 		<-t.closedDone
-		return nil
+		return
 	}
 	t.closed = true
 	t.endReason = reason
@@ -764,14 +724,13 @@ func (t *webTab) shutdown(by, reason string) *swarm.IntegrationReport {
 	s, tr, detach := t.s, t.tr, t.detach
 	t.s, t.detach = nil, nil
 	t.mu.Unlock()
-	rep := webCloseSession(s, reason)
+	webCloseSession(s, reason)
 	if detach != nil {
 		detach()
 	}
 	if tr != nil {
 		tr.Close()
 	}
-	return rep
 }
 
 // chatArgsOf are the chat arguments of the server's defaults (sleipnir web's own flags): the first tab's, and the base of the
@@ -784,40 +743,11 @@ func chatArgsOf(d webDefaults, resume string) []string {
 	if d.Mode != "" {
 		a = append(a, "--mode", d.Mode)
 	}
-	workers := d.Workers
-	if resume != "" && !d.WorkersGiven {
-		home, _ := os.UserHomeDir()
-		root, _ := filepath.Abs(d.Cwd)
-		if team, known := session.ResumedAsTeam(home, rootOf(root), resume); known && !team {
-			workers = 0
-		}
-	}
-	a = append(a, "--swarm", strconv.Itoa(workers))
 	if d.BudgetUSD > 0 {
 		a = append(a, "--budget-usd", strconv.FormatFloat(d.BudgetUSD, 'f', -1, 64))
 	}
 	if d.CompactAtPercent > 0 {
 		a = append(a, "--compact-at", strconv.Itoa(d.CompactAtPercent))
-	}
-	// A single agent continued from a server that starts teams takes none of their isolation: the session would refuse it.
-	soloResume := workers == 0 && d.Workers > 0
-	if d.Isolation != "" && !soloResume {
-		a = append(a, "--isolation", d.Isolation)
-	}
-	if d.Verify != "" {
-		a = append(a, "--verify", d.Verify)
-	}
-	if d.Commit && !soloResume {
-		a = append(a, "--commit")
-	}
-	if d.Mailman != nil {
-		a = append(a, "--mailman="+strconv.FormatBool(*d.Mailman))
-	}
-	if d.AutoDocs != nil {
-		a = append(a, "--auto-docs="+strconv.FormatBool(*d.AutoDocs))
-	}
-	if d.ManagerApproves != nil {
-		a = append(a, "--manager-approves="+strconv.FormatBool(*d.ManagerApproves))
 	}
 	roles := make([]string, 0, len(d.RoleModels))
 	for r := range d.RoleModels {
@@ -827,15 +757,7 @@ func chatArgsOf(d webDefaults, resume string) []string {
 	for _, r := range roles {
 		a = append(a, "--role-model", r+"="+d.RoleModels[r])
 	}
-	if workers > 0 {
-		for _, t := range d.Team {
-			v := t.Role
-			if t.Model != "" {
-				v += "=" + t.Model
-			}
-			a = append(a, "--role-model", v)
-		}
-	}
+	a = append(a, d.Agents.Flags()...)
 	for _, r := range d.Allow {
 		a = append(a, "--allow", r)
 	}
@@ -866,4 +788,14 @@ func (t *webTab) sessionTime(at time.Time) float64 {
 		return 0
 	}
 	return float64(at.Sub(start).Milliseconds()) / 1000
+}
+
+// firstGoalShown is the person's message of a first goal: its text without the --research=DEPTH the dialog puts before it.
+func firstGoalShown(g string) string {
+	if rest, ok := strings.CutPrefix(g, "--research="); ok {
+		if i := strings.IndexAny(rest, " \t\n"); i > 0 {
+			return strings.TrimSpace(rest[i:])
+		}
+	}
+	return g
 }

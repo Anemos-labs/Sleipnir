@@ -116,7 +116,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-// newTransport returns a transport sized for many concurrent streams: a swarm
+// newTransport returns a transport sized for many concurrent streams: an agent tree
 // multiplexes dozens of long-lived requests over a few HTTP/2 connections.
 func newTransport() *http.Transport {
 	return &http.Transport{
@@ -398,6 +398,9 @@ func mapInBandError(e *apiError) *provider.Error {
 	default:
 		pe.Kind = provider.ErrBadRequest
 	}
+	// the number alone is not the whole answer: a prompt over the window comes as a plain 400, and many endpoints send a string
+	// code ("context_length_exceeded") where a number was expected
+	pe.Kind = provider.RefineKind(pe.Kind, provider.ErrorCode(e.Code), e.Message)
 	return pe
 }
 

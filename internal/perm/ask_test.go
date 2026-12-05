@@ -3,6 +3,8 @@ package perm
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -654,7 +656,7 @@ func TestRememberSessionOfAnEditInTheProjectIsTheProject(t *testing.T) {
 	}
 }
 
-// A team asks several questions at once and the person answers them one at a time. "Yes, and don't ask again" to the first settles the
+// Several agents ask questions at once and the person answers them one at a time. "Yes, and don't ask again" to the first settles the
 // ones queued behind it that the new rule covers: the person is not asked what they have just answered.
 func TestAQuestionQueuedBehindAnotherIsSettledByItsAnswer(t *testing.T) {
 	f := newFixture(t)
@@ -796,5 +798,40 @@ func TestTheQuestionNamesARememberedPhraseOnce(t *testing.T) {
 	e.Check(bg, f.request(bash("make -C web build && make -C api build")))
 	if shown == "" || strings.Count(shown, `"make`) != 1 {
 		t.Errorf("the question says it remembers %q", shown)
+	}
+}
+
+// "Edits in this project" answered for a child that works in its own tree covers the project wherever an agent works on it: the
+// checkout and every agent's tree, of this session and of one resumed from it, and the same holds the other way round.
+func TestRememberSessionOfAnEditInATreeIsTheProject(t *testing.T) {
+	for _, first := range []string{"tree", "checkout"} {
+		t.Run(first, func(t *testing.T) {
+			f := newFixture(t)
+			trees := filepath.Join(f.base, "state", "worktrees", "s1")
+			for _, d := range []string{"wr-1", "wr-2"} {
+				if err := os.MkdirAll(filepath.Join(trees, d, "src"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var said string
+			rec := &promptRecorder{answer: func(_ int, r Request) Decision {
+				said = r.Remembers
+				return Decision{Allow: true, Remember: ScopeSession}
+			}}
+			e := askEngine(t, f, Config{TreeParents: []string{trees}}, rec.prompt)
+			inTree := filepath.Join(trees, "wr-1", "src", "new1.go")
+			inCheckout := filepath.Join(f.root, "src", "new2.go")
+			if first == "checkout" {
+				inTree, inCheckout = inCheckout, inTree
+			}
+			if d := e.Check(bg, f.request(write(inTree))); !d.Allow || said != "edits in this project" {
+				t.Fatalf("first edit: %+v, Remembers %q", d, said)
+			}
+			for _, p := range []string{inCheckout, filepath.Join(trees, "wr-2", "src", "new3.go")} {
+				if d := e.Check(bg, f.request(write(p))); !d.Allow || rec.count() != 1 {
+					t.Errorf("%s after edits in this project were allowed: %+v, prompts %d", p, d, rec.count())
+				}
+			}
+		})
 	}
 }

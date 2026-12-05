@@ -43,6 +43,9 @@ const (
 	// unreadable, special file), or the path leads outside the project root (a
 	// symlink, a damaged record). Force cannot help.
 	OutcomeUnrestorable Outcome = "unrestorable"
+	// OutcomeKept: left as it is, because its content now is saved nowhere else. The
+	// rest of the rewind goes on; Force overrides it.
+	OutcomeKept Outcome = "kept"
 	// OutcomeFailed: an I/O error while applying. The path keeps its record so
 	// the rewind can be retried.
 	OutcomeFailed Outcome = "failed"
@@ -63,6 +66,11 @@ type RestoreOpts struct {
 	// someone who is not part of the rewind (other agents, or edits the
 	// checkpoint never saw).
 	Force bool
+	// Captured says that every file the rewind writes is captured first, so the
+	// rewind can be undone (RestoreWithUndo sets it; a dry run previewing such a
+	// rewind sets it too). Then a file the agents created after the checkpoint is
+	// deleted even when it changed after the last recorded write.
+	Captured bool
 }
 
 // FileResult is the outcome for one path.
@@ -141,6 +149,9 @@ func (r RestoreReport) Summary() string {
 	if n := r.Count(OutcomeUnrestorable); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d unrestorable", n))
 	}
+	if n := r.Count(OutcomeKept); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d left as they are", n))
+	}
 	if n := r.Count(OutcomeFailed); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed", n))
 	}
@@ -165,7 +176,13 @@ type task struct {
 // it would destroy work by someone who is not part of the rewind: other agents'
 // edits (with OnlyAgent), or modifications made after the last write the
 // checkpoint recorded. Files whose original content was never saved are
-// OutcomeUnrestorable and are never touched.
+// OutcomeUnrestorable and are never touched. A file whose content now cannot be
+// saved, or that a command made from content saved nowhere else, stays as it is
+// (OutcomeKept).
+//
+// With opts.Captured (every file the rewind writes is captured first, as
+// RestoreWithUndo does), a file the agents created after the checkpoint is
+// deleted even when someone changed it since: the capture keeps that version.
 //
 // A path is only ever written after it has been resolved again, and one that
 // leads outside the project root (through a symlink that appeared after the
@@ -390,9 +407,20 @@ func (s *Store) evaluate(it *planned, opts RestoreOpts) *task {
 	t.res.Action = t.action
 
 	if !opts.Force {
-		if why := s.conflict(it, cur, t.action, opts); why != "" {
-			t.res.Outcome, t.res.Detail = OutcomeConflict, why
+		why := it.keep
+		if cur.Kind == kUnsaved || cur.Kind == kOther {
+			why = "what it holds now cannot be saved first: " + cur.Note
+		}
+		if why != "" && cur.Kind != kAbsent {
+			t.res.Outcome, t.res.Detail = OutcomeKept, why
 			return t
+		}
+		if why := s.conflict(it, cur, t.action, opts); why != "" {
+			if !opts.Captured || opts.OnlyAgent != "" || t.action != ActionDelete {
+				t.res.Outcome, t.res.Detail = OutcomeConflict, why
+				return t
+			}
+			t.res.Detail = "changed since by someone else; the safety checkpoint keeps that version"
 		}
 	}
 	t.res.Outcome = OutcomePlanned
@@ -419,6 +447,9 @@ func (s *Store) conflict(it *planned, cur state, action Action, opts RestoreOpts
 	// (and its mtime moves with every child, which would only cause false alarms).
 	if cur.Kind == kAbsent || cur.Kind == kDir || action == ActionRecreate || action == ActionChmod {
 		return ""
+	}
+	if it.between {
+		return "it was edited by someone else between two of the writes the checkpoints recorded, and rewinding it would undo that edit too"
 	}
 	if it.last.Post != nil {
 		if !sameState(cur, *it.last.Post) {

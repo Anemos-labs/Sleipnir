@@ -69,7 +69,7 @@ func TestEveryCommandOfThePaletteIsAnswered(t *testing.T) {
 		}
 		var out strings.Builder
 		if _, ok := (&sessionHost{s: s}).programCommand(context.Background(), "/"+c.name, &out); ok {
-			continue // a command of the terminal program, answered by the host (restart.go): /swarm alone says its usage
+			continue // a command of the terminal program, answered by the host (restart.go)
 		}
 		slashTo(context.Background(), s, "/"+c.name, &out, &out)
 		if strings.Contains(out.String(), "unknown command") {
@@ -131,7 +131,8 @@ func TestASessionHostRunsACommandIntoOneWriter(t *testing.T) {
 	h.Command(context.Background(), "/rewind", &out)
 	h.Command(context.Background(), "/nothing", &out)
 	h.Command(context.Background(), "/modle", &out)
-	for _, want := range []string{"usage: /diff <checkpoint id>", "no checkpoints yet", "unknown command /nothing; try /help", "unknown command /modle; did you mean /model? try /help"} {
+	h.Command(context.Background(), "/fork", &out)
+	for _, want := range []string{"usage: /diff <checkpoint id>", "no checkpoints yet", "unknown command /nothing; try /help", "unknown command /modle; did you mean /model? try /help", "a fork here is /rewind N conversation"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the output lacks %q:\n%s", want, out.String())
 		}
@@ -171,7 +172,8 @@ func TestASessionHostRunsATurnAndReportsHowItWent(t *testing.T) {
 	}
 }
 
-// A turn that the budget stopped has the sentence that says how to raise it, and has been through the sanitiser.
+// A turn that the budget stopped has the sentence that says what was spent and how to raise it in the chat, and has been through the
+// sanitiser. (It said "$0.00 spent", the turn's own figure, which a stopped turn does not have, and named the flag of a run.)
 func TestASessionHostSaysHowTheBudgetStoppedATurn(t *testing.T) {
 	// the model keeps asking for a tool, so that the turn goes on to a second step, where the budget is looked at
 	s := chatSessionWith(t, false, nil, func(o *session.Options) { o.BudgetUSD = 1e-9 }, func(*mock.Call) mock.Reply {
@@ -179,7 +181,7 @@ func TestASessionHostSaysHowTheBudgetStoppedATurn(t *testing.T) {
 	})
 	h := &sessionHost{s: s}
 	res := h.Turn(context.Background(), "hello")
-	if !errors.Is(res.Err, agent.ErrBudget) || !strings.Contains(res.Message, "--budget-usd") {
+	if !errors.Is(res.Err, agent.ErrBudget) || !strings.Contains(res.Message, "raise it with /budget") || strings.Contains(res.Message, "$0.00 spent") {
 		t.Errorf("the budget stopped the turn: %+v", res)
 	}
 	if strings.ContainsAny(res.Message, "\x1b\r") {
@@ -190,7 +192,7 @@ func TestASessionHostSaysHowTheBudgetStoppedATurn(t *testing.T) {
 func TestChatInfoIsWhatTheBannerSays(t *testing.T) {
 	s := chatSession(t, false, nil)
 	info := chatInfo(s, "/work/proj")
-	if info.Model != "mock-1" || info.SessionID != s.ID || info.Cwd != "/work/proj" || info.Swarm || info.Resumed != "" || info.Budget != "" {
+	if info.Model != "mock-1" || info.SessionID != s.ID || info.Cwd != "/work/proj" || info.Resumed != "" || info.Budget != "" {
 		t.Errorf("%+v", info)
 	}
 	b := chatSessionWith(t, false, nil, func(o *session.Options) { o.BudgetUSD = 5 }, nil)
@@ -218,7 +220,8 @@ func TestTildePath(t *testing.T) {
 	}
 }
 
-// /status and /permissions answer what a person asks when unsure: what is this session, and what did I allow.
+// /status and /permissions answer what a person asks when unsure: what is this session, and what did I allow (its GitHub access
+// named as the web page's Permissions page names it).
 func TestStatusAndPermissionsCommands(t *testing.T) {
 	s := chatSession(t, false, nil)
 	s.Perm.AddRule(perm.ScopeSession, perm.Rule{Action: perm.Allow, Tool: "Bash", Pattern: "go test:*"})
@@ -231,7 +234,7 @@ func TestStatusAndPermissionsCommands(t *testing.T) {
 	}
 	out.Reset()
 	slashTo(context.Background(), s, "/permissions", &out, &out)
-	for _, want := range []string{"mode: " + string(s.Perm.Mode()), "allow (", "Bash(go test:*)"} {
+	for _, want := range []string{"mode: " + string(s.Perm.Mode()), "GitHub access: Off (--git local)", "allow (", "Bash(go test:*)"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("/permissions lacks %q:\n%s", want, out.String())
 		}
@@ -266,14 +269,34 @@ func TestAllowTestsSaysWhatItCovers(t *testing.T) {
 }
 
 // /steer tells the agent something while its turn runs, without stopping it: the text rides with the next tool results. What was typed ahead
-// waited for the turn to end, which is too late for "use the other file".
+// waited for the turn to end, which is too late for "use the other file". Between turns there is nothing to steer: the line is refused, as the
+// web page refuses it, instead of waiting in the inbox to be read as a steer of the next turn.
 func TestSteerTellsTheRunningAgentWithoutStoppingIt(t *testing.T) {
-	s := chatSession(t, false, nil)
+	called, release := make(chan struct{}, 1), make(chan struct{})
+	s := chatSessionWith(t, false, nil, nil, func(*mock.Call) mock.Reply {
+		select {
+		case called <- struct{}{}:
+		default:
+		}
+		<-release
+		return mock.Reply{Text: "ok"}
+	})
 	h := &sessionHost{s: s}
 	var out strings.Builder
 	h.Command(context.Background(), "/steer use the other file", &out)
+	if n := s.Main().PendingInbox(); n != 0 || !strings.Contains(out.String(), "no turn is running") {
+		t.Fatalf("between turns: %d messages wait, and it said %q", n, out.String())
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = s.Run(context.Background(), "work")
+	}()
+	<-called
+	out.Reset()
+	h.Command(context.Background(), "/steer use the other file", &out)
 	if n := s.Main().PendingInbox(); n != 1 {
-		t.Fatalf("%d messages wait for the next step, want 1 (%q)", n, out.String())
+		t.Errorf("%d messages wait for the next step, want 1 (%q)", n, out.String())
 	}
 	if !strings.Contains(out.String(), "next step") {
 		t.Errorf("it does not say when the agent reads it: %q", out.String())
@@ -283,4 +306,6 @@ func TestSteerTellsTheRunningAgentWithoutStoppingIt(t *testing.T) {
 	if !strings.Contains(out.String(), "usage: /steer") || s.Main().PendingInbox() != 1 {
 		t.Errorf("with nothing to say: %q", out.String())
 	}
+	close(release)
+	<-done
 }

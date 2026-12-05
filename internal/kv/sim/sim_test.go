@@ -119,7 +119,7 @@ func TestAblationsMatterInTheRightDirection(t *testing.T) {
 			t.Fatalf("compaction must lower cost and context: %.1fM/%.0fk vs %.1fM/%.0fk", noComp.ITE/1e6, noComp.AvgContext/1000, full.ITE/1e6, full.AvgContext/1000)
 		}
 	}
-	// Warm gate: every cold launch of a swarm otherwise pays the role layer once
+	// Warm gate: every cold launch otherwise pays the role layer once
 	// per agent.
 	{
 		w := DefaultWorkload(30)

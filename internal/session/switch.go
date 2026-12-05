@@ -12,16 +12,15 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/perm"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 )
 
-// SwitchModel moves the single agent to another model between turns, keeping its thread, notes, spine and bill. The agent is
-// built again on the new provider and the snapshot of the old one is restored into it (the path a resume takes), so the next
-// request is a declared rebase: the new model has none of the old one's prompt cache. A swarm is refused: its workers run on
-// their roles' models (--role-model, models.roles), which is where to change them; the chat's /model starts a team again on another model.
+// SwitchModel moves the agent the person talks to to another model between turns, keeping its thread, notes, spine and bill.
+// The agent is built again on the new provider and the snapshot of the old one is restored into it (the path a resume takes), so
+// the next request is a declared rebase: the new model has none of the old one's prompt cache. Child agents keep the models they
+// were started on; children started afterwards on the session's model run on the new one.
 func (s *Session) SwitchModel(ctx context.Context, ref string) (string, error) {
-	if s.newSolo == nil || s.Swarm != nil {
-		return "", errors.New("/model changes the model of a single agent; a swarm runs on its roles' models (--role-model, models.roles)")
+	if s.newSolo == nil {
+		return "", errors.New("/model: the session has no agent yet")
 	}
 	mr, err := ResolveModel(s.cfg, ref)
 	if err != nil {
@@ -51,6 +50,9 @@ func (s *Session) SwitchModel(ctx context.Context, ref string) (string, error) {
 		s.notice("", "/model: the archive could not be re-indexed, so recall of folded turns may miss: "+aerr.Error())
 	}
 	s.Agent, s.modelRef = fresh, mr.String()
+	if s.Tree != nil {
+		s.Tree.SetRootModel(s.modelRef)
+	}
 	s.Log.Emit("", events.TypeModelSwitch, map[string]any{"from": oldModel.ID, "to": m.ID, "provider": mr.Provider})
 	return mr.String(), nil
 }
@@ -74,16 +76,17 @@ func (s *Session) CheckModel(ref string) (string, error) {
 	return mr.String(), nil
 }
 
-// SetBudget changes the dollar budget of the single agent for the turns that follow (0 removes it): the chat's /budget. A swarm's budget is
-// the session's, fixed when it starts.
+// SetBudget changes the dollar budget of the agent the person talks to for the turns that follow (0 removes it): the chat's /budget.
 func (s *Session) SetBudget(usd float64) error {
-	if s.Swarm != nil || s.Agent == nil {
-		return errors.New("a swarm's budget is set when it starts (--budget-usd or swarm.budget_usd)")
+	if s.Agent == nil {
+		return errors.New("/budget: the session has no agent yet")
 	}
 	if err := s.Agent.SetBudget(usd); err != nil {
 		return err
 	}
+	s.mu.Lock()
 	s.budget = usd
+	s.mu.Unlock()
 	return nil
 }
 
@@ -111,51 +114,19 @@ func (s *Session) ModelRef() string { return s.modelRef }
 
 // RoleModel is one line of the table of who runs on which model.
 type RoleModel struct {
-	Role  string // "default", a swarm role, "compactor" or "judge"
+	Role  string // "default" or a service role (ServiceRole)
 	Model string // provider/model, or what stands in when none is named
-	From  string // where it came from: "--role-model", "an agent definition", "models.roles", "the session's model", "the agent's own model"
+	From  string // where it came from: "--role-model", "models.roles", "the session's model", "no compactor model is set"
 }
 
-// RoleModels says which model each role runs on, in the order the precedence reads: the session's own, then each swarm role (flags beat an agent
-// definition, which beats models.roles), then the compactor, the judge and the lesson memory's models. In a single-agent session only the default and these
-// apply.
+// RoleModels says which model each role runs on: the session's own, then the compactor, the judge, the fallback, the image describer and
+// the lesson memory's models (a flag beats models.roles).
 func (s *Session) RoleModels() []RoleModel {
 	def := s.modelRef
 	if def == "" {
 		def = s.Model.ID
 	}
 	out := []RoleModel{{"default", def, "the session's model"}}
-	if s.Swarm != nil {
-		defs := map[string]string{}
-		for _, d := range s.ext.defs {
-			defs[d.Name] = d.Model
-		}
-		names := make([]string, 0, len(s.Roles))
-		for name := range s.Roles {
-			names = append(names, name)
-		}
-		if s.mailmanOn() {
-			names = append(names, swarm.MailmanRoleName)
-		}
-		sort.Slice(names, func(i, j int) bool { // the manager leads, the rest by name
-			if (names[i] == "manager") != (names[j] == "manager") {
-				return names[i] == "manager"
-			}
-			return names[i] < names[j]
-		})
-		for _, name := range names {
-			m, from := def, "the session's model"
-			switch {
-			case s.opts.RoleModels[name] != "":
-				m, from = s.opts.RoleModels[name], "--role-model"
-			case defs[name] != "":
-				m, from = defs[name], "an agent definition"
-			case s.cfg.Models.Roles[name] != "":
-				m, from = s.cfg.Models.Roles[name], "models.roles"
-			}
-			out = append(out, RoleModel{name, m, from})
-		}
-	}
 	comp := RoleModel{CompactorRole, "", ""}
 	switch {
 	case s.opts.RoleModels[CompactorRole] != "":
@@ -202,51 +173,11 @@ func (s *Session) RoleModels() []RoleModel {
 	return out
 }
 
-// StartFlags are the `sleipnir chat` flags that reproduce this session's shape (a team and its size, the verifier, isolation, when the manager answers for the person, the sandbox, tool servers, trust,
-// the budget, the compaction share, the roles named by flags), for a restart that changes one thing and keeps the rest.
+// StartFlags are the `sleipnir chat` flags that reproduce this session's shape (the sandbox, tool servers, memory, trust, the git mode, the budget as it is now,
+// the compaction share, the service roles named by flags, the delegation limits named by flags), for a restart that changes one thing and keeps the rest.
 func (s *Session) StartFlags() []string {
 	o := s.opts
-	if s.asked.swarm && !o.Swarm {
-		// the team plugin made this team a single agent: a restart asks for the team again, and the plugins decide again
-		o.Swarm, o.Workers, o.Team, o.DefaultTeam = true, s.asked.workers, s.asked.team, s.asked.defaultTeam
-	}
 	var f []string
-	if o.Swarm {
-		n := o.Workers
-		if n <= 0 && s.Swarm != nil {
-			n = s.Swarm.MaxWorkers() // the size came from the configuration or the swarm's default
-		}
-		f = append(f, "--swarm", strconv.Itoa(n))
-	} else {
-		f = append(f, "--swarm", "0") // a single agent stays one: the default on a terminal is a team
-	}
-	if o.Verify != "" {
-		f = append(f, "--verify", o.Verify)
-	}
-	if o.Isolation != "" {
-		f = append(f, "--isolation", o.Isolation)
-	}
-	if o.Commit {
-		f = append(f, "--commit")
-	}
-	if o.Mailman != nil {
-		f = append(f, "--mailman="+strconv.FormatBool(*o.Mailman))
-	}
-	if o.AutoDocs != nil {
-		f = append(f, "--auto-docs="+strconv.FormatBool(*o.AutoDocs))
-	}
-	if o.ManagerApproves != nil {
-		f = append(f, "--manager-approves="+strconv.FormatBool(*o.ManagerApproves))
-	}
-	switch {
-	case o.ManagerAnswersAfter < 0:
-		f = append(f, "--manager-answers-after", "0") // a 0 given is "never", which a restart keeps over the configuration's wait
-	case o.ManagerAnswersAfter > 0:
-		f = append(f, "--manager-answers-after", o.ManagerAnswersAfter.String())
-	}
-	if o.ManagerAnswersUpTo != "" {
-		f = append(f, "--manager-answers-up-to", string(o.ManagerAnswersUpTo))
-	}
 	if o.NoMCP {
 		f = append(f, "--no-mcp")
 	}
@@ -264,8 +195,11 @@ func (s *Session) StartFlags() []string {
 		// trusting whatever they hold by then
 		f = append(f, "--trust-project")
 	}
-	if o.BudgetUSD > 0 {
-		f = append(f, "--budget-usd", strconv.FormatFloat(o.BudgetUSD, 'f', -1, 64))
+	if s.Perm != nil {
+		f = append(f, "--git", s.Perm.GitMode())
+	}
+	if b := s.Budget(); b > 0 {
+		f = append(f, "--budget-usd", strconv.FormatFloat(b, 'f', -1, 64))
 	}
 	if o.CompactAtPercent > 0 {
 		f = append(f, "--compact-at", strconv.Itoa(o.CompactAtPercent))
@@ -278,15 +212,5 @@ func (s *Session) StartFlags() []string {
 	for _, role := range roles {
 		f = append(f, "--role-model", role+"="+o.RoleModels[role])
 	}
-	if s.Swarm != nil || (s.asked.swarm && len(o.Team) > 0) {
-		// a custom team is its slots, in order (a bare role is a slot on its role's model)
-		for _, t := range o.Team {
-			v := t.Role
-			if t.Model != "" {
-				v += "=" + t.Model
-			}
-			f = append(f, "--role-model", v)
-		}
-	}
-	return f
+	return append(f, o.AgentLimits.Flags()...)
 }

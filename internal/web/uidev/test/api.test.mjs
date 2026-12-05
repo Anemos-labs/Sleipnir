@@ -76,7 +76,7 @@ function confirmServer(o) {
 test('428 on any request: the shell is asked with the server\'s scope and reasons; yes confirms that scope and repeats the same request once', async () => {
   const { SL, fetch, toasts } = setup(confirmServer());
   const asks = []; SL.api.cfg.askConfirm = async a => { asks.push(a); return true; };
-  const r = await SL.api.post('/api/sessions/a/restart', { kind: 'swarm', swarm: 9, fresh: false });
+  const r = await SL.api.post('/api/sessions/a/restart', { kind: 'model', model: 'heimdallm/x', fresh: false });
   assert.equal(r.ok, true); assert.equal(r.status, 202);
   assert.deepEqual(plain(asks), [{ scope: 'restart:a:0123456789abcdef', reasons: ['permission mode yolo', 'allow Bash(go test:*)'], message: 'this action needs a confirmation: obtain an id for the scope and send it as X-Confirm', method: 'POST', path: '/api/sessions/a/restart' }]);
   const tries = fetch.calls.filter(c => c.path === '/api/sessions/a/restart');
@@ -104,7 +104,7 @@ test('428: no from the person sends nothing more and toasts nothing; without the
 test('428: an id that is refused on the repeat is renewed once for the same scope; the person is asked only once', async () => {
   const { SL, fetch } = setup(confirmServer({ expireFirst: true }));
   let n = 0; SL.api.cfg.askConfirm = async () => { n++; return true; };
-  const r = await SL.api.post('/api/sessions/a/restart', { kind: 'swarm', swarm: 8 });
+  const r = await SL.api.post('/api/sessions/a/restart', { kind: 'restart', fresh: false });
   assert.equal(r.ok, true); assert.equal(n, 1);
   assert.deepEqual(fetch.calls.filter(c => c.path === '/api/sessions/a/restart').map(c => c.headers['X-Confirm'] || ''), ['', 'id1', 'id2']);
 });
@@ -248,4 +248,33 @@ test('stream: beforeReopen false keeps it closed; a malformed frame is ignored',
   es.fail(true);
   await tick(20);
   assert.equal(FakeES.all.length, 1);
+});
+
+test('stream: of many hidden tabs only the three used last keep their stream; a parked one opens again from its last id when shown', async () => {
+  FakeES.all.length = 0;
+  const chans = [];
+  class FakeBC { constructor() { chans.push(this); } postMessage(m) { chans.filter(c => c !== this && !c.closed && c.onmessage).forEach(c => c.onmessage({ data: m })); } close() { this.closed = true; } }
+  const tab = () => {
+    const on = {};
+    const doc = { hidden: false, addEventListener: (t, f) => { on[t] = f; }, removeEventListener: t => { delete on[t]; } };
+    const ctx = context({ fetch: fakeFetch(() => ({ status: 200 })), BroadcastChannel: FakeBC, document: doc });
+    load(ctx, ['00-namespace.js', '00-util.js', 'api.js']);
+    ctx.SL.api.cfg.rollMs = 5;
+    const s = ctx.SL.api.stream(5, {}), es = FakeES.all[FakeES.all.length - 1];
+    es.open(); es.emit('ev', {}, 9);
+    return { s, es, show(v) { doc.hidden = !v; on.visibilitychange(); } };
+  };
+  const tabs = [];
+  for (let i = 0; i < 4; i++) { const t = tab(); tabs.push(t); await tick(3); t.show(false); await tick(3); }
+  await tick(30);
+  assert.deepEqual(tabs.map(t => t.s.parked()), [false, false, false, false], 'four tabs: none is parked before a fifth asks');
+  const fifth = tab();
+  await tick(30);
+  assert.deepEqual(tabs.map(t => t.s.parked()), [true, false, false, false]);
+  assert.equal(tabs[0].es.closed, true);
+  assert.equal(fifth.s.parked(), false);
+  tabs[0].show(true);
+  assert.equal(tabs[0].s.parked(), false);
+  assert.equal(FakeES.all[FakeES.all.length - 1].url, '/api/stream?after=9');
+  [...tabs, fifth].forEach(t => t.s.close());
 });

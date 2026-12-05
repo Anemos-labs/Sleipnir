@@ -24,7 +24,7 @@ func TestRememberRulesAndWhy(t *testing.T) {
 	}{
 		{"a test command remembers its runner", bash("go test ./..."), "default mode", []string{"Bash(go test:*)"}, true, false},
 		{"an exact command", bash("printenv HOME"), "default mode", []string{"Bash(printenv HOME)"}, true, false},
-		{"an edit inside the project remembers edits in the project", edit("{root}/main.go"), "writing", []string{"Edit(" + f.root + "/**)"}, true, false},
+		{"an edit inside the project remembers edits in the project", edit("{root}/main.go"), "writing", []string{"Edit(./**)"}, true, false},
 		{"an ask rule remembers nothing", bash("make deploy"), "rule Bash(make deploy) requires approval", nil, true, true},
 	}
 	for _, c := range cases {

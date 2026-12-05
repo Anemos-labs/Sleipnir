@@ -166,7 +166,7 @@ func TestStuckCancelRetryCacheAndRepetitionAreFound(t *testing.T) {
 	}
 }
 
-// A stall the swarm's sweep named is a finding of its kind; that it cleared later is not another one.
+// A stall an older release's team named (read from its log) is a finding of its kind; that it cleared later is not another one.
 func TestTeamStallsAreFoundByKind(t *testing.T) {
 	stall := func(action, kind, task string) ev {
 		return ev{"swarm", events.TypeSwarmStall, map[string]any{"action": action, "kind": kind, "task": task, "detail": task + " detail"}}
@@ -438,7 +438,7 @@ func TestAFailedRequestAndAPausedGoalAreStops(t *testing.T) {
 		t.Errorf("the failed request is not counted as the request it wasted: %+v", f)
 	}
 	if f := find(rep, AgentFailed, "mgr"); f == nil || f.Count != 1 {
-		t.Errorf("the manager's failures: %+v, want the restarted run's alone (the first is its failed request's)", f)
+		t.Errorf("the main agent's failures: %+v, want the restarted run's alone (the first is its failed request's)", f)
 	}
 	if f := find(rep, GoalPaused, "you paused it"); f != nil {
 		t.Errorf("a pause a person asked for is friction: %+v", f)

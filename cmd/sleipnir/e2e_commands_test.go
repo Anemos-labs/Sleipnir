@@ -80,12 +80,20 @@ func TestCommandExitStatus(t *testing.T) {
 		{"-v", []string{"-v"}, 0, []string{"sleipnir dev (none)"}, nil},
 		{"run -h", []string{"run", "-h"}, 0, nil, []string{"usage: sleipnir run", "-budget-usd"}},
 		{"chat -h", []string{"chat", "-h"}, 0, nil, []string{"Usage of chat", "-resume"}},
+		{"logout -h", []string{"logout", "-h"}, 0, []string{"usage: sleipnir logout <provider>"}, nil},
 		{"an unknown flag of run", []string{"run", "--bogus", "x"}, 2, nil, []string{"flag provided but not defined: -bogus", "usage: sleipnir run"}},
 		{"an unknown flag of chat", []string{"chat", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus", "sleipnir chat -h lists the flags", "!Usage of chat"}},
 		{"an unknown flag of init", []string{"init", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		// a command whose flag set returns its error (rather than exiting) is a usage error all the same
+		{"an unknown flag of storage", []string{"storage", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of sessions prune", []string{"sessions", "prune", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of inspect", []string{"inspect", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
+		{"an unknown flag of plugins", []string{"plugins", "--bogus"}, 2, nil, []string{"flag provided but not defined: -bogus"}},
 		{"a malformed value of a flag", []string{"run", "--max-steps", "many", "x"}, 2, nil, []string{"invalid value", "max-steps"}},
 		{"run with no goal", []string{"run"}, 1, nil, []string{"sleipnir: run: a prompt is required"}},
-		{"swarm with a bad count", []string{"swarm", "many", "goal"}, 1, nil, []string{"the first argument is the number of workers"}},
+		{"daemon that would look again at once", []string{"daemon", "--every", "0s"}, 1, nil, []string{"--every 0s is too short"}},
+		{"sessions -n 0", []string{"sessions", "-n", "0"}, 1, nil, []string{"-n 0 lists nothing"}},
+		{"plugins with an unknown id among others", []string{"plugins", "disable", "scan", "no-such-plugin"}, 1, nil, []string{`no plugin "no-such-plugin"`, "!written to"}},
 		{"doctor of an endpoint without a model", []string{"doctor", "--base-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--model is required with --base-url"}},
 		{"doctor without an endpoint", []string{"doctor", "--model", "m", "--provider", "custom"}, 1, nil, []string{`provider "custom" needs --base-url`}},
 		{"init --local-url without --user", []string{"init", "--local-url", "http://127.0.0.1:1/v1"}, 1, nil, []string{"--local-url goes with --user"}},
@@ -125,16 +133,13 @@ func TestInit(t *testing.T) {
 		var cfg struct {
 			Models      struct{ Default string }
 			Permissions struct{ Deny []string }
-			Swarm       struct {
-				MaxWorkers int `json:"max_workers"`
-			}
 		}
 		b, err := os.ReadFile(filepath.Join(w.project, ".sleipnir", "config.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		decode(t, "config.json", string(b), &cfg)
-		if cfg.Models.Default != "heimdallm/vendor/model" || len(cfg.Permissions.Deny) != 2 || cfg.Swarm.MaxWorkers != 12 {
+		if cfg.Models.Default != "heimdallm/vendor/model" || len(cfg.Permissions.Deny) != 2 {
 			t.Errorf("config.json: %s", b)
 		}
 		if _, err := os.Stat(filepath.Join(w.project, "AGENTS.md")); err != nil {
@@ -177,6 +182,14 @@ func TestInit(t *testing.T) {
 		}
 		assertRun(t, w.run("", "init", "--user"), 1, nil, []string{"already exists"})
 	})
+	// Without a model the next step is the chat's first run, which asks for a key and a model, and not a probe of a model that has no name.
+	t.Run("the user's own, without a model", func(t *testing.T) {
+		w := newWorld(t, "")
+		if err := os.Remove(filepath.Join(w.home, ".sleipnir", "config.json")); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
+		assertRun(t, w.run("", "init", "--user"), 0, nil, []string{"no model is set", "next: run sleipnir in your project", "!<model>", "!doctor"})
+	})
 }
 
 // config says where each value came from, prints the merged result with --json, and stops
@@ -188,7 +201,7 @@ func TestConfig(t *testing.T) {
 	r := w.run("", "config")
 	assertRun(t, r, 0, []string{"!{"}, []string{
 		"layers (lowest precedence first):", "user", "config.json (found)", "project", "(not found)",
-		"providers", "models", "configuration is valid", "swarm.isolation: none", "swarm.mailman: off",
+		"providers", "models", "configuration is valid", "agents (default): the session's model, for every kind of work",
 	})
 
 	r = w.run("", "config", "--json")
@@ -213,9 +226,8 @@ func TestConfig(t *testing.T) {
 		name, body string
 		want       []string
 	}{
-		{"a wrong type", `{"swarm": {"max_workers": "lots"}}`, []string{"config.json:1:", "swarm.max_workers", "expected an integer"}},
-		{"a syntax error", "{\n  \"swarm\": {\n    \"max_workers\": 3,,\n  }\n}\n", []string{"config.json:3:"}},
-		{"the old name of the worker ceiling", `{"swarm": {"max_agents": 9}}`, []string{"config.json:1:", "swarm.max_agents: renamed to swarm.max_workers", `"max_workers": 8`}},
+		{"a wrong type", `{"agents": {"max_depth": "lots"}}`, []string{"config.json:1:", "agents.max_depth", "expected an integer"}},
+		{"a syntax error", "{\n  \"agents\": {\n    \"max_depth\": 3,,\n  }\n}\n", []string{"config.json:3:"}},
 		// Not "allow": the keys a project may not set without trust are dropped before they are
 		// read, so a typo in one is not reported.
 		{"a rule that does not parse", `{"permissions": {"deny": ["Bash(git status"]}}`, []string{"permissions.deny[0]", "missing closing parenthesis"}},
@@ -242,7 +254,7 @@ func TestRunOutput(t *testing.T) {
 
 	t.Run("text", func(t *testing.T) {
 		r := w.run("", "run", "@hello")
-		assertRun(t, r, 0, nil, []string{"sleipnir dev · mock-1 · session ", "── ", " · 1 steps · $", " · cache hit ", " · 0 compactions · "})
+		assertRun(t, r, 0, nil, []string{"sleipnir dev · mock-1 · session ", "── ", " · 1 step · $", " · cache hit ", " · 0 compactions · "})
 		if strings.TrimSpace(r.stdout) != "hi there" {
 			t.Errorf("stdout is %q: the answer and nothing else", r.stdout)
 		}
@@ -382,7 +394,7 @@ func TestRecon(t *testing.T) {
 	assertRun(t, w.run("", "recon"), 0, []string{"## project", "Layout"}, []string{"tokens,", "files considered]"})
 }
 
-// demo runs a scripted team on the built-in mock and leaves a session that inspect reads.
+// demo runs scripted agents on the built-in mock and leaves a session that inspect reads.
 func TestDemoAndInspect(t *testing.T) {
 	w := newWorld(t, "")
 	dir := filepath.Join(w.tmp, "demo")
@@ -404,11 +416,10 @@ func TestDemoAndInspect(t *testing.T) {
 		var sum struct {
 			Session struct {
 				ID, Model string
-				Swarm     bool
 			}
 		}
 		decode(t, "inspect --json", r.stdout, &sum)
-		if sum.Session.ID == "" || sum.Session.Model != "demo-model" || !sum.Session.Swarm {
+		if sum.Session.ID == "" || sum.Session.Model != "demo-model" {
 			t.Errorf("inspect --json: %s", r.stdout)
 		}
 	})
@@ -535,6 +546,9 @@ func TestModels(t *testing.T) {
 	assertRun(t, w.run("", append(base, "--all")...), 0, []string{"vendor/chat-large", "vendor/chat-small", "vendor/embedder"}, nil)
 	r = w.run("", append(base, "--filter", "small")...)
 	assertRun(t, r, 0, []string{"vendor/chat-small", "!vendor/chat-large"}, nil)
+	// words first, then flags, as the usage line has them: the flags are flags, not words to search for
+	r = w.run("", "models", "small", "--provider", "custom", "--base-url", ts.URL+"/v1", "--reasoning")
+	assertRun(t, r, 0, []string{"vendor/chat-small", "!vendor/chat-large"}, nil)
 
 	// A catalogue that cannot be fetched is an error, on stderr, with status 1.
 	broken.Store(true)
@@ -616,7 +630,7 @@ func TestDoctorOfAnEndpointThatIsDown(t *testing.T) {
 }
 
 // The simulator prints its assumptions with its numbers, in a table or as JSON. Its numbers
-// are tested in internal/kv/sim; this is the command around it (a small swarm keeps it quick
+// are tested in internal/kv/sim; this is the command around it (a few agents keep it quick
 // under the race detector).
 func TestSim(t *testing.T) {
 	w := newWorld(t, "")
@@ -625,11 +639,11 @@ func TestSim(t *testing.T) {
 		args []string
 		want []string
 	}{
-		{"compare", []string{"--mode", "compare"}, []string{"workload: 4 workers", "naive whole-history", "sleipnir layered", "provider: explicit-cache"}},
-		{"compare, marketplace cache", []string{"--mode", "compare", "--provider", "marketplace"}, []string{"workload: 4 workers", "sleipnir layered", "provider: "}},
+		{"compare", []string{"--mode", "compare"}, []string{"workload: 4 agents", "naive whole-history", "sleipnir layered", "provider: explicit-cache"}},
+		{"compare, marketplace cache", []string{"--mode", "compare", "--provider", "marketplace"}, []string{"workload: 4 agents", "sleipnir layered", "provider: "}},
 		{"scenarios", []string{"--mode", "scenarios"}, []string{"scenario", "typical", "short tasks", "long tasks", "cold launches", "small repo", "bloated pins", "huge exploration"}},
 		{"pins", []string{"--mode", "pins"}, []string{"pins(k)", "shared/role"}},
-		{"agents", []string{"--mode", "agents"}, []string{"workers", "naive+sum"}},
+		{"agents", []string{"--mode", "agents"}, []string{"agents", "naive+sum"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := w.run("", append([]string{"sim", "--agents", "4"}, tc.args...)...)
@@ -663,4 +677,15 @@ func TestDoctorProbesTheConfiguredModel(t *testing.T) {
 	defer ts.Close()
 	assertRun(t, newWorld(t, ts.URL+"/v1").run("", "doctor"), 0, []string{"Endpoint probe for mock-1"}, nil)
 	assertRun(t, newWorld(t, "").run("", "doctor"), 1, nil, []string{"no model configured", "sleipnir login"})
+}
+
+// `plugins disable A B` with B unknown changes nothing: A is not left disabled under an error that does not say so.
+func TestPluginsChangeNothingWhenAnIDIsUnknown(t *testing.T) {
+	w := newWorld(t, "")
+	path := filepath.Join(w.home, ".sleipnir", "config.json")
+	before, _ := os.ReadFile(path)
+	assertRun(t, w.run("", "plugins", "disable", "web", "no-such-plugin"), 1, nil, []string{`no plugin "no-such-plugin"`})
+	if after, _ := os.ReadFile(path); string(after) != string(before) {
+		t.Errorf("the user's configuration changed:\n%s", after)
+	}
 }

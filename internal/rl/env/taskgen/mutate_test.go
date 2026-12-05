@@ -380,7 +380,7 @@ func TestCompositeFromMutations(t *testing.T) {
 	if err := json.Unmarshal(c.Meta, &cm); err != nil {
 		t.Fatal(err)
 	}
-	if c.Kind != rl.TaskSwarm || c.Team.Mode != "swarm" || c.Team.Agents != 2 || len(cm.Components) != 2 || len(cm.Files) != 2 || len(cm.GoldBlobs) != 2 ||
+	if c.Kind != rl.TaskTree || c.Team.Mode != rl.ModeTree || c.Team.Agents != 2 || len(cm.Components) != 2 || len(cm.Files) != 2 || len(cm.GoldBlobs) != 2 ||
 		cm.Commit != commit || cm.Generator != "taskgen/composite" || cm.AuthorDate != "2024-01-01T12:00:00Z" {
 		t.Fatalf("composite: %+v\nmeta: %+v", c, cm)
 	}

@@ -44,9 +44,10 @@ type chatTTY struct {
 	noAnim  bool
 }
 
-// chatOnTerminal runs the chat program and, when it ends, the session's end: its reason, the integration of an isolated run, the
-// close. Everything it prints is printed once the terminal is back as it was.
+// chatOnTerminal runs the chat program and, when it ends, the session's end: its reason and the close. Everything it prints is printed once the terminal is back as it was.
 func chatOnTerminal(ctx context.Context, f chatTTY) error {
+	draft := os.Getenv(draftEnv) // the message a rewind put back (runAgain): the session and its commands are not given it
+	os.Unsetenv(draftEnv)
 	spec, err := f.resume()
 	if err != nil {
 		return err
@@ -56,11 +57,9 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 	sink := link.Sink()
 	o.Sink = sink
 	o.Prompter = link.Prompter()
-	mainAgent := "main"
-	if o.Swarm {
-		mainAgent = "mgr"
-		o.NewSink = func(string) agent.Sink { return sink }
-	}
+	mainAgent := session.RootAgent
+	// A child's report that waits while nothing runs wakes the main agent: the program runs a turn on it (sessionHost.Inbox).
+	o.Wake = func() { link.Wake() }
 	session.Version = version
 
 	type made struct {
@@ -92,7 +91,7 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 			return
 		}
 		log, _ := s.Log.Subscribe(4096) // before the past is read: what comes between is in both, and the state ignores an event it has seen
-		a := app.ChatAttach{Host: host, Info: chatInfo(s, cwd), Events: log, State: pastState(s), Commands: chatSlashCommands(s), Root: cwd, Roles: roleChoices(s), Sessions: resumeChoices(s)}
+		a := app.ChatAttach{Host: host, Info: chatInfo(s, cwd), Events: log, State: pastState(s), Commands: chatSlashCommands(s), Root: cwd, Roles: roleChoices(s), Sessions: resumeChoices(s), Points: rewindPoints(s), RewindTo: rewindTo}
 		if host.menu = modelChoices(startCtx, s.Home()); host.menu != nil {
 			a.Models = host.menu.Choices
 		}
@@ -105,7 +104,7 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 		hist, _ = input.OpenHistory(filepath.Join(stateDir(home), "history.jsonl")) // never nil; one that cannot be read or written still serves this session
 	}
 	var restartTo []string
-	end, err := app.RunChatTTY(ctx, link, attach, app.ChatTTYOptions{RestartTo: &restartTo, NoAnim: f.noAnim, Verbose: f.verbose, MainAgent: mainAgent, History: hist, CancelStart: cancelStart})
+	end, err := app.RunChatTTY(ctx, link, attach, app.ChatTTYOptions{RestartTo: &restartTo, NoAnim: f.noAnim, Verbose: f.verbose, MainAgent: mainAgent, History: hist, Draft: draft, CancelStart: cancelStart})
 
 	// the program is over and the terminal is ours again; the session is whatever the start came to
 	cancelled := startCtx.Err() != nil // Ctrl-C while the session was being made (the program cancels the start), or SIGTERM
@@ -122,12 +121,9 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 	}
 	s := m.s
 	defer func() {
-		// An isolated session ends by applying what passed verification to the checkout (a no-op, and nil, for any other session);
-		// the person is told what happened.
-		printIntegration(os.Stderr, finishRun(ctx, s), false)
 		s.Close()
 		if end == app.ChatRestart && restartTo != nil {
-			runAgain(restartTo, host.first) // a command asked for the chat again with other flags (/restart, /swarm, /login): it ends this process
+			runAgain(restartTo, host.first, host.draft) // a command asked for the chat again with other flags (/restart, /login, /rewind): it ends this process
 		}
 	}()
 	switch end {
@@ -148,7 +144,7 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 // they do for a session that is new.
 const maxPastBytes = 64 << 20
 
-// pastState is what a resumed session had done before this run of the chat, for the pages that show the agents, the board and the bill: the
+// pastState is what a resumed session had done before this run of the chat, for the pages that show the agents and the bill: the
 // log of the earlier runs folded into a state. A session that is new has no past (nil), and neither has one whose log cannot be read.
 func pastState(s *session.Session) *state.State {
 	if !s.Resumed() {
@@ -250,11 +246,8 @@ func ago(d time.Duration) string {
 
 // chatInfo is what the banner says about a session.
 func chatInfo(s *session.Session, cwd string) app.ChatInfo {
-	info := app.ChatInfo{Version: version, Model: s.Model.ID, Cwd: tildePath(cwd), SessionID: s.ID, Swarm: s.Swarm != nil,
+	info := app.ChatInfo{Version: version, Model: s.Model.ID, Cwd: tildePath(cwd), SessionID: s.ID,
 		Budget: strings.TrimPrefix(budgetLabel(s), " · "), Update: updateNotice(), Stale: staleNotice()}
-	if s.Swarm != nil {
-		info.Workers = s.Swarm.MaxWorkers()
-	}
 	if a := s.Main(); s.Resumed() && a != nil {
 		info.Resumed = resumedLine(s, a)
 		info.Recap = recapLines(a.Stack().Thread.Turns)
@@ -293,14 +286,26 @@ func recapLines(turns []core.Turn) []string {
 	return out
 }
 
-// resumedLine describes the recovered conversation, task board and idle workers.
+// resumedLine describes the recovered conversation and the permissions that came back with it.
 func resumedLine(s *session.Session, a *agent.Agent) string {
-	line := fmt.Sprintf("resumed: %d turns restored; the first request writes the cached prefix again, once", len(a.Stack().Thread.Turns))
-	if s.Swarm != nil {
-		line = fmt.Sprintf("resumed: the manager's %d turns and the board are back (its workers are not: what they held is todo again); the first request writes the cached prefix again, once", len(a.Stack().Thread.Turns))
-		if s.WorktreeIsolation() {
-			line = fmt.Sprintf("resumed: the manager's %d turns, board and worker worktrees are restored; workers are idle until their tasks restart; the first request writes the cached prefix again, once", len(a.Stack().Thread.Turns))
+	n := len(a.Stack().Thread.Turns)
+	turns := "turns"
+	if n == 1 {
+		turns = "turn"
+	}
+	children := ""
+	if s.Tree != nil {
+		switch c := len(s.Tree.Snapshot()); c {
+		case 0:
+		case 1:
+			children = ", its child agent back idle"
+		default:
+			children = fmt.Sprintf(", its %d child agents back idle", c)
 		}
+	}
+	line := fmt.Sprintf("resumed: %d %s restored%s; the first request writes the cached prefix again, once", n, turns, children)
+	if n == 0 { // a rewind to before the first message
+		line = "the conversation starts empty"
 	}
 	if mode, n := s.RestoredPermissions(); mode != "" || n > 0 {
 		var back []string
@@ -335,11 +340,13 @@ func tildePath(p string) string {
 }
 
 // sessionHost is a session as the chat program sees it. first is a command to run on the terminal before the chat comes back (/login:
-// a key is typed hidden and a browser sign-in prints its address, which the program cannot host while it owns the terminal).
+// a key is typed hidden and a browser sign-in prints its address, which the program cannot host while it owns the terminal); draft is
+// what the prompt of the chat that comes back holds (the message a rewind of the conversation went back to before).
 type sessionHost struct {
 	s     *session.Session
 	goal  *goal.State // the standing goal (/goal), nil when there is none
 	first []string
+	draft string
 	menu  *modelMenu // what /model completes from, and /fav changes (nil until the session is made, and when the configuration cannot be read)
 }
 
@@ -347,22 +354,34 @@ type sessionHost struct {
 // is how it ended, and the program draws the record of it.
 func (h *sessionHost) Turn(ctx context.Context, goal string) app.TurnResult {
 	res, err := h.s.Run(ctx, goal)
+	return h.turnResult(ctx, res, err)
+}
+
+// Inbox runs a turn of the main agent on the child agents' reports that wait in its inbox (session.RunInbox); with none waiting it
+// runs nothing and returns a zero result.
+func (h *sessionHost) Inbox(ctx context.Context) app.TurnResult {
+	res, err := h.s.RunInbox(ctx)
+	if res == nil && err == nil {
+		return app.TurnResult{}
+	}
+	return h.turnResult(ctx, res, err)
+}
+
+// turnResult is how a turn of the main agent ended, as the program draws it, with a standing goal judged after it.
+func (h *sessionHost) turnResult(ctx context.Context, res *session.Result, err error) app.TurnResult {
 	out := app.TurnResult{Err: err}
 	if res != nil {
-		out.Steps, out.CostUSD, out.HitRatio = res.Steps, res.CostUSD, res.Usage.HitRatio()
+		// the session's spend, as the web page's turn line has it: a turn that was cancelled or failed carries no figure of the main agent's
+		out.Steps, out.CostUSD, out.HitRatio = res.Steps, h.s.Cost(), res.Usage.HitRatio()
 		out.ListUSD, out.Plan = res.ListUSD, res.Plan
 	}
 	if errors.Is(err, agent.ErrBudget) {
-		out.Message = tools.SanitizeForTerminal(budgetStopped(h.s, res).Error())
+		out.Message = tools.SanitizeForTerminal(budgetStopped(h.s, res, "/budget").Error())
 	}
 	if hint := providerHint(err, "/login"); hint != "" {
 		out.Message = tools.SanitizeForTerminal(err.Error()) + "\n" + hint
 	}
 	h.judgeGoal(ctx, err, &out)
-	if res != nil && res.Stopped != "" {
-		// the message asked the team to stop, and the harness stopped it (session.StopRequest); the goal's note follows
-		out.Note = strings.TrimSpace(res.Stopped + "\n" + out.Note)
-	}
 	return out
 }
 
@@ -393,8 +412,8 @@ func (h *sessionHost) Command(ctx context.Context, line string, out io.Writer) a
 }
 
 // programCommand runs the slash commands that act on the terminal program, not the session: /verbose and /anim change what is shown, and
-// /restart and /swarm start the chat again with other flags (the ones that decide the shape of a session: a swarm, its isolation, its
-// verifier, tool servers, trust), carrying the conversation over when it can be.
+// /restart starts the chat again with other flags (the ones that decide the shape of a session: the delegation policy, tool servers,
+// trust), carrying the conversation over when it can be.
 func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Writer) (app.CommandResult, bool) {
 	f := strings.Fields(line)
 	onOff := func(name string) (string, bool) {
@@ -440,7 +459,10 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		}
 		return app.CommandResult{Send: goalCommandTo(ctx, h.s, &h.goal, goalText, out)}, true
 	case "/pentest":
-		goalText, msg := h.s.PentestCommand(context.Background(), strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/pentest")))
+		goalText, msg, err := h.s.PentestCommand(ctx, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/pentest")), h.s.ConfirmPentest)
+		if err != nil {
+			msg = "test not started: " + err.Error()
+		}
 		if msg != "" {
 			fmt.Fprintln(out, msg)
 		}
@@ -473,7 +495,7 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		return app.CommandResult{}, true
 	case "/roles":
 		if len(f) == 1 {
-			fmt.Fprintln(out, "who runs on which model (change one with /roles role=provider/model; the chat restarts with it):")
+			fmt.Fprintln(out, "which model each service role runs on (change one with /roles role=provider/model; the chat restarts with it; the models child agents may use are the delegation policy's, --agent-model):")
 			for _, r := range h.s.RoleModels() {
 				fmt.Fprintf(out, "  %-10s %-44s %s\n", r.Role, r.Model, r.From)
 			}
@@ -483,11 +505,11 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		for _, kv := range f[1:] {
 			role, ref, ok := strings.Cut(kv, "=")
 			if !ok || role == "" || ref == "" {
-				fmt.Fprintln(out, "usage: /roles [role=provider/model ...]: show the table, or change roles (e.g. /roles manager=anthropic/claude-opus-5-5 compactor=ollama/qwen3:8b)")
+				fmt.Fprintln(out, "usage: /roles [role=provider/model ...]: show the table, or change service roles (e.g. /roles compactor=ollama/qwen3:8b judge=anthropic/claude-opus-5-5)")
 				return app.CommandResult{}, true
 			}
-			if h.s.Swarm == nil && !session.ServiceRole(role) {
-				fmt.Fprintf(out, "roles: a single agent runs on one model (/model); a team has roles: /swarm 8 first. Only the compactor, the judge, the embedder and the reranker can differ here: /roles compactor=%s\n", ref)
+			if !session.ServiceRole(role) {
+				fmt.Fprintf(out, "roles: %s is not a service role: the main agent's model is /model's, child agents' the delegation policy's (--agent-model); the service roles are %s\n", tools.SanitizeForTerminal(role), strings.Join(serviceRoles, ", "))
 				return app.CommandResult{}, true
 			}
 			if _, err := h.s.CheckModel(ref); err != nil {
@@ -503,21 +525,9 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		}
 		fmt.Fprintf(out, "restarting: sleipnir chat %s\n", strings.Join(args, " "))
 		return app.CommandResult{Restart: args}, true
-	case "/team":
-		ld := teamSlash(h.s.Cwd(), h.s.Home(), h.s.Loadout, h.s.WorkersAtWork, strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/team")), out)
-		if ld == nil {
-			return app.CommandResult{}, true
-		}
-		args, err := restartArgs(h.s, ld.typed, ld.fresh)
-		if err != nil {
-			fmt.Fprintln(out, "team:", err)
-			return app.CommandResult{}, true
-		}
-		fmt.Fprintf(out, "restarting: sleipnir chat %s\n", strings.Join(args, " "))
-		return app.CommandResult{Restart: args}, true
 	case "/login":
 		// The terminal is the program's while it runs, and a key is typed hidden or a browser sign-in prints its address: so the chat is
-		// left, `sleipnir login` runs on the terminal, and the chat comes back (a single agent with its conversation, a team starts again).
+		// left, `sleipnir login` runs on the terminal, and the chat comes back with its conversation.
 		if len(f) > 2 {
 			fmt.Fprintln(out, "usage: /login [provider]: sign in, or paste a key, for a provider (none named: a menu asks); chatgpt is your ChatGPT plan")
 			return app.CommandResult{}, true
@@ -537,23 +547,6 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		}
 		h.first = append([]string{"login"}, f[1:]...)
 		fmt.Fprintln(out, "leaving the chat to sign in; it comes back where you were")
-		return app.CommandResult{Restart: args}, true
-	case "/model":
-		if len(f) < 2 || h.s.Swarm == nil { // a single agent moves its own conversation: slashTo
-			return app.CommandResult{}, false
-		}
-		// A team runs on its roles' models, and the default of them all is this one: changing it starts the team again, with the roles that
-		// name their own model kept and the manager's conversation carried over (the workers' is not: nothing of them is running).
-		if _, err := h.s.CheckModel(f[1]); err != nil {
-			fmt.Fprintln(out, "model:", tools.SanitizeForTerminal(err.Error()))
-			return app.CommandResult{}, true
-		}
-		args, err := restartArgs(h.s, []string{"--model", f[1]}, false)
-		if err != nil {
-			fmt.Fprintln(out, "model:", err)
-			return app.CommandResult{}, true
-		}
-		fmt.Fprintf(out, "the team starts again on %s (the manager's conversation comes along, the workers' does not; /roles changes one role)\nrestarting: sleipnir chat %s\n", f[1], strings.Join(args, " "))
 		return app.CommandResult{Restart: args}, true
 	case "/new", "/clear", "/resume":
 		var typed []string
@@ -580,15 +573,10 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 		}
 		fmt.Fprintf(out, "restarting: sleipnir chat %s\n", strings.Join(args, " "))
 		return app.CommandResult{Restart: args}, true
-	case "/restart", "/swarm":
+	case "/rewind":
+		return h.rewind(f[1:], out), true
+	case "/restart":
 		rest := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), f[0]))
-		if f[0] == "/swarm" {
-			if len(f) < 2 {
-				fmt.Fprintln(out, "usage: /swarm <workers> [flags]: start again as a manager and up to that many workers, e.g. /swarm 8 --verify \"go test {dirs}\" --isolation worktree")
-				return app.CommandResult{}, true
-			}
-			rest = "--swarm " + rest
-		}
 		args, err := restartArgs(h.s, splitArgs(rest), false)
 		if err != nil {
 			fmt.Fprintln(out, f[0]+":", err)
@@ -605,7 +593,7 @@ func (h *sessionHost) Mode() string { return string(h.s.Perm.Mode()) }
 
 // SetMode sets the mode and reports the one in force.
 func (h *sessionHost) SetMode(mode string) string {
-	h.s.Perm.SetMode(perm.Mode(mode))
+	h.s.SetMode(perm.Mode(mode))
 	return string(h.s.Perm.Mode())
 }
 
@@ -617,10 +605,10 @@ var chatCommands = []chatCommand{
 	{"help", "", "this text (and your custom commands and skills)"},
 	{"delivery", "[fix|merge|both|off|resume]", "GitHub automation for one objective"},
 	{"goal", "[text|pause|resume|clear]", "keep working until a goal is met, judged on evidence (--research=DEPTH researches first)"},
-	{"research", "[quick|standard|deep] QUESTION", "a team researches the question on the web and publishes a wiki; alone, the runs; status|build|open|export RUN"},
-	{"scan", "[survey|standard|deep] [DIR]", "a team maps the repository at HEAD, hunts it for holes and reports what it proved; alone, the scans; status|report|rerun|compare SCAN"},
-	{"pentest", "[quick|standard|deep] TARGET [GOAL]", "a team attacks a live target over the network, records every exchange and reports what it confirmed; alone, the runs; status|report|check|coverage|close RUN"},
-	{"plugins", "[enable|disable|reset ID]", "the plugins of this session: list them, or switch one on or off (it applies when the team starts again)"},
+	{"research", "[quick|standard|deep] QUESTION", "the agents research the question on the web and publish a wiki; alone, the runs; status|build|open|export RUN"},
+	{"scan", "[survey|standard|deep] [DIR]", "the agents map the repository at HEAD, hunt it for holes and report what they proved; alone, the scans; status|report|rerun|compare SCAN"},
+	{"pentest", "[quick|standard|deep] TARGET [GOAL]", "the agents attack a live target over the network, record every exchange and report what they confirmed; alone, the runs; status|report|check|coverage|close RUN"},
+	{"plugins", "[enable|disable|reset ID]", "the plugins of this session: list them, or switch one on or off (it applies when the session starts again)"},
 	{"status", "", "model, mode, session, budget and cost at a glance"},
 	{"permissions", "", "the mode and the rules in force, among them what you allowed this session"},
 	{"trust", "", "this project's own instructions and settings: what they are, and whether you trusted them"},
@@ -628,10 +616,10 @@ var chatCommands = []chatCommand{
 	{"stats", "", "the stats page (ctrl+t): cost, cache, what it saved, the prompt's layers"},
 	{"context", "", "layer sizes of the current prompt"},
 	{"compact", "[focus]", "fold the older thread now"},
-	{"agents", "[stop ID]", "the team's agents and tasks (ctrl+g: the cockpit); stop a worker that is stuck: its task goes back to todo"},
+	{"agents", "[stop ID|stop all]", "the agents page (ctrl+g): the child agents as a tree; stop a child's turn and everything below it"},
 	{"steer", "TEXT", "tell the running turn something without stopping it: the agent reads it with its next step"},
 	{"queue", "[drop N|clear]", "the lines typed while a turn runs, sent when it is over: list them, drop one, or clear them"},
-	{"model", "[provider/model]", "show the model, or change it: a single agent moves its conversation (the prompt cache starts over), a team starts again on it"},
+	{"model", "[provider/model]", "show the model, or change it: the main agent moves its conversation (the prompt cache starts over)"},
 	{"effort", "[level]", "show or change reasoning effort; each model uses its closest supported level"},
 	{"fav", "[provider/model]", "star a model, or unstar it (this one when none is named): starred models come first in /model and `sleipnir models`"},
 	{"login", "[provider]", "add a key, or sign in with your ChatGPT plan, for a provider; the chat comes back where you were"},
@@ -639,21 +627,21 @@ var chatCommands = []chatCommand{
 	{"allow", "<rule>", "allow for the rest of this session what would otherwise ask: tests, Bash(go test:*), Edit(src/**)"},
 	{"verbose", "[on|off]", "show or hide notices and tool errors"},
 	{"anim", "[on|off]", "turn the motion on or off"},
-	{"roles", "[role=model]", "which model each role runs on; change one (the chat restarts with it)"},
+	{"roles", "[role=model]", "which model each service role runs on (compactor, judge, fallback, embedder, reranker, vision); change one (the chat restarts with it)"},
 	{"new", "", "start the conversation again, empty (the same model and mode)"},
 	{"clear", "", "the same as /new"},
 	{"resume", "[id]", "continue an earlier session: the newest of this project, or one of the earlier ones listed as you type"},
-	{"restart", "[flags]", "start the chat again with other flags: --no-mcp, --trust-project, --cwd DIR, ... (the conversation comes along when it can)"},
-	{"swarm", "<n> [flags]", "start again as a manager and n workers: /swarm 8 --verify \"go test {dirs}\" --isolation worktree"},
-	{"team", "[list|save NAME|load NAME|show NAME|rm NAME]", "saved teams (loadouts): save this team, start again as a saved one, or print one to share"},
+	{"restart", "[flags]", "start the chat again with other flags: --no-mcp, --agents-max N, --cwd DIR, ... (the conversation comes along when it can)"},
 	{"sessions", "", "the newest sessions; resume one with sleipnir --resume <id>"},
 	{"jobs", "[stop ID | log ID]", "the background jobs the agents started (dev servers, watchers) with the local addresses they serve, and the processes their finished commands left running; stop one, or read a job's output"},
+	{"browser", "[shot|open URL|back|forward|reload|tab ID|point X Y [W H] NOTE]", "the session's browser: its tabs, which agent drives each, and the newest screenshot saved to a file; open a page, or point the agent at a spot of it"},
 	{"cwd", "", "the directory this session works in"},
 	{"mode", "<m>", "default | accept-edits | plan | bypass | yolo"},
 	{"plan", "[prompt]", "switch to read-only mode; with a prompt, start planning it"},
-	{"rewind", "[id]", "list checkpoints, or restore files to before a turn"},
-	{"diff", "<id>", "show what changed since a checkpoint"},
+	{"rewind", "[N both|conversation|code]", "go back to before one of your messages: the code, the conversation or both; a checkpoint id restores files only; undo takes it back"},
+	{"diff", "[id]", "show what changed in the newest checkpoint that changed a file, or in checkpoint <id>"},
 	{"recon", "", "show the project map pinned in the shared layer"},
+	{"memory", "[list|add|remove|search|migrate] [user|project|session|code] [TEXT]", "the agents' notes by scope: list them, add or remove one, search them (scope code: the code, by meaning); migrate moves the old in-repository notes"},
 	{"skills", "", "list the skills the model can load"},
 	{"mcp", "", "MCP tool servers: state and tools"},
 	{"exit", "", "quit (also Ctrl-D, or Ctrl-C twice at the prompt)"},

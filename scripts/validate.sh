@@ -103,10 +103,10 @@ SLEIPNIR_CACHE_THREAD_SOFT_LIMIT_TOKENS=2500 SLEIPNIR_CACHE_COMPACT_THRESHOLD_TO
 "$BIN" inspect --json "$WORK/s3" > "$WORK/inspect3.json" 2>/dev/null || true
 go test ./... >/dev/null 2>&1 && echo pass > "$WORK/tests3" || echo fail > "$WORK/tests3"
 
-echo "== 4. swarm dispatch"
+echo "== 4. child agents"
 git checkout -q -- . && git clean -fdq
-"$BIN" swarm 8 --model "$MODEL" --mode accept-edits --trust-project --budget-usd "$BUDGET_USD" --verify "go test ./..." --session-dir "$WORK/s4" --json \
-  "Fix Slugify so the tests pass, add a doc comment with examples, and add a benchmark. Split the work across workers." > "$WORK/run4.jsonl" || true
+"$BIN" run --model "$MODEL" --mode accept-edits --trust-project --budget-usd "$BUDGET_USD" --agents-max 8 --session-dir "$WORK/s4" --json \
+  "Fix Slugify so the tests pass, add a doc comment with examples, and add a benchmark. Start a child agent for each part, then run go test ./... on the merged result." > "$WORK/run4.jsonl" || true
 "$BIN" inspect --json "$WORK/s4" > "$WORK/inspect4.json" 2>/dev/null || true
 go test ./... >/dev/null 2>&1 && echo pass > "$WORK/tests4" || echo fail > "$WORK/tests4"
 
@@ -138,7 +138,7 @@ if command -v jq >/dev/null 2>&1; then
   }
   verdict "2 steady state"   "$WORK/inspect2.json" "$WORK/tests2"
   verdict "3 compaction"     "$WORK/inspect3.json" "$WORK/tests3"
-  verdict "4 swarm"          "$WORK/inspect4.json" "$WORK/tests4"
+  verdict "4 child agents"   "$WORK/inspect4.json" "$WORK/tests4"
   [ ! -s "$WORK/inspect2.json" ] || jq -r '
     "   step 2 criteria: steady hit ratio >= 80% " + (if .cache.steady_hit_ratio >= 0.8 then "OK" else "NOT MET" end) +
     ", no drift anomalies " + (if .anomalies.drift == 0 then "OK" else "NOT MET (\(.anomalies.drift))" end)' "$WORK/inspect2.json"
@@ -146,7 +146,7 @@ if command -v jq >/dev/null 2>&1; then
     "   step 3 criteria: at least one compaction commit " + (if .compaction.commits >= 1 then "OK" else "NOT MET (no patch was committed: see the compact.* events; enlarge the task)" end) +
     ", hit ratio after a commit >= 60% " + (if .cache.rebase_requests == 0 then "n/a (no request after a commit)" elif .cache.rebase_hit_ratio >= 0.6 then "OK (\(.cache.rebase_hit_ratio * 100 | floor)%)" else "NOT MET (\(.cache.rebase_hit_ratio * 100 | floor)%)" end)' "$WORK/inspect3.json"
   [ ! -s "$WORK/inspect4.json" ] || jq -r '
-    "   step 4 criteria: workers'"'"' first requests warm >= 50% " + (if .cache.first_requests > 0 and (.cache.warm_first / .cache.first_requests) >= 0.5 then "OK" else "NOT MET" end)' "$WORK/inspect4.json"
+    "   step 4 criteria: child agents'"'"' first requests warm >= 50% " + (if .cache.first_requests > 0 and (.cache.warm_first / .cache.first_requests) >= 0.5 then "OK" else "NOT MET" end)' "$WORK/inspect4.json"
   echo "   step 6 RL: rollout $(jq -c '{completed: .completed, infra: .infra, cancelled: .cancelled}' "$WORK/rollout.json" 2>/dev/null || echo 'no summary')"
   echo "   step 6 replay check: $(head -c 300 "$WORK/verify.txt" | tr '\n' ' ')"
   echo "   step 6 export: $(wc -l < "$WORK/steps.jsonl" 2>/dev/null || echo 0) step records"
@@ -157,7 +157,7 @@ if command -v jq >/dev/null 2>&1; then
   jq -n --arg model "$MODEL" --arg date "$DATE" \
      --slurpfile doctor "$WORK/doctor.json" \
      --slurpfile i2 "$WORK/inspect2.json" --slurpfile i3 "$WORK/inspect3.json" --slurpfile i4 "$WORK/inspect4.json" \
-     '{model:$model, date:$date, doctor:$doctor[0], steady_state:$i2[0], compaction:$i3[0], swarm:$i4[0]}' > "$REPORT" 2>/dev/null || true
+     '{model:$model, date:$date, doctor:$doctor[0], steady_state:$i2[0], compaction:$i3[0], child_agents:$i4[0]}' > "$REPORT" 2>/dev/null || true
 fi
 [ -s "$REPORT" ] || cp "$WORK/doctor.json" "$REPORT"
 echo "report: $REPORT"

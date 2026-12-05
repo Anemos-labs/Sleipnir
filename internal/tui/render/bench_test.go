@@ -70,13 +70,13 @@ func BenchmarkScreenFrameOneRowChanged(b *testing.B) {
 	s.Enter()
 	lines := make([]cell.Line, 40)
 	for i := range lines {
-		lines[i] = cell.Text("a row of the cockpit: agent be-1 backend edit 12.4k tokens 93% hit")
+		lines[i] = cell.Text("a row of the agents view: agent be-1 backend edit 12.4k tokens 93% hit")
 	}
 	s.DrawLines(lines)
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		lines[5] = cell.Text("a row of the cockpit: agent be-1 backend edit " + strconv.Itoa(i) + " tokens")
+		lines[5] = cell.Text("a row of the agents view: agent be-1 backend edit " + strconv.Itoa(i) + " tokens")
 		s.DrawLines(lines)
 	}
 }

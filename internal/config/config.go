@@ -31,7 +31,7 @@
 //	SLEIPNIR_PERMISSION_MODE    permissions.mode
 //	SLEIPNIR_<SECTION>_<FIELD>  any scalar or list field of a section, named by
 //	                            its JSON path in upper case, for example
-//	                            SLEIPNIR_CACHE_SHARED_TTL, SLEIPNIR_SWARM_MAX_WORKERS,
+//	                            SLEIPNIR_CACHE_SHARED_TTL, SLEIPNIR_AGENTS_MAX_DEPTH,
 //	                            SLEIPNIR_TOOLS_WEB_ALLOW_HOSTS
 //
 // Booleans accept 1/true/yes/on and 0/false/no/off, lists are comma-separated,
@@ -87,12 +87,16 @@ type Config struct {
 	Models      Models              `json:"models"`
 	Permissions Permissions         `json:"permissions"`
 	Cache       Cache               `json:"cache"`
-	Swarm       Swarm               `json:"swarm"`
-	Tools       Tools               `json:"tools"`
+	// Agents says which models the agents of a session may delegate work to and caps how far delegation goes
+	// (internal/tree).
+	Agents Agents `json:"agents"`
+	Tools  Tools  `json:"tools"`
 	// Resources is the share of the machine the agents' commands may use (internal/machine).
 	Resources Resources `json:"resources"`
 	// Storage is the housekeeping of the harness's data directory (docs/STORAGE.md).
 	Storage Storage `json:"storage"`
+	// Memory says how the agents' memory is searched (internal/tools/memtool, internal/lessons).
+	Memory Memory `json:"memory"`
 	// Plugins switches the harness's plugins on and off (internal/plugin,
 	// docs/PLUGINS.md).
 	Plugins Plugins `json:"plugins"`
@@ -183,21 +187,16 @@ type Models struct {
 // Permissions configures the permission engine.
 type Permissions struct {
 	// Mode is "default", "accept-edits", "plan", "bypass" or "yolo" (see perm.Mode).
-	Mode  string   `json:"mode,omitempty"`
+	Mode string `json:"mode,omitempty"`
+	// Git is what sessions may publish to a code host: "local" (the default: no push, no gh command that changes the host),
+	// "fork" (pushes, but no pull request, issue or repository changes) or "github" (as the mode and rules allow). It holds for
+	// every agent in every mode (perm.GitLocal).
+	Git   string   `json:"git,omitempty"`
 	Allow []string `json:"allow,omitempty"`
 	Ask   []string `json:"ask,omitempty"`
 	Deny  []string `json:"deny,omitempty"`
-	// Roles overrides the above per swarm role.
+	// Roles overrides the above per permission role (an agent definition's role, or "readonly" for read-only child agents).
 	Roles map[string]RolePermissions `json:"roles,omitempty"`
-	// ManagerApproves puts a team worker's routine permission question (one that stays inside the workspace and that nothing
-	// guards) to the manager before the person (internal/swarm approvals.go). Unset is true; --manager-approves=false turns it off
-	// for one session.
-	ManagerApproves *bool `json:"manager_approves,omitempty"`
-	// ManagerAnswersAfter is how long a team worker's question may wait for the person before the manager answers it for them
-	// ("10m"; unset or "0" never: the question waits for the person). ManagerAnswersUpTo is the most dangerous kind of question the
-	// manager may answer then (perm.Danger: "low", "medium" or "high"; unset is "medium").
-	ManagerAnswersAfter string `json:"manager_answers_after,omitempty"`
-	ManagerAnswersUpTo  string `json:"manager_answers_up_to,omitempty"`
 }
 
 // RolePermissions is the per-role permission override.
@@ -245,7 +244,7 @@ type Cache struct {
 	DescribeImages *bool `json:"describe_images,omitempty"`
 	// HotMaxTokens caps the always-fresh "hot" layer.
 	HotMaxTokens int `json:"hot_max_tokens"`
-	// AffinityShards spreads a large swarm over several provider cache routing
+	// AffinityShards spreads a large agent tree over several provider cache routing
 	// keys; 0 or 1 uses one.
 	AffinityShards int `json:"affinity_shards"`
 }
@@ -258,83 +257,40 @@ func (c Cache) SharedTTLDuration() time.Duration {
 	return 5 * time.Minute
 }
 
-// Swarm bounds multi-agent runs. A 0 means "no limit" (or the swarm's own
-// default) for every number.
-type Swarm struct {
-	// MaxWorkers caps the workers of a session's swarm; the manager is not a worker
-	// and is not counted.
-	MaxWorkers            int `json:"max_workers"`
-	RequestsPerMinute     int `json:"requests_per_minute"`
-	MaxConcurrentRequests int `json:"max_concurrent_requests"`
-	// ModelConcurrency caps the requests in flight to one model ("provider/model": "heimdallm/qwen/qwen3.8-27b"), for
-	// an endpoint that serves a model with less capacity than the swarm's cap. A model it does not name has no cap
-	// of its own. Throttling (429) is already handled per model whatever this says.
-	ModelConcurrency map[string]int `json:"model_concurrency,omitempty"`
-	// MaxVerifies caps the verify commands the workers' gates run at once (0: the swarm's default, 2). The merge
-	// queue's own verification is not counted: it runs one at a time.
-	MaxVerifies int `json:"max_verifies"`
-	// MergeBatch is how many waiting submissions the worktree merge queue verifies together (0: the default, 8; 1
-	// verifies each on its own). A batch that fails verification is split and retried, so a bad submission never
-	// takes the others down with it.
-	MergeBatch int `json:"merge_batch"`
-	// Isolation is "none" (the default: every agent edits the one working tree,
-	// guarded by write leases; "shared" is the older spelling of the same thing) or
-	// "worktree": each writer gets a git worktree of its own and finished work is
-	// integrated through a verifying merge queue (docs/SWARM-PROTOCOL.md section 14).
-	// The trees live in the data directory ($SLEIPNIR_HOME, else ~/.sleipnir; a session
-	// started before they moved keeps its trees in the user's cache directory), never in
-	// the repository and never anywhere a configuration value names: a project's file may switch
-	// isolation on (it only reduces risk), but it cannot choose where anything is
-	// written.
-	Isolation string `json:"isolation,omitempty"`
-	// Mailman routes worker mail through a mailman agent that turns bursts into short
-	// digests (default false: mail is delivered at once). The router's checks and rate
-	// limits are unchanged, the manager's and the harness's own mail never goes through
-	// the mailman, and every digest names its original senders; a mailman that is absent
-	// or slow costs delay, never mail (docs/SWARM-PROTOCOL.md section 5). It runs on the
-	// session's model unless one is given for the role (--role-model mailman=<model>).
-	// Like isolation, it changes nothing about what a project's files can reach, so a
-	// project's file may set it.
-	Mailman bool `json:"mailman,omitempty"`
-	// AutoDocs keeps a team's docs worker at work without the manager asking: after
-	// every accepted task and agreement the harness gives it a "docs: catch up" task
-	// (docs/SWARM-PROTOCOL.md). Nil is true; it applies only to a team with a docs
-	// slot. --auto-docs=false turns it off for one session.
-	AutoDocs *bool `json:"auto_docs,omitempty"`
-	// PoolMax caps the members of one role that plan and work one parent task
-	// together; the role's other members stay free for its next parent. 0 is the
-	// swarm's default (4); a negative value sets no cap.
-	PoolMax int `json:"pool_max"`
-	// PushProgress pushes a worktree-isolated team's integration branch to the
-	// checkout's push remote after every merge (branch sleipnir/<session>/_integration),
-	// so verified work survives the loss of the machine before the run ends. Nil is
-	// false: it publishes the work, task titles included. It does nothing without a push remote. It only ever writes that branch of
-	// the harness's own namespace, never one of the person's.
-	PushProgress *bool `json:"push_progress,omitempty"`
-	// BudgetUSD is the most a swarm run may spend, retired agents included; 0 is no
-	// limit. It defaults to DefaultSwarmBudgetUSD, a safety net: a swarm can spend many
-	// times what one agent does, and a budget that is off by default is one nobody
-	// remembers to set. Raising or removing it is the user's decision, so a project's
-	// file cannot (trust.go); --budget-usd overrides it for one run.
-	BudgetUSD float64 `json:"budget_usd"`
+// Agents is the delegation policy: which models may do which kinds of work for child agents, and the caps. Zero caps take
+// the defaults of internal/tree.
+type Agents struct {
+	// Models lists the models child agents may run on, in preference order for each kind of work. Empty: the session's
+	// model does everything.
+	Models []AgentModel `json:"models,omitempty"`
+	// MaxConcurrent bounds the child agents running at once in a session.
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+	// MaxTotal bounds the child agents created over a session.
+	MaxTotal int `json:"max_total,omitempty"`
+	// MaxDepth bounds how deep delegation goes (the main agent is depth 0).
+	MaxDepth int `json:"max_depth,omitempty"`
+	// MaxChildren bounds the open children of one agent.
+	MaxChildren int `json:"max_children,omitempty"`
+	// Off turns delegation off.
+	Off bool `json:"off,omitempty"`
+	// Review is the review an agent's changed code needs before the agent answers: "cross-family" (the default: a reviewer of a
+	// model family that wrote none of it), "any" or "off".
+	Review string `json:"review,omitempty"`
 }
 
-// DefaultSwarmBudgetUSD is the built-in cap on what a swarm run may spend, in US dollars.
-const DefaultSwarmBudgetUSD float64 = 50
-
-// Isolation modes as IsolationMode reports them.
-const (
-	IsolationNone     = "none"
-	IsolationWorktree = "worktree"
-)
-
-// IsolationMode is the effective isolation: "worktree", or "none" for the default,
-// an empty value and the older spelling "shared".
-func (s Swarm) IsolationMode() string {
-	if s.Isolation == IsolationWorktree {
-		return IsolationWorktree
-	}
-	return IsolationNone
+// AgentModel allows one model, or an external ACP agent, some kinds of work.
+type AgentModel struct {
+	// Model is a model reference, or "acp:<name>" for an external agent started with Command and Args.
+	Model string `json:"model"`
+	// Work lists plan, code, test, review, research, docs or any; empty is any.
+	Work []string `json:"work,omitempty"`
+	// MaxConcurrent bounds the agents on this model running at once.
+	MaxConcurrent int `json:"max_concurrent,omitempty"`
+	// Family is who made the model, compared by a cross-family review; empty infers it from Model.
+	Family string `json:"family,omitempty"`
+	// Command and Args start an external ACP agent. Only the user's own file may set them.
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
 }
 
 // Plugins chooses which plugins are on. Profile names a starting point
@@ -359,6 +315,8 @@ type Tools struct {
 	WebAllowPrivate bool `json:"web_allow_private"`
 	// WebAllowHosts are hosts the web tools may always reach.
 	WebAllowHosts []string `json:"web_allow_hosts,omitempty"`
+	// BrowserPath names the Chrome or Chromium the browser tool runs; empty finds one in the usual places.
+	BrowserPath string `json:"browser_path,omitempty"`
 	// BuiltinSkills offers the skills that ship with Sleipnir to the skill tool
 	// (skills.BuiltinNames). A skill of the same name elsewhere replaces one.
 	BuiltinSkills bool `json:"builtin_skills"`
@@ -387,9 +345,40 @@ type Storage struct {
 	// Clean is "auto" (the default, also for "") or "off": whether the harness reclaims room by itself, at most once a day.
 	// `sleipnir storage clean` works either way.
 	Clean string `json:"clean,omitempty"`
-	// WorktreeIdle is how long a stopped session must have gone unwritten before the trees of its team that hold nothing of
-	// their own are removed ("3d" when empty; 36h, 2w and the like; at least an hour). A resumed session makes them again.
+	// WorktreeIdle is how long a stopped session must have gone unwritten before the trees of its child agents that hold
+	// nothing of their own are removed ("3d" when empty; 36h, 2w and the like; at least an hour). A resumed session makes them again.
 	WorktreeIdle string `json:"worktree_idle,omitempty"`
+}
+
+// Memory is how the agents' memory (the memory tool's notes and the lessons of earlier goals) is searched. Only the user's own
+// file sets it: the semantic modes spend the user's provider credit on embeddings, which is not a repository's choice.
+type Memory struct {
+	// Semantic is how a memory search ranks what it finds: "roles" (the default, also for ""), "provider" or "off".
+	//   - roles: by meaning when the service roles embedder and reranker name models (--role-model, models.roles), by keyword
+	//     otherwise;
+	//   - provider: as roles, and a role left unset takes the embeddings or rerank model the session's provider lists in its
+	//     catalogue, which the session names at its start;
+	//   - off: by keyword only, whatever the roles say.
+	Semantic string `json:"semantic,omitempty"`
+}
+
+// Semantic memory modes (Memory.Semantic).
+const (
+	SemanticRoles    = "roles"
+	SemanticProvider = "provider"
+	SemanticOff      = "off"
+)
+
+// SemanticModes lists the values of Memory.Semantic, the default first.
+var SemanticModes = []string{SemanticRoles, SemanticProvider, SemanticOff}
+
+// SemanticMode is Semantic lower-cased and trimmed, SemanticRoles when it is empty or unknown.
+func (m Memory) SemanticMode() string {
+	switch v := strings.ToLower(strings.TrimSpace(m.Semantic)); v {
+	case SemanticProvider, SemanticOff:
+		return v
+	}
+	return SemanticRoles
 }
 
 // Storage cleanup modes.
@@ -423,7 +412,7 @@ func (t Tools) DefaultTimeout() time.Duration {
 func (t Tools) MaxTimeout() time.Duration { return time.Duration(t.MaxTimeoutSec) * time.Second }
 
 // Defaults returns the built-in configuration: the lowest-precedence layer.
-// Numbers the engines own (cache and swarm tuning) are left at 0, meaning "the
+// Numbers the engines own (cache and delegation tuning) are left at 0, meaning "the
 // engine's default"; the rest mirror the defaults of the packages they feed.
 func Defaults() *Config {
 	return &Config{
@@ -432,7 +421,6 @@ func Defaults() *Config {
 			SharedTTL:             "5m",
 			MinLayerForBreakpoint: 1500, // kv.DefaultPolicy
 		},
-		Swarm: Swarm{Isolation: IsolationNone, BudgetUSD: DefaultSwarmBudgetUSD},
 		Tools: Tools{
 			MaxOutputChars:    24_000, // tools.DefaultLimits
 			DefaultTimeoutSec: 120,

@@ -107,7 +107,6 @@ func (s *State) onRequest(e events.Event, t time.Time) {
 	a.takeReq(req) // the same request again (a resumed session restarts its counters): the later one stands
 	a.reqs = append(a.reqs, openReq{req: req, t: t, seq: e.Seq, side: side, model: model})
 	if side {
-		a.syncBusy(t)
 		a.refresh()
 		return
 	}
@@ -160,7 +159,6 @@ func (s *State) onRequest(e events.Event, t time.Time) {
 	}
 	s.noteShared(sharedHash)
 	s.joinPrefix(a, st.PrefixKey, e.Seq, sharedHash, a.Role, model, prefixTok)
-	a.syncBusy(t)
 	a.refresh()
 }
 
@@ -217,29 +215,12 @@ func (s *State) onResponse(e events.Event, t time.Time) {
 	a.CostUSD += cost
 	a.ListUSD += list
 	a.Plan = a.Plan || plan
-	if tk := s.tasks[a.Task]; tk != nil && a.Task != "" { // the task it holds pays for its requests
-		tk.CostUSD += cost
-		tk.ListUSD += list
-		tk.Plan = tk.Plan || plan
-		if !side {
-			tk.Requests++
-		}
-		if n := len(tk.History); n > 0 { // and the stretch it is in: what each attempt cost
-			h := &tk.History[n-1]
-			h.CostUSD += cost
-			h.ListUSD += list
-			if !side {
-				h.Requests++
-			}
-		}
-	}
 	a.SavedUSD += saved
 	if !priced {
 		a.UnpricedReadTokens = min(a.UnpricedReadTokens+u.CacheRead, maxTokens)
 	}
 	if side {
 		a.SideRequests++
-		a.syncBusy(t)
 		a.refresh()
 		s.touchCache(a, p, rq, had, t, u, false)
 		return
@@ -270,7 +251,6 @@ func (s *State) onResponse(e events.Event, t time.Time) {
 		s.halt(a, runIdle) // a final answer: nothing follows but the end of the run
 	}
 	s.touchCache(a, p, rq, had, t, u, true)
-	a.syncBusy(t)
 	a.refresh()
 }
 
@@ -361,6 +341,13 @@ func (s *State) onModelError(e events.Event, t time.Time) {
 		if a != nil {
 			a.Retries++
 			a.active(t)
+			req := clip(p.Req, textID)
+			if a.Outage.Req != req || !a.Outage.Active() {
+				a.Outage = Outage{Req: req, Since: t}
+			}
+			a.Outage.Attempts, a.Outage.Next = p.Attempt, t.Add(time.Duration(max(min(p.DelayMs, 3_600_000), 0))*time.Millisecond)
+			a.Outage.Kind, a.Outage.Status = clip(p.Kind, textID), p.Status
+			a.refresh()
 		}
 		what := clip(p.Kind, textID)
 		if p.Status != 0 {
@@ -370,7 +357,7 @@ func (s *State) onModelError(e events.Event, t time.Time) {
 		return
 	}
 	if isCancelText(p.Error) {
-		// A request that was cancelled because its run was stopped (the manager finished, the person interrupted, the session ended)
+		// A request that was cancelled because its run was stopped (a parent cancelled it, the person interrupted, the session ended)
 		// did not fail: it is not an error of the endpoint or of the agent, and must not turn the agent red.
 		s.totals.Cancelled++
 		if a != nil {
@@ -379,7 +366,6 @@ func (s *State) onModelError(e events.Event, t time.Time) {
 				s.halt(a, runIdle) // the run is over (a compactor's side request that is cancelled does not say the run is)
 			}
 			a.active(t)
-			a.syncBusy(t)
 			a.refresh()
 		}
 		s.line(e.Seq, t, e.Agent, FeedNote, GlyphInfo, cancelledRequestText, clip(p.Req, textID))
@@ -396,10 +382,17 @@ func (s *State) onModelError(e events.Event, t time.Time) {
 		}
 		a.failed = failure{ok: true, seq: e.Seq, req: clip(p.Req, textID), side: side}
 		a.active(t)
-		a.syncBusy(t)
 		a.refresh()
 	}
 	s.line(e.Seq, t, e.Agent, FeedError, GlyphFail, "model request failed: "+firstOf(clean(p.Error, textLine), "no reason given"), "")
+}
+
+// onModelRecover is model.recover: the endpoint answers the request that was being repeated.
+func (s *State) onModelRecover(e events.Event, t time.Time) {
+	if a := s.agent(e.Agent, t); a != nil {
+		a.Outage = Outage{}
+		a.active(t)
+	}
 }
 
 // cancelledRequestText is the feed line of a request that was cut off with its run.

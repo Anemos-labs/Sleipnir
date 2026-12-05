@@ -56,3 +56,23 @@ next:
 	}
 	return cands
 }
+
+// ChoicesThen completes a command of two words: the first from first, the second from then(the first word).
+func ChoicesThen(command string, first func() []Choice, then func(word string) []Choice) Completer {
+	prefix := "/" + strings.TrimPrefix(command, "/") + " "
+	return CompleterFunc(func(line string, cursor int) (int, []Candidate) {
+		if cursor < len(prefix) || cursor > len(line) || !strings.HasPrefix(line, prefix) || strings.ContainsAny(line[:cursor], "\U0000fffc") {
+			return 0, nil
+		}
+		typed := line[len(prefix):cursor]
+		word, rest, more := strings.Cut(typed, " ")
+		if !more {
+			cands := matchChoices(first(), strings.Fields(word), " ")
+			for i := range cands {
+				cands[i].More = len(then(cands[i].Display)) > 0
+			}
+			return len(prefix), cands
+		}
+		return len(prefix) + len(word) + 1, matchChoices(then(word), strings.Fields(rest), "")
+	})
+}

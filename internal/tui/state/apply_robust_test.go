@@ -26,7 +26,7 @@ var allTypes = []string{
 	events.TypeMergeRolledBack, events.TypeMergeRejected, events.TypeMergeFastFwd, events.TypeTaskMerge, events.TypeSwarmIntegration,
 	events.TypeUserInput, events.TypeUserSteer, events.TypeOutcome, events.TypeAgentCancel, events.TypePermState, events.TypeModelSwitch, "goal.state",
 	"agent.assign", "agent.panic", "agent.abandon", "mail.drop", "notice", "swarm.budget", "swarm.shutdown", "supervisor.panic", "sink.panic",
-	"tool.panic", "tool.timeout", "tool.spill", "tool.budget", "hook.run", "x.never.heard.of.it", "",
+	"tool.panic", "tool.timeout", "tool.spill", "tool.budget", "hook.run", TypeAgentMerge, TypeAgentWorktree, TypeAgentNarrate, "x.never.heard.of.it", "",
 }
 
 // garbage is data that no producer writes: what a payload is not allowed to be trusted not to be.
@@ -77,13 +77,13 @@ func TestAHandlerThatPanicsIsContainedAndRecorded(t *testing.T) {
 	b := newB()
 	st.Apply(b.Emit("", events.TypeSessionStart, startPayload(nil)))
 	st.agents = nil // a write to it panics
-	st.Apply(b.Spawn("a", "backend", "T1", "mgr"))
+	st.Apply(b.Spawn("a", "main", "code"))
 	s := st.Stats()
 	if s.Panics != 1 || !strings.Contains(s.LastPanic, "nil map") || !strings.Contains(s.LastPanic, "event 2, agent.spawn") || len(s.LastPanic) > maxPanicText+5 {
 		t.Fatalf("stats %+v", s)
 	}
 	st.agents = map[string]*agentState{}
-	st.Apply(b.Spawn("b", "backend", "T2", "mgr")) // and the next event is folded
+	st.Apply(b.Spawn("b", "main", "code")) // and the next event is folded
 	if _, ok := st.Snapshot().Agent("b"); !ok || st.Stats().Panics != 1 || st.Stats().Events != 3 {
 		t.Errorf("the State did not go on: %+v", st.Stats())
 	}
@@ -128,12 +128,12 @@ func TestEventsOutOfCausalOrderAreStillCounted(t *testing.T) {
 	apply(t, st, b.Emit("", events.TypeSessionStart, startPayload(nil)))
 	apply(t, st, b.Result("a", "c1", "bash", true, 12))
 	apply(t, st, b.Response("a", "a.1", "m", 100, 900, 0, 10, 0.01))
-	apply(t, st, b.Emit("a", events.TypeAgentEnd, map[string]any{"id": "a", "state": "failed", "evidence": "x"}))
-	apply(t, st, b.Spawn("a", "backend", "T1", "mgr"))
+	apply(t, st, b.TreeState("a", "failed", 1, "", 0, "x"))
+	apply(t, st, b.Spawn("a", "main", "code"))
 	apply(t, st, b.Request("a", "a.2", "m", "pk", secShared()))
 	apply(t, st, b.Call("a", "c1", "bash", map[string]any{"command": "late"}))
 	a := agentOf(t, st.Snapshot(), "a")
-	if a.ToolErrors != 1 || a.Requests != 1 || a.Tokens.CacheRead != 900 || a.Role != "backend" {
+	if a.ToolErrors != 1 || a.Requests != 1 || a.Tokens.CacheRead != 900 || a.Work != "code" {
 		t.Errorf("%+v", a)
 	}
 	if a.Status != StatusTool || a.Tool != "bash" {
@@ -171,20 +171,23 @@ func TestMissingAndWrongTypedFieldsLeaveTheRestOfTheEventInPlace(t *testing.T) {
 		t.Errorf("a nameless tool call: bad %d", st.Stats().Bad)
 	}
 	// An agent.spawn with no id of its own names the agent it came from, and with neither it names nobody.
-	apply(t, st, b.Raw("b", events.TypeAgentSpawn, `{"role":"backend"}`))
-	if a := agentOf(t, st.Snapshot(), "b"); a.Role != "backend" {
+	apply(t, st, b.Raw("b", events.TypeAgentSpawn, `{"work":"docs","parent":"a","depth":"deep"}`))
+	if a := agentOf(t, st.Snapshot(), "b"); a.Work != "docs" || a.Parent != "a" {
 		t.Errorf("%+v", a)
 	}
 	n := len(st.Snapshot().Agents)
-	apply(t, st, b.Raw("swarm", events.TypeAgentSpawn, `{"role":"backend"}`))
+	apply(t, st, b.Raw("swarm", events.TypeAgentSpawn, `{"work":"docs"}`))
 	if len(st.Snapshot().Agents) != n {
-		t.Error("an agent.spawn from the swarm runtime with no id created an agent")
+		t.Error("an agent.spawn from the harness with no id created an agent")
 	}
-	// A message with no id is kept but cannot be updated.
-	apply(t, st, b.Raw("a", events.TypeMailSend, `{"from":"a","to":"b","text":"no id"}`))
-	apply(t, st, b.Raw("b", events.TypeMailDeliver, `{}`))
-	if m := st.Snapshot().Mail; m.Counts.Sent != 1 || m.Counts.Delivered != 1 || len(m.Recent) != 2 {
-		t.Errorf("mail %s", js(m))
+	// A merge with lists of the wrong type keeps what it can; an agent.state of a state nobody writes changes nothing but the time.
+	apply(t, st, b.Raw("b", TypeAgentMerge, `{"applied":"a.go","conflicts":[1,"b.go"],"into":"a"}`))
+	if m := agentOf(t, st.Snapshot(), "b").Merge; m == nil || m.Into != "a" {
+		t.Errorf("merge %s", js(m))
+	}
+	apply(t, st, b.Raw("b", events.TypeAgentState, `{"state":"dancing"}`))
+	if a := agentOf(t, st.Snapshot(), "b"); a.State != TreeQueued {
+		t.Errorf("state %q", a.State)
 	}
 	// A request with no req id or sections is a request with nothing to show.
 	apply(t, st, b.Raw("c", events.TypeModelRequest, `{}`))
@@ -255,10 +258,10 @@ func TestPayloadsOverTheDecodeLimitAreIgnoredAndToolCallsAreExempt(t *testing.T)
 	if len(s.Sections) != MaxSections || len(s.SystemHashes) > 4 {
 		t.Errorf("%d sections, %d system hashes", len(s.Sections), len(s.SystemHashes))
 	}
-	deps := `{"op":"create","task":"T1","status":"todo","rev":1,"title":"t","deps":[` + strings.Repeat(`"T9",`, 50000) + `"T9"],"files":[` + strings.Repeat(`"f",`, 50000) + `"f"]}`
-	apply(t, st, b.Raw("mgr", events.TypeBoardOp, deps))
-	if tk := taskByID(t, st.Snapshot(), "T1"); len(tk.Deps) != MaxDeps || len(tk.Files) != MaxFiles {
-		t.Errorf("%d deps %d files", len(tk.Deps), len(tk.Files))
+	files := `{"id":"b","into":"main","applied":[` + strings.Repeat(`"f",`, 50000) + `"f"],"conflicts":[` + strings.Repeat(`"g",`, 50000) + `"g"]}`
+	apply(t, st, b.Raw("b", TypeAgentMerge, files))
+	if m := agentOf(t, st.Snapshot(), "b").Merge; len(m.Applied) != MaxFiles || len(m.Conflicts) != MaxFiles || m.Files != 50001 || m.Conflicted != 50001 {
+		t.Errorf("%d applied %d conflicts (%d, %d)", len(m.Applied), len(m.Conflicts), m.Files, m.Conflicted)
 	}
 }
 
@@ -269,11 +272,13 @@ func TestStringsAndNumbersFromPayloadsAreBounded(t *testing.T) {
 	apply(t, st, b.Emit("", events.TypeSessionStart, map[string]any{"model": long, "provider": long, "cwd": long, "version": long, "root": long}))
 	apply(t, st, b.Emit(long, events.TypeModelRequest, map[string]any{"req": long, "agent": long, "role": long, "model": long, "prefix_key": long, "cache_key": long,
 		"sections": []map[string]any{{"name": long, "hash": long, "tokens": 5}}}))
-	apply(t, st, b.Emit("mgr", events.TypeBoardOp, taskOp("create", long, "todo", long, 1, map[string]any{"title": long, "line": long, "result": long, "evidence": long, "role": long})))
-	apply(t, st, b.Emit("a", events.TypeMailSend, map[string]any{"id": long, "from": long, "to": long, "kind": long, "text": long}))
+	apply(t, st, b.Emit("a", events.TypeAgentSpawn, map[string]any{"id": long, "parent": long, "name": long, "work": long, "model": long, "isolation": long,
+		"brief": long, "prompt": long}))
+	apply(t, st, b.Emit("a", events.TypeAgentState, map[string]any{"id": long, "state": "failed", "stop": long, "report": long, "error": long}))
+	apply(t, st, b.Emit("a", TypeAgentMerge, map[string]any{"id": long, "into": long, "applied": []string{long}, "error": long}))
+	apply(t, st, b.Emit("a", TypeAgentWorktree, map[string]any{"id": long, "dir": long, "base": long}))
 	apply(t, st, b.Emit("a", events.TypeUserInput, map[string]any{"text": long}))
 	apply(t, st, b.Emit("a", events.TypeToolCall, map[string]any{"id": long, "name": long, "input": map[string]any{"command": long}}))
-	apply(t, st, b.Emit("a", events.TypeLease, map[string]any{"action": "acquire", "agent": long, "path": long}))
 	apply(t, st, b.Emit("a", events.TypePermAsk, map[string]any{"tool": long, "reason": long, "command": long, "paths": []string{long, long, long, long, long, long, long}, "role": long}))
 	apply(t, st, b.Emit("a", events.TypePermDecide, map[string]any{"tool": long, "reason": long, "command": long, "allow": true, "by": long, "remember": long}))
 	apply(t, st, b.Emit("a", events.TypeAgentCancel, map[string]any{"phase": long, "cause": long, "steps": 1 << 40}))
@@ -372,10 +377,10 @@ func TestOnlyAgentsGetRows(t *testing.T) {
 	for _, who := range []string{"swarm", "harness", "curator", ""} {
 		apply(t, st, b.Call(who, "c", "bash", map[string]any{}))
 		apply(t, st, b.Request(who, who+".1", "m", "pk", secShared()))
-		apply(t, st, b.Emit(who, events.TypeLease, map[string]any{"action": "acquire", "path": "/x"}))
+		apply(t, st, b.Emit(who, events.TypeAgentState, map[string]any{"state": "running"}))
 	}
 	sn := st.Snapshot()
-	if len(sn.Agents) != 0 || len(sn.Activity.Rows) != 0 {
+	if len(sn.Agents) != 0 {
 		t.Errorf("agents %v", agentIDs(sn))
 	}
 	// They are still counted: the totals are of the session, not of its agents.
@@ -444,11 +449,11 @@ func TestASnapshotIsImmutableAndSharesNothing(t *testing.T) {
 		for j := range a.Stack.Sections {
 			a.Stack.Sections[j].Name = "x"
 		}
-		for j := range a.Leases {
-			a.Leases[j] = "x"
-		}
-		for j := range a.Scope {
-			a.Scope[j] = "x"
+		if a.Merge != nil {
+			for j := range a.Merge.Applied {
+				a.Merge.Applied[j] = "x"
+			}
+			a.Merge.Into = "x"
 		}
 		for j := range a.Compacts {
 			a.Compacts[j].Reason = "x"
@@ -461,28 +466,6 @@ func TestASnapshotIsImmutableAndSharesNothing(t *testing.T) {
 	for i := range mut.Feed {
 		mut.Feed[i].Text = "x"
 	}
-	for i := range mut.Board.Tasks {
-		for j := range mut.Board.Tasks[i].Deps {
-			mut.Board.Tasks[i].Deps[j] = "x"
-		}
-		for j := range mut.Board.Tasks[i].Files {
-			mut.Board.Tasks[i].Files[j] = "x"
-		}
-	}
-	for i := range mut.Mail.Recent {
-		mut.Mail.Recent[i].Summary = "x"
-		for j := range mut.Mail.Recent[i].Origins {
-			mut.Mail.Recent[i].Origins[j] = "x"
-		}
-	}
-	for i := range mut.Merge.Recent {
-		for j := range mut.Merge.Recent[i].Files {
-			mut.Merge.Recent[i].Files[j] = "x"
-		}
-	}
-	for i := range mut.Merge.Waiting {
-		mut.Merge.Waiting[i].Reason = "x"
-	}
 	for i := range mut.TTL {
 		for j := range mut.TTL[i].Agents {
 			mut.TTL[i].Agents[j] = "x"
@@ -493,20 +476,11 @@ func TestASnapshotIsImmutableAndSharesNothing(t *testing.T) {
 			mut.Prefixes[i].Agents[j] = "x"
 		}
 	}
-	for i := range mut.Activity.Rows {
-		for j := range mut.Activity.Rows[i].Levels {
-			mut.Activity.Rows[i].Levels[j] = 9
-			mut.Activity.Rows[i].Marks[j] = 9
-		}
-	}
 	for i := range mut.Models {
 		mut.Models[i].ID = "x"
 	}
 	for i := range mut.Anomalies {
 		mut.Anomalies[i].Note = "x"
-	}
-	for i := range mut.Leases.Held {
-		mut.Leases.Held[i].Path = "x"
 	}
 	for i := range mut.Perms.Pending {
 		mut.Perms.Pending[i].Summary = "x"
@@ -519,9 +493,6 @@ func TestASnapshotIsImmutableAndSharesNothing(t *testing.T) {
 		for j := range mut.Perms.Recent[i].Ask.Paths {
 			mut.Perms.Recent[i].Ask.Paths[j] = "x"
 		}
-	}
-	for i := range mut.Board.Alerts {
-		mut.Board.Alerts[i].Text = "x"
 	}
 	for k := range mut.Stats.UnknownTypes {
 		mut.Stats.UnknownTypes[k] = -1

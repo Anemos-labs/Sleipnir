@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,7 +33,7 @@ type PruneOptions struct {
 	Salvage bool
 	// KeepUnmerged keeps a tree whose branch holds commits that exist nowhere else, as a tree with uncommitted changes is kept
 	// without Salvage: only a tree that holds nothing of its own is removed (with its branch), so a later run that needs it can
-	// make it again from the integration tip and lose nothing. It is how the trees of a stopped session that may still be
+	// make it again and lose nothing. It is how the trees of a stopped session that may still be
 	// resumed are reclaimed.
 	KeepUnmerged bool
 	// DryRun reports what would happen without changing anything.
@@ -456,16 +455,8 @@ var maxCommittedEntries = 100000
 // coding agent's habit: it runs git commit in its tree) as checkCommittable
 // applies to what the harness commits for it. It looks at the entries the range
 // base..to added or modified: blobs above the size limit, and gitlinks that
-// .gitmodules does not declare. Once such a commit is on the integration branch it
-// is in the project's history for good.
+// .gitmodules does not declare.
 func (m *Manager) checkCommitted(ctx context.Context, repo *gitx.Repo, base, to string) error {
-	return m.checkEntries(ctx, repo, base, to, true)
-}
-
-// checkEntries is checkCommitted, with the gitlink check only when gitlinks is
-// set: an intermediate commit's gitlink is judged by the .gitmodules of the end
-// of the submission, which checkCommitted reads.
-func (m *Manager) checkEntries(ctx context.Context, repo *gitx.Repo, base, to string, gitlinks bool) error {
 	entries, truncated, err := repo.ChangedEntries(ctx, base, to, maxCommittedEntries)
 	if err != nil {
 		return err
@@ -475,7 +466,7 @@ func (m *Manager) checkEntries(ctx context.Context, repo *gitx.Repo, base, to st
 	for _, e := range entries {
 		switch {
 		case e.Mode == "160000":
-			if gitlinks && e.OldMode != "160000" {
+			if e.OldMode != "160000" {
 				pointers = append(pointers, e.Path)
 			}
 		case limit >= 0 && e.Size > limit:
@@ -508,58 +499,8 @@ func (m *Manager) checkEntries(ctx context.Context, repo *gitx.Repo, base, to st
 	}
 	// An incomplete listing proves nothing about the entries it left out, whether
 	// or not a size limit applies: the gitlink check needs every entry too.
-	if truncated && (gitlinks || limit >= 0) {
+	if truncated {
 		return &TooLargeError{Limit: limit, TooMany: maxCommittedEntries}
-	}
-	return nil
-}
-
-// maxCheckedCommits bounds how many commits of one submission checkHistory
-// examines one by one; a submission with more is refused unexamined (a variable so
-// that a test can lower it).
-var maxCheckedCommits = 1000
-
-// emptyTree is git's id of the tree with no entries, the parent of a root commit.
-const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
-
-// checkHistory is checkCommitted for every commit of base..to on its own, not only
-// for the change from base to to: a merge keeps the intermediate commits, so a
-// blob added by one and deleted by the next is in the project's history although
-// the final tree does not show it. Each commit is judged against its first parent
-// (the content a merge's other parents bring is judged with their own commits),
-// for the size limit; whether a gitlink is declared is a question about the end
-// of the submission, which checkCommitted asks.
-func (m *Manager) checkHistory(ctx context.Context, repo *gitx.Repo, base, to string) error {
-	if err := m.checkCommitted(ctx, repo, base, to); err != nil {
-		return err
-	}
-	if m.maxFileBytes() < 0 {
-		return nil // no size limit: there is nothing to check commit by commit
-	}
-	res, err := repo.Git(ctx, "rev-list", "--parents", "--max-count="+strconv.Itoa(maxCheckedCommits+1), to, "--not", base)
-	if err != nil {
-		return err
-	}
-	var commits [][]string
-	for _, line := range strings.Split(strings.TrimSpace(res.Stdout), "\n") {
-		if f := strings.Fields(line); len(f) > 0 {
-			commits = append(commits, f)
-		}
-	}
-	if len(commits) > maxCheckedCommits {
-		return &TooLargeError{Limit: m.maxFileBytes(), TooManyCommits: maxCheckedCommits}
-	}
-	if len(commits) == 1 && len(commits[0]) == 2 && commits[0][1] == base {
-		return nil // the one commit is the change already checked
-	}
-	for _, c := range commits {
-		parent := emptyTree
-		if len(c) > 1 {
-			parent = c[1]
-		}
-		if err := m.checkEntries(ctx, repo, parent, c[0], false); err != nil {
-			return err
-		}
 	}
 	return nil
 }
@@ -574,8 +515,6 @@ var workCommit = gitx.CommitOptions{LeaveUntrackedStores: true}
 // Windows PE, a Java class): what a build writes, never source. They are left out of an agent's commit and stay in its tree.
 // The signature is a heuristic, not proof that a build wrote the file: a binary fixture meant for history is kept by staging it
 // (git add), since only untracked files are listed here.
-// A team's `go build ./cmd/app` put a 12 MB binary named app at the root of the tree; the commit recorded it, and the merge
-// queue refused the work five times because another task claimed that path for its .gitignore line.
 func builtExecutables(root string, untracked []string) []string {
 	var out []string
 	for _, p := range untracked {

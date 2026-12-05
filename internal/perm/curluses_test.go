@@ -6,7 +6,7 @@ import (
 )
 
 // curl's words are URLs, data and headers; the files it touches are named by a few options. Judged as an unlisted command, a smoke
-// test's JSON body holding a variable was a write to an unknown place, and a team demo's bypass session stopped for the person on
+// test's JSON body holding a variable was a write to an unknown place, and a demo's bypass session stopped for the person on
 // curl -X POST localhost:8099/api/transactions -d "{...\"category_id\":$CID}". A file curl writes or reads is still judged.
 func TestCurlsDataIsNotAFile(t *testing.T) {
 	f := newFixture(t)

@@ -11,9 +11,9 @@ import (
 // batchWrites reports whether a batch of tool calls may change the work tree:
 // whether any of its tools is declared neither read-only nor free of work-tree
 // writes (bash, edit, write, apply_patch, a tool server's tools). A tool batch
-// holds Config.Barrier only then: a batch of reads or of coordination (the
-// swarm's task, mail, note and spawn, and a manager's wait, which can last
-// hours) must never keep a savepoint from finding a moment when nothing writes.
+// holds Config.Barrier only then: a batch of reads or of coordination (the agent
+// tool's spawn and its wait, which can last hours) must never keep a savepoint
+// from finding a moment when nothing writes.
 func (a *Agent) batchWrites(calls []core.Block) bool {
 	for _, c := range calls {
 		t, ok := a.cfg.Tools.Get(a.callTool(c))
@@ -24,8 +24,7 @@ func (a *Agent) batchWrites(calls []core.Block) bool {
 	return false
 }
 
-// SavepointBarrier is the Barrier a session shares among its agents (and its
-// swarm's done check) so that a savepoint can stop writes for a moment. Tool
+// SavepointBarrier is the Barrier a session shares among its agents so that a savepoint can stop writes for a moment. Tool
 // batches that write hold it shared (RLock). Acquire takes it exclusively in
 // two phases: first it waits, without holding anyone up, for a moment when no
 // batch writes; past polite it also keeps new batches from starting, until the

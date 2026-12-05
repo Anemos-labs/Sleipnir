@@ -7,10 +7,23 @@ const (
 	TaskFix        = "fix"
 	TaskFeature    = "feature"
 	TaskRefactor   = "refactor"
-	TaskSwarm      = "swarm"
+	TaskTree       = "tree" // a task of several independent parts, which the agent may split among child agents
 	TaskRecall     = "recall"
 	TaskCompaction = "compaction"
 )
+
+// Team modes.
+const (
+	ModeSingle = "single"
+	ModeTree   = "tree" // a task of several independent parts (the generators' composite, chain and rebuild tasks)
+)
+
+// EarlierTree is how task files written by earlier versions spell TaskTree and ModeTree ("swarm"). It is read as
+// "tree": IsTree accepts both, so such files load, validate and run unchanged.
+const EarlierTree = "swarm"
+
+// IsTree reports whether a task kind or team mode is TaskTree or ModeTree, in either spelling.
+func IsTree(s string) bool { return s == TaskTree || s == EarlierTree }
 
 // Task is one environment instance: a repository state, a goal and a way to
 // check the result. A tasks file holds one JSON Task per line.
@@ -70,16 +83,16 @@ type RepoSpec struct {
 	License string `json:"license,omitempty"` // SPDX id
 }
 
-// Team says who works on the task.
+// Team describes how much parallel work a task holds. Every task is given to one
+// agent, which starts child agents as it sees fit; Agents, when set, bounds the
+// child agents a rollout runs at once. Mode "tree" (ModeTree) marks a task of several
+// independent parts (the generators' composite, chain and rebuild tasks). Roles
+// and Owns are accepted in task files of earlier versions and configure nothing.
 type Team struct {
-	Mode   string   `json:"mode"`             // single | swarm
-	Agents int      `json:"agents,omitempty"` // workers; the manager is not counted
+	Mode   string   `json:"mode"`             // single | tree
+	Agents int      `json:"agents,omitempty"` // child agents running at once
 	Roles  []string `json:"roles,omitempty"`
-	// Owns maps a role to the repository paths that only agents of that role may
-	// write, as globs in Verifier.Protected's syntax ("*.css", "web/"). The swarm's
-	// write guard refuses a file tool's write to an owned path by an agent of any
-	// other role, the manager included; a path several roles own may be written by
-	// any of them. It applies to swarm teams only.
+	// Owns maps a role name to repository globs.
 	Owns map[string][]string `json:"owns,omitempty"`
 }
 

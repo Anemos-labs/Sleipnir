@@ -251,7 +251,7 @@ func (m *Manager) unknownJob(env *tools.Env, id string) *tools.Result {
 }
 
 // authorize gates access to a job that another agent started. Jobs are shared
-// by the whole session so that a manager can watch a worker's test run, but
+// by the whole session so that a parent agent can watch a child's test run, but
 // "shared" must not mean "outside the permission engine": a read-only reviewer
 // must not read a writer's output (test logs, secrets) or kill its verification
 // run. An agent's own jobs need no further approval, since it already had

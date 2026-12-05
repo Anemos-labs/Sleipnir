@@ -104,16 +104,13 @@ func newSavepointHook(every time.Duration) *SavepointHook {
 	return &SavepointHook{Every: every, Polite: min(every/2, 30*time.Second), Firm: min(every, 2*time.Minute)}
 }
 
-// ResumeNote is what the agent of a resumed rollout (a team's manager) is told
-// when it continues.
+// ResumeNote is what the agent of a resumed rollout is told when it continues.
+// A resumed session brings its child agents back, each idle with its conversation; one that was working was stopped.
 const ResumeNote = "This run was interrupted and has now been resumed from a savepoint. The workspace is as it was at that " +
 	"point: files changed after it are back as they were then, processes started before it (servers, background jobs) are " +
-	"no longer running, and files git ignores (build outputs) may be gone. Continue the task from where you were."
-
-// ResumeNoteTeam is ResumeNote for a team's manager, whose workers did not
-// survive the interruption.
-const ResumeNoteTeam = ResumeNote + " The workers that were running were stopped: the tasks they had not finished are " +
-	"back on the board as to do, their changes up to the savepoint are in the workspace, and they need workers again."
+	"no longer running, and files git ignores (build outputs) may be gone. Child agents you had started are back with their " +
+	"conversations, but one that was working was stopped: check their status and send them their unfinished work again. " +
+	"Continue the task from where you were."
 
 // savepointRecord is one line of savepoints/index.jsonl.
 type savepointRecord struct {
@@ -309,13 +306,15 @@ func spendOfRange(path string, from, to int64) spend {
 				switch e.Type {
 				case events.TypeModelResponse:
 					s.requests++
-					if e.Agent == "main" {
-						s.main++
-					}
 					var d struct {
 						CostUSD float64 `json:"cost_usd"`
+						Side    bool    `json:"side"` // a compactor's call: not a step of the agent's loop
 					}
-					if json.Unmarshal(e.Data, &d) == nil {
+					ok := json.Unmarshal(e.Data, &d) == nil
+					if e.Agent == "main" && !(ok && d.Side) {
+						s.main++
+					}
+					if ok {
 						s.usd += cleanCost(d.CostUSD)
 					}
 				case events.TypeModelError:
@@ -427,15 +426,14 @@ type savepointRun struct {
 }
 
 // remainingBudget is what is left of b after the kept part of a resumed log
-// spent prior: the request budget less the responses in it and, for a single
-// agent, the step budget less its steps (a team's members count steps per run
-// of their own). A budget that is used up stays at one, so that the resumed run
-// ends on it at once instead of turning it off.
-func remainingBudget(b rl.Budget, prior spend, single bool) rl.Budget {
+// spent prior: the request budget less the responses in it and the step budget
+// less the root agent's steps. A budget that is used up stays at one, so that
+// the resumed run ends on it at once instead of turning it off.
+func remainingBudget(b rl.Budget, prior spend) rl.Budget {
 	if b.Requests > 0 {
 		b.Requests = max(b.Requests-prior.requests, 1)
 	}
-	if single && b.Steps > 0 {
+	if b.Steps > 0 {
 		b.Steps = max(b.Steps-prior.main, 1)
 	}
 	return b

@@ -81,13 +81,16 @@ cd your-project
 sleipnir
 ```
 
-Describe the result and how it should be verified. The default team is one
-worker of each role alongside the manager: architect, scout, backend, frontend,
-devops, tester, docs and reviewer. Capacity is not the number currently
-working. `--swarm N` sets the number of workers (at least 8); use
-`sleipnir --swarm 0` when you want one agent. To leave a role out or double
-one, name the team with `--role-model`, one value per worker:
-`--role-model backend --role-model backend --role-model frontend ...`.
+Describe the result and how it should be verified. The agent decides whether to
+split the job among child agents; children that write work in git worktrees of
+their own and their changes are merged back when they finish. By default every
+child runs on the session's model. To choose models per kind of work, give
+`--agent-model MODEL=WORK[,WORK…]` once per model, in order of preference
+(`--agent-model provider/big=plan,review --agent-model provider/fast=code,test`).
+`--agents-max N` bounds the children running at once, `--agents-depth N` how deep
+delegation goes, and `--no-agents` keeps the session to one agent. The same
+policy can live in the `agents` section of the configuration
+([Agent tree](AGENT-TREE.md)).
 
 A normal message runs one turn. A standing goal checks completion and continues
 when more work is needed:
@@ -153,13 +156,16 @@ goal is held to. A goal is not set when the file exists but cannot be read.
 
 ## Review and control
 
-- Ctrl+G or `/agents`: live team view.
+- Ctrl+G or `/agents`: the agents page, the tree of child agents with state, model, cost and merge outcome (with `--plain`, `/agents` prints the tree).
 - Ctrl+T or `/stats`: usage and cache panel; Escape returns to chat.
-- `/model` and `/roles`: select the session and role models.
+- `/model` and `/roles`: select the session's model and the service roles' models (compactor, judge, fallback, embedder, reranker, vision).
 - `/effort`: inspect reasoning effort; `/effort high` changes it without restarting.
 - `/permissions`: inspect rules. `/allow tests` allows recognized build and
   test commands for the session; it does not permit arbitrary scripts.
-- `/diff`: inspect checkpoint changes. `/rewind` lists available checkpoints.
+- `/diff`: inspect checkpoint changes. `/rewind` goes back to before one of your messages (files, conversation or both).
+- `/browser`: the session's browser, which agents use to look at pages and dev servers; `/browser point X Y NOTE` shows the main agent a spot of the page ([Browser](BROWSER.md)).
+- `/memory search TEXT`: search the agents' notes, or the code with `/memory search code TEXT`; by meaning when `memory.semantic` gives the search an embedder and a reranker ([Configuration](CONFIGURATION.md)).
+- `--git local|fork|github`: GitHub access. `local`, the default, publishes nothing; `fork` pushes branches to your own fork only; `github` allows pushes, pull requests and issues as the permission mode allows, and is what auto-fix and auto-merge need ([GitHub delivery](GITHUB-DELIVERY.md)).
 - `/help`: command reference.
 
 Permission prompts apply to the named agent and operation. Trusting a project
@@ -170,13 +176,10 @@ before saving that decision.
 
 ```sh
 sleipnir run "fix the failing test"
-sleipnir swarm 8 "implement the API and client" --verify "go test {dirs}"
-sleipnir swarm 8 "implement independent modules" --isolation worktree --verify "go test {dirs}"
+sleipnir run --agents-max 8 "implement the API and client, and run go test ./..."
 ```
 
 Put flags before the task if your shell or command wrapper requires it.
-`{dirs}` scopes verification to a task's directories. A repository-wide verifier
-can fail on another worker's unfinished changes.
 
 ## Resume
 
@@ -186,12 +189,12 @@ sleipnir --continue
 sleipnir chat --resume SESSION_ID
 ```
 
+A session keeps a snapshot of each agent, taken during a turn as well (between
+tool batches, at most once a minute), so one whose process was killed resumes
+from the work done up to its newest snapshot.
 A resumed goal is paused; use `/goal resume` after reviewing its state.
-For a worktree-isolated team, resume from the original working directory with
-the same isolation and integration mode. Worker conversations, worktrees, and
-unfinished assignments are restored; workers start idle so the manager can
-continue their tasks. Older sessions without isolation recovery metadata cannot
-be resumed. See [session recovery](EXTENDING.md#6-sessions-list-resume-continue)
+Child agents come back idle with their conversations; send one its unfinished
+work again if it was stopped. See [session recovery](EXTENDING.md#6-sessions-list-resume-continue)
 for recovery requirements and interrupted edits.
 
 ## Inspect usage

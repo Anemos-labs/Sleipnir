@@ -33,7 +33,7 @@ func TestYoloIsAModeAndTheMostPermissiveOne(t *testing.T) {
 	}
 }
 
-// The third answer of a question about a build or test command allows the builds and tests of the project for the session: the next worker's
+// The third answer of a question about a build or test command allows the builds and tests of the project for the session: the next agent's
 // go build, gofmt -w or npm test is not asked, and a command the set does not cover still is.
 func TestTheThirdAnswerAllowsBuildsAndTestsForTheSession(t *testing.T) {
 	f := newFixture(t)

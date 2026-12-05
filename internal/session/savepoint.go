@@ -84,12 +84,8 @@ func (s *Session) Savepoint(ctx context.Context, polite, firm time.Duration, cap
 	return res, nil
 }
 
-// liveAgents are the agents a savepoint snapshots: the single agent, or every
-// member of the swarm.
+// liveAgents are the agents a savepoint snapshots: the agent the person talks to.
 func (s *Session) liveAgents() []*agent.Agent {
-	if s.Swarm != nil {
-		return s.Swarm.LiveAgents()
-	}
 	if s.Agent != nil {
 		return []*agent.Agent{s.Agent}
 	}

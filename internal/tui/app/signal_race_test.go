@@ -3,6 +3,8 @@ package app
 import (
 	"context"
 	"errors"
+	"os"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,7 +33,7 @@ func TestRunEndedByItsContextSaysSoWhenTheKeysEndWithIt(t *testing.T) {
 		keys := make(chan input.Key)
 		close(keys)
 		err := Run(ctx, Config{Src: src, Screen: newFakeScreen(100, 36), Keys: keys, Sizes: make(chan term.Size), Tick: make(chan time.Time),
-			Pal: widget.DefaultPalette(), View: ViewCockpit})
+			Pal: widget.DefaultPalette(), View: ViewAgents})
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("run %d: ended with %v, want the context's error: the context ended it, and the keys with it", i, err)
 		}
@@ -45,7 +47,7 @@ func TestRunWhoseKeysEndWithoutTheContextEndsWithoutAnError(t *testing.T) {
 	keys := make(chan input.Key)
 	close(keys)
 	err := Run(context.Background(), Config{Src: src, Screen: newFakeScreen(100, 36), Keys: keys, Sizes: make(chan term.Size), Tick: make(chan time.Time),
-		Pal: widget.DefaultPalette(), View: ViewCockpit})
+		Pal: widget.DefaultPalette(), View: ViewAgents})
 	if err != nil {
 		t.Fatalf("the keys ended: %v", err)
 	}
@@ -68,7 +70,9 @@ func TestChatEndedByItsContextIsInterruptedWhenTheKeysEndWithIt(t *testing.T) {
 	}
 }
 
-func TestChatWhoseKeysEndWithoutTheContextHasQuit(t *testing.T) {
+// The keys ending with the context alive is the terminal going away (its window closed, its connection lost): the person did not
+// leave, so the chat was interrupted, as a hang-up that reached the process as a signal is.
+func TestChatWhoseKeysEndWithoutTheContextIsInterrupted(t *testing.T) {
 	caps := term.Caps{Color: term.ColorTrueColor, Unicode: true, Width: 80, Height: 24, BracketedPaste: true}
 	bridge := &vtBridge{t: t, v: vt.New(80, 24)}
 	scr := &testScreen{Inline: render.NewInline(bridge, caps, render.WithBracketedPaste(), render.WithBottomAnchor()), frames: make(chan struct{}, 1<<10)}
@@ -76,7 +80,25 @@ func TestChatWhoseKeysEndWithoutTheContextHasQuit(t *testing.T) {
 	close(keys)
 	end, err := RunChat(context.Background(), ChatConfig{Screen: scr, Keys: keys, Sizes: make(chan term.Size), Tick: make(chan time.Time),
 		Attach: make(chan ChatAttach), Link: NewChatLink(), Look: defaultLook()})
-	if end != ChatQuit || err != nil {
-		t.Fatalf("the terminal went away: the chat ended %q (%v), want %q", end, err, ChatQuit)
+	if end != ChatInterrupted || err != nil {
+		t.Fatalf("the terminal went away: the chat ended %q (%v), want %q", end, err, ChatInterrupted)
 	}
+}
+
+// A write to a terminal that has closed fails with EIO: that is a hang-up too, not a chat that failed.
+func TestChatWhoseTerminalClosedUnderItIsInterrupted(t *testing.T) {
+	caps := term.Caps{Color: term.ColorTrueColor, Unicode: true, Width: 80, Height: 24, BracketedPaste: true}
+	scr := &testScreen{Inline: render.NewInline(closedTerminal{}, caps, render.WithBracketedPaste(), render.WithBottomAnchor()), frames: make(chan struct{}, 1<<10)}
+	end, err := RunChat(context.Background(), ChatConfig{Screen: scr, Keys: make(chan input.Key), Sizes: make(chan term.Size), Tick: make(chan time.Time),
+		Attach: make(chan ChatAttach), Link: NewChatLink(), Look: defaultLook()})
+	if end != ChatInterrupted || err != nil {
+		t.Fatalf("the terminal closed: the chat ended %q (%v), want %q", end, err, ChatInterrupted)
+	}
+}
+
+// closedTerminal is the terminal after its window closed: every write fails as the system fails it.
+type closedTerminal struct{}
+
+func (closedTerminal) Write([]byte) (int, error) {
+	return 0, &os.PathError{Op: "write", Path: "/dev/pts/9", Err: syscall.EIO}
 }

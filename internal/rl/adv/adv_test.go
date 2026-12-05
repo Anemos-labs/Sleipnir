@@ -183,7 +183,7 @@ func TestAdvantagesSumToZeroWithinRoleGroups(t *testing.T) {
 			var eps []*rl.Episode
 			for i := 0; i < n; i++ {
 				eps = append(eps, mkEp(fmt.Sprintf("t/%d", i), "t",
-					mkAgent("m", "manager", 3+rng.NormFloat64(), 2),
+					mkAgent("m", "reviewer", 3+rng.NormFloat64(), 2),
 					mkAgent("w1", "worker", rng.Float64(), 3),
 					mkAgent("w2", "worker", rng.Float64()*10, 4)))
 			}
@@ -201,7 +201,7 @@ func TestAdvantagesSumToZeroWithinRoleGroups(t *testing.T) {
 					t.Fatalf("%s trial %d: advantages of role %s sum to %v", method, trial, role, sum)
 				}
 			}
-			if len(rep.Groups) != 2 { // manager, worker
+			if len(rep.Groups) != 2 { // reviewer, worker
 				t.Fatalf("groups: %d", len(rep.Groups))
 			}
 		}
@@ -253,7 +253,7 @@ func TestOrderIndependence(t *testing.T) {
 		for task := 0; task < 3; task++ {
 			for i := 0; i < 6; i++ {
 				eps = append(eps, mkEp(fmt.Sprintf("task%d/%d", task, i), fmt.Sprintf("task%d", task),
-					mkAgent("m", "manager", float64(i*task)+0.5*rng.Float64(), 2),
+					mkAgent("m", "reviewer", float64(i*task)+0.5*rng.Float64(), 2),
 					mkAgent("w", "worker", rng.Float64(), 3)))
 			}
 		}
@@ -347,24 +347,24 @@ func TestFlatGroupsSingletonsAndTinyVariance(t *testing.T) {
 }
 
 func TestPerRoleBaselinesKeepRolesApart(t *testing.T) {
-	// The manager's rewards live near 10 with tiny spread; workers near 0. A global
-	// baseline would mark every manager hugely positive and every worker negative.
+	// The reviewer's rewards live near 10 with tiny spread; workers near 0. A global
+	// baseline would mark every reviewer hugely positive and every worker negative.
 	var eps []*rl.Episode
 	for i := 0; i < 6; i++ {
 		eps = append(eps, mkEp(fmt.Sprintf("t/%d", i), "t",
-			mkAgent("m", "manager", 10+float64(i)*0.01, 2),
+			mkAgent("m", "reviewer", 10+float64(i)*0.01, 2),
 			mkAgent("w", "worker", float64(i)*0.2, 3)))
 	}
 	per := DefaultSpec()
 	mustApply(t, eps, per)
 	for _, ep := range eps {
 		if a := ep.Agents[0].Steps[0].Advantage; math.Abs(a) > 2 {
-			t.Errorf("per-role manager advantage %v should be O(1)", a)
+			t.Errorf("per-role reviewer advantage %v should be O(1)", a)
 		}
 	}
 	// Both roles' best episodes are the last ones and both are positive.
 	if eps[5].Agents[0].Steps[0].Advantage <= 0 || eps[5].Agents[1].Steps[0].Advantage <= 0 {
-		t.Error("the best manager and worker must both get positive advantages")
+		t.Error("the best reviewer and worker must both get positive advantages")
 	}
 	glob := DefaultSpec()
 	glob.PerRole = false
@@ -373,7 +373,7 @@ func TestPerRoleBaselinesKeepRolesApart(t *testing.T) {
 		t.Errorf("global baseline should be one group: %+v", rep.Groups)
 	}
 	if a := eps[0].Agents[0].Steps[0].Advantage; a < 0.5 {
-		t.Errorf("a global baseline lets the manager's scale dominate: %v", a)
+		t.Errorf("a global baseline lets the reviewer's scale dominate: %v", a)
 	}
 }
 
@@ -704,10 +704,10 @@ func TestGroupsFunction(t *testing.T) {
 func TestDropFlat(t *testing.T) {
 	flat := workers("flat", 0.5, 0.5, 0.5)
 	live := workers("live", 1, 0)
-	// An episode with a flat worker group but a live manager group has signal.
+	// An episode with a flat worker group but a live reviewer group has signal.
 	mixed := []*rl.Episode{
-		mkEp("mix/0", "mix", mkAgent("m", "manager", 1, 1), mkAgent("w", "worker", 0.5, 1)),
-		mkEp("mix/1", "mix", mkAgent("m", "manager", 0, 1), mkAgent("w", "worker", 0.5, 1)),
+		mkEp("mix/0", "mix", mkAgent("m", "reviewer", 1, 1), mkAgent("w", "worker", 0.5, 1)),
+		mkEp("mix/1", "mix", mkAgent("m", "reviewer", 0, 1), mkAgent("w", "worker", 0.5, 1)),
 	}
 	all := append(append(append([]*rl.Episode{}, flat...), live...), mixed...)
 	s := DefaultSpec()
@@ -808,7 +808,7 @@ func TestApplyScalesToLargeRuns(t *testing.T) {
 	for task := 0; task < 40; task++ {
 		for i := 0; i < 16; i++ {
 			var agents []rl.Agent
-			agents = append(agents, mkAgent("m", "manager", rng.Float64(), 20))
+			agents = append(agents, mkAgent("m", "reviewer", rng.Float64(), 20))
 			for w := 0; w < 5; w++ {
 				agents = append(agents, mkAgent(fmt.Sprintf("w%d", w), "worker", rng.Float64(), 60))
 			}
@@ -915,5 +915,54 @@ func TestSpecStringsAreNormalised(t *testing.T) {
 	rep := mustApply(t, eps, Spec{Method: "  GRPO ", PerRole: true, GroupBy: "Task+Policy"})
 	if rep.Method != MethodGRPO || eps[0].Agents[0].Steps[0].Advantage <= 0 {
 		t.Errorf("spec strings should be case and space insensitive: %+v", rep)
+	}
+}
+
+// A compactor call that the reward package scored at exactly 0 keeps its 0: it is not read as "not scored" and given the agent's mean,
+// which would make a bad patch look as good as its siblings.
+func TestACompactorCallScoredZeroKeepsItsZero(t *testing.T) {
+	mk := func(id string, first, second float64) *rl.Episode {
+		steps := []rl.Step{
+			{ID: id + "-m1", Kind: rl.KindMain, Role: rl.RoleWorker, Trainable: true},
+			{ID: id + "-c1", Kind: rl.KindCompactor, Role: rl.RoleCompactor, Trainable: true, Reward: first, Scored: true},
+			{ID: id + "-c2", Kind: rl.KindCompactor, Role: rl.RoleCompactor, Trainable: true, Reward: second, Scored: true},
+		}
+		return &rl.Episode{ID: id, TaskID: "t", Group: "t@m", Policy: rl.PolicyRef{Model: "m"},
+			Agents: []rl.Agent{{ID: "main", Role: rl.RoleWorker, Steps: steps,
+				Reward: rl.Reward{Components: map[string]float64{"role/compactor": (first + second) / 2}}}}}
+	}
+	a, b := mk("t/0", 0, 0.8), mk("t/1", 0.4, 0.8)
+	if _, err := Apply([]*rl.Episode{a, b}, DefaultSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if adv := a.Agents[0].Steps[1].Advantage; adv >= 0 {
+		t.Errorf("the call scored 0 against a sibling's 0.4 has advantage %v, want negative", adv)
+	}
+	if adv := b.Agents[0].Steps[1].Advantage; adv <= 0 {
+		t.Errorf("the sibling's call has advantage %v, want positive", adv)
+	}
+}
+
+// The siblings of one branch point are one group under the default grouping too: siblings of two points that all failed at one and all
+// passed at the other carry no signal about what they did, only about where they started.
+func TestBranchSiblingsAreGroupedByTheirPoint(t *testing.T) {
+	mk := func(id string, sp int, r float64) *rl.Episode {
+		f := &rl.Fork{Parent: "trunk/0", Savepoint: sp}
+		return &rl.Episode{ID: id, TaskID: "t", Group: rl.ForkGroup("t", f), Fork: f, Policy: rl.PolicyRef{Model: "m"},
+			Agents: []rl.Agent{{ID: "main", Role: rl.RoleWorker, Reward: rl.Reward{Total: r},
+				Steps: []rl.Step{{ID: id + "-m", Kind: rl.KindMain, Role: rl.RoleWorker, Trainable: true}}}}}
+	}
+	eps := []*rl.Episode{mk("t/0", 1, 0), mk("t/1", 1, 0), mk("t/2", 2, 1), mk("t/3", 2, 1)}
+	for _, by := range []string{GroupByTaskPolicy, GroupByTask, GroupByGroup} {
+		spec := DefaultSpec()
+		spec.GroupBy = by
+		if _, err := Apply(eps, spec); err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range eps {
+			if a := e.Agents[0].Steps[0].Advantage; a != 0 {
+				t.Errorf("group by %s: %s has advantage %v from the point it started at", by, e.ID, a)
+			}
+		}
 	}
 }

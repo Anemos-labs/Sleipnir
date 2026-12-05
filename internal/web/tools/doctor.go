@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/catalog"
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider/probe"
 	"github.com/anemos-labs/sleipnir/internal/session"
@@ -57,11 +58,7 @@ func (s *service) handleEndpoints(w http.ResponseWriter, r *http.Request) {
 		seen[mr.String()] = true
 		where := mr.Provider
 		if base, keyEnv, ok := session.ProviderInfo(cfg, mr.Provider); ok {
-			key := "no key"
-			if keyEnv != "" {
-				key = "key from $" + keyEnv
-			}
-			where = fmt.Sprintf("%s (%s, %s)", mr.Provider, config.RedactURL(base), key)
+			where = fmt.Sprintf("%s (%s, %s)", mr.Provider, config.RedactURL(base), catalog.KeyOrigin(keyEnv))
 		}
 		out = append(out, wire.DoctorEndpoint{Ref: mr.String(), Where: runner.Clean(where)})
 	}
@@ -234,7 +231,7 @@ func Verdict(rep *probe.Report) *wire.DoctorVerdict {
 		cache = "partly"
 	}
 	kv := [][2]string{
-		{"streaming", fmt.Sprintf("%s (first byte %s)", yn(f.Streaming), f.TTFB)},
+		{"streaming", probe.StreamingText(f)},
 		{"usage reported", yn(f.UsageReported)},
 		{"exact cost reported", yn(f.CostReported)},
 		{"tool calling", fmt.Sprintf("%s (round trip %s)", yn(f.Tools), yn(f.ToolRoundTrip))},

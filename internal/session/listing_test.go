@@ -66,11 +66,12 @@ func TestSummarizeReadsWhatAListingShows(t *testing.T) {
 		[3]any{"agent.spawn", "be-1", map[string]any{}},
 		[3]any{"session.end", "", map[string]any{"cost_usd": 0.5, "reason": "exit"}},
 		[3]any{"session.start", "", map[string]any{"model": "m-2"}},
+		[3]any{"perm.state", "", map[string]any{"mode": "bypass", "git": "local"}},
 		[3]any{"session.end", "", map[string]any{"cost_usd": 1.25, "reason": "interrupted"}},
 	)
 	s := Summarize(filepath.Join(dir, "events.jsonl"))
-	if s.Model != "m-2" || s.CostUSD != 1.25 {
-		t.Errorf("the last run's model and cost: %q %v", s.Model, s.CostUSD)
+	if s.Model != "m-2" || s.CostUSD != 1.25 || s.Mode != "bypass" {
+		t.Errorf("the last run's model, cost and mode: %q %v %q", s.Model, s.CostUSD, s.Mode)
 	}
 	if s.First != "fix the failing test" {
 		t.Errorf("the first prompt a person typed, on one line: %q", s.First)
@@ -78,7 +79,7 @@ func TestSummarizeReadsWhatAListingShows(t *testing.T) {
 	if s.Cwd != "/p/sub" || s.Root != "/p" || s.Agents != 2 || s.EndReason != "interrupted" || s.Open {
 		t.Errorf("summary: %+v", s)
 	}
-	if !s.Started.Equal(t0) || !s.Last.Equal(t0.Add(8*time.Second)) {
+	if !s.Started.Equal(t0) || !s.Last.Equal(t0.Add(9*time.Second)) {
 		t.Errorf("times: %v %v", s.Started, s.Last)
 	}
 	if s := Summarize(filepath.Join(dir, "none.jsonl")); !reflect.DeepEqual(s, Summary{}) {
@@ -86,14 +87,14 @@ func TestSummarizeReadsWhatAListingShows(t *testing.T) {
 	}
 }
 
-// A run that wrote no session.end (it is still running, or its process died) costs what its responses report: a 15-hour team run on a
+// A run that wrote no session.end (it is still running, or its process died) costs what its responses report: a 15-hour run on a
 // ChatGPT plan reads as the plan's figure, not $0.00, and a run resumed after one that ended adds its responses to that end's figures.
-// The agents are the team's: the harness's own writers and its mailman are none of them.
+// The agents are the session's: the harness's own writers, and the mailman of an older release's log, are none of them.
 func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	dir := t.TempDir()
 	t0 := time.Date(2026, 10, 15, 0, 37, 0, 0, time.UTC)
 	writeLog(t, dir, t0, t0,
-		[3]any{"session.start", "", map[string]any{"model": "gpt-6-luna", "mailman": true}},
+		[3]any{"session.start", "", map[string]any{"model": "gpt-6-luna"}},
 		[3]any{"agent.spawn", "swarm", map[string]any{"id": "mm-1", "role": "mailman", "service": true}},
 		[3]any{"model.response", "mgr", map[string]any{"cost_usd": 0, "list_usd": 1.25}},
 		[3]any{"model.response", "be-1", map[string]any{"cost_usd": 0.5}},
@@ -108,8 +109,8 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	if !s.Open || s.CostUSD != 0.5 || s.ListUSD != 2 || !s.Plan {
 		t.Errorf("an open run: cost %v, list %v, plan %v, open %v", s.CostUSD, s.ListUSD, s.Plan, s.Open)
 	}
-	if s.Agents != 3 || !s.Mailman {
-		t.Errorf("agents %d (want mgr, be-1, fe-1), mailman %v", s.Agents, s.Mailman)
+	if s.Agents != 3 {
+		t.Errorf("agents %d (want mgr, be-1, fe-1)", s.Agents)
 	}
 	writeLog(t, dir, t0, t0,
 		[3]any{"session.start", "", map[string]any{"model": "m"}},
@@ -118,8 +119,8 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 		[3]any{"session.start", "", map[string]any{"model": "m"}},
 		[3]any{"model.response", "mgr", map[string]any{"cost_usd": 0.25}},
 	)
-	if s := Summarize(filepath.Join(dir, "events.jsonl")); s.CostUSD != 1.75 || s.Plan || s.Mailman {
-		t.Errorf("a resumed run: the end's figure and the responses after it: %v (plan %v, mailman %v)", s.CostUSD, s.Plan, s.Mailman)
+	if s := Summarize(filepath.Join(dir, "events.jsonl")); s.CostUSD != 1.75 || s.Plan {
+		t.Errorf("a resumed run: the end's figure and the responses after it: %v (plan %v)", s.CostUSD, s.Plan)
 	}
 	writeLog(t, dir, t0, t0,
 		[3]any{"session.start", "", map[string]any{"model": "m"}},
@@ -128,27 +129,6 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	)
 	if s := Summarize(filepath.Join(dir, "events.jsonl")); s.CostUSD != 0.3 {
 		t.Errorf("an ended run: its session.end says what it cost: %v", s.CostUSD)
-	}
-}
-
-func TestIntegrationIsReadFromTheLog(t *testing.T) {
-	dir := t.TempDir()
-	t0 := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
-	writeLog(t, dir, t0, t0,
-		[3]any{"session.start", "", map[string]any{"model": "m"}},
-		[3]any{"session.isolation", "", map[string]any{"version": 1, "base": "abc123", "commit": false}},
-		[3]any{"swarm.integration", "", map[string]any{"branch": "sleipnir/x/_integration", "applied": false, "reason": "the checkout has changes of its own"}},
-	)
-	in := Summarize(filepath.Join(dir, "events.jsonl")).Integration
-	if in == nil || in.Applied || !strings.Contains(in.Message, "NOT applied") || in.Hint != "git diff --binary abc123 sleipnir/x/_integration | git apply --3way" {
-		t.Fatalf("not applied: %+v", in)
-	}
-	writeLog(t, dir, t0, t0,
-		[3]any{"session.isolation", "", map[string]any{"version": 1, "base": "abc123", "commit": true}},
-		[3]any{"swarm.integration", "", map[string]any{"branch": "b", "applied": true, "committed": true}},
-	)
-	if in := Summarize(filepath.Join(dir, "events.jsonl")).Integration; in == nil || !in.Applied || !in.Committed || in.Hint != "" {
-		t.Fatalf("applied: %+v", in)
 	}
 }
 

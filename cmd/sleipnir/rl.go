@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -35,7 +37,7 @@ const rlUsage = `usage: sleipnir rl <command> [flags] [args]
 The harness is an RL environment: it runs a policy on tasks, verifies the result
 in a clean checkout, scores it, and writes trainer-ready data (docs/TRAINING-DATA.md).
 
-  taskgen    make tasks from git history, compose swarm tasks, generate recall tasks or mutations
+  taskgen    make tasks from git history, compose multi-part tasks, generate recall tasks or mutations
   tasks      validate, filter, split and check task files
   rollout    run G samples per task with a policy and write a run directory
   branch     continue a finished long rollout from its savepoints, K times each
@@ -113,7 +115,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	statsPath := fs.String("stats", "", "also write the export statistics as JSON to this file")
 	method := fs.String("advantage", "", "grpo | rloo | broadcast | anchor | none (default: grpo for steps, tokens and groups; none for the rest)")
 	groupBy := fs.String("group-by", adv.GroupByTaskPolicy, "advantage baseline group: task | task+policy | group")
-	roles := fs.String("roles", "", "comma-separated roles to keep (worker, manager, reviewer, compactor, mailman); empty keeps all")
+	roles := fs.String("roles", "", "comma-separated roles to keep (worker: the main agent and writing child agents, readonly: read-only child agents, compactor); empty keeps all")
 	minReward := fs.Float64("min-reward", 0, "sft, dpo and kto: smallest episode reward that counts as a positive example")
 	topK := fs.Int("top-k", 0, "sft: keep the K best episodes per task (0 keeps all that qualify); with --select best, per group (0 means 1)")
 	selectEp := fs.String("select", export.SelectAll, "sft: all (every verified episode, --top-k by reward) | best (the best verified episode of each group by the best-of-n ranking)")
@@ -134,7 +136,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	var drops, excludes, roleTeachers multiFlag
 	fs.Var(&drops, "drop", "drop rule for the training formats, repeatable: a preset (ds-frontend: the steps a deepseek model wrote doing front-end work) or conditions such as 'name=N;models=GLOB,...;roles=R,...;edits-ui', also tags, task-ids and providers (docs/TRAINING-DATA.md)")
 	fs.Var(&excludes, "exclude", "file of rollouts to leave out of every format, one per line (a sample directory, or its path from the run directory's parent or from the run directory, e.g. job/task/3), repeatable")
-	fs.Var(&roleTeachers, "role-teacher", "ROLE=MODEL[,MODEL...]: steps of that role, and the compactor and mailman calls of its agents, may only come from these models (globs), trainable or not; repeatable")
+	fs.Var(&roleTeachers, "role-teacher", "ROLE=MODEL[,MODEL...]: steps of that role, and the compactor calls of its agents, may only come from these models (globs), trainable or not; repeatable")
 	tasksFile := fs.String("tasks", "", "tasks file whose tags are given to episodes that recorded none (older runs); without it, each rollout's task.json")
 	maxSamples := fs.Int("max-samples", 0, "stop after this many records (0: no limit)")
 	split := fs.String("split", "", "assign whole repositories to splits, e.g. train:0.9,val:0.1")
@@ -142,7 +144,7 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 	pack := fs.Bool("pack", false, "tokens and sft: pack an agent's segment into one sequence when its token traces chain")
 	systemRole := fs.String("system-role", "", "wire role of the system prompt (default: system)")
 	noRedact := fs.Bool("no-redact", false, "do not redact secrets and personal data (only for data that never leaves your machine)")
-	salt := fs.String("redact-salt", "", "salt of the redaction tokens; equal secrets get equal tokens per salt")
+	salt := fs.String("redact-salt", "", "salt of the redaction tokens; equal secrets get equal tokens per salt (default: a random salt made once and kept in <state>/redact-salt)")
 	paths, err := parseInterspersed(fs, args)
 	if err != nil {
 		return err
@@ -226,6 +228,15 @@ func rlExport(_ context.Context, args []string, stdout, stderr io.Writer) error 
 		o.Advantage = adv.GRPOFunc(spec)
 	}
 	if !*noRedact {
+		if *salt == "" {
+			// without a salt a token is the hash of the secret alone: whoever guesses an email confirms it by hashing it, and
+			// tokens join across everyone's exports. The person's own salt keeps their exports reproducible and others out.
+			s, err := defaultRedactSalt(stateDir(userHome()))
+			if err != nil {
+				return fmt.Errorf("rl export: the redaction salt: %w (give one with --redact-salt)", err)
+			}
+			*salt = s
+		}
 		rc := redact.Config{Salt: *salt}
 		if err := rc.Validate(); err != nil {
 			return fmt.Errorf("rl export: %w", err)
@@ -834,4 +845,43 @@ func (t termText) Write(p []byte) (int, error) {
 		return 0, err
 	}
 	return len(p), nil
+}
+
+// defaultRedactSalt is the person's redaction salt, kept in <state>/redact-salt: 32 random bytes as hex, made the first time and
+// read after (readable by the person only). Equal secrets get equal tokens in every export of theirs, and no one without the
+// file can tell which secret a token stands for by hashing guesses.
+func defaultRedactSalt(state string) (string, error) {
+	path := filepath.Join(state, "redact-salt")
+	if b, err := os.ReadFile(path); err == nil {
+		if s := strings.TrimSpace(string(b)); len(s) >= 32 {
+			return s, nil
+		}
+		return "", fmt.Errorf("%s is not a salt this program made", path)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.MkdirAll(state, 0o700); err != nil {
+		return "", err
+	}
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if errors.Is(err, os.ErrExist) {
+		return defaultRedactSalt(state) // another export made it a moment ago
+	}
+	if err != nil {
+		return "", err
+	}
+	s := hex.EncodeToString(buf)
+	_, werr := f.WriteString(s + "\n")
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(path)
+		return "", werr
+	}
+	return s, nil
 }

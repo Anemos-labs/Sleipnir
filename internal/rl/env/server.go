@@ -391,8 +391,6 @@ type RolloutRequest struct {
 	Policy PolicyRequest   `json:"policy"`
 	// Group is the number of samples (default 1).
 	Group int `json:"group"`
-	// Swarm is true, false or {"agents": N}.
-	Swarm json.RawMessage `json:"swarm,omitempty"`
 	// Rewards names a rewards file relative to the server's rewards directory.
 	Rewards     string            `json:"rewards,omitempty"`
 	Capture     bool              `json:"capture,omitempty"`
@@ -562,28 +560,6 @@ func resolveUnder(root, rel string) (string, error) {
 	return p, nil
 }
 
-func parseSwarm(raw json.RawMessage) (swarm bool, agents int, err error) {
-	raw = bytes.TrimSpace(raw)
-	if len(raw) == 0 || string(raw) == "null" || string(raw) == "false" {
-		return false, 0, nil
-	}
-	if string(raw) == "true" {
-		return true, 0, nil
-	}
-	var o struct {
-		Agents int `json:"agents"`
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&o); err != nil {
-		return false, 0, fmt.Errorf(`"swarm" must be true, false or {"agents": N}: %v`, err)
-	}
-	if o.Agents < 0 || o.Agents > 256 {
-		return false, 0, errors.New(`"swarm.agents" is out of range`)
-	}
-	return true, o.Agents, nil
-}
-
 // streamLine is one NDJSON line of the response.
 type streamLine struct {
 	Type     string          `json:"type"`
@@ -647,11 +623,6 @@ func (s *Server) handleRollouts(w http.ResponseWriter, r *http.Request) {
 	}
 	if code, err := s.checkPolicy(req.Policy); err != nil {
 		httpError(w, code, err.Error())
-		return
-	}
-	swarm, agents, err := parseSwarm(req.Swarm)
-	if err != nil {
-		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	runID := req.RunID
@@ -752,7 +723,7 @@ func (s *Server) handleRollouts(w http.ResponseWriter, r *http.Request) {
 		Policy: PolicySpec{
 			Model: req.Policy.Model, BaseURL: req.Policy.BaseURL, APIKeyEnv: req.Policy.APIKeyEnv, Sampling: req.Policy.Sampling,
 		},
-		Capture: req.Capture, Swarm: swarm, Agents: agents, RoleModels: policyRoleModels(req.RoleModels), TargetPrice: req.TargetPrice,
+		Capture: req.Capture, RoleModels: policyRoleModels(req.RoleModels), TargetPrice: req.TargetPrice,
 		Seed: req.Seed, Force: req.Force, Budget: s.o.Budget,
 	}
 	if req.Rewards != "" {

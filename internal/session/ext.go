@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/agentdefs"
@@ -17,11 +16,11 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/skills"
 	"github.com/anemos-labs/sleipnir/internal/skills/builtin"
 	"github.com/anemos-labs/sleipnir/internal/skills/mdfile"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
-// Extensions are the user-written parts of a harness: skills and role
+// Extensions are the user-written parts of a harness: skills, commands and agent
 // definitions (markdown files), discovered once when the session starts. They are
 // snapshots: what an agent writes into .sleipnir/ mid-session changes nothing
 // until the next session, and the permission engine asks before it writes there
@@ -30,7 +29,7 @@ type extensions struct {
 	skills   *skills.Catalog
 	commands *commands.Registry
 	defs     []agentdefs.Def
-	roles    swarm.Roles
+	// profiles are the definitions' permission profiles, by definition name (agentdefs.Def.Profile).
 	profiles map[string]perm.RoleProfile
 	warnings []string
 	// shipped are the directories of code the harness itself ships (the built-in skills), for the permission engine.
@@ -55,7 +54,7 @@ func builtinSkills(home string, on bool, warnings *[]string) []skills.Extra {
 	return []skills.Extra{e}
 }
 
-// loadExtensions discovers skills and role definitions. Repository-supplied ones
+// loadExtensions discovers skills, commands and agent definitions. Repository-supplied ones
 // are read only when the project is trusted.
 func (s *Session) loadExtensions() {
 	o := s.opts
@@ -102,37 +101,11 @@ func (s *Session) loadExtensions() {
 		ext.warnings = append(ext.warnings, "commands: "+w.String())
 	}
 
-	roles := swarm.Roles{}
-	for n, r := range o.Roles {
-		roles[n] = r
-	}
-	if o.Roles == nil {
-		roles = swarm.BuiltinRoles()
-		for _, r := range plugin.WorkerRoles { // a built-in worker role whose plugin is off is not in the team
-			if !s.pluginOn(plugin.RolePrefix + r) {
-				delete(roles, r)
-			}
-		}
-	}
-	if !o.Swarm {
-		ext.roles = roles
-		return
-	}
-	var shorts []string
-	for _, r := range roles {
-		shorts = append(shorts, r.Short)
-	}
-	reserved := roles.Names()
-	if s.mailmanOn() {
-		// The harness's own role: a project cannot define an agent under its name (or its
-		// id prefix), which the harness would then treat as the mailman.
-		reserved = append(reserved, swarm.MailmanRoleName)
-		shorts = append(shorts, swarm.MailmanRole().Short)
-	}
-	sort.Strings(shorts)
+	// Agent definitions: named briefs a child agent can be started from. A definition may not take the name of a role the
+	// session's own agents run under, whose permission profile it would otherwise share.
 	defOpts := agentdefs.Opts{
 		Root: o.Root, Home: o.Home, TrustProject: o.TrustProject, Extra: s.externalDirs("agents"),
-		Reserved: reserved, ReservedShorts: shorts,
+		Reserved: []string{RootAgent, agentRole, tree.ReadOnlyRole},
 	}
 	if !s.pluginOn(plugin.Agents) {
 		defOpts.Root, defOpts.Home, defOpts.Extra = "", emptyDir(s), nil
@@ -143,31 +116,19 @@ func (s *Session) loadExtensions() {
 	}
 	ext.defs = defs
 	for _, d := range defs {
-		roles[d.Name] = swarm.Role(d.ToRole())
 		if p := d.Profile(); p.Mode != "" || len(p.Deny) > 0 || len(p.Allow) > 0 || len(p.Ask) > 0 {
 			ext.profiles[d.Name] = p
 		}
 	}
-	if m, ok := roles["manager"]; ok && len(defs) > 0 {
-		m.Pin += managerRoleList(defs)
-		roles["manager"] = m
-	}
-	ext.roles = roles
 }
 
-// managerRoleList tells the manager which project-defined roles it can spawn. It
-// goes into the manager's own role pin, so the shared layers stay identical for
-// everyone else.
-func managerRoleList(defs []agentdefs.Def) string {
-	var b strings.Builder
-	b.WriteString("\n\nRoles this project defines (spawn them like the built-in ones):")
-	for _, d := range defs {
-		fmt.Fprintf(&b, "\n- %s: %s", d.Name, d.Description)
-		if d.ReadOnly {
-			b.WriteString(" (read-only)")
-		}
+// Definitions returns the agent definitions loaded at start (.claude/agents/*.md, .sleipnir/agents/*.md and the plugins'), sorted
+// by name; nil when there are none or the agents plugin is off. The slice is a copy.
+func (s *Session) Definitions() []agentdefs.Def {
+	if s.ext == nil {
+		return nil
 	}
-	return b.String()
+	return append([]agentdefs.Def(nil), s.ext.defs...)
 }
 
 // skillsSegment is the skills listing as a shared-layer segment; empty when

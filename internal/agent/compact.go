@@ -36,10 +36,6 @@ type compactionState struct {
 // cancellation with the agent or the run it was started for.
 const compactionJobTimeout = 3 * time.Minute
 
-// UnverifiedPrefix starts the text of every promotion handed to OnPromote: the board
-// shows a proposal as it is written, and what a compactor proposes is unverified.
-const UnverifiedPrefix = "(unverified) "
-
 // readyPatch is a validated patch computed against a snapshot. It is committed
 // with a compare-and-swap on the thread epoch, so the agent keeps running while
 // the compactor thinks, and turns appended in the meantime survive the commit
@@ -87,7 +83,7 @@ func (a *Agent) boundary(ctx context.Context) {
 
 	// Append-only growth is preserved by commit. Use a beneficial ready patch
 	// before considering staleness; discarding it first can starve compaction on
-	// busy workers. Staleness still expires patches that cannot repay a commit.
+	// busy agents. Staleness still expires patches that cannot repay a commit.
 	if rp != nil {
 		a.mu.Lock()
 		canCommit := a.cfg.Planner.ShouldCommit(st, a.outcomeLocked(rp)).Yes
@@ -108,11 +104,24 @@ func (a *Agent) boundary(ctx context.Context) {
 	}
 	if running || cooling {
 		// Safety net: a prompt about to blow the window cannot wait for a
-		// background job that may never land.
-		if a.overWindow(st) && !running {
+		// background job that may never land. The fold makes that job's patch stale,
+		// so the job is cancelled first rather than left to ask its endpoint for a
+		// patch that can no longer commit.
+		if a.overWindow(st) {
+			if running {
+				a.cancelCompaction()
+			}
 			a.overWindowCompact(ctx, st)
 		}
 		return
+	}
+	if a.overWindow(st) {
+		// The safety net folds first: a compactor started on the thread it is about to rewrite would write a patch that can only be
+		// rejected as stale, a request paid for nothing. What is left afterwards is planned as usual.
+		a.overWindowCompact(ctx, st)
+		a.mu.Lock()
+		st = a.plannerStateLocked()
+		a.mu.Unlock()
 	}
 	d := a.cfg.Planner.ShouldStart(st)
 	// A model compaction needs something to fold: at least two units beyond the
@@ -150,9 +159,6 @@ func (a *Agent) boundary(ctx context.Context) {
 				}
 			}
 		}
-	}
-	if a.overWindow(st) {
-		a.overWindowCompact(ctx, st)
 	}
 }
 
@@ -231,7 +237,9 @@ func (a *Agent) plannerStateLocked() kv.State {
 	if !explicit {
 		write = 1 // engines with automatic prefix caching charge no write premium
 	}
-	pol := a.cfg.ApplyPolicy
+	// The masking the planner counts is the masking a commit may do: the same policy, its keep target included (applyPolicy),
+	// or the planner plans masks that MaskOnly then refuses.
+	pol := a.applyPolicy()
 	pol.Caps = caps
 	// The agent knows the step cap of this run, when it has one (a run whose windows
 	// go on while it makes progress has none until its last); beyond that it has no
@@ -247,7 +255,17 @@ func (a *Agent) plannerStateLocked() kv.State {
 			remaining = 1
 		}
 	}
+	var forkIn, forkOut float64
+	if c := a.cfg.Compactor; c != nil && !a.cfg.CompactorHealth.Benched() {
+		// The compactor model is asked while the thread fits its window (compactorFor): price its call as what it is.
+		if win := a.cfg.CompactorModel.ContextTokens; win > 0 && prefix+notes+spine+thread < win*3/4 {
+			if agentIn, cp := a.cfg.Model.Price.InputPerM, a.cfg.CompactorModel.Price; agentIn > 0 && cp.InputPerM > 0 {
+				forkIn, forkOut = cp.InputPerM/agentIn, cp.OutputPerM/agentIn
+			}
+		}
+	}
 	return kv.State{
+		ForkIn: forkIn, ForkOut: forkOut,
 		PrefixTokens: prefix, NotesTokens: notes, SpineTokens: spine,
 		ThreadTokens: thread, PromptTokens: prefix + notes + spine + thread,
 		ContextWindow: a.cfg.Model.ContextTokens, WindowGuessed: a.cfg.Model.WindowGuessed, Warm: a.isWarmLocked(a.cfg.Now()),
@@ -324,12 +342,15 @@ func (a *Agent) startCompaction(ctx context.Context, reason string) {
 			}()
 			rp, err = a.propose(jobCtx, snap, reason)
 		}()
+		cancelled := err != nil && errors.Is(jobCtx.Err(), context.Canceled) // the safety net or the run's end stopped it: no failure of the compactor
 		a.mu.Lock()
 		a.comp.running = false
 		a.comp.cancel = nil
 		if err != nil {
-			a.comp.failures++
-			a.comp.failedAt = a.cfg.Now()
+			if !cancelled {
+				a.comp.failures++
+				a.comp.failedAt = a.cfg.Now()
+			}
 		} else {
 			rp.atReq = a.reqN
 			a.comp.ready = rp
@@ -337,7 +358,11 @@ func (a *Agent) startCompaction(ctx context.Context, reason string) {
 		}
 		a.mu.Unlock()
 		if err != nil {
-			a.emit(events.TypeCompactReject, map[string]any{"reason": err.Error(), "stage": "propose"})
+			stage := "propose"
+			if cancelled {
+				stage = "cancelled"
+			}
+			a.emit(events.TypeCompactReject, map[string]any{"reason": err.Error(), "stage": stage})
 		}
 	}
 	if a.cfg.BlockingCompaction {
@@ -439,9 +464,7 @@ func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus s
 		w := model.Price.Weights()
 		rp.itc = float64(resp.Usage.InputTokens) + w.Read*float64(resp.Usage.CacheReadTokens) +
 			w.Write5m*float64(resp.Usage.CacheWriteTokens()) + float64(resp.Usage.OutputTokens)*w.Output
-		// Only what the model said, never its reasoning: a thinking block that
-		// drafts a JSON shape must not be mistaken for the answer.
-		patch, err = kv.ParsePatch(kv.AnswerText(resp.Turn))
+		patch, err = kv.ParsePatch(patchText(resp.Turn))
 		if calls := len(resp.Turn.ToolCalls()); calls > 0 {
 			// The call is never run. When the text holds a patch it is judged like any other (some models call a tool in the same
 			// reply: 20 of one model's 127 compactions on a benchmark were refused for it with a valid patch in them); when it does
@@ -455,10 +478,15 @@ func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus s
 	}
 	var res *kv.ApplyResult
 	if err == nil {
-		res, err = kv.Apply(&snap, patch, a.est, pol)
+		res, err = a.applyModelPatch(&snap, patch, pol)
 	}
 	if byCompactor && answered {
 		a.noteCompactor(model.ID, gen, err == nil)
+	}
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) && !answered { // a deadline still falls back: the job ran out of time
+		// The job was cancelled (the safety net folded the thread, or the run ended): its patch would be stale, and parking one
+		// would hold the next compaction off until it was rejected. Nothing is proposed.
+		return nil, ctx.Err()
 	}
 	if err != nil {
 		// Fallback: deterministic compaction. Never leave the agent stuck with a
@@ -487,6 +515,43 @@ func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus s
 		"fallback": rp.fallback, "warnings": res.Warnings, "cost_ite": rp.itc,
 	})
 	return rp, nil
+}
+
+// patchText is the text a compactor's reply is read from: what the model said, never its reasoning, where a drafted shape must not be
+// mistaken for the answer. A reply that says nothing and whose reasoning is a JSON object from its first character is one whose
+// endpoint filed the answer under reasoning: it is the answer.
+func patchText(t core.Turn) string {
+	said := kv.AnswerText(t)
+	if strings.TrimSpace(said) != "" {
+		return said
+	}
+	var b strings.Builder
+	for _, bl := range t.Blocks {
+		if bl.Kind == core.BlockThinking {
+			b.WriteString(bl.Text)
+		}
+	}
+	if strings.HasPrefix(strings.TrimSpace(b.String()), "{") {
+		return b.String()
+	}
+	return said
+}
+
+// applyModelPatch computes a model's patch. One that keeps half as much again as it was given room for would be
+// followed by the next compaction at once: its summary and notes stay, and the thread is cut where the harness would cut it.
+func (a *Agent) applyModelPatch(snap *kv.Stack, patch *kv.Patch, pol kv.ApplyPolicy) (*kv.ApplyResult, error) {
+	res, err := kv.Apply(snap, patch, a.est, pol)
+	if err != nil || pol.KeepTarget <= 0 || res.RetainedTokens <= pol.KeepTarget*3/2 {
+		return res, err
+	}
+	cut := *patch
+	cut.KeepFrom = kv.MechanicalPatch(snap, a.est, pol.KeepTarget, pol).KeepFrom
+	if r, cerr := kv.Apply(snap, &cut, a.est, pol); cerr == nil && r.RetainedTokens < res.RetainedTokens {
+		r.Warnings = append(r.Warnings, "the patch kept more than it had room for: more was folded")
+		*patch = cut
+		return r, nil
+	}
+	return res, nil
 }
 
 // compactorFor picks who writes the patch for snap: the session's compactor model while the thread fits its
@@ -536,6 +601,9 @@ func (a *Agent) account(resp *provider.Response, label string, model cost.Model)
 	a.planUsed = a.planUsed || model.Plan
 	delete(a.pendingRequests, label)
 	a.mu.Unlock()
+	if sp, ok := a.cfg.Sink.(SpendSink); ok {
+		sp.Spent(a.cfg.ID)
+	}
 	a.emit(events.TypeModelResponse, a.responsePayload(withList(map[string]any{
 		"req": label, "id": resp.ID, "model": resp.Model, "usage": resp.Usage, "cost_usd": usd,
 		"hit_ratio": resp.Usage.HitRatio(), "side": true, "stop": resp.Stop,
@@ -625,15 +693,6 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		if !l.Empty() {
 			_, _ = a.trainingPut([]byte(l.Text()))
 		}
-	}
-	if len(res.Proposals) > 0 && a.cfg.OnPromote != nil {
-		// What the board shows is the text, so the proposal says what it is in it.
-		props := make([]kv.Promotion, len(res.Proposals))
-		for i, p := range res.Proposals {
-			p.Text = UnverifiedPrefix + p.Text
-			props[i] = p
-		}
-		a.cfg.OnPromote(a.cfg.ID, props)
 	}
 	a.cfg.Sink.Notice(a.cfg.ID, "info", compactNotice(res.RemovedTurns, res.MaskedResults, res.SnapTokens, res.SpineAdded+res.RetainedTokens))
 	a.saveSnapshot()

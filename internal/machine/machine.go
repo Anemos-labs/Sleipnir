@@ -1,6 +1,6 @@
 // Package machine shares the computer the harness runs on between its agents and the person using it.
 //
-// A team of agents runs many commands at once, and the build and test tools they call size themselves for a machine of their
+// A tree of agents runs many commands at once, and the build and test tools they call size themselves for a machine of their
 // own: each compiler, test runner or bundler starts one worker per core and takes the memory it finds. Eight agents building at
 // once on one machine then ask for eight times its cores and more memory than it has, and the machine stops answering. A Budget
 // keeps the commands of every agent, of every Sleipnir process of the same user, inside one share of the machine:
@@ -285,8 +285,8 @@ func (b *Budget) Admit(ctx context.Context, heavy bool, waiting func(string)) (A
 	return b.AdmitAs(ctx, heavy, "", waiting)
 }
 
-// AdmitAs is Admit for a command that who describes ("be-2: go test"): while it holds its slot, a command that waits for
-// one is told who holds the slots and for how long, where Admit's waiting line said only that they were taken. A manager whose
+// AdmitAs is Admit for a command that who describes ("parser-2: go test"): while it holds its slot, a command that waits for
+// one is told who holds the slots and for how long, where Admit's waiting line said only that they were taken. An agent whose
 // 0.05-second command waited 63 seconds behind "1 heavy commands ... already run on this machine" could not tell whose they were.
 func (b *Budget) AdmitAs(ctx context.Context, heavy bool, who string, waiting func(string)) (Admission, error) {
 	if b == nil || !heavy {

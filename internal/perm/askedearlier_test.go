@@ -1,7 +1,6 @@
 package perm
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -139,36 +138,27 @@ func TestAResetDuringAQuestionKeepsTheRecordCleared(t *testing.T) {
 	}
 }
 
-// The person's refusal wins over the manager: a routine question the person refused is not handed to the delegate again, and the
-// repeat is recorded as one decision, with no question.
-func TestARefusalByThePersonIsNotDelegatedAgain(t *testing.T) {
+// A question the person refused is not put again: the repeat is answered with the refusal and recorded as one decision, with no
+// question.
+func TestARefusalByThePersonIsNotAskedAgain(t *testing.T) {
 	f := newFixture(t)
 	trees := filepath.Join(f.base, "cache", "wt", "s1")
 	wt := filepath.Join(trees, "be-1")
 	if err := os.MkdirAll(filepath.Join(wt, "tools"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	delegated := 0
 	l := &auditLog{}
 	rec := &promptRecorder{answer: func(int, Request) Decision { return Decision{Reason: "denied by user"} }}
-	e := f.engine(t, Config{Mode: ModeAcceptEdits, TreeParents: []string{trees}, Audit: l.add, Prompter: rec.prompt,
-		Delegate: func(context.Context, Request) (Decision, string) {
-			delegated++
-			if delegated == 1 {
-				return Decision{}, "" // passed on to the person
-			}
-			return Decision{Allow: true, Reason: "approved by the manager"}, "manager"
-		},
-	})
+	e := f.engine(t, Config{Mode: ModeAcceptEdits, TreeParents: []string{trees}, Audit: l.add, Prompter: rec.prompt})
 	e.Confine("be-1", wt)
 	req := Request{Agent: "be-1", Role: "backend", Tool: "Bash", Command: "python3 tools/gen.py", Cwd: wt, Summary: "bash"}
-	if d := e.Check(bg, req); d.Allow || delegated != 1 || rec.count() != 1 {
-		t.Fatalf("first question: %+v; delegated %d, prompts %d", d, delegated, rec.count())
+	if d := e.Check(bg, req); d.Allow || rec.count() != 1 {
+		t.Fatalf("first question: %+v; prompts %d", d, rec.count())
 	}
 	before := len(l.kinds())
 	d := e.Check(bg, req)
-	if d.Allow || !strings.HasPrefix(d.Reason, askedEarlier) || delegated != 1 || rec.count() != 1 {
-		t.Fatalf("repeat: %+v; delegated %d, prompts %d", d, delegated, rec.count())
+	if d.Allow || !strings.HasPrefix(d.Reason, askedEarlier) || rec.count() != 1 {
+		t.Fatalf("repeat: %+v; prompts %d", d, rec.count())
 	}
 	if got := l.kinds()[before:]; !sameStrings(got, []string{"decide:policy"}) {
 		t.Errorf("the repeat's audit trail is %v, want one decision by policy", got)

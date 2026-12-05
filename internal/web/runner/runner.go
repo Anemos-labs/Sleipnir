@@ -12,7 +12,7 @@
 // Linux. A command whose arguments name an endpoint or a key variable of their own (--base-url, --api-key-env, --policy-host,
 // --policy-key-env, --allow-insecure-http) gets no key at all and needs a confirmation. Each command's mode decides: "run" and "net"
 // run, "priv" needs a confirmation for the exact argument vector, "server" runs until it is stopped, "tty_only" is refused with the
-// sentence that names the page's equivalent; the flags that widen what a run may do (--allow, --trust-project, --verify,
+// sentence that names the page's equivalent; the flags that widen what a run may do (--allow, --trust-project,
 // --no-net-isolation, --pass-env, --set-env, a bypass or yolo mode, a listen address that is not loopback) make it "priv".
 //
 // # Output

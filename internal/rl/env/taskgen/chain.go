@@ -32,7 +32,7 @@ import (
 //
 // A chain is a run of pull requests merged one after another on a branch's
 // first-parent history. Its task starts before the first and asks for all of
-// them, their texts given in order as milestones; a team of agents works on it
+// them, their texts given in order as milestones; an agent and its children work on it
 // for hours. The whole-suite scorer gives it a dense score: the unit of
 // milestone k holds the tests that pass for good once pull request k is in,
 // weighted by the lines that pull request changed outside the tests.
@@ -188,7 +188,7 @@ type ChainCheck struct {
 	Dropped int `json:"dropped"`
 }
 
-// FromChains turns each chain of repoPath into a long swarm task:
+// FromChains turns each chain of repoPath into a long task of several parts (kind tree):
 //
 //   - the start is the first commit's first parent, and every commit's first
 //     parent must be the commit before it;
@@ -205,8 +205,8 @@ type ChainCheck struct {
 //     tests that pull request k makes pass for good, weighted by the lines it
 //     changed outside the tests, and the tests that pass at every step are
 //     guards;
-//   - the team is a swarm of two to six workers and the wall-clock budget six
-//     to twelve hours, both growing with the chain.
+//   - team.agents bounds the child agents running at once at two to six and the
+//     wall-clock budget is six to twelve hours, both growing with the chain.
 //
 // Each task is then checked as it will be scored: the start must score 0, the
 // state after pull request k the cumulative weight of the milestones up to k
@@ -587,11 +587,11 @@ func buildChain(ctx context.Context, r *repo, repoDir, repoName string, ch Chain
 	}
 	t := &rl.Task{
 		ID:     opts.IDPrefix + "-" + ch.ID,
-		Kind:   rl.TaskSwarm,
+		Kind:   rl.TaskTree,
 		Repo:   rl.RepoSpec{Path: repoDir, Commit: start, License: license},
 		Setup:  setup,
 		Prompt: BuildChainPrompt(milestones),
-		Team:   rl.Team{Mode: "swarm", Agents: chainAgents(n)},
+		Team:   rl.Team{Mode: rl.ModeTree, Agents: chainAgents(n)},
 		Verifier: rl.Verifier{
 			Hidden: hiddenRefs, Protected: protected,
 		},
@@ -914,11 +914,11 @@ func BuildChainPrompt(milestones []string) string {
 	return b.String()
 }
 
-// chainAgents is the team's size for a chain of prs pull requests: one worker
-// fewer than pull requests, 2 to 6.
+// chainAgents is the child agents a rollout runs at once for a chain of prs pull
+// requests: one fewer than pull requests, 2 to 6.
 func chainAgents(prs int) int { return clamp(prs-1, 2, 6) }
 
-// chainBudget scales the budget of a chain worked by a team of agents with its
+// chainBudget scales the budget of a chain worked by several agents with its
 // pull requests and the lines it changes outside the tests: 6 hours of wall
 // clock, 45 minutes more per pull request beyond the third and an hour more per
 // 1000 lines, at most 12 hours; requests as teamRequests has them. Fields set
@@ -937,14 +937,14 @@ func chainBudget(prs, lines, agents int, override rl.Budget) rl.Budget {
 	return b
 }
 
-// teamRequestsPerAgentHour is the request budget a long team task gets per
-// agent and hour of wall clock. It is above the fastest pace measured on
+// teamRequestsPerAgentHour is the request budget a long task of several parts
+// gets per agent and hour of wall clock. It is above the fastest pace measured on
 // rollouts of chain and rebuild tasks (about 190 requests an agent and hour,
-// compactor calls included), so the wall clock ends a team that keeps working,
+// compactor calls included), so the wall clock ends agents that keep working,
 // not its request count.
 const teamRequestsPerAgentHour = 250
 
-// teamRequests is the request budget of a long team task: the session counts
+// teamRequests is the request budget of a long task of several parts: the session counts
 // the requests of every agent against it, so it is the larger of 2.5 per step
 // and teamRequestsPerAgentHour for each agent over wallS seconds.
 func teamRequests(steps, agents, wallS int) int {

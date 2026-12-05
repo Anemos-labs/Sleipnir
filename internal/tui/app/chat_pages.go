@@ -1,6 +1,6 @@
 package app
 
-// A question the session asks, and the panels (agents, board, stats) a key opens on demand.
+// A question the session asks, and the panels (agents, stats) a command opens on demand.
 
 import (
 	"fmt"
@@ -32,17 +32,22 @@ func (m *chatModel) ask(q *question) {
 	}
 	// A request that is too tall for the live region is written into the scrollback whole, so that what was approved is on record
 	// and can be read; the dialog shows its beginning and its end.
-	title, body := m.k.requestBody(q.req, m.callOf(q.req), widget.BoxInnerWidth(m.cols, widget.BoxHardWrap()), m.info.Cwd, d.current)
-	if _, cut := m.k.fitBody(body, m.dialogRows()); cut > 0 {
+	w := widget.BoxInnerWidth(m.cols, widget.BoxHardWrap())
+	title, body := m.k.requestBody(q.req, m.callOf(q.req), w, m.placeOf(q.req.Agent), d.current)
+	if _, cut := m.k.fitBody(body, m.dialogRows(d.opts), w); cut > 0 {
 		m.syncStream()
 		rec := []cell.Line{cell.Styled(m.k.st.warn, m.k.g.ask+" "+title+": needs your answer")}
 		m.block(bkNote, append(rec, indentLines(body, cell.Text("  "))...))
 	}
 }
 
-// dialogRows is how many rows of the live region a question's body may take: what is left of the terminal when the box's
-// edges, its three options, the blank row before them, the hint, the status line and the footer are taken out.
-func (m *chatModel) dialogRows() int { return max(m.rows-12, 3) }
+// dialogRows is how many rows of the live region a question's body may take: what is left of the terminal (less the row liveLines
+// keeps for the scrollback) when the box's edges, the blank row and its options as they wrap at this width, the hint, the status line,
+// the prompt's box under it and the footer are taken out.
+func (m *chatModel) dialogRows(opts []widget.DialogOption) int {
+	frame := len(widget.Dialog("", []cell.Line{nil}, opts, 0, m.cols, m.k.Theme)) - 1
+	return max(m.rows-1-frame-6, 3)
+}
 
 // callOf is the call in flight that a question is about: the same agent, the same tool. Nothing says which call of a tool asked,
 // so of several the oldest that has not been asked about is taken.
@@ -78,12 +83,10 @@ func (m *chatModel) page(line string) bool {
 		m.statsOpen = !m.statsOpen
 		m.statsOffset = 0
 		if m.statsOpen {
-			m.cockpit, m.cockpitBack, m.cockpitTurn = false, false, true
+			m.agentsOpen, m.agentsBack = false, false
 		}
-	} else if m.info.Swarm {
-		m.toggleCockpit()
 	} else {
-		m.block(bkNote, []cell.Line{cell.Styled(m.k.st.dim, "  a single agent: /swarm 8 starts a manager and eight workers")})
+		m.toggleAgents()
 	}
 	return true
 }

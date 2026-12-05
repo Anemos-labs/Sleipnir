@@ -7,8 +7,8 @@
 //	Mutate     small language-aware bugs (flipped comparison, dropped nil check,
 //	           off-by-one, negated condition, inverted boolean) injected into Go and
 //	           Python, with the project's own tests as the verifier.
-//	Composite  k independent tasks of one commit combined into a swarm task whose
-//	           verifier needs all of them.
+//	Composite  k independent tasks of one commit combined into a task of several
+//	           parts (kind tree) whose verifier needs all of them.
 //	RecallGenerator  a documented hook only.
 //	WriteSuite a task's verifier made the whole-suite scorer: the weighted share of
 //	           the repository's test suite that passes, with guards, from the
@@ -19,7 +19,7 @@
 //	           commit, the start tree, no history (GitOptions.Seal,
 //	           ChainOptions.Seal).
 //	FromChains 3 to 8 consecutive merged pull requests (ReadChains) become one
-//	           long swarm task: the start before the first, the end's tests
+//	           long task of several parts: the start before the first, the end's tests
 //	           hidden, the pull requests' texts as ordered milestones, and the
 //	           whole-suite scorer with a unit per pull request (RecordSuiteSteps,
 //	           BuildStepUnits), checked at every step before it is emitted.

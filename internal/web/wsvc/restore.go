@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -30,9 +29,6 @@ type restoreRec struct {
 	undo        string
 }
 
-// restoreLabelRE reads the label the store gives a restore's undo capture.
-var restoreLabelRE = regexp.MustCompile(`^restore (cp_\d+)$`)
-
 // latestRestore is the latest restore of a session that can still be undone: the one
 // this process made, or after a restart the newest restore capture in the store.
 func (s *service) latestRestore(sess *session.Session) *restoreRec {
@@ -42,21 +38,16 @@ func (s *service) latestRestore(sess *session.Session) *restoreRec {
 	if rec != nil {
 		return rec
 	}
-	undos := sess.Ckpt.Undos()
-	for i := len(undos) - 1; i >= 0; i-- {
-		u := undos[i]
-		m := restoreLabelRE.FindStringSubmatch(u.Label)
-		if m == nil {
-			continue
-		}
-		rec = &restoreRec{dir: sess.Dir, to: uiID(m[1]), cp: m[1], files: u.Files, when: u.Time,
-			at: float64(u.Time.UnixMilli()) / 1000, safety: uiID(m[1]) + "s", undo: u.ID}
-		s.mu.Lock()
-		s.restores[sess.Dir] = rec
-		s.mu.Unlock()
-		return rec
+	u, cp, ok := sess.Ckpt.LatestRestore()
+	if !ok {
+		return nil
 	}
-	return nil
+	rec = &restoreRec{dir: sess.Dir, to: uiID(cp), cp: cp, files: u.Files, when: u.Time,
+		at: float64(u.Time.UnixMilli()) / 1000, safety: uiID(cp) + "s", undo: u.ID}
+	s.mu.Lock()
+	s.restores[sess.Dir] = rec
+	s.mu.Unlock()
+	return rec
 }
 
 // infoOf finds a checkpoint's description.
@@ -193,7 +184,7 @@ func planChanged(plan wire.RestorePlan) error {
 // with nothing to put back (409 nothing). The plan's scope binds a confirmation to it:
 // restore:<tab>:<cid>:<d16 of every file's path, action, outcome and current content>.
 func (s *service) preview(sess *session.Session, tab, cp string) (wire.RestorePlan, []string, error) {
-	rep, err := sess.Ckpt.Restore(cp, checkpoint.RestoreOpts{DryRun: true})
+	rep, err := sess.Ckpt.Restore(cp, checkpoint.RestoreOpts{DryRun: true, Captured: true})
 	if errors.Is(err, checkpoint.ErrUnknownCheckpoint) {
 		return wire.RestorePlan{}, nil, werr(http.StatusNotFound, "no_checkpoint", "there is no such checkpoint")
 	}
@@ -208,7 +199,7 @@ func (s *service) preview(sess *session.Session, tab, cp string) (wire.RestorePl
 		rf := wire.RestoreFile{Path: f.Path, Action: string(f.Action), Outcome: string(f.Outcome), To: actionWords(f.Action), Reason: f.Detail}
 		if f.Outcome == checkpoint.OutcomePlanned && f.Action != checkpoint.ActionRmdir {
 			planned++
-			rf.Added, rf.Removed = linesBack(sess, cp, f.Path)
+			rf.Added, rf.Removed = linesBack(sess, cp, f.Path, f.Action == checkpoint.ActionDelete)
 			if secretCarrier(f.Path) && f.Action != checkpoint.ActionDelete {
 				// the page never shows this file's values: say that the whole file, its
 				// secrets included, goes back
@@ -286,10 +277,15 @@ func actionWords(a checkpoint.Action) string {
 }
 
 // linesBack counts the lines a restore of a file adds and removes (from now to the
-// checkpoint's state); zero for content that is not text.
-func linesBack(sess *session.Session, cp, rel string) (added, removed int) {
+// checkpoint's state); zero for content that is not text. A file the restore deletes
+// had no content then (a file a command made has no record to ask).
+func linesBack(sess *session.Session, cp, rel string, deleted bool) (added, removed int) {
 	now, _, err1 := sess.Ckpt.CurrentContent(rel)
-	then, _, err2 := sess.Ckpt.ContentAt(cp, rel)
+	var then []byte
+	var err2 error
+	if !deleted {
+		then, _, err2 = sess.Ckpt.ContentAt(cp, rel)
+	}
 	if err1 != nil || err2 != nil || len(now) > maxText || len(then) > maxText || checkpoint.IsBinary(now) || checkpoint.IsBinary(then) {
 		return 0, 0
 	}
@@ -379,8 +375,7 @@ func (s *service) handleRestoreUndo(w http.ResponseWriter, r *http.Request) {
 		}
 		s.logAction(sess, "restore.undo", map[string]any{"id": rec.to, "files": len(files)})
 		if len(files) > 0 {
-			note = "Notice from the harness: the person undid the rewind to checkpoint " + rec.cp + ": these files hold again what they held before it: " +
-				strings.Join(files, ", ") + ". Read them again before you rely on what you remember of them."
+			note = checkpoint.UndoNote(rep, rec.cp)
 		}
 		return err
 	})

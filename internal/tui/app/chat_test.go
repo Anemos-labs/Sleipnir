@@ -79,7 +79,7 @@ func TestChatTypingSubmitAndTheGoalReachesTheSession(t *testing.T) {
 		t.Errorf("the status line says that the agent works:\n%s", s)
 	}
 	close(done)
-	s = r.shows("1 step", "$0.0041")
+	s = r.shows("── ", "$0.0041")
 	if strings.Contains(s, "esc to interrupt") {
 		t.Errorf("the status line goes when the turn is over:\n%s", s)
 	}
@@ -107,7 +107,7 @@ func TestChatStreamsTheAnswerAsMarkdown(t *testing.T) {
 		t.Errorf("the first line of the answer has the bullet:\n%s", s)
 	}
 	close(gate)
-	r.shows("1 step")
+	r.shows(turnRecord)
 	// what is final is in the scrollback and not drawn again: the answer is on the screen once
 	s = r.screen()
 	if strings.Count(s, "The end") != 1 {
@@ -222,7 +222,7 @@ func TestChatNoticesAndRetries(t *testing.T) {
 		t.Errorf("information is for --verbose:\n%s", s)
 	}
 	close(gate)
-	r.shows("1 step")
+	r.shows(turnRecord)
 }
 
 func TestChatVerboseShowsInformation(t *testing.T) {
@@ -764,21 +764,21 @@ func TestChatTheNextQuestionIsNotAnsweredByTheKeyThatAnsweredTheOneBefore(t *tes
 	}
 }
 
-// A worker of a swarm outlives the manager's turn, and so does its question: the end of a turn, and Ctrl-C, do not take it away
-// unanswered. The manager's own question goes with the turn.
-func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
+// A child agent outlives the main agent's turn, and so does its question: the end of a turn, and Ctrl-C, do not take it away
+// unanswered. The main agent's own question goes with the turn.
+func TestChatAChildsQuestionOutlivesTheMainAgentsTurn(t *testing.T) {
 	r := startChat(t, rigOpts{mainAgent: "mgr"})
 	worker := make(chan perm.Decision, 1)
 	mgr := make(chan perm.Decision, 1)
 	asked := make(chan struct{})
 	r.host.turn = func(ctx context.Context, goal string) TurnResult {
 		switch goal {
-		case "first": // the manager starts a worker, and the turn ends while the worker waits for an answer
+		case "first": // the main agent starts a child, and the turn ends while the child waits for an answer
 			go func() {
 				worker <- r.prompt(context.Background(), perm.Request{Agent: "be-2", Tool: "bash", Command: "make deploy", Summary: "run a command [not on the allow list]"})
 			}()
 			return TurnResult{Steps: 1}
-		case "second": // the manager asks too, and is cancelled while it waits
+		case "second": // the main agent asks too, and is cancelled while it waits
 			go func() {
 				mgr <- r.prompt(ctx, perm.Request{Agent: "mgr", Tool: "bash", Command: "touch x", Summary: "run a command"})
 			}()
@@ -790,10 +790,10 @@ func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
 	}
 	r.submit("first")
 	r.shows("make deploy", "be-2", "1. Yes")
-	r.submit("second") // typed while the worker's question is open: it is a goal, and its turn runs and ends under the question
+	r.submit("second") // typed while the child's question is open: it is a goal, and its turn runs and ends under the question
 	<-asked
 	r.shows("1 more waiting")
-	r.ctrl('c') // cancels the manager's turn and the manager's question, not the worker's
+	r.ctrl('c') // cancels the main agent's turn and its question, not the child's
 	r.shows("(cancelled)")
 	select {
 	case d := <-mgr:
@@ -801,25 +801,44 @@ func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
 			t.Errorf("a cancelled question is not an approval: %+v", d)
 		}
 	case <-time.After(time.Minute):
-		t.Fatal("the manager's question was not refused (a hang guard)")
+		t.Fatal("the main agent's question was not refused (a hang guard)")
 	}
 	if s := r.screen(); !strings.Contains(s, "make deploy") || !strings.Contains(s, "1. Yes") {
-		t.Fatalf("the worker's question is still on the screen:\n%s", s)
+		t.Fatalf("the child's question is still on the screen:\n%s", s)
 	}
 	select {
 	case d := <-worker:
-		t.Fatalf("the worker's question was answered by the end of a turn: %+v", d)
+		t.Fatalf("the child's question was answered by the end of a turn: %+v", d)
 	default:
 	}
 	r.press(input.RuneKey('1', 0))
 	if d := decision(t, worker); !d.Allow {
-		t.Errorf("the worker's question is the person's to answer: %+v", d)
+		t.Errorf("the child's question is the person's to answer: %+v", d)
 	}
 }
 
-// A worker's call goes on when the manager's turn ends: it is still listed as running, and written once, when the worker says that it
-// has ended. (The manager's own calls that were cut short by the end of the turn are written as cancelled.)
-func TestChatAWorkersCallGoesOnWhenTheManagersTurnEnds(t *testing.T) {
+// The keys under a child's question name Ctrl-C only when it would cancel something that asks: Ctrl-C leaves a child's question to the
+// person, and with no turn running it only says how to quit.
+func TestChatAChildsQuestionDoesNotOfferCtrlCToCancelIt(t *testing.T) {
+	r := startChat(t, rigOpts{mainAgent: "mgr", cols: 120})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult { return TurnResult{Steps: 1} }
+	r.submit("go")
+	r.shows(turnRecord)
+	child := make(chan perm.Decision, 1)
+	go func() {
+		child <- r.prompt(context.Background(), perm.Request{Agent: "be-2", Tool: "bash", Command: "make deploy", Summary: "run a command"})
+	}()
+	s := r.shows("make deploy", "1 3 answers", "esc says no")
+	if strings.Contains(s, "ctrl+c cancels") {
+		t.Errorf("the keys offer Ctrl-C to cancel a child's question that no turn holds:\n%s", s)
+	}
+	r.press(input.RuneKey('3', 0))
+	decision(t, child)
+}
+
+// A child's call goes on when the main agent's turn ends: it is still listed as running, and written once, when the child says that it
+// has ended. (The main agent's own calls that were cut short by the end of the turn are written as cancelled.)
+func TestChatAChildsCallGoesOnWhenTheMainAgentsTurnEnds(t *testing.T) {
 	r := startChat(t, rigOpts{mainAgent: "mgr", cols: 100})
 	workers := toolCall("w1", "bash", map[string]any{"command": "go test ./..."})
 	managers := toolCall("m1", "bash", map[string]any{"command": "git status"})
@@ -829,21 +848,21 @@ func TestChatAWorkersCallGoesOnWhenTheManagersTurnEnds(t *testing.T) {
 		return TurnResult{Steps: 1}
 	}
 	r.submit("go")
-	s := r.shows("1 step", "[be-2]", "go test ./...")
+	s := r.shows("2 tool calls", "be-2 ›", "go test ./...")
 	if n := strings.Count(s, "go test ./..."); n != 1 {
-		t.Errorf("the worker's call is on the screen %d times, once, as running:\n%s", n, s)
+		t.Errorf("the child's call is on the screen %d times, once, as running:\n%s", n, s)
 	}
 	if !strings.Contains(s, "git status") || !strings.Contains(s, "✓ 0s") {
-		t.Errorf("the manager's call that never ended is written:\n%s", s)
+		t.Errorf("the main agent's call that never ended is written:\n%s", s)
 	}
 	r.sink.ToolEnd("be-2", workers, okResult("ok", nil), 2*time.Second)
 	s = r.shows("✓ 2.0s")
-	if n := strings.Count(s, "go test ./..."); n != 1 || !strings.Contains(s, "[be-2] ● Bash go test ./...  ✓ 2.0s") {
-		t.Errorf("the worker's call is written once, when it ended:\n%s", s)
+	if n := strings.Count(s, "go test ./..."); n != 1 || !strings.Contains(s, "be-2 › ● Bash go test ./...  ✓ 2.0s") {
+		t.Errorf("the child's call is written once, when it ended:\n%s", s)
 	}
 }
 
-func TestChatAQuestionFromAnAgentOfASwarmSaysWhoAsks(t *testing.T) {
+func TestChatAQuestionFromAChildAgentSaysWhoAsks(t *testing.T) {
 	r := startChat(t, rigOpts{})
 	ans := r.ask(perm.Request{Agent: "be-2", Tool: "edit", Paths: []string{"/work/proj/x.go"}, Summary: "edit x.go"})
 	r.shows("Edit a file", "be-2", "x.go")
@@ -867,6 +886,27 @@ func TestChatALongRequestIsWrittenWholeIntoTheScrollback(t *testing.T) {
 	}
 	r.press(input.RuneKey('3', 0))
 	decision(t, ans)
+}
+
+// What is typed while a tall question waits goes to the prompt, and the prompt is on the screen to show it, at every width: a body cut
+// for the terminal's height left no room for the prompt under it (nor for the options that wrap in a narrow window), and the typing was
+// not drawn anywhere.
+func TestChatThePromptStaysInViewUnderATallQuestion(t *testing.T) {
+	for _, cols := range []int{44, 100} {
+		r := startChat(t, rigOpts{cols: cols, rows: 30})
+		var cmd []string
+		for i := 1; i <= 40; i++ {
+			cmd = append(cmd, fmt.Sprintf("echo line%d", i))
+		}
+		ans := r.ask(bashRequest(strings.Join(cmd, "\n")))
+		r.shows("1. Yes", "3. No")
+		r.typeText("typed meanwhile")
+		if vis := r.visible(); !strings.Contains(vis, "typed meanwhile") || !strings.Contains(vis, "3. No") {
+			t.Errorf("at %d columns the typing or the options are not on the screen:\n%s", cols, vis)
+		}
+		r.ctrl('c')
+		decision(t, ans)
+	}
 }
 
 // What a person is asked to allow is read before it is allowed. The first real approval was of a 65-line file: the dialog showed twelve
@@ -906,7 +946,8 @@ func TestChatAWriteThatDoesNotFitIsWrittenWholeBeforeItIsAllowed(t *testing.T) {
 }
 
 // A tool's duration is the time it worked. A call that waited for a person is not the slower for it: the first real write said
-// "6m12s", and most of it was a person who had gone to fetch coffee.
+// "6m12s", and most of it was a person who had gone to fetch coffee. The agent leaves the wait out of the time it gives (it knows the
+// wait in line behind another agent's question too, which the screen does not), and the program shows that time as it is.
 func TestChatTheTimeAQuestionWaitedIsNotTheToolsTime(t *testing.T) {
 	r := startChat(t, rigOpts{})
 	call := toolCall("w1", "write", map[string]any{"path": "/work/proj/a.py", "content": "x = 1\n"})
@@ -921,8 +962,8 @@ func TestChatTheTimeAQuestionWaitedIsNotTheToolsTime(t *testing.T) {
 			t.Errorf("the question was not allowed: %+v", d)
 		}
 		close(answered)
-		// the tool does its work in five seconds, and the agent measured the whole of it, the minute of a person reading included
-		r.sink.ToolEnd("main", call, okResult("Created a.py", map[string]any{"created": true}), 65*time.Second)
+		// the tool does its work in five seconds: the agent gives that, without the minute of a person reading
+		r.sink.ToolEnd("main", call, okResult("Created a.py", map[string]any{"created": true}), 5*time.Second)
 		return TurnResult{Steps: 1}
 	}
 	r.submit("write it")
@@ -939,7 +980,7 @@ func TestChatTheTimeAQuestionWaitedIsNotTheToolsTime(t *testing.T) {
 		t.Errorf("the call took the time its question waited:\n%s", s)
 	}
 	if !strings.Contains(s, "● Write a.py  ✓ 5.0s") {
-		t.Errorf("the call took 5 s of work (65 s, less the 60 s a person was asked):\n%s", s)
+		t.Errorf("the call took 5 s of work, and the minute a person was asked is not taken from it again:\n%s", s)
 	}
 }
 
@@ -1012,7 +1053,7 @@ func TestChatHistoryRecallsAndIsKept(t *testing.T) {
 	r := startChat(t, rigOpts{history: hist})
 	r.submit("first goal")
 	r.until("the goal", func(string) bool { return len(r.host.seen()) == 1 })
-	r.shows("1 step")
+	r.shows(turnRecord)
 	r.special(input.Up)
 	if s := r.screen(); strings.Count(s, "first goal") != 2 {
 		t.Errorf("Up brings back the last prompt into the input:\n%s", s)
@@ -1205,14 +1246,14 @@ func TestChatACommandCanRestartTheChatWithOtherFlags(t *testing.T) {
 	r := startChat(t, rigOpts{restartTo: &to})
 	r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
 		fmt.Fprintln(out, "restarting")
-		return CommandResult{Restart: []string{"--swarm", "8", "--model", "p/m"}}
+		return CommandResult{Restart: []string{"--agents-max", "8", "--model", "p/m"}}
 	}
-	r.typeText("/swarm 8")
+	r.typeText("/restart --agents-max 8")
 	r.keys <- input.SpecialKey(input.Enter, 0) // the command ends the chat: nothing is taken after it
 	if e := r.wait(); e.end != ChatRestart {
 		t.Fatalf("ended %+v", e)
 	}
-	if strings.Join(to, " ") != "--swarm 8 --model p/m" {
+	if strings.Join(to, " ") != "--agents-max 8 --model p/m" {
 		t.Errorf("the arguments: %v", to)
 	}
 
@@ -1272,7 +1313,7 @@ func TestChatALongTurnRingsTheBellWhenItEnds(t *testing.T) {
 	r.submit("short")
 	r.step(5 * time.Second)
 	release <- struct{}{}
-	r.shows("── 5.0s")
+	r.shows("── 5s")
 	if n := count(); n != 0 {
 		t.Fatalf("a turn of five seconds rang the bell %d times", n)
 	}

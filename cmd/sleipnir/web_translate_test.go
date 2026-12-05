@@ -26,7 +26,7 @@ func TestFrameClassesAreTheHubClasses(t *testing.T) {
 		{&wire.Ask{}, false, true, false, ""},
 		{&wire.State{ID: "be-1"}, false, true, false, ""},
 		{&wire.Use{ID: "be-1"}, false, false, true, "use/shop/be-1"},
-		{&wire.Layers{ID: "mgr"}, false, false, true, "layers/shop/mgr"},
+		{&wire.Layers{ID: "main"}, false, false, true, "layers/shop/main"},
 		{&wire.Gov{}, false, false, true, "gov/shop"},
 		{&wire.Verdict{}, false, false, true, "verdict/shop"},
 		{&wire.Diff{File: "a.go"}, false, false, true, "diff/shop/a.go"},
@@ -56,7 +56,7 @@ func TestStubTranslatorJournalsWhatItEmits(t *testing.T) {
 	sink.Text("main", " again")
 	sink.Text("be-1", "worker prose is not shown")
 	sink.ToolStart("main", core.Block{ToolName: "bash", Input: json.RawMessage(`{"command":"ls"}`)})
-	sink.Notice("be-1", "warn", "lease conflict")
+	sink.Notice("parser-1", "warn", "merge conflict")
 	tr.Emit(&wire.Turn{S: "end"})
 	_, evs, seq, _ := tr.Journal()
 	if seq != uint64(len(evs)) || len(evs) != 6 {

@@ -4,13 +4,13 @@
 // The unit of comparison is a *rollout group*: the episodes of one task under
 // one policy snapshot. Inside a group the estimator compares like with like:
 //
-//   - rewards are normalised per role. A manager, a worker and a compactor earn
+//   - rewards are normalised per role. A worker, a reviewer and a compactor earn
 //     rewards on different scales and have different variances, so one global
-//     baseline would push every worker up or down with the manager's luck;
+//     baseline would push every worker up or down with the compactor's luck;
 //   - an agent is one sample: all trainable steps of its segment chain, every
 //     segment included, receive the agent's advantage (terminal-reward
 //     broadcast, so compaction is trained end to end with the steps it served);
-//   - every compactor (or mailman) call is its own sample of its own role when
+//   - every compactor call is its own sample of its own role when
 //     reward.Score scored it individually (Step.Reward, with a "role/<name>"
 //     aggregate on the episode); otherwise it inherits the reward of the chain it
 //     served and shares that chain's advantage;
@@ -275,7 +275,7 @@ func taskKey(ep *rl.Episode) string {
 }
 
 // policyKey identifies the policy snapshot: model, checkpoint and any role
-// overrides (training the manager against fixed workers is a different policy
+// overrides (training against a fixed compactor model is a different policy
 // setup than training everything).
 func policyKey(ep *rl.Episode) string {
 	p := ep.Policy
@@ -296,8 +296,16 @@ func policyKey(ep *rl.Episode) string {
 }
 
 // groupKey groups episodes by task or explicit group when requested, otherwise combining task and
-// policy identity.
+// policy identity. The episodes of a branch (rl branch) are grouped by their branch point whatever by says:
+// siblings that started from different savepoints differ by where they started, and a baseline across points
+// would credit that instead of what each did.
 func groupKey(ep *rl.Episode, by string) string {
+	if ep.Fork != nil && ep.Group != "" {
+		if by == GroupByTask || by == GroupByGroup {
+			return ep.Group
+		}
+		return ep.Group + "@" + policyKey(ep)
+	}
 	switch by {
 	case GroupByTask:
 		return taskKey(ep)
@@ -312,7 +320,7 @@ func groupKey(ep *rl.Episode, by string) string {
 // ---- samples -------------------------------------------------------------------------
 
 // sample is one thing that receives an advantage: an agent's main-role step
-// chain, or one compactor or mailman call.
+// chain, or one compactor call.
 type sample struct {
 	ep     *rl.Episode
 	ai     int
@@ -346,16 +354,17 @@ func (s *sample) baselineRole() string {
 }
 
 // singleCall roles are trained per call, each with its own reward.
-func singleCall(role string) bool { return role == rl.RoleCompactor || role == rl.RoleMailman }
+func singleCall(role string) bool { return role == rl.RoleCompactor }
 
-// callReward returns the reward of a compactor or mailman call when it was
+// callReward returns the reward of a compactor call when it was
 // scored on its own, and false when it should inherit its chain's. reward.Score
 // leaves a per-call reward in Step.Reward, the mean over an agent's calls under
 // the agent's "role/<name>" component, and the mean over the episode under the
-// episode's; a call whose own reward is zero falls back to those aggregates, so
-// hand-made episodes that only carry the aggregate work too.
+// episode's; a call that was not scored on its own (Step.Scored unset and a zero
+// reward) falls back to those aggregates, so hand-made episodes that only carry
+// the aggregate work too. A call scored at exactly 0 keeps its 0.
 func callReward(ep *rl.Episode, a *rl.Agent, st *rl.Step, role string) (float64, bool) {
-	if st.Reward != 0 {
+	if st.Reward != 0 || st.Scored {
 		return st.Reward, true
 	}
 	if v, ok := a.Reward.Components["role/"+role]; ok {

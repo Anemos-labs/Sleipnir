@@ -8,7 +8,7 @@
  *
  *   dtView = dtWall * rate        tau 150 ms when slowing, 250 ms when speeding up
  *
- * What moves (leg cycles, rings, gantt scroll, arcs, token tickers, streaming text, CSS keyframes) is driven by dtView, so a paused
+ * What moves (spinners, token tickers, streaming text, CSS keyframes) is driven by dtView, so a paused
  * replay stands still and a fast one runs fast. Wall time is used for what is about the person: the quiet period before an approval
  * takes keys, the window of a chord, toasts. */
 (function (SL) {

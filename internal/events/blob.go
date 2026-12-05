@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
@@ -98,10 +99,24 @@ func (d *DirBlobs) path(h core.Hash) string {
 // rename), so concurrent Puts of the same content are safe. A file that is
 // already there under the hash is trusted only if it really holds data: a
 // short, torn or rewritten file is replaced.
-func (d *DirBlobs) Put(data []byte) (core.Hash, error) {
+func (d *DirBlobs) Put(data []byte) (core.Hash, error) { return d.put(data, false) }
+
+// PutDurable is Put that returns only once the blob is on the disk: its data and its name are synced, so a power loss right after
+// cannot leave an empty file under the hash. It is for what a later run cannot do without (a resume's snapshot); every other blob
+// is left to the system's own writeback.
+func (d *DirBlobs) PutDurable(data []byte) (core.Hash, error) { return d.put(data, true) }
+
+// put stores data, synced to the disk when durable is set.
+func (d *DirBlobs) put(data []byte, durable bool) (core.Hash, error) {
 	h := core.HashBytes(data)
 	p := d.path(h)
 	if d.intact(p, h, len(data)) {
+		if durable { // there already, perhaps written by a Put whose data never reached the disk
+			if err := syncFile(p); err != nil {
+				return "", err
+			}
+			syncDir(filepath.Dir(p))
+		}
 		return h, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
@@ -116,6 +131,13 @@ func (d *DirBlobs) Put(data []byte) (core.Hash, error) {
 		os.Remove(tmp.Name())
 		return "", err
 	}
+	if durable {
+		if err := tmp.Sync(); err != nil {
+			tmp.Close()
+			os.Remove(tmp.Name())
+			return "", err
+		}
+	}
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmp.Name())
 		return "", err
@@ -124,8 +146,37 @@ func (d *DirBlobs) Put(data []byte) (core.Hash, error) {
 		os.Remove(tmp.Name())
 		return "", err
 	}
+	if durable {
+		syncDir(filepath.Dir(p))
+	}
 	d.markVerified(h)
 	return h, nil
+}
+
+// syncFile flushes a file's data to the disk.
+func syncFile(p string) error {
+	// Windows flushes only a file opened for writing (a read-only handle is "access is denied"); a file that may not be opened
+	// so elsewhere is synced through a read-only handle, which those systems allow
+	f, err := os.OpenFile(p, os.O_RDWR, 0)
+	if err != nil {
+		if f, err = os.Open(p); err != nil {
+			return err
+		}
+	}
+	defer f.Close()
+	return f.Sync()
+}
+
+// syncDir flushes a directory's entries (a rename into it) to the disk, where the system allows it; Windows does not sync a
+// directory, and its renames are durable with the file.
+func syncDir(dir string) {
+	if runtime.GOOS == "windows" {
+		return // a directory cannot be opened for syncing there (access is denied); NTFS journals the rename itself
+	}
+	if f, err := os.Open(dir); err == nil {
+		_ = f.Sync()
+		f.Close()
+	}
 }
 
 // intact reports whether p is a regular file holding exactly the size bytes that

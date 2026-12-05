@@ -3,7 +3,7 @@
 `sleipnir acp serve` exposes Sleipnir as an agent over the [Agent Client
 Protocol](https://agentclientprotocol.com/) (ACP v1). An ACP client — an
 editor, an IDE, or another coding harness — runs it as a subprocess and drives
-Sleipnir agents and teams through ordinary ACP sessions. This is the native
+Sleipnir agents through ordinary ACP sessions. This is the native
 counterpart of [Sleipnir as an MCP tool server](MCP.md#sleipnir-as-a-tool-server):
 with MCP the caller hands goals to Sleipnir as a tool, while with ACP Sleipnir
 is the agent on the other end of the conversation.
@@ -11,6 +11,14 @@ is the agent on the other end of the conversation.
 ```sh
 sleipnir acp serve --root ~/work --mode accept-edits
 ```
+
+Sleipnir is an ACP client too: a parent agent and its child agents speak ACP,
+so an external ACP agent can be a child of a session. Name it `acp:ID` in the
+delegation policy (`--agent-model acp:ID=WORK` or `agents.models`); without a
+command of its own it starts as the public ACP registry describes it, and
+`sleipnir acp list` shows every registry agent and how it would start on this
+machine. The client side is described in [Agent tree](AGENT-TREE.md); the rest
+of this page is the server.
 
 The server speaks newline-delimited JSON-RPC 2.0 over stdin and stdout. It
 writes logs to stderr only. Nothing but ACP messages goes to stdout.
@@ -29,8 +37,8 @@ methods it can support:
 | `session/resume` | Restores a session without replaying its history. |
 | `session/close` | Cancels the session's turn and frees its resources. Closing an unknown session succeeds. |
 | `session/prompt` | Starts a turn, streams updates, and answers with a `stopReason`. One session runs one turn at a time. |
-| `session/cancel` | Sends SIGTERM to the run, as Ctrl-C ends `sleipnir run`, and kills it if it is still there after a grace period. On systems without POSIX signals the child is killed; an isolated team's verified work is applied before the child exits. |
-| `session/set_config_option` | Changes the model, permission mode, team size or reasoning level for later turns. Returns the full option list. |
+| `session/cancel` | Sends SIGTERM to the run, as Ctrl-C ends `sleipnir run`, and kills it if it is still there after a grace period. On systems without POSIX signals the child is killed. |
+| `session/set_config_option` | Changes the model, permission mode or reasoning level for later turns. Returns the full option list. |
 | `session/set_mode` | Changes the legacy mode selector and sends `current_mode_update`. |
 
 A session's metadata and a bounded copy of its updates are kept under
@@ -46,8 +54,10 @@ The `configOptions` of `session/new` are the client's session controls:
 |---|---|---|
 | `model` | `model` | The model reference passed to `--model`. The choices are the configured default and the offline model catalogue; the catalogue is read from cache, never fetched over the network during setup. |
 | `mode` | `mode` | The permission mode passed to `--mode`, limited by the server's `--mode` ceiling. A client cannot ask for a wider mode than the person configured. |
-| `swarm` | custom (`_sleipnir`) | Team size: `0` for one agent, or a manager with 8, 16 or 32 workers. Equivalent to `--swarm`. |
 | `effort` | `thought_level` | Reasoning effort passed to `--effort`. |
+
+A turn's agent may start child agents of its own, as any Sleipnir session's agent may; the person's `agents`
+configuration says which models they may run on and how many may run at once (see [Configuration](CONFIGURATION.md)).
 
 The same mode is exposed in the legacy `modes` field for clients that do not
 read configuration options. `session/set_config_option` and `session/set_mode`
@@ -66,8 +76,8 @@ stream become ACP `session/update` notifications:
 
 | Run event | ACP update |
 |---|---|
-| `text` | `agent_message_chunk`, with a stable message id per agent that changes on `reset` and at each response |
-| `thinking` | `agent_thought_chunk` |
+| `text` | `agent_message_chunk`, with a stable message id per agent that changes on `reset` and at each response, and differs from every turn's before |
+| `thinking` | `agent_thought_chunk`, with a message id of its own per response, as for `text` |
 | `tool_start` | `tool_call` with a presentation `kind`, a short title and the raw input |
 | `tool_end` | `tool_call_update` with `completed` or `failed` and the tool's output |
 | `notice` | `notice`; an agent message when the client did not advertise notice support |
@@ -105,7 +115,7 @@ turn; the ACP client is not the person:
 
 Closing stdin or cancelling the server's context ends every running turn and
 waits for it to finish. Session records and replayed updates are bounded, so a
-long team run does not grow the state directory without limit.
+long run does not grow the state directory without limit.
 
 ## Registering the agent
 

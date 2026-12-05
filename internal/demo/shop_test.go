@@ -12,15 +12,17 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
-	"github.com/anemos-labs/sleipnir/internal/tui/state"
+	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
-// The shop scenario is the showcase: a team builds a small shop in git worktrees, and the log it writes is what the README's recordings
-// are made from. So it is tested for the things the recordings show, not only for finishing: the merge queue's bounce, mail, the
-// repetition guard, a compaction, and a result in the checkout that passes the project's own check.
-func TestTheShopTeamBuildsTheShopThroughTheMergeQueue(t *testing.T) {
+// The shop scenario is the showcase: the main agent and its children build a small shop in git worktrees, and the log it writes is
+// what the README's recordings are made from. So it is tested for the things the recordings show, not only for finishing: worktrees and
+// their merges, a child sent back to fix the merged result, the repetition guard, a compaction, and a result in the checkout that
+// passes the project's own check.
+func TestTheShopIsBuiltByChildAgentsInWorktrees(t *testing.T) {
 	if testing.Short() {
-		t.Skip("the shop scenario runs a team for several seconds")
+		t.Skip("the shop scenario runs a session for several seconds")
 	}
 	for _, tool := range []string{"git", "sh"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -36,36 +38,36 @@ func TestTheShopTeamBuildsTheShopThroughTheMergeQueue(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 	t.Log("\n" + out.String())
-	if rep.Tasks != 8 || rep.TasksDone != 8 {
-		t.Fatalf("%d of %d tasks accepted, want 8 of 8", rep.TasksDone, rep.Tasks)
+	if rep.Children != 8 || rep.ChildrenDone != 8 {
+		t.Fatalf("%d of %d children finished, want 8 of 8", rep.ChildrenDone, rep.Children)
 	}
 	if rep.Agents != 9 {
-		t.Errorf("%d agents took part, want the manager, three scouts, four writers and a reviewer", rep.Agents)
+		t.Errorf("%d agents took part, want the main agent, three scouts, four writers and a reviewer", rep.Agents)
 	}
 	c, err := CountShop(rep.Dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Merged < 4 {
-		t.Errorf("%d merges, want the four writers' work integrated", c.Merged)
+	if c.Worktrees != 5 {
+		t.Errorf("%d worktrees, want one for each of the four writers and the reviewer's copy (scouts are read-only)", c.Worktrees)
 	}
-	if c.Bounced < 1 {
-		t.Errorf("the merge queue sent nothing back: two workers each keep the one-DefaultPort rule in their own tree and break it together")
+	if c.Merged < 5 {
+		t.Errorf("%d merges, want the four writers' work and the web's fix merged into the checkout", c.Merged)
 	}
-	if c.Mail < 2 {
-		t.Errorf("%d messages between agents, want the backend's contract and the tester's question", c.Mail)
+	if c.SentBack < 1 {
+		t.Errorf("no child was sent back: two writers each keep the one-DefaultPort rule in their own tree and break it together")
 	}
 	if c.Nudges < 1 {
-		t.Errorf("the repetition guard never spoke: a worker runs the same failing check four times")
+		t.Errorf("the repetition guard never spoke: a writer runs the same failing check four times")
 	}
 	if c.Compactions < 1 {
-		t.Errorf("no thread was folded: the worker that reads the most has a thread over the soft limit")
+		t.Errorf("no thread was folded: the writer that reads the most has a thread over the soft limit")
 	}
 	if rep.HitRatio < 0.5 {
 		t.Errorf("hit ratio %.2f: the shared prefix is not being shared", rep.HitRatio)
 	}
 
-	// What the team made is in the checkout, and it passes the project's own check: the merge queue verified every integration.
+	// What the children made is in the checkout, and it passes the project's own check.
 	ws := rep.Workspace
 	for _, f := range []string{"shop/catalogue/items.go", "shop/catalogue/store.go", "shop/cart/cart.go", "shop/web/handlers.go", "tests/smoke.sh"} {
 		if _, err := os.Stat(filepath.Join(ws, f)); err != nil {
@@ -74,7 +76,7 @@ func TestTheShopTeamBuildsTheShopThroughTheMergeQueue(t *testing.T) {
 	}
 	cart, _ := os.ReadFile(filepath.Join(ws, "shop/cart/cart.go"))
 	if strings.Contains(string(cart), "TODO(rounding)") {
-		t.Errorf("the cart still says TODO(rounding): the worker was stopped before it fixed it")
+		t.Errorf("the cart still says TODO(rounding): the writer was stopped before it fixed it")
 	}
 	check := exec.Command("sh", "verify.sh")
 	check.Dir = ws
@@ -82,60 +84,41 @@ func TestTheShopTeamBuildsTheShopThroughTheMergeQueue(t *testing.T) {
 		t.Errorf("the project's check fails on the result: %v\n%s", err, b)
 	}
 
-	// The log is a session the terminal UI can show: every agent is in it, the board is merged, the cache view has a story to tell.
-	st, err := state.Fold(filepath.Join(rep.Dir, "events.jsonl"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sn := st.Snapshot()
-	if sn.Stats.Unknown != 0 || sn.Stats.Bad != 0 || sn.Stats.Panics != 0 {
-		t.Errorf("the terminal UI does not understand the log: %+v", sn.Stats)
-	}
-	if sn.Board.Counts.Merged != 8 {
-		t.Errorf("the board shows %d tasks merged, want 8: %+v", sn.Board.Counts.Merged, sn.Board.Counts)
-	}
-	if !sn.Merge.Seen || sn.Merge.Counts.Bounced < 1 {
-		t.Errorf("the merge queue in the log: %+v", sn.Merge.Counts)
-	}
-	if sn.Mail.Counts.Sent < 2 {
-		t.Errorf("mail in the log: %+v", sn.Mail.Counts)
-	}
-	if sn.Totals.Compactions < 1 {
-		t.Errorf("compactions in the log: %d", sn.Totals.Compactions)
-	}
-
-	// The team is the default one while the pieces are built: the reviewer is on it before the first writer reports, and it runs its
-	// checks only after the last writer's piece went through the merge queue.
-	var reviewerSpawn, lastDone, firstCheck uint64
+	// The main agent checks the merged result only after the last writer's piece was merged, and the reviewer starts after the web's fix.
+	var lastMerge, firstCheck, reviewerSpawn, webFix uint64
 	if err := events.Scan(filepath.Join(rep.Dir, "events.jsonl"), func(e events.Event) error {
 		var p struct {
 			ID    string
 			Name  string
-			Input struct{ Action, Command string }
+			Turn  int
+			State string
+			Input struct{ Command string }
 		}
 		if json.Unmarshal(e.Data, &p) != nil {
 			return nil
 		}
 		switch {
-		case e.Type == events.TypeAgentSpawn && p.ID == "rv-1":
+		case e.Type == tree.EventMerge && firstCheck == 0:
+			lastMerge = e.Seq
+		case e.Type == events.TypeToolCall && e.Agent == session.RootAgent && p.Name == "bash" && firstCheck == 0:
+			firstCheck = e.Seq
+		case e.Type == tree.EventState && e.Agent == "fe-1" && p.Turn == 2 && p.State == tree.StateIdle:
+			webFix = e.Seq
+		case e.Type == tree.EventSpawn && e.Agent == "rv-1":
 			reviewerSpawn = e.Seq
-		case e.Type == events.TypeToolCall && p.Name == "task" && p.Input.Action == "done" && e.Agent != "rv-1" && e.Agent != "mgr" && !strings.HasPrefix(e.Agent, "sc-"):
-			lastDone = e.Seq // a writer's done call: the last one is the last piece
-		case e.Type == events.TypeToolCall && e.Agent == "rv-1" && p.Name == "bash" && firstCheck == 0 && !strings.HasPrefix(p.Input.Command, "sleep"):
-			firstCheck = e.Seq // not its waits, which are a sleep in tool time
 		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if reviewerSpawn == 0 || lastDone == 0 || firstCheck == 0 {
-		t.Fatalf("the log lacks the reviewer's spawn (%d), a writer's done (%d) or the reviewer's first check (%d)", reviewerSpawn, lastDone, firstCheck)
+	if lastMerge == 0 || firstCheck == 0 || webFix == 0 || reviewerSpawn == 0 {
+		t.Fatalf("the log lacks a merge (%d), the main agent's check (%d), the web's second turn (%d) or the reviewer's spawn (%d)", lastMerge, firstCheck, webFix, reviewerSpawn)
 	}
-	if reviewerSpawn > lastDone {
-		t.Errorf("the reviewer joined (seq %d) after the last writer was done (seq %d): the team was not eight workers while the pieces were built", reviewerSpawn, lastDone)
+	if firstCheck < lastMerge {
+		t.Errorf("the main agent ran its check (seq %d) before the last merge (seq %d)", firstCheck, lastMerge)
 	}
-	if firstCheck < lastDone {
-		t.Errorf("the reviewer ran a check (seq %d) before the last piece was merged (seq %d)", firstCheck, lastDone)
+	if reviewerSpawn < webFix {
+		t.Errorf("the reviewer started (seq %d) before the web's fix was done (seq %d)", reviewerSpawn, webFix)
 	}
 }
 
@@ -182,7 +165,7 @@ func TestTheShopsCheckPassesOnTheStartAndFailsOnItsRules(t *testing.T) {
 	}
 	write("shop/web/port.go", "package web\n\nconst DefaultPort = 8080\n")
 	if out, ok := run(dir); ok || !strings.Contains(out, "2 definitions of DefaultPort") {
-		t.Fatalf("two DefaultPort definitions must fail the check (the merge queue's bounce):\n%s", out)
+		t.Fatalf("two DefaultPort definitions must fail the check (the check of the merged result):\n%s", out)
 	}
 	write("shop/web/port.go", "const X = 1\n")
 	if out, ok := run(dir); ok || !strings.Contains(out, "package clause") {
@@ -194,7 +177,7 @@ func TestTheShopsCheckPassesOnTheStartAndFailsOnItsRules(t *testing.T) {
 	}
 }
 
-// The cart's own check is what a worker loops on: it fails while the marker is there and passes when it is gone.
+// The cart's own check is what a writer loops on: it fails while the marker is there and passes when it is gone.
 func TestTheCartsCheckFailsUntilTheRoundingIsDone(t *testing.T) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("needs sh")

@@ -154,7 +154,10 @@ func (x *exporter) trajectoryOf(unit []stepCtx) (trajectory, bool, error) {
 			continue
 		}
 		ch := choice{FinishReason: finishReason(c.st.Completion.Stop), Message: cv.msgs[cv.at[j]]}
-		if tr := c.st.Tokens; tr != nil && tr.Consistent() && len(tr.Logprobs) == len(tr.CompletionIDs) && !cv.changed {
+		// the logprobs are those of every sampled token, reasoning included: a message whose reasoning was dropped would have them
+		// read against text it does not hold
+		reasoningDropped := x.o.Reasoning != "keep" && x.o.Reasoning != "field" && hasReasoning(c.st.Completion.Turn)
+		if tr := c.st.Tokens; tr != nil && tr.Consistent() && len(tr.Logprobs) == len(tr.CompletionIDs) && !cv.changed && !reasoningDropped {
 			lp := &choiceLogprobs{Content: make([]tokenLogprob, len(tr.CompletionIDs))}
 			finite := true
 			for i, id := range tr.CompletionIDs {
@@ -205,4 +208,14 @@ func firstIDSuffix(unit []stepCtx) string {
 		return ""
 	}
 	return "." + unit[0].st.ID
+}
+
+// hasReasoning reports whether a completion carries reasoning (a thinking block, readable or not).
+func hasReasoning(t core.Turn) bool {
+	for _, b := range t.Blocks {
+		if b.Kind == core.BlockThinking || b.Kind == core.BlockRedactedThinking {
+			return true
+		}
+	}
+	return false
 }

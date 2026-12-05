@@ -1,6 +1,6 @@
 // Package sim is a deterministic cost simulator for prompt-cache policies.
 //
-// It replays one synthetic agentic-coding workload (a manager plus workers doing
+// It replays one synthetic agentic-coding workload (a parent agent plus child agents doing
 // tool-heavy tasks over a shared project) under different context policies and
 // prices every request against an explicit model of the provider's cache: exact
 // prefix chains, TTL or LRU eviction, entries readable only after the first
@@ -55,14 +55,14 @@ type Provider struct {
 func (p Provider) WithHot(m kv.HotMode) Provider {
 	p.HotMode = m
 	if m == kv.HotPersist {
-		p.Name += ", preserved thinking (hot board persisted on change)"
+		p.Name += ", preserved thinking (live view persisted on change)"
 	}
 	return p
 }
 
 // AnthropicPreserved is Anthropic() on a model that enforces preserved thinking
 // (Fable 5.1, Opus 5.5, Sonnet 5.5): an inline hot tail would void every thinking
-// signature, so the board is persisted on change.
+// signature, so the live view is persisted on change.
 func AnthropicPreserved() Provider { return Anthropic().WithHot(kv.HotPersist) }
 
 // Anthropic returns an explicit-breakpoint provider with 5-minute TTL.
@@ -85,12 +85,12 @@ func Marketplace(engines int) Provider {
 		TTFBBase: 1200 * time.Millisecond, TTFBPerToks: 40 * time.Millisecond}
 }
 
-// Workload parameterises the synthetic swarm.
+// Workload parameterises the synthetic workload: a parent agent and its child agents.
 type Workload struct {
-	Agents int // concurrent workers
+	Agents int // concurrent child agents
 	Tasks  int // total tasks
 	Seed   int64
-	// Waves splits the tasks into sequential swarm launches separated by WaveGap
+	// Waves splits the tasks into sequential launches separated by WaveGap
 	// of idleness (default 12 minutes: longer than a 5-minute cache lifetime, so
 	// each launch starts cold). 0 or 1 means a single launch.
 	Waves   int
@@ -112,7 +112,7 @@ type Workload struct {
 
 	// Without a shared pin, a fresh agent must learn the project by reading:
 	// ExploreSteps extra tool calls returning ExploreTokens in total, on top of the
-	// task's own work steps, and a manager-written brief of BriefTokens.
+	// task's own work steps, and a parent-written brief of BriefTokens.
 	ExploreTokens int
 	ExploreSteps  int
 	BriefTokens   int

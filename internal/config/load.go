@@ -33,6 +33,9 @@ type LoadOpts struct {
 	// found in project-level files instead of applying them. They are still
 	// reported in Report.ProjectRisks.
 	UntrustedProject bool
+	// NoProject reads no project: the user's file, the environment and the overrides only. It is for a change to the user's own
+	// file that starts from what is in it (a project's list would otherwise be written into it as the user's).
+	NoProject bool
 }
 
 // LayerInfo describes one configuration layer that was considered.
@@ -211,7 +214,9 @@ func load(opts LoadOpts) (*Config, *Report, []*layer, error) {
 		home, _ = os.UserHomeDir()
 	}
 	root := opts.Root
-	if root == "" {
+	if opts.NoProject {
+		root = ""
+	} else if root == "" {
 		cwd := opts.Cwd
 		if cwd == "" {
 			cwd, _ = os.Getwd()

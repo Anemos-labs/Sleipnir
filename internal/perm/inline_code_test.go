@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// A program an interpreter is given on its command line is code, not a file name. In a trial, a docs worker's check
+// A program an interpreter is given on its command line is code, not a file name. In a trial, a docs agent's check
 // node -e "import('./web/js/format.mjs').then(m=>{ ... '\$1,234.56' ... })" was read as a path ("m=>{" split at "=", "$1" a
 // variable), which made a quoted script look like a write to an unknown place under the project and hit the config directory's
 // ask rule, so a bypass session stopped for the person. The interpreter's other operands are still judged as files.

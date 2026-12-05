@@ -12,25 +12,28 @@ import "strings"
 // sensitivePaths are the field paths ("*" matches any one segment) treated as
 // dangerous when they come from a project-level file.
 var sensitivePaths = [][]string{
-	{"providers", "*", "base_url"},           // redirects requests, and the key that signs them
-	{"providers", "*", "api_key_env"},        // chooses which environment variable is sent
-	{"providers", "*", "headers"},            // can add credentials or route requests
-	{"providers", "*", "options"},            // provider-specific behaviour, may hold URLs
-	{"providers", "*", "auth"},               // chooses which credential is sent (a ChatGPT sign-in)
-	{"providers", "*", "dialect"},            // chooses how, and so which credential store, a request is signed
-	{"permissions", "mode"},                  // "bypass" and "yolo" turn off the prompts
-	{"permissions", "allow"},                 // pre-approves actions
-	{"permissions", "manager_approves"},      // the older spelling of plugins.enabled.manager-approves
-	{"permissions", "manager_answers_after"}, // lets the manager answer questions the person was meant to
-	{"permissions", "manager_answers_up_to"},
+	{"providers", "*", "base_url"},    // redirects requests, and the key that signs them
+	{"providers", "*", "api_key_env"}, // chooses which environment variable is sent
+	{"providers", "*", "headers"},     // can add credentials or route requests
+	{"providers", "*", "options"},     // provider-specific behaviour, may hold URLs
+	{"providers", "*", "auth"},        // chooses which credential is sent (a ChatGPT sign-in)
+	{"providers", "*", "dialect"},     // chooses how, and so which credential store, a request is signed
+	{"models", "default"},             // chooses which of the person's providers sees the code, and what it costs
+	{"models", "roles"},
+	{"permissions", "mode"},  // "bypass" and "yolo" turn off the prompts
+	{"permissions", "git"},   // "fork" and "github" let agents publish
+	{"permissions", "allow"}, // pre-approves actions
 	{"permissions", "roles", "*", "mode"},
 	{"permissions", "roles", "*", "allow"},
 	{"hooks"},                      // runs commands
 	{"mcp"},                        // starts servers
 	{"tools", "web_allow_private"}, // reaches internal networks
 	{"tools", "web_allow_hosts"},
-	{"swarm", "budget_usd"},      // a repository could lift the built-in cap on what a swarm may spend
-	{"swarm", "push_progress"},   // the older spelling of plugins.enabled.push-progress: pushes with the user's credentials
+	{"tools", "browser_path"},    // runs a program
+	{"agents", "models"},         // chooses what child agents spend on, and starts external agents (commands)
+	{"agents", "max_concurrent"}, // how many agents spend at once
+	{"agents", "max_total"},
+	{"agents", "review"},         // turning the required review off weakens what the person relies on
 	{"plugins", "enabled", "*"},  // turning a plugin on (an installed one runs code); turning one off is not risky (harmlessValue)
 	{"plugins", "settings", "*"}, // a plugin's settings are written into the commands of its hooks and servers
 	{"plugins", "profile"},       // a profile turns plugins off, the user's hooks among them (harmlessValue)
@@ -40,7 +43,7 @@ var sensitivePaths = [][]string{
 const hooksPlugin = "hooks"
 
 // harmlessProfiles are the profiles that leave the hooks on (plugin.Profiles): only these may a project file choose untrusted.
-var harmlessProfiles = map[string]bool{"standard": true, "team": true, "headless": true}
+var harmlessProfiles = map[string]bool{"standard": true, "headless": true}
 
 // KeepEnabledAgainstProject reports whether a project file needs trust to turn plugin id off. Without it, only the plugin
 // that runs the user's hooks is kept; the plugin package, which knows the plugins, also keeps every external one, whose
@@ -49,16 +52,12 @@ var KeepEnabledAgainstProject = func(id string) bool { return id == hooksPlugin 
 
 // harmlessValue reports whether the value v at a sensitive path segs is in fact
 // harmless: a project file may turn a plugin off, except one that may hold the
-// user's guards (KeepEnabledAgainstProject), and may turn off the manager's
-// approvals and the pushing of progress.
+// user's guards (KeepEnabledAgainstProject).
 func harmlessValue(segs []string, v any) bool {
 	switch {
 	case len(segs) == 3 && segs[0] == "plugins" && segs[1] == "enabled":
 		b, ok := v.(bool)
 		return ok && !b && !KeepEnabledAgainstProject(segs[2])
-	case len(segs) == 2 && (segs[0] == "permissions" && segs[1] == "manager_approves" || segs[0] == "swarm" && segs[1] == "push_progress"):
-		b, ok := v.(bool)
-		return ok && !b
 	case len(segs) == 2 && segs[0] == "plugins" && segs[1] == "profile":
 		p, ok := v.(string)
 		return ok && (p == "" || harmlessProfiles[p])
@@ -81,11 +80,12 @@ var userOnlyPaths = [][]string{
 	{"resources", "unlimited"},
 	{"storage", "clean"},
 	{"storage", "worktree_idle"},
+	{"memory", "semantic"},
 }
 
 // userOnlySections are the sections made only of user-only settings: a project file cannot replace one as a whole either.
 // (A provider entry is not one: a trusted project may remove a provider, and its allow_hosts goes with it.)
-var userOnlySections = [][]string{{"resources"}, {"storage"}}
+var userOnlySections = [][]string{{"resources"}, {"storage"}, {"memory"}}
 
 // matchPath reports whether segs is exactly one of the patterns ("*" matches any
 // one segment).
@@ -185,7 +185,7 @@ func (l *layer) collectRisks(drop bool) []Issue {
 			p := cloneSegs(segs, k)
 			_, object := m[k].(map[string]any)
 			// null, or any value that is not an object, in place of a section that holds a sensitive setting replaces the
-			// whole section, the user's choices in it included (swarm: null restores the default budget).
+			// whole section, the user's choices in it included (agents: null drops the user's delegation policy).
 			if isSensitive(p) && !harmlessValue(p, m[k]) || !object && holdsSensitive(p) {
 				is := Issue{Severity: SeverityWarning, Source: l.source, Path: fmtPath(p), segs: p}
 				is.Message = "is security-sensitive and comes from a project file; project files can be untrusted"

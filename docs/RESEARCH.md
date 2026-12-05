@@ -1,19 +1,19 @@
 # Deep research
 
-The `research` plugin turns a question into a researched, cited wiki. A team plans the question from several points of
-view, researches it on the web in parallel, keeps only quotes the harness found on their pages, writes pages in which
-every factual paragraph cites its sources, fact-checks each page with an agent that did not write it (above quick depth), and publishes a
+The `research` plugin turns a question into a researched, cited wiki. The agents plan the question from several points of
+view, research it on the web in parallel, keep only quotes the harness found on their pages, write pages in which
+every factual paragraph cites its sources, fact-check each page with an agent that did not write it (above quick depth), and publish a
 static site with cross-links, a search box, a page of sources, a page of evidence and a page that describes the method.
 
 The same machinery can start a coding project: `/goal --research=DEPTH GOAL` researches how mature projects solve the
-same problems before the team builds, and the research's build-context page becomes part of every agent's shared prompt.
+same problems before the build starts, and the research's build-context page becomes part of every agent's shared prompt.
 
 ## Starting a run
 
 | Where | How |
 |---|---|
 | Terminal chat | `/research [quick\|standard\|deep] QUESTION` (default depth: standard) |
-| Web page | the Research view (`g` then `w`): a question and a depth; or `/research ...` in the composer |
+| Web page | the Research page (Settings & tools › Research): a question and a depth; or `/research ...` in the composer |
 | Research before building | `/goal --research=DEPTH GOAL` in either interface, or *research first* beside the first goal in the web page's New session dialog, or *Research first* in its Goal sheet |
 
 A run is a standing goal (it needs the `goal` plugin). Its spec is the run's brief, `.sleipnir/research/RUN/BRIEF.md`:
@@ -46,7 +46,7 @@ Research first from New session at quick depth gives the build its `context` pag
 
 1. **Plan.** An outline drafted from the question alone, perspectives (people who see the question differently and what
    each would ask), research tracks that do not overlap, and the wiki's pages: an `index` overview and topic pages, each
-   with a summary and the tracks it draws on. A research-first run also plans a `context` page for the build team.
+   with a summary and the tracks it draws on. A research-first run also plans a `context` page for the build.
 2. **Gather.** One researcher per track, all tracks at once. A researcher searches (`research search`; a query runs once
    per run), reads the pages behind the results, and cites each page it uses with passages copied word for word
    (`research cite`). It records each established point as a finding: one self-contained claim with its sources, a
@@ -63,8 +63,8 @@ Research first from New session at quick depth gives the build its `context` pag
 6. **Publish.** `research build` renders the wiki from the ledger and reports what is still missing. The run is done when
    the build matches the ledger and no check fails.
 
-The manager delegates each phase as tasks and reads `research status` between them. Without a team, one agent works the
-phases in order with the same bars.
+The agent the person talks to delegates each phase to child agents and reads `research status` between them. With
+delegation off, it works the phases in order with the same bars.
 
 ## What the harness checks
 
@@ -109,20 +109,22 @@ origin serves only what the renderer made.
 
 ## Research before building
 
-`/goal --research=DEPTH GOAL` starts a research-first run for GOAL. The goal the team works on is the research milestones
-followed by the project's own goal, so the judge holds the build to both: the manager runs the research as the first
-part of the goal, and its plan cites the `context` page. The research does not hold the whole team: the workers it leaves
-free lay the groundwork no finding can change (what the project fixes outright: its stack, layout, tooling and stated
-requirements) while it runs, and the wiki's pages are written in parallel by any free worker, one page each.
+`/goal --research=DEPTH GOAL` starts a research-first run for GOAL. The goal is the research milestones followed by the
+project's own goal, so the judge holds the build to both: the research runs as the first part of the goal, and the
+plan cites the `context` page. The research does not hold up the build: children it leaves free lay the groundwork no
+finding can change (what the project fixes outright: its stack, layout, tooling and stated requirements) while it runs,
+and the wiki's pages are written in parallel, one page per agent.
 
 When the run is published, its `context` page (with the snippets it embeds, clipped to a fixed size) becomes a segment of
 the shared prompt layer that every agent reads, marked as unverified web content. This is one declared change of the
 shared layer, made once at publication (`docs/CACHE-DESIGN.md`); a session started later in the project gets the newest
-published research-first run in its shared layer from its first request.
+published research-first run in its shared layer from its first request when the project is trusted. The run lives in the
+project's files, which a repository can carry, so an untrusted project's is left out, with a notice, as its instruction
+files are.
 
-The docs worker keeps writing the project's own documentation. It renders the wiki into `docs/research/`
-(`sleipnir research RUN --export docs/research`, which also finds the runs of the main checkout from a worker's tree),
-links it from the README and cites its pages where a design choice rests on it.
+The brief asks for the built wiki to be copied into `docs/research/` (`sleipnir research RUN --export docs/research`,
+which also finds the runs of the main checkout from a child's worktree), linked from the README and cited where a design
+choice rests on it.
 
 ## Files
 
@@ -132,8 +134,10 @@ links it from the README and cites its pages where a design choice rests on it.
 | `.sleipnir/research/RUN/BRIEF.md` | the brief the goal names as its spec |
 | `.sleipnir/research/RUN/pages/*.md` | the pages' Markdown |
 | `.sleipnir/research/RUN/site/` | the built wiki |
+| `.sleipnir/research/RUN/.lock` | the ledger's lock: empty |
 
-The ledger is written only by the research tool, under a lock, so agents in separate worktrees share one run. An export
+The ledger is written only by the research tool, under a lock held across processes (each change is made to the ledger as it is
+in the file at that moment), so agents in separate worktrees and sessions share one run. An export
 directory carries a `.sleipnir-research` mark listing the files it wrote; an export refuses a non-empty directory without
 one, or one that holds a file the mark does not list.
 

@@ -15,13 +15,14 @@ func treeFiles(t *testing.T, dir, rev string) []string {
 }
 
 // An install in a project that does not ignore its dependency store is not
-// recorded by the harness's commit of the agent's work, so it never reaches the
-// integration branch; the store's contents are not held to the size and
+// recorded by the harness's commit of the agent's work; the store's contents are not held to the size and
 // nested-repository guards either, since they are not recorded.
 func TestWorkerCommitLeavesUntrackedDependencyStoresOut(t *testing.T) {
-	e := newQueueEnv(t, QueueOptions{})
-	e.m.MaxFileBytes = 2000
-	a := e.agent("fe-1")
+	skipWithoutUnix(t)
+	dir := newRepo(t)
+	m := newManager(t, openRepo(t, dir))
+	m.MaxFileBytes = 2000
+	a := mustCreate(t, m, "fe-1")
 	edit(t, a, "web/app.js", "console.log(1)\n")
 	edit(t, a, "node_modules/left-pad/index.js", "module.exports = 1\n")
 	edit(t, a, "node_modules/esbuild/bin/esbuild", strings.Repeat("x", 5000))
@@ -33,17 +34,17 @@ func TestWorkerCommitLeavesUntrackedDependencyStoresOut(t *testing.T) {
 	}
 	rawGit(t, filepath.Join(a.Path, "node_modules", "from-git"), "init", "-q")
 
-	r := mustSubmit(t, e.q, Submission{Tree: a, Task: "T1: web app"})
-	if !r.Merged() {
-		t.Fatalf("%+v", r)
+	sha, err := a.Commit(tctx(t), "T1: web app")
+	if err != nil {
+		t.Fatal(err)
 	}
-	files := treeFiles(t, e.dir, e.q.Tip())
+	files := treeFiles(t, dir, sha)
 	if !slices.Contains(files, "web/app.js") {
-		t.Fatalf("the agent's source file was not merged: %v", files)
+		t.Fatalf("the agent's source file was not committed: %v", files)
 	}
 	for _, f := range files {
 		if strings.Contains(f, "node_modules/") || strings.HasPrefix(f, ".venv/") {
-			t.Errorf("dependency store file %s reached the integration branch", f)
+			t.Errorf("dependency store file %s was committed", f)
 		}
 	}
 	if !exists(filepath.Join(a.Path, "node_modules", "left-pad", "index.js")) {

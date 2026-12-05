@@ -20,7 +20,7 @@ import (
 const prunedMarker = ".pruned"
 
 // RemoveStoredSession removes an inactive session's log, blobs and checkpoints.
-// Isolated worker edits are first salvaged into Git commits; branches holding
+// Edits left in recorded worktrees are first salvaged into Git commits; branches holding
 // unique work remain. The session lock, rather than file age, excludes live runs.
 func RemoveStoredSession(ctx context.Context, dir string) (*workspace.PruneReport, error) {
 	info, err := os.Lstat(dir)
@@ -35,7 +35,7 @@ func RemoveStoredSession(ctx context.Context, dir string) (*workspace.PruneRepor
 		return nil, err
 	}
 	defer unlock()
-	record, _, err := readIsolation(dir)
+	record, err := readIsolation(dir)
 	if err != nil {
 		var corrupt *events.CorruptError
 		// A damaged ordinary log can still be explicitly deleted. Recovery
@@ -69,14 +69,14 @@ func RemoveStoredSession(ctx context.Context, dir string) (*workspace.PruneRepor
 			m.Owner = owner
 		}
 		// Preserve recovery refs until all trees have been released. In particular,
-		// a worker that outlived its session lock must prevent any pruning.
+		// a child agent that outlived its session lock must prevent any pruning.
 		refs := []string{pin, record.Prefix + "/_base", record.Prefix + "/_integration", record.Prefix + "/_apply"}
 		report, err = m.Prune(ctx, workspace.PruneOptions{Salvage: true, RequireInactive: true, KeepPrefixes: refs})
 		if err != nil {
 			return report, err
 		}
 		if report.Live > 0 || len(report.Kept) > 0 {
-			return report, errors.New("worker trees could not be safely released; the session was kept")
+			return report, errors.New("the child agents' worktrees could not be safely released; the session was kept")
 		}
 		remaining, err := m.Prune(ctx, workspace.PruneOptions{Salvage: true, RequireInactive: true})
 		if err != nil {
@@ -85,7 +85,7 @@ func RemoveStoredSession(ctx context.Context, dir string) (*workspace.PruneRepor
 		report.BranchesRemoved = append(report.BranchesRemoved, remaining.BranchesRemoved...)
 		report.BranchesKept = append(report.BranchesKept, remaining.BranchesKept...)
 		if remaining.Live > 0 || len(remaining.Kept) > 0 {
-			return report, errors.New("worker ownership changed during pruning; the session was kept")
+			return report, errors.New("a child agent's worktree changed owner during pruning; the session was kept")
 		}
 		// The branches kept by Prune contain unique work; only the recovery pin is
 		// obsolete when the user deliberately removes the session history.
@@ -119,7 +119,7 @@ func RemoveStoredSession(ctx context.Context, dir string) (*workspace.PruneRepor
 // A session is a directory of the state directory: its event log, the blobs the log points at, the checkpoints. Nothing deletes one
 // by itself, and a person who uses the harness every day has some thousands of them within a year. Prune is how they go: the old
 // ones, never the newest few, never one that may still be written to; RemoveRecorded deletes the ones a person chose. Both delete
-// through RemoveStoredSession, which takes the session's lock, salvages the edits left in worker trees as Git branches and reports
+// through RemoveStoredSession, which takes the session's lock, salvages the edits left in child agents' worktrees as Git branches and reports
 // the branches it kept.
 
 // PruneInUse is how recently a session's log must have been written for prune to take it for one that is running.
@@ -266,11 +266,11 @@ type Removal struct {
 	Err   error
 }
 
-// removeTimeout bounds the deletion of one session (salvaging worker trees runs git).
+// removeTimeout bounds the deletion of one session (salvaging child agents' worktrees runs git).
 const removeTimeout = 3 * time.Minute
 
 // RemoveRecorded deletes the named sessions of the state directory, one at a time, each through RemoveStoredSession (its lock, its
-// salvage of worker edits, its report of the branches kept). An id that is not a session id, or names no session directory, is
+// salvage of child agents' edits, its report of the branches kept). An id that is not a session id, or names no session directory, is
 // refused without touching anything; a session that a process holds is refused by its lock. The removals are in the order of ids.
 func RemoveRecorded(ctx context.Context, home string, ids []string) []Removal {
 	root := SessionsDir(home)

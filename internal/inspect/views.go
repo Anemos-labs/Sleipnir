@@ -44,9 +44,9 @@ func (s *Session) metaLocked(now time.Time) SessionMeta {
 	return SessionMeta{
 		ID: s.idLocked(), Name: s.nameLocked(), Model: m.model, Models: append([]string(nil), m.models...),
 		Provider: m.provider, Dialect: m.dialect, Renderer: m.renderer, Version: m.version,
-		Swarm: m.swarm || s.swarm.nSpawns > 1, Root: root, Goal: m.goal, SharedHash: m.sharedHash,
+		Children: s.tree.nSpawns, Root: root, Goal: m.goal, SharedHash: m.sharedHash,
 		ReconTokens: m.reconTokens, Start: m.first, End: end, Ended: m.ended, DurationMs: dur, EndCostUSD: m.endCost,
-		EndReason: m.endReason, Isolation: m.isolation, Mailman: m.mailman,
+		EndReason: m.endReason,
 	}
 }
 
@@ -58,7 +58,7 @@ func (s *Session) Summary() Summary {
 	return s.summaryLocked()
 }
 
-// summaryLocked assembles inspection totals, recent series, cost, swarm, RL, and warning views
+// summaryLocked assembles inspection totals, recent series, cost, agent tree, RL, and warning views
 // under the session lock.
 func (s *Session) summaryLocked() Summary {
 	now := s.opts.Now()
@@ -70,7 +70,7 @@ func (s *Session) summaryLocked() Summary {
 	out.Totals.Agents = len(s.agents)
 	out.Cache = s.cacheStatsLocked()
 	out.Cost = s.costReportLocked()
-	out.Swarm = s.swarmTotalsLocked()
+	out.Agents = s.agentTotalsLocked()
 	out.Series = s.seriesLocked(480)
 	out.RL = s.rlSummaryLocked()
 	out.Warnings = s.warningsLocked(state, out)
@@ -131,13 +131,13 @@ func (s *Session) costReportLocked() CostReport {
 	return r
 }
 
-// swarmTotalsLocked combines stored counters with current running/waiting agent counts; the caller
+// agentTotalsLocked combines stored counters with current running/waiting agent counts; the caller
 // must hold the session lock.
-func (s *Session) swarmTotalsLocked() SwarmTotals {
-	w := &s.swarm
-	t := SwarmTotals{
-		Agents: len(s.agents), Spawns: w.nSpawns, BoardOps: w.boardOps, MailSent: w.mailSent, MailDelivered: w.mailDeliv,
-		LeaseEvents: w.nLease, Alerts: w.alerts, Tasks: len(s.board.tasks), PeakInFlight: w.peakInflight,
+func (s *Session) agentTotalsLocked() AgentTotals {
+	w := &s.tree
+	t := AgentTotals{
+		Agents: len(s.agents), Spawns: w.nSpawns, PeakInFlight: w.peakInflight,
+		Worktrees: w.worktrees, Merges: w.nMerged, Conflicts: w.conflicts,
 	}
 	now := s.opts.Now()
 	live := s.stateLocked(now)
@@ -260,14 +260,14 @@ func (s *Session) agentStateLocked(a *agent, now time.Time, sessionState string)
 func (s *Session) agentViewLocked(a *agent, now time.Time, sessionState string) AgentView {
 	main := 0
 	v := AgentView{
-		ID: a.id, Role: a.role, Model: a.model, Parent: a.parent, Task: a.task,
+		ID: a.id, Role: a.role, Work: a.work, Name: a.name, Model: a.model, Parent: a.parent,
 		State: s.agentStateLocked(a, now, sessionState), Line: a.line, Started: a.spawned, Last: a.last,
 		Requests: a.nMain + a.nSide, Main: a.nMain, Side: a.nSide,
 		Input: int64(a.usage.InputTokens), CacheRead: int64(a.usage.CacheReadTokens), CacheWrite: int64(a.usage.CacheWriteTokens()),
 		Output: int64(a.usage.OutputTokens), HitRatio: ratio(int64(a.usage.CacheReadTokens), a.prompt),
 		CostUSD: a.usd, Context: a.ctxLast, MaxContext: a.ctxMax, Compactions: a.commits, Folded: a.netFolded,
 		Anomalies: a.anomalies, ToolCalls: a.toolCalls, ToolErrors: a.toolErrs, Turns: a.turns,
-		Ended: a.ended, EndState: a.endState, Evidence: a.evidence,
+		Ended: a.ended, EndState: a.endState,
 	}
 	if a.ctxN > 0 {
 		v.AvgContext = float64(a.ctxSum) / float64(a.ctxN)
@@ -572,59 +572,23 @@ func layerKey(i int) string {
 	return ""
 }
 
-// ---- swarm -----------------------------------------------------------------------------
+// ---- agent tree --------------------------------------------------------------------------
 
-// Swarm summarises coordination: agents, the reconstructed board, mail, leases,
-// spawns, per-minute activity and what the request stream says about the governor.
-func (s *Session) Swarm() SwarmReport {
+// Tree summarises the agent tree: every agent, the spawns and merges, per-minute
+// activity and what the request stream says about concurrency.
+func (s *Session) Tree() TreeReport {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	w := &s.swarm
-	rep := SwarmReport{
-		Totals: s.swarmTotalsLocked(), Agents: s.agentsLocked(), Tasks: s.board.views(),
-		TaskCount: map[string]int{}, BoardOps: map[string]int{}, MailKinds: map[string]int{},
-		Pairs: []MailPair{}, Mail: []MailView{}, Spawns: []SpawnView{}, Leases: []LeaseView{}, Minutes: []MinutePoint{},
-		Alerts: w.alerts,
-	}
-	rep.Tasksrc = "none: the log has no board activity"
-	if s.board.touched || len(rep.Tasks) > 0 {
-		rep.Tasksrc = "reconstructed from task and spawn tool calls, board ops and agent.spawn; board.op events themselves carry only the operation"
-		if s.board.exact {
-			rep.Tasksrc = "replayed from the board.op events, which carry the full task state"
-		}
-	}
-	for _, t := range rep.Tasks {
-		rep.TaskCount[t.Status]++
-	}
-	for k, v := range w.boardBy {
-		rep.BoardOps[k] = v
-	}
-	for k, v := range w.mailKinds {
-		rep.MailKinds[k] = v
-	}
-	for k, n := range w.pairs {
-		rep.Pairs = append(rep.Pairs, MailPair{From: k[0], To: k[1], N: n})
-	}
-	sort.Slice(rep.Pairs, func(i, j int) bool {
-		if rep.Pairs[i].N != rep.Pairs[j].N {
-			return rep.Pairs[i].N > rep.Pairs[j].N
-		}
-		if rep.Pairs[i].From != rep.Pairs[j].From {
-			return rep.Pairs[i].From < rep.Pairs[j].From
-		}
-		return rep.Pairs[i].To < rep.Pairs[j].To
-	})
-	if len(rep.Pairs) > 50 {
-		rep.Pairs = rep.Pairs[:50]
-	}
-	for i := len(w.mail) - 1; i >= 0 && len(rep.Mail) < 100; i-- {
-		rep.Mail = append(rep.Mail, w.mail[i].MailView)
+	w := &s.tree
+	rep := TreeReport{
+		Totals: s.agentTotalsLocked(), Agents: s.agentsLocked(),
+		Spawns: []SpawnView{}, Merges: []MergeView{}, Minutes: []MinutePoint{},
 	}
 	for i := len(w.spawns) - 1; i >= 0 && len(rep.Spawns) < 200; i-- {
 		rep.Spawns = append(rep.Spawns, w.spawns[i])
 	}
-	for i := len(w.leases) - 1; i >= 0 && len(rep.Leases) < 100; i-- {
-		rep.Leases = append(rep.Leases, w.leases[i])
+	for i := len(w.merges) - 1; i >= 0 && len(rep.Merges) < 100; i-- {
+		rep.Merges = append(rep.Merges, w.merges[i])
 	}
 	keys := make([]int64, 0, len(w.minutes))
 	for k := range w.minutes {
@@ -634,32 +598,24 @@ func (s *Session) Swarm() SwarmReport {
 	peak, total := 0, 0
 	for _, k := range keys {
 		m := w.minutes[k]
-		rep.Minutes = append(rep.Minutes, MinutePoint{T: k * 60000, Board: m.board, MailSent: m.mailSent, MailDeliv: m.mailDeliv,
-			Spawns: m.spawns, Leases: m.leases, Requests: m.requests})
+		rep.Minutes = append(rep.Minutes, MinutePoint{T: k * 60000, Spawns: m.spawns, Merges: m.merges, Requests: m.requests})
 		peak = max(peak, m.requests)
 		total += m.requests
 	}
 	if len(rep.Minutes) > 1440 {
 		rep.Minutes = rep.Minutes[len(rep.Minutes)-1440:]
 	}
-	gov := GovernorStats{
+	c := ConcurrencyStats{
 		PeakInFlight: w.peakInflight, InFlight: w.inflight, PeakRPM: peak, Requests: w.requests, Retries: w.retries,
-		RateLimited: w.rateLimited, Events: w.govEvents, Errors: map[string]int{},
+		RateLimited: w.rateLimited, Errors: map[string]int{},
 	}
 	if len(keys) > 0 {
-		gov.AvgRPM = float64(total) / float64(len(keys))
+		c.AvgRPM = float64(total) / float64(len(keys))
 	}
 	for k, v := range w.errKinds {
-		gov.Errors[k] = v
+		c.Errors[k] = v
 	}
-	if w.govLast != nil {
-		gov.Last = map[string]any{}
-		for k, v := range w.govLast {
-			gov.Last[k] = v
-		}
-	}
-	rep.Governor = gov
-	rep.Isolation, rep.Mailman, rep.Supervision = s.isolationLocked(), s.mailmanLocked(), s.supervisionLocked()
+	rep.Concurrency = c
 	return rep
 }
 
@@ -712,7 +668,7 @@ func (s *Session) Digest() Digest {
 	c := &s.costAgg
 	all := s.cache.mainPrompt + s.cache.sidePrompt
 	return Digest{
-		Model: m.Model, Provider: m.Provider, State: s.stateLocked(now), Swarm: m.Swarm, Start: m.Start,
+		Model: m.Model, Provider: m.Provider, State: s.stateLocked(now), Children: m.Children, Start: m.Start,
 		DurationMs: m.DurationMs, Requests: s.tot.Requests, Agents: len(s.agents), Commits: s.comp.commits,
 		Anomalies: s.anomTot.Total, HitRatio: ratio(s.cache.mainRead+s.cache.sideRead, all),
 		CostUSD: c.reported, SavedPct: pct(c.noCache.Total-c.actual.Total, c.noCache.Total), Goal: oneLine(m.Goal, 120),

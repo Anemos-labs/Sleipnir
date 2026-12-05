@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 )
 
@@ -20,34 +19,7 @@ type renamedSetting struct {
 }
 
 // renamedSettings are the old names Load refuses.
-var renamedSettings = []renamedSetting{{
-	from: []string{"swarm", "max_agents"}, to: []string{"swarm", "max_workers"},
-	why: "it counts workers, the manager not included",
-	value: func(old string) string {
-		n, err := strconv.Atoi(strings.TrimSpace(old))
-		switch {
-		case err != nil || n < 0:
-			return ""
-		case n == 0:
-			return "0" // no ceiling before, no ceiling now
-		case n == 1:
-			return "" // the manager alone: no worker count says that, and 0 would mean the default (see unmapped)
-		}
-		return strconv.Itoa(n - 1)
-	},
-	unmapped: func(old string) string {
-		n, err := strconv.Atoi(strings.TrimSpace(old))
-		switch {
-		case err != nil:
-			return ""
-		case n < 0:
-			return "a worker count of 0 or more (a negative ceiling is not valid)"
-		case n == 1:
-			return "a worker count of 1 or more (the old value 1 allowed no workers, and 0 means no ceiling; --swarm 0 runs a single agent)"
-		}
-		return ""
-	},
-}}
+var renamedSettings = []renamedSetting{}
 
 // renamedAt returns the renamed setting at segs, if there is one.
 func renamedAt(segs []string) (renamedSetting, bool) {

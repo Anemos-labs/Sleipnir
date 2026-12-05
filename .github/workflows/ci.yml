@@ -144,11 +144,11 @@ jobs:
         run: go test -count=1 -timeout 3m ./internal/session -run 'Test(SessionDirectoryLock|ASessionDirectoryHasOneWriter)'
       - name: workspace permissions and real file tools
         run: go test -count=1 -timeout 3m ./internal/perm ./internal/session -run 'TestWindows(Workspace|Junction|Glob)'
-      - name: shell quoting and verifier output
+      - name: shell quoting
         run: |
           go test -count=1 -timeout 3m ./internal/executil
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test -count=1 -timeout 3m ./internal/session -run 'Test(WindowsVerification|WindowsQuotedCommands|VerificationCombinesConcurrentOutput|VerificationRetainsFinalFailure|VerificationScrubsInheritedSecrets)'
+          go test -count=1 -timeout 3m ./internal/session -run 'TestWindowsQuotedCommands'
       - name: native shell guidance and provider context
         run: go test -count=1 -timeout 3m ./internal/tools/shell ./internal/session -run '^TestRuntimeShell'
 

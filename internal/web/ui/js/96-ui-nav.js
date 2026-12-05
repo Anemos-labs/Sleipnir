@@ -1,199 +1,202 @@
-/* 96-ui-nav.js: the Dock's workspace shell: the left navigation rail (SL.ui.nav), the persistent Radio rail's collapse and resize (SL.ui.rail),
- * and the phone's bottom bar. Mounted once under the shell scope; it renders from the active session.
- *
- * The rail items are views of the same page, in three groups: Work (Cockpit, Board, Changes, Files, Research), Inspect (Checkpoints, Merge,
- * Mail, Cache, Replay) and Manage (Sessions, Schedule, Memory, Plugins, Settings, Tools); Files, Changes, Checkpoints and Merge are four tabs of ONE
- * Workspace view. Every label is a whole word, in the narrow rail too. `Talk to manager` (the Radio rail, `g r`) is not a view: it
- * opens the Radio rail on the right and focuses its composer. The ids of the items do not change with their order. */
+/* 96-ui-nav.js: where things are. The conversation is the page's own view ('chat'); every other page (Settings, Plugins, Tools,
+ * Memory, Research, Deep scan, Pentest, Sessions, Schedule, Cache) covers it in the main column and is reached from the sidebar's
+ * Settings & tools menu, the command palette or a / command (ui.nav). The side panel on the right (ui.panel) has five tabs: Agents (the
+ * tree of the session's agents), Changes, Files and Checkpoints (the Workspace, 97-ui-workspace.js, drawn in panel mode) and Browser
+ * (the session's browser, 98h-ui-browser.js). ctrl+g opens
+ * and closes it on Agents. The sidebar folds away (ui.nav.toggleSide); on a narrow screen (900 px or less) the sidebar and the panel are
+ * sheets over the conversation. What a person chose (the sidebar, the panel, its tab and width) is kept in this browser. */
 (function (SL) {
   'use strict';
-  const U = SL.u, { $, $$, esc, mk } = U, calc = SL.calc, ui = SL.ui = SL.ui || {};
-  const svg = d => '<svg class="nvg" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+  const U = SL.u, { $, $$, esc } = U, calc = SL.calc, ui = SL.ui = SL.ui || {};
+  const svg = d => '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
   const ICONS = {
-    cockpit: svg('<path d="M3.2 14.5a7.2 7.2 0 1 1 13.6 0"/><path d="M10 14l3.2-4.6"/><circle cx="10" cy="14" r="1.1" fill="currentColor" stroke="none"/><path d="M5.4 5.6l.9.9M10 3.6v1.2M14.6 5.6l-.9.9" stroke-width="1.3"/>'),
-    radio: svg('<circle cx="10" cy="10" r="1.6" fill="currentColor" stroke="none"/><path d="M6.9 6.9a4.4 4.4 0 0 0 0 6.2M13.1 6.9a4.4 4.4 0 0 1 0 6.2M4.4 4.4a7.9 7.9 0 0 0 0 11.2M15.6 4.4a7.9 7.9 0 0 1 0 11.2"/>'),
-    files: svg('<path d="M2.6 5h5l1.6 2H17.4v9H2.6z"/><path d="M2.6 8.6h14.8" stroke-width="1.2"/>'),
-    changes: svg('<rect x="3" y="3" width="14" height="14" rx="1.6"/><path d="M6.8 7.6h6.4M10 4.9v5.4M6.8 13.6h6.4"/>'),
-    merge: svg('<circle cx="5.2" cy="4.8" r="1.7"/><circle cx="5.2" cy="15.2" r="1.7"/><circle cx="14.8" cy="9.4" r="1.7"/><path d="M5.2 6.5v7M14.8 11.1c0 2.7-2.9 2.7-6.2 2.7"/>'),
-    checkpoints: svg('<path d="M4.6 17V3.4"/><path d="M4.6 4h10.2l-2.4 3.2 2.4 3.2H4.6"/>'),
-    cache: svg('<path d="M10 2.8l7.2 3.6L10 10 2.8 6.4z"/><path d="M2.8 10L10 13.6 17.2 10M2.8 13.6L10 17.2l7.2-3.6"/>'),
-    mail: svg('<rect x="2.6" y="4.4" width="14.8" height="11.2" rx="1.6"/><path d="M3.2 5.4L10 11l6.8-5.6"/>'),
-    board: svg('<rect x="3" y="3.4" width="3.8" height="13.2" rx=".9"/><rect x="8.1" y="3.4" width="3.8" height="9" rx=".9"/><rect x="13.2" y="3.4" width="3.8" height="11" rx=".9"/>'),
-    replay: svg('<circle cx="10" cy="10" r="7.2"/><path d="M8.2 6.9l5 3.1-5 3.1z" fill="currentColor"/>'),
-    sessions: svg('<rect x="2.6" y="7" width="11" height="9.4" rx="1.3"/><path d="M5.6 7V5.3c0-.7.5-1.3 1.3-1.3h8c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H13.6"/>'),
+    settings: svg('<path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.8" fill="var(--panel)"/><circle cx="13" cy="10" r="1.8" fill="var(--panel)"/><circle cx="8.6" cy="14" r="1.8" fill="var(--panel)"/>'),
     plugins: svg('<path d="M3.4 7.2h3.3a1.9 1.9 0 1 1 3.6 0h3.3v3.3a1.9 1.9 0 1 1 0 3.6v2.5H3.4z"/>'),
-    memory: svg('<path d="M10 3.2c-2.9 0-4.9 2-4.9 4.6 0 1.6.7 2.7 1.7 3.6.6.6.9 1.3.9 2.1v.9h4.6v-.9c0-.8.3-1.5.9-2.1 1-.9 1.7-2 1.7-3.6 0-2.6-2-4.6-4.9-4.6z"/><path d="M7.9 16.6h4.2M8.6 6.6c.5-.4 1-.6 1.6-.6" stroke-width="1.3"/>'),
-    research: svg('<circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.4 12.4l4.6 4.6"/><path d="M6.4 8.6h4.4M8.6 6.4v4.4" stroke-width="1.3"/>'),
-    pentest: svg('<path d="M10 2.5 3.5 6v4.2c0 3.6 2.6 6.4 6.5 7.3 3.9-.9 6.5-3.7 6.5-7.3V6z"/><path d="M7.4 9.6l1.9 1.9 3.4-3.6" stroke-width="1.3"/>'),
-    scan: svg('<path d="M3.5 6V3.5H6M14 3.5h2.5V6M16.5 14v2.5H14M6 16.5H3.5V14"/><path d="M5.5 10h9" stroke-width="1.3"/><circle cx="10" cy="10" r="2.6"/>'),
+    tools: svg('<rect x="2.6" y="3.6" width="14.8" height="12.8" rx="2"/><path d="M6 8l3 2.2L6 12.4M10.8 13h3.6"/>'),
+    memory: svg('<path d="M10 3.2c-2.9 0-4.9 2-4.9 4.6 0 1.6.7 2.7 1.7 3.6.6.6.9 1.3.9 2.1v.9h4.6v-.9c0-.8.3-1.5.9-2.1 1-.9 1.7-2 1.7-3.6 0-2.6-2-4.6-4.9-4.6z"/><path d="M7.9 16.6h4.2"/>'),
+    research: svg('<circle cx="8.6" cy="8.6" r="5.2"/><path d="M12.4 12.4l4.6 4.6"/>'),
+    scan: svg('<path d="M3.5 6V3.5H6M14 3.5h2.5V6M16.5 14v2.5H14M6 16.5H3.5V14"/><circle cx="10" cy="10" r="2.6"/>'),
+    pentest: svg('<path d="M10 2.5 3.5 6v4.2c0 3.6 2.6 6.4 6.5 7.3 3.9-.9 6.5-3.7 6.5-7.3V6z"/>'),
+    sessions: svg('<rect x="2.6" y="7" width="11" height="9.4" rx="1.6"/><path d="M5.6 7V5.3c0-.7.5-1.3 1.3-1.3h8c.7 0 1.3.6 1.3 1.3v6.4c0 .7-.6 1.3-1.3 1.3H13.6"/>'),
     schedule: svg('<circle cx="10" cy="10" r="7.2"/><path d="M10 5.8V10l2.9 1.9"/>'),
-    tools: svg('<rect x="2.6" y="3.6" width="14.8" height="12.8" rx="1.6"/><path d="M6 8l3 2.2L6 12.4M10.8 13h3.6"/>'),
-    settings: svg('<path d="M3 6h14M3 10h14M3 14h14"/><circle cx="7" cy="6" r="1.9" fill="var(--panel)"/><circle cx="13" cy="10" r="1.9" fill="var(--panel)"/><circle cx="8.6" cy="14" r="1.9" fill="var(--panel)"/>'),
-    more: svg('<circle cx="4.5" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="10" cy="10" r="1.3" fill="currentColor" stroke="none"/><circle cx="15.5" cy="10" r="1.3" fill="currentColor" stroke="none"/>'),
+    cache: svg('<path d="M10 2.8l7.2 3.6L10 10 2.8 6.4z"/><path d="M2.8 10L10 13.6 17.2 10M2.8 13.6L10 17.2l7.2-3.6"/>'),
+    help: svg('<circle cx="10" cy="10" r="7.2"/><path d="M7.9 7.9a2.2 2.2 0 1 1 3 2c-.6.3-.9.7-.9 1.3v.4"/><circle cx="10" cy="14" r=".6" fill="currentColor"/>'),
+    palette: svg('<circle cx="9" cy="9" r="5.2"/><path d="M13 13l3.6 3.6"/>'),
   };
-  /** id, view, tab (Workspace), label, short (the narrow rail's label, a whole word), chord letter, group, what it is (its tooltip) */
-  const ITEMS = [
-    { id: 'radio', label: 'Talk to manager', short: 'Talk', key: 'r', radio: true, about: 'the Radio rail on the right: your conversation with the manager' },
-    { id: 'cockpit', view: 'cockpit', label: 'Cockpit', key: 'c', grp: 'work', about: 'the team at a glance' },
-    { id: 'board', view: 'board', label: 'Board', key: 'b', about: 'the tasks and what each waits for' },
-    { id: 'changes', view: 'workspace', tab: 'changes', label: 'Changes', key: 'h', about: 'the files the team changed, with their diffs' },
-    { id: 'files', view: 'workspace', tab: 'files', label: 'Files', key: 'f', about: 'the project\'s files, as of any checkpoint' },
-    { id: 'research', view: 'research', label: 'Research', key: 'w', about: 'deep research runs and the wikis they publish' },
-    { id: 'scan', view: 'scan', label: 'Deep scan', short: 'Scan', key: 'd', about: 'deep scans of a repository: its map, its attack surface, and the findings verifiers confirmed' },
-    { id: 'pentest', view: 'pentest', label: 'Pentest', key: 'n', about: 'penetration tests of a live target: its scope, assets, findings and recorded traffic' },
-    { id: 'checkpoints', view: 'workspace', tab: 'checkpoints', label: 'Checkpoints', key: 'k', grp: 'inspect', about: 'the saved states of the files, to compare or roll back' },
-    { id: 'merge', view: 'workspace', tab: 'merge', label: 'Merge', key: 'q', about: 'what is verified and merged, and applying it' },
-    { id: 'mail', view: 'mail', label: 'Mail', key: 'm', about: 'the messages the agents send each other' },
-    { id: 'cache', view: 'cache', label: 'Cache', key: 'a', about: 'how much of each prompt was read from the cache, and why not' },
-    { id: 'replay', view: 'replay', label: 'Replay', key: 'p', about: 'the session as a recording' },
-    { id: 'sessions', view: 'sessions', label: 'Sessions', key: 's', grp: 'manage', about: 'live and recorded sessions' },
-    { id: 'schedule', view: 'schedule', label: 'Schedule', key: 'j', about: 'goals that run on their own at set times (cron jobs and the scheduler)' },
-    { id: 'memory', view: 'memory', label: 'Memory', key: 'y', about: 'what the agents remember between sessions, to read and edit' },
-    { id: 'plugins', view: 'plugins', label: 'Plugins', key: 'u', about: 'turn parts of Sleipnir on and off' },
-    { id: 'settings', view: 'settings', label: 'Settings', key: 'e', about: 'models, budget, permissions and the rest' },
-    { id: 'tools', view: 'tools', label: 'Tools', key: 't', about: 'every sleipnir command, with a form' },
+  /** The pages of the Settings & tools menu: [id (a view), label, what it is, the Settings page it opens]. A page whose plugin is off
+   *  leaves the menu. Settings comes first, split by scope: what changes only the open session, and what every session starts with
+   *  (saved in the configuration file). The list of every session is the sidebar's (All sessions…), not the menu's. */
+  const PAGES = [
+    ['settings', 'This session’s settings', 'the model, budget and permissions of the open session only', 'models'],
+    ['settings', 'Settings for every session', 'what every new session starts with (model, permission mode, GitHub access), agents, connections and configuration: saved in your configuration file', 'defaults'],
+    null,
+    ['plugins', 'Plugins', 'turn parts of Sleipnir on and off'],
+    ['tools', 'Commands', 'every sleipnir command line, with a form (the agents’ own tools are under Plugins)'],
+    ['memory', 'Memory', 'what the agents remember between sessions'],
+    null,
+    ['research', 'Research', 'deep research runs and the wikis they publish'],
+    ['scan', 'Deep scan', 'deep scans of a repository and the findings verifiers confirmed'],
+    ['pentest', 'Pentest', 'penetration tests of a live target'],
+    null,
+    ['schedule', 'Schedule', 'goals that run on their own at set times'],
+    ['cache', 'Cache', 'how much of each prompt was read from the cache, and why not'],
   ];
-  const GRP = { work: 'Work', inspect: 'Inspect', manage: 'Manage' };
-  const OWN = { runner: 'tools', doctor: 'tools', kit: '' };    // views that belong to a rail item
-  const PREF_KEY = 'sleipnir.web.dock';
-  const pref = { nav: null, rail: 'open', railW: 344 };
-  try { const o = JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); if (o.nav === 'rail' || o.nav === 'wide') pref.nav = o.nav; if (o.rail === 'min' || o.rail === 'open') pref.rail = o.rail; if (o.railW >= 280 && o.railW <= 640) pref.railW = o.railW; } catch (e) { /* no storage: defaults */ }
+  /** The tabs of the side panel: [id, label]. */
+  const TABS = [['agents', 'Agents'], ['changes', 'Changes'], ['files', 'Files'], ['checkpoints', 'Checkpoints'], ['browser', 'Browser']];
+  const WS_TABS = new Set(['changes', 'files', 'checkpoints']);
+  const PREF_KEY = 'sleipnir.web.shell';
+  const pref = { side: 'open', panel: 'closed', tab: 'agents', wide: false };
+  try { const o = JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); if (o.side === 'open' || o.side === 'closed') pref.side = o.side; if (o.panel === 'open' || o.panel === 'closed') pref.panel = o.panel; if (TABS.some(t => t[0] === o.tab)) pref.tab = o.tab; pref.wide = !!o.wide; } catch (e) { /* no storage: defaults */ }
   const save = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(pref)); } catch (e) { /* ignore */ } };
   const isPhone = () => window.innerWidth <= 900;
   /** whether a view's plugin is on (SL.plugins, 98c-ui-plugins.js; everything is on while there is no catalogue) */
   const viewOn = v => !v || !SL.plugins || SL.plugins.viewOn(v);
-  /** the rail items whose view is on: an item of a view that is turned off leaves the rail and the phone's bars */
-  const shown = () => ITEMS.filter(it => it.radio || viewOn(it.view));
 
-  /** where the view currently shown sits in the rail */
-  function currentId(S) {
-    const cur = SL.views.current ? SL.views.current.name : ''; if (!cur) return '';
-    if (cur === 'workspace') return (S && S.ui.ws && S.ui.ws.tab) || 'files';
-    return OWN[cur] != null ? OWN[cur] : cur;
-  }
-  function go(id) {
-    const it = ITEMS.find(x => x.id === id); if (!it) return false;
-    if (it.radio) { ui.rail.focus(); return true; }
-    const S = SL.sessions.active;
-    if (it.view === 'workspace') { if (SL.views.current && SL.views.current.name === 'workspace') { ui.ws.setTab(it.tab); return true; } if (S) { S.ui.ws = S.ui.ws || {}; S.ui.ws.tab = it.tab; } }
-    if (isPhone()) $('#app').dataset.pv = it.view;
-    SL.views.show(it.view); return true;
-  }
-
-  /* ---------- the rail's own state: items with badges ---------- */
-  function badges(S) {
-    const m = S && S.m, b = {}; if (!m) return b;
-    const q = calc.waiting(S.wm); if (q) b.radio = ['? ' + q, 'warm', q + ' question' + (q > 1 ? 's' : '') + ' waiting'];
-    if (ui.ws && ui.ws.counts) { const c = ui.ws.counts(S); if (c && c.changed) b.changes = [String(c.changed), '', c.changed + ' changed file' + (c.changed > 1 ? 's' : '')]; if (c && c.ckpts) b.checkpoints = [String(c.ckpts), '', c.ckpts + ' checkpoint' + (c.ckpts > 1 ? 's' : '')]; }   // the Workspace index may not be here yet: no badge until it is
-    const n = calc.counts(m), nAn = n.loud;   /* the endpoint's own small misses are the Cache view's, not a badge's (wire.Break.Quiet); counts, never a bounded list's length */
-    if (nAn) b.cache = SL.settings.cache === 'full' ? ['⚠ ' + nAn, 'err', nAn + ' cache anomal' + (nAn > 1 ? 'ies' : 'y')] : ['⚠', '', nAn + ' cache anomal' + (nAn > 1 ? 'ies' : 'y')];
-    const nm = (m.mem || 0) - ((S.ui && S.ui.memSeen) || 0);   // the agents' notes this session changed since the person last looked at the Memory view
-    if (nm > 0) b.memory = ['+' + nm, 'warm', nm + ' new memory change' + (nm > 1 ? 's' : '') + ': open to see them'];
-    if (n.mail) b.mail = [String(n.mail), '', n.mail + ' mail' + (n.mail > 1 ? 's' : '') + ' routed'];
-    const live = SL.sessions.list.filter(x => !x.recorded && !x.placeholder).length;   // read-only tabs and the empty placeholder are not running sessions
-    b.sessions = [String(live), '', live + ' sessions live'];
-    return b;
-  }
+  /* the conversation is a view of its own that draws nothing: the chat pane stays mounted under the shell scope, and showing it only
+     uncovers it (a page that is shown covers it) */
+  SL.views.register({ name: 'chat', title: 'Conversation', nav: false, mount() {} });
 
   function mount(sc) {
-    const app = $('#app'), nav = $('#nav'), N = { sig: '' };
-    const wide = () => (pref.nav || (window.innerWidth >= 1700 ? 'wide' : 'rail')) === 'wide';
-    function paintNav(S) {
-      const cur = currentId(S); if (cur === 'memory' && !(isPhone() && app.dataset.pv === 'radio') && S && S.m && S.ui) S.ui.memSeen = S.m.mem || 0;   // seen while the view is shown (on a phone, not behind Talk): the badge goes
-      const bd = badges(S), w = wide(), railOpen = app.dataset.rail === 'open';
-      const nd = SL.sessions.needs().reduce((n, x) => n + (x.waiting || 1), 0), sig = [cur, w, railOpen, SL.settings.cache, SL.plugins ? SL.plugins.ver : 0, Object.keys(bd).map(k => k + (bd[k] && bd[k][0])).join(','), S && S.id, nd].join('|'); if (N.sig === sig) return; N.sig = sig;
-      app.dataset.navmode = w ? 'wide' : 'rail'; let g = null;
-      const items = shown().map(it => {
-        const b = bd[it.id], isCur = !it.radio && it.id === cur, head = it.grp && it.grp !== g ? (g = it.grp, '<span class="nvh" aria-hidden="true">' + GRP[g] + '</span>') : '';
-        return head + '<button class="nvi' + (it.radio ? ' nvradio' : '') + '" type="button" data-nav="' + it.id + '"' + (isCur ? ' aria-current="page"' : '') + (it.radio ? ' aria-pressed="' + railOpen + '" aria-controls="rail"' : '') + ' aria-label="' + esc(it.label + (b ? ', ' + b[2] : '')) + '" title="' + esc(it.label + ': ' + it.about + ' (g ' + it.key + ')') + '">' + ICONS[it.id] + '<span class="nl">' + esc(w || !it.short ? it.label : it.short) + '</span><kbd class="nk">g ' + it.key + '</kbd>' + (b ? '<span class="nbd ' + (b[1] || '') + '" aria-hidden="true">' + esc(b[0]) + '</span>' : '') + '</button>';
-      }).join('');
-      /* Needs you, on top of every view: how many questions wait in every session and how long the oldest has; it opens that one */
-      const need = nd ? '<button class="nvi nvneed" type="button" data-needgo aria-label="' + nd + ' question' + (nd === 1 ? '' : 's') + ' wait for you: open the oldest" title="open the question that has waited longest"><span class="nvg nyq" aria-hidden="true">?</span><span class="nl">Needs you</span><span class="nbd warm" aria-hidden="true">' + nd + '</span><span class="nyage num" data-needage></span></button>' : '';
-      nav.innerHTML = '<div class="nv-list">' + need + items + '</div><button class="nvt" type="button" id="nvTog" aria-expanded="' + w + '" title="' + (w ? 'Collapse the menu to icons and short labels' : 'Expand the menu: whole labels, groups and the g keys') + '"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="' + (w ? 'M10 3L5 8l5 5' : 'M6 3l5 5-5 5') + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="nl">' + (w ? 'Collapse' : 'Expand') + '</span></button><div class="chordhint" id="chordHint" hidden></div>';
-      if (nd && ui.approvals && ui.approvals.paintAges) ui.approvals.paintAges();
-      paintPhone(S, cur, bd);
+    const app = $('#app');
+    /* ---------- the conversation or a page ---------- */
+    function paintView() {
+      const v = SL.views.current, name = v ? v.name : 'chat', page = name !== 'chat';
+      app.dataset.pv = page ? 'page' : 'chat'; $('#topBack').hidden = !page;
+      $('#composer').inert = false;
+      if (page && isPhone()) closeSide();
     }
-    function render(S) { paintNav(S); }
-    sc.on('cache-detail', () => { N.sig = ''; paintNav(SL.sessions.active); });
-    sc.listen(nav, 'click', e => {
-      if (e.target.closest('[data-needgo]')) { ui.approvals.goto(); return; }
-      const b = e.target.closest('[data-nav]'); if (b) { go(b.dataset.nav); return; }
-      if (e.target.closest('#nvTog')) { pref.nav = wide() ? 'rail' : 'wide'; save(); N.sig = ''; paintNav(SL.sessions.active); }
-    });
-    sc.listen(nav, 'keydown', e => {
-      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return; const bs = $$('.nvi', nav), i = bs.indexOf(document.activeElement); if (i < 0) return;
-      e.preventDefault(); const n = e.key === 'Home' ? 0 : e.key === 'End' ? bs.length - 1 : (i + (e.key === 'ArrowDown' ? 1 : bs.length - 1)) % bs.length; bs[n].focus();
-    });
-    sc.on('view-mounted', () => { N.sig = ''; paintNav(SL.sessions.active); });
-    sc.on('activated', () => { N.sig = ''; });
-    sc.on('needs-changed', () => { N.sig = ''; });
-    sc.on('plugins-changed', () => { N.sig = ''; paintNav(SL.sessions.active); });
-    sc.update(S => { if (S) paintNav(S); });
-    sc.listen(window, 'resize', () => { N.sig = ''; });
+    sc.on('view-mounted', paintView);
 
-
-    /* ---------- phone: a bottom bar of five ---------- */
-    const mnav = $('#mnav');
-    function paintPhone(S, cur, bd) {
-      const pv = app.dataset.pv, nd = SL.sessions.needs().length, items = [['cockpit', 'Cockpit'], ['radio', 'Talk'], ['changes', 'Changes'], ['sessions', 'Sessions'], ['more', 'More']].filter(([k]) => k === 'more' || shown().some(it => it.id === k));
-      mnav.innerHTML = items.map(([k, t]) => { const on = k === 'radio' ? pv === 'radio' : (pv !== 'radio' && k === cur); return '<button type="button" data-n="' + k + '"' + (on ? ' aria-current="page"' : '') + '><span class="g">' + ICONS[k === 'more' ? 'more' : k] + '</span>' + t + (k === 'radio' && nd || k === 'more' && bd && bd.memory ? '<span class="ping"></span>' : '') + '</button>'; }).join('');   // More pings for what only its sheet shows: new memory changes
+    /* ---------- the sidebar ---------- */
+    function paintSide() {
+      const open = isPhone() ? app.dataset.sideTmp === '1' : pref.side === 'open';
+      app.dataset.side = open ? 'open' : 'closed'; $('#sideTog').setAttribute('aria-expanded', String(open)); $('#sideOpen').setAttribute('aria-expanded', String(open));
+      $('#sideScrim').hidden = !(isPhone() && open);
     }
-    sc.listen(mnav, 'click', e => {
-      const b = e.target.closest('[data-n]'); if (!b) return; const k = b.dataset.n;
-      if (k === 'radio') { app.dataset.pv = 'radio'; N.sig = ''; paintNav(SL.sessions.active); }
-      else if (k === 'more') moreSheet(); else { app.dataset.pv = 'main'; go(k); }
-    });
-    function moreSheet() {
-      const bd = badges(SL.sessions.active), grp = Object.keys(GRP).map(k => { const its = []; let in1 = false; shown().forEach(it => { if (it.grp) in1 = it.grp === k; if (in1 && !it.radio) its.push(it); }); return its.length ? '<h3 class="lab moreh">' + GRP[k] + '</h3><div class="moregrid">' + its.map(it => { const b = bd[it.id]; return '<button class="btn more" type="button" data-nav="' + it.id + '"' + (b ? ' aria-label="' + esc(it.label + ', ' + b[2]) + '"' : '') + '>' + ICONS[it.id] + '<span>' + esc(it.label) + '</span>' + (b ? '<span class="nbd ' + (b[1] || '') + '" aria-hidden="true">' + esc(b[0]) + '</span>' : '') + '</button>'; }).join('') + '</div>' : ''; }).join('');
-      ui.modal({ title: 'Views', kicker: 'views', desc: 'every screen of the page, by what it is for', color: 'var(--fe)', body: grp + '<h3 class="lab moreh">Anything else</h3><div class="moregrid"><button class="btn more" type="button" data-pal>' + ICONS.tools + '<span>Command palette</span></button></div>',
-        onMount(b, scm, close) { scm.listen(b, 'click', e => { const x = e.target.closest('[data-nav]'); if (x) { close(); app.dataset.pv = 'main'; go(x.dataset.nav); } else if (e.target.closest('[data-pal]')) { close(); SL.palette.open(''); } }); } });
+    function toggleSide(on) {
+      /* on a narrow screen the sidebar and the side panel are both laid over the page: one at a time, so they never overlap */
+      if (isPhone()) { const o = on != null ? on : app.dataset.sideTmp !== '1'; if (o) { app.dataset.sideTmp = '1'; closePanelPhone(); } else delete app.dataset.sideTmp; }
+      else { pref.side = (on != null ? on : pref.side !== 'open') ? 'open' : 'closed'; save(); }
+      paintSide();
     }
+    function closeSide() { if (isPhone() && app.dataset.sideTmp === '1') { delete app.dataset.sideTmp; paintSide(); } }
+    sc.listen($('#sideTog'), 'click', () => toggleSide(false));
+    sc.listen($('#sideOpen'), 'click', () => toggleSide(true));
+    sc.listen($('#sideScrim'), 'click', () => { closeSide(); closePanelPhone(); });
 
-    ui.nav = { render, go, items: ITEMS, shown, currentId, badges, moreSheet, get wide() { return wide(); }, setWide(on) { pref.nav = on ? 'wide' : 'rail'; save(); N.sig = ''; paintNav(SL.sessions.active); } };
-    Object.defineProperty(ui.nav, 'sig', { get() { return N.sig; }, set(v) { N.sig = v; } });
-
-    /* ---------- the Radio rail: collapse and resize ---------- */
-    const rail = $('#rail'), split = $('#railSplit'), tog = $('#railTog'), min = $('#railMin'), R = { open: pref.rail !== 'min', w: pref.railW, custom: pref.railW !== 344 };
-    const maxW = () => Math.max(300, Math.min(640, Math.round(window.innerWidth * 0.5)));
-    function paintRail(persist) {
-      R.w = Math.max(280, Math.min(maxW(), R.w));
-      app.dataset.rail = R.open ? 'open' : 'min'; if (R.custom) { app.dataset.railc = '1'; app.style.setProperty('--railw', R.w + 'px'); } else { delete app.dataset.railc; app.style.removeProperty('--railw'); }
-      split.setAttribute('aria-valuenow', String(R.w)); split.setAttribute('aria-valuemax', String(maxW()));
-      tog.setAttribute('aria-expanded', String(R.open)); min.setAttribute('aria-expanded', String(R.open));
-      if (persist) { pref.rail = R.open ? 'open' : 'min'; pref.railW = R.w; save(); }
-      N.sig = ''; paintNav(SL.sessions.active); SL.loop.dirty = true;
+    /* ---------- the Settings & tools menu ---------- */
+    const menuBtn = $('#menuBtn'); let menu = null;
+    function closeMenu(refocus) { if (!menu) return; menu.remove(); menu = null; menuBtn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', keyM, true); if (refocus) menuBtn.focus(); }
+    const away = e => { if (menu && !menu.contains(e.target) && !menuBtn.contains(e.target)) closeMenu(false); };
+    function keyM(e) {
+      if (!menu) return; const its = $$('[role=menuitem]', menu), i = its.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); its[(i + 1) % its.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); its[(i + its.length - 1) % its.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); its[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); its[its.length - 1].focus(); }
+      else if (e.key === 'Tab') closeMenu(false);
     }
-    sc.listen(tog, 'click', () => { R.open = false; paintRail(true); });
-    sc.listen(min, 'click', () => { R.open = true; paintRail(true); sc.timeout(() => { const i = $('#input'); if (i && !i.disabled) i.focus({ preventScroll: true }); }, 30); });
-    sc.listen(split, 'pointerdown', e => {
-      if (e.button !== 0 || isPhone()) return; e.preventDefault(); const x0 = e.clientX, w0 = R.w; split.classList.add('drag'); document.body.classList.add('resizing');
-      const mv = ev => { R.w = w0 + (x0 - ev.clientX); R.custom = true; app.dataset.railc = '1'; app.style.setProperty('--railw', Math.max(280, Math.min(maxW(), R.w)) + 'px'); split.setAttribute('aria-valuenow', String(Math.max(280, Math.min(maxW(), R.w)))); };
-      const up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up); split.classList.remove('drag'); document.body.classList.remove('resizing'); R.w = Math.max(280, Math.min(maxW(), R.w)); paintRail(true); };
-      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+    function openMenu() {
+      if (menu) { closeMenu(true); return; }
+      const S = SL.sessions.active, cur = SL.views.current ? SL.views.current.name : '', mem = S && S.m ? (S.m.mem || 0) - ((S.ui && S.ui.memSeen) || 0) : 0, nb = S && S.m ? calc.counts(S.m).loud : 0;
+      let h = '', sep = false;
+      PAGES.forEach(p => { if (!p) { sep = true; return; } if (!viewOn(p[0])) return; if (sep && h) h += '<hr role="separator">'; sep = false;
+        const badge = p[0] === 'memory' && mem > 0 ? '<span class="tag warm" title="new memory changes">+' + mem + '</span>' : p[0] === 'cache' && nb ? '<span class="tag warm" title="cache anomalies">' + nb + '</span>' : '';
+        const to = p[3] ? p[0] + ':' + p[3] : p[0], here = p[3] ? cur === p[0] && (ui.setPage === p[3] || (p[3] === 'models' && ['models', 'budget', 'permissions'].indexOf(ui.setPage) >= 0) || (p[3] === 'defaults' && ['defaults', 'agents', 'providers', 'skills', 'config'].indexOf(ui.setPage) >= 0)) : cur === p[0];
+        h += '<button role="menuitem" type="button" data-go="' + esc(to) + '"' + (here ? ' aria-current="page"' : '') + ' title="' + esc(p[2]) + '">' + ICONS[p[0]] + '<span>' + esc(p[1]) + (p[3] ? '<small class="nmd">' + esc(p[3] === 'models' ? 'applies to this session only' : 'saved for every new session') + '</small>' : '') + '</span>' + badge + '</button>'; });
+      h += '<hr role="separator"><button role="menuitem" type="button" data-go="palette">' + ICONS.palette + '<span>Command palette</span></button><button role="menuitem" type="button" data-go="help">' + ICONS.help + '<span>Help and keys</span></button>';
+      menu = U.mk('div', { class: 'popover navmenu', id: 'navMenu', role: 'menu', 'aria-label': 'Settings and tools' }, h);
+      app.appendChild(menu); menuBtn.setAttribute('aria-expanded', 'true');
+      const r = menuBtn.getBoundingClientRect(), ar = app.getBoundingClientRect(); menu.style.left = Math.max(8, r.left - ar.left) + 'px'; menu.style.bottom = (ar.bottom - r.top + 6) + 'px';
+      document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', keyM, true);
+      const first = $('[role=menuitem]', menu); if (first) first.focus();
+    }
+    sc.listen(menuBtn, 'click', openMenu);
+    sc.listen(app, 'click', e => { const b = e.target.closest('#navMenu [data-go]'); if (!b) return; closeMenu(false); go(b.dataset.go); });
+    sc.onUnmount(() => closeMenu(false));
+
+    /* ---------- the side panel ---------- */
+    const panel = $('#panel'), body = $('#panelBody'), tabsEl = $('#panelTabs'), P = { tab: pref.tab, sc: null, mounted: '', sid: null, sig: '' };
+    const phonePanel = () => isPhone() && app.dataset.panelTmp === '1';
+    const open = () => (isPhone() ? phonePanel() : pref.panel === 'open');
+    function paintPanel() {
+      const o = open(); app.dataset.panel = o ? 'open' : 'closed'; panel.hidden = !o;
+      if (pref.wide && !isPhone()) app.dataset.panelWide = '1'; else delete app.dataset.panelWide;
+      $('#panelTog').setAttribute('aria-expanded', String(o)); $('#panelWide').setAttribute('aria-pressed', String(!!pref.wide)); $('#panelWide').title = pref.wide ? 'Narrow the side panel' : 'Widen the side panel';
+      $('#panelWide').hidden = isPhone();
+      $('#sideScrim').hidden = !(isPhone() && (o || app.dataset.sideTmp === '1'));
+      paintTabs(SL.sessions.active); if (o) fill(SL.sessions.active); else unmountBody();
+    }
+    function paintTabs(S) {
+      const m = S && S.m, c = S && ui.ws && ui.ws.counts ? ui.ws.counts(S) || {} : {}, act = m ? calc.active(m) : 0, kids = m ? calc.children(m).length : 0;
+      const badge = { agents: act ? String(act) : kids ? String(kids) : '', changes: c.changed ? String(c.changed) : '', checkpoints: c.ckpts ? String(c.ckpts) : '' };
+      const h = TABS.map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="panelBody">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
+      if (tabsEl._h !== h) { tabsEl._h = h; tabsEl.innerHTML = h; }
+      const pb = $('#panelBadge'), n = act; pb.hidden = !n || open(); pb.textContent = n ? String(n) : '';
+    }
+    function unmountBody() { if (P.sc) { P.sc.dispose(); P.sc = null; } P.mounted = ''; P.sig = ''; body.innerHTML = ''; }
+    /** Draw the panel's tab: the agents tree, or the Workspace in panel mode (mounted once per session; another of its tabs is setTab). */
+    function fill(S) {
+      if (!S) return;
+      if (P.tab === 'agents') {
+        if (P.mounted !== 'agents' || P.sid !== S.id) { unmountBody(); P.mounted = 'agents'; P.sid = S.id; body.innerHTML = '<div class="agents-tab" id="agentsTree"></div>'; }
+        const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree'); if (el && P.sig !== h) { P.sig = h; el.innerHTML = h; }
+        return;
+      }
+      if (P.tab === 'browser') {
+        if (P.mounted === 'browser' && P.sid === S.id) return;
+        unmountBody(); P.sc = SL.makeScope(body, 'panel:browser'); P.mounted = 'browser'; P.sid = S.id;
+        try { SL.browserTab.mount(P.sc, body, S); } catch (e) { console.error(e); }
+        return;
+      }
+      if (P.mounted === 'ws' && P.sid === S.id) { if (ui.ws && ui.ws.setTab) ui.ws.setTab(P.tab); return; }
+      unmountBody(); const def = SL.views.V.reg.workspace; if (!def) return;
+      if (!viewOn('workspace')) { body.innerHTML = '<p class="stubnote" style="padding:16px">The Workspace plugin is turned off: Plugins turns it on.</p>'; P.mounted = 'off'; P.sid = S.id; return; }
+      P.sc = SL.makeScope(body, 'panel:ws'); P.mounted = 'ws'; P.sid = S.id;
+      if (S) { S.ui.ws = S.ui.ws || {}; S.ui.ws.tab = P.tab; }
+      try { def.mount(P.sc, body, { tab: P.tab, __panel: true }, S); } catch (e) { console.error(e); }
+      if (SL.data && SL.data.PAGES && SL.data.PAGES.workspace) SL.data.forPage('workspace');
+    }
+    function show(tab) {
+      if (tab && TABS.some(t => t[0] === tab)) { P.tab = tab; pref.tab = tab; }
+      if (isPhone()) { app.dataset.panelTmp = '1'; closeSide(); } else pref.panel = 'open';
+      save(); paintPanel();
+    }
+    function close() { if (isPhone()) delete app.dataset.panelTmp; else pref.panel = 'closed'; save(); paintPanel(); }
+    function closePanelPhone() { if (isPhone() && app.dataset.panelTmp === '1') { delete app.dataset.panelTmp; paintPanel(); } }
+    function toggle(tab) { if (open() && (!tab || P.tab === tab)) close(); else show(tab || P.tab); }
+    sc.listen($('#panelTog'), 'click', () => toggle());
+    sc.listen($('#panelX'), 'click', () => { close(); $('#panelTog').focus(); });
+    sc.listen($('#panelWide'), 'click', () => { pref.wide = !pref.wide; save(); paintPanel(); });
+    sc.listen(tabsEl, 'click', e => { const b = e.target.closest('[data-ptab]'); if (b) show(b.dataset.ptab); });
+    sc.listen(tabsEl, 'keydown', e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = TABS.findIndex(t => t[0] === P.tab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+      e.preventDefault(); show(n); const b = $('[data-ptab="' + n + '"]', tabsEl); if (b) b.focus();
     });
-    sc.listen(split, 'keydown', e => {
-      const d = { ArrowLeft: 24, ArrowRight: -24 }[e.key]; if (d) { e.preventDefault(); R.w += d; R.custom = true; paintRail(true); } else if (e.key === 'Home') { e.preventDefault(); R.w = 280; R.custom = true; paintRail(true); } else if (e.key === 'End') { e.preventDefault(); R.w = maxW(); R.custom = true; paintRail(true); } else if (e.key === 'Enter') { e.preventDefault(); R.open = false; paintRail(true); }
-    });
-    sc.listen(split, 'dblclick', () => { R.w = 344; R.custom = false; paintRail(true); });
-    sc.listen(window, 'resize', () => { if (R.w > maxW()) { R.w = maxW(); paintRail(false); } });
-    ui.rail = {
-      get isOpen() { return R.open; }, get width() { return R.w; },
-      /** open the rail (does not move focus) */
-      expand() { if (!R.open) { R.open = true; paintRail(true); } },
-      open() { ui.rail.expand(); if (isPhone()) { app.dataset.pv = 'radio'; N.sig = ''; paintNav(SL.sessions.active); } },
-      collapse() { if (R.open) { R.open = false; paintRail(true); } },
-      /** Radio in the left rail: open the rail and focus the composer (phone: switch to the Radio pane) */
-      focus() { ui.rail.open(); sc.timeout(() => { const i = $('#input'); if (i && !i.disabled) i.focus(); }, 30); },
-      setWidth(w) { R.w = w; R.custom = true; paintRail(true); },
-    };
-    paintRail(false);
-    /* the rail's mini state: a badge on the collapsed strip when a question waits or new rows arrived */
-    const mb = $('#railMinB');
-    sc.update((S, m) => { if (!S || !m) return; const q = calc.waiting(S.wm); mb.hidden = !q; mb.textContent = q ? '? ' + q : ''; $('#qBanner').classList.toggle('minq', !R.open); });
+    sc.listen(body, 'click', e => { if (e.target.closest('[data-treefold]')) { const S = SL.sessions.active; S.ui.treeFold = !S.ui.treeFold; fill(S); return; } const r = e.target.closest('[data-reveal]'); if (r && SL.agents) SL.agents.reveal(r.dataset.reveal); });
+    sc.update(S => { if (!S) return; paintTabs(S); if (open()) { if (P.sid !== S.id) { unmountBody(); } fill(S); } });
+    sc.on('activated', () => { unmountBody(); if (open()) fill(SL.sessions.active); });
+    sc.listen(window, 'resize', () => { paintSide(); paintPanel(); });
+    ui.panel = { show, close, toggle, get open() { return open(); }, get tab() { return P.tab; }, get wide() { return !!pref.wide; }, phone: isPhone, tabs: TABS.map(t => t[0]) };
+
+    /* ---------- going somewhere ---------- */
+    /** Go to id: a page (a view), a tab of the side panel (agents, changes, files, checkpoints, browser), the conversation, the palette or help. */
+    function go(id) {
+      if (/^settings:/.test(id) && ui.settingsPage) { ui.settingsPage(id.slice(9)); return true; }
+      if (id === 'palette') { SL.palette.open(''); return true; }
+      if (id === 'help') { ui.sheets.help(); return true; }
+      if (id === 'chat' || id === 'radio') { SL.views.show('chat'); ui.messageManager(); return true; }
+      if (id === 'agents' || id === 'browser' || WS_TABS.has(id)) { show(id); return true; }
+      if (id === 'workspace') { show(WS_TABS.has(P.tab) ? P.tab : 'changes'); return true; }
+      if (id === 'runner' || id === 'doctor') { SL.views.show(id); return true; }
+      if (!SL.views.V.reg[id]) return false;
+      SL.views.show(id); return true;
+    }
+    ui.nav = { go, pages: PAGES.filter(Boolean).map(p => p[0]).filter((id, i, a) => a.indexOf(id) === i), toggleSide, closeSide, menu: openMenu, closeMenu, ICONS };
+    paintSide(); paintPanel(); paintView();
   }
-  /** an agent was picked (a stall, a leg, a gantt row, a task card, Enter on the selection): its read-only Details drawer opens. The person talks to the manager only. */
-  ui.focusAgent = function (id) {
-    if (!id) return; const S = SL.sessions.active; if (!S || !S.m || !S.m.ag[id]) return; ui.openDrawer(id);
-  };
+  /** An agent was picked (a row of the Agents tab, a mention): its card in the conversation opens and comes into view. */
+  ui.focusAgent = function (id) { if (id && SL.agents) SL.agents.reveal(id); };
   ui.navMount = mount;
 })(SL);

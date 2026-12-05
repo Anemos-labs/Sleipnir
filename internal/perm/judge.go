@@ -35,8 +35,6 @@ type verdict struct {
 	// where it came from, tier what kind of decision it is (Classification.Tier;
 	// "" is the mode's).
 	rule, origin, tier string
-	// routine marks a question a delegate may settle before a person is asked (routine.go).
-	routine bool
 	// index marks a request that installs packages into a virtual environment of the workspace: it reaches the package index.
 	index bool
 	// tests marks a question about a command the tests preset covers that its exact rule does not name (a venv install): the
@@ -90,9 +88,6 @@ func combine(a, b verdict) verdict {
 		a.askRule = a.askRule || b.askRule
 		a.tests = a.tests || b.tests
 		a.index = a.index || b.index
-		// The question is as grave as its gravest part, whichever came first: a
-		// delegate may settle it only when every part is routine.
-		a.routine = a.routine && b.routine
 		if tierRank(b.tier) > tierRank(a.tier) {
 			a.tier, a.origin, a.rule = b.tier, b.origin, b.rule
 		}
@@ -118,7 +113,7 @@ func tierRank(t string) int {
 
 // withRole merges the verdict of a role's view (pv) into the session's (v): the
 // more severe wins, and when both ask, the question keeps the restrictions of
-// both (an ask rule of either, the higher tier, routine only when both are).
+// both (an ask rule of either, the higher tier).
 func withRole(v, pv verdict, role string) verdict {
 	switch {
 	case pv.kind > v.kind:
@@ -179,11 +174,16 @@ func (u *unit) allAccesses() []access {
 // judge applies the precedence: built-in protections and user deny rules,
 // then user ask rules, then allow rules and the mode's defaults.
 func (ev *evaluator) judge(u *unit) verdict {
-	ev.noteRoutine(u)
 	// The operands past the bound were never resolved, so no protection, rule or
 	// confinement saw them: no mode may run the command.
 	if u.tooMany != "" {
 		return deny(u.tooMany).protected(TierHard)
+	}
+	if why := ev.gitModeRefusal(u); why != "" {
+		return deny(why).protected(TierHard)
+	}
+	if why := ev.publishRefusal(u); why != "" {
+		return deny(why).protected(TierHard)
 	}
 	all := u.allAccesses()
 	for _, a := range all {
@@ -210,7 +210,7 @@ func (ev *evaluator) judge(u *unit) verdict {
 			}
 		}
 	}
-	if c, ok := ev.e.confinement(ev.r.Agent); ok && !(ev.r.VerifiedIntegration && ev.r.Role == "manager") {
+	if c, ok := ev.e.confinement(ev.r.Agent); ok {
 		for _, a := range all {
 			if why := ev.rs.leavesConfinement(c, a, ev.r.Agent, ev.e.cfg.Ignored); why != "" {
 				v := deny("isolation: " + why)
@@ -222,22 +222,6 @@ func (ev *evaluator) judge(u *unit) verdict {
 			v := deny("isolation: " + why)
 			v.origin, v.tier = OriginIsolation, TierHard
 			return v
-		}
-	}
-	if check := ev.e.writeChecker(); check != nil && ev.r.Agent != "" && !(ev.r.VerifiedIntegration && ev.r.Role == "manager") {
-		for _, a := range all {
-			if !a.write || a.dynamic || a.guess || a.format || a.lex == "" || ev.rs.inTmp(a.real) {
-				continue
-			}
-			// The lexical path is what the scope names; the resolved one is what the command changes (a write through an in-scope
-			// symlink lands where it points). real already stops at a no-follow operand's own name (rm), so both are checked.
-			for _, p := range uniq(a.lex, a.real) {
-				if why := check(ev.r.Agent, p, a.tree); why != "" {
-					v := deny(why)
-					v.origin, v.tier = OriginScope, TierHard
-					return v
-				}
-			}
 		}
 	}
 	if r := ev.restrictMatch(ev.v.deny, u, all); r != nil {
@@ -366,7 +350,7 @@ func (rs *resolver) leavesConfinement(c rootPair, a access, agent string, ignore
 			continue
 		}
 		// Name what the path is: the directory of every tree, or one tree by its name. The advice holds for whoever reads it,
-		// the manager included (it used to say "ask the manager", which the manager was told too).
+		// the parent of the tree's agent included.
 		rel, err := filepath.Rel(p, a.real)
 		name, _, _ := strings.Cut(filepath.ToSlash(rel), "/")
 		if err != nil || name == "" || name == "." {
@@ -374,7 +358,7 @@ func (rs *resolver) leavesConfinement(c rootPair, a access, agent string, ignore
 				"work from the other trees reaches it once it is merged. Do not retry this path another way"
 		}
 		return head + " is in another worktree (" + clipText(name, 40) + "), which only its owner may touch. Its work reaches your tree once it is merged; " +
-			"if you need something from it sooner, ask for it by mail instead of reading it. Do not retry this path another way"
+			"if you need something from it sooner, say so in your report to the agent that started you instead of reading it. Do not retry this path another way"
 	}
 	return head + " is elsewhere in the workspace, outside your tree. Use paths inside your working directory; this path is refused however it is spelled"
 }
@@ -483,7 +467,7 @@ func (ev *evaluator) decideCommand(u *unit) verdict {
 	case mode == ModePlan:
 		res = deny(planReason(u.label + " is not a read-only command"))
 	case u.class == cmdFSWrite:
-		res = ask(ev.modeReason(u.label+": changes files; it asks before every change, and accept-edits mode allows changes inside the workspace"), ev.remember(u))
+		res = ask(ev.modeReason(u.label+": changes files; it asks before every change, and accept-edits mode allows changes inside the workspace"+ev.scratchHint(u)), ev.remember(u))
 	default:
 		res = ask(ev.unlistedReason(u), ev.remember(u))
 		res.tests = ev.testsCover(u)
@@ -630,7 +614,8 @@ func (ev *evaluator) decideTool(u *unit) verdict {
 }
 
 // publicWebRead returns "" when accept-edits mode lets a network request through without asking: a read of the built-in web
-// tools (web_fetch, or web_search, which names no host) whose URL names a public internet host, judged lexically by
+// tools (web_fetch, the browser, or web_search, which names no host) whose URL names a public internet host, or the browser
+// opening a page of this machine (127.0.0.1, localhost, [::1]: a dev server), judged lexically by
 // weburl.LocalHost with no DNS lookup. Otherwise it returns why the request still asks: a tool that writes, any other tool that
 // reaches the network (an MCP tool, a generic HTTP tool), a URL that names no host the tool would fetch, or a host on this
 // machine, the local network or a cloud metadata service.
@@ -638,16 +623,22 @@ func publicWebRead(r Request) string {
 	if r.Writes {
 		return "the request changes state"
 	}
+	browser := false
 	switch normTool(r.Tool) {
 	case "websearch":
 		return ""
 	case "webfetch":
+	case "browser":
+		browser = true
 	default:
-		return "accept-edits mode reads public websites only with the web fetch and web search tools"
+		return "accept-edits mode reads public websites only with the web fetch, web search and browser tools"
 	}
 	h := urlHost(r)
 	if h == "" {
 		return "no host the tool would fetch"
+	}
+	if browser && loopbackHosts[strings.Trim(h, "[]")] {
+		return "" // a dev server of the project, as the tests preset lets curl reach this machine
 	}
 	if why := weburl.LocalHost(h); why != "" {
 		return h + " is " + why + "; accept-edits mode reads public websites only"
@@ -795,6 +786,20 @@ func (ev *evaluator) accessVerdict(a access, u *unit) verdict {
 		return allow(ev.modeReason("read inside the workspace"))
 	}
 	return ask(ev.modeReason("reads "+a.raw+" "+ev.outsideWorkspace(false)+"; approval needed"), rem())
+}
+
+// scratchHint is the advice for a file command that writes outside the workspace: scratch files go in the session's $TMPDIR, which
+// is a workspace root. It is "" when the session has no scratch directory or every write is inside the workspace.
+func (ev *evaluator) scratchHint(u *unit) string {
+	if ev.rs.tmp == "" {
+		return ""
+	}
+	for _, a := range u.accesses {
+		if a.write && !a.dynamic && a.real != "" && !ev.rs.inWorkspace(a.real) {
+			return "; " + quote(a.raw) + " is outside the workspace, and scratch files go in $TMPDIR (" + ev.rs.tmp + ")"
+		}
+	}
+	return ""
 }
 
 // outsideWorkspace is the phrase for a path that is not under the workspace. It names the workspace: a model that guessed

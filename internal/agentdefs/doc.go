@@ -1,5 +1,5 @@
 // Package agentdefs loads markdown subagent definitions, the files Claude Code
-// users keep in .claude/agents, and turns them into swarm roles.
+// users keep in .claude/agents, as named agent definitions.
 //
 // # Layout
 //
@@ -18,29 +18,29 @@
 // Code defines (mcpServers, hooks, memory, ...) are recognised and ignored;
 // unknown ones are reported.
 //
-// # From definition to role
+// # Definitions
 //
-// Def.ToRole yields Role, which has exactly the fields of swarm.Role and so
-// converts to it directly. The body is the role pin: it is cached once and then
-// read on every request of every agent of that role, which is why size is
+// Def carries the definition's name, description, model, step budget and
+// instructions. The body is the definition's pin: it is cached once and then
+// read on every request of every agent started from it, which is why size is
 // policed. A pin over Opts.WarnPinTokens (800 by default) is loaded with a
 // warning that says what it costs; over Opts.MaxPinTokens (4000) it is refused.
 //
-// Role.ReadOnly is computed. It is true when the definition says readonly:
+// Def.ReadOnly is computed. It is true when the definition says readonly:
 // true, or permissionMode: plan, or has an explicit tool allowlist in which
 // every tool is known not to write files or run commands. Anything else in the
 // list (a shell, an editor, a delegation tool, an MCP tool whose effects are
-// unknown) makes the role a writer, so a definition cannot dodge the swarm's
-// writer cap by listing an opaque tool.
+// unknown) makes the role a writer, so a definition cannot pass as read-only
+// by listing an opaque tool.
 //
-// The tool allowlist itself cannot be expressed in a Role, and hiding tools
+// The tool allowlist itself cannot be expressed as a flag, and hiding tools
 // would fork every agent's cached tool list. Def.Profile gives the runtime
 // equivalent: a perm.RoleProfile that denies the tool classes the allowlist
 // leaves out and the tools disallowedTools names. An entry that narrows a tool
 // (a pattern such as Bash(go vet:*), or one named MCP tool) puts the role in
 // plan mode with exactly those entries as exceptions, so the limit is enforced
 // and never silently widened to the whole tool. Register the profile with the
-// permission engine under Role.Name.
+// permission engine under Def.Name.
 //
 // # Security model
 //
@@ -51,8 +51,8 @@
 // A definition can restrict an agent and never widen it. permissionMode values
 // that would loosen the session (bypassPermissions, dontAsk, auto) are ignored
 // with a warning, Profile can only add denials, and a definition may not take a
-// name in Opts.Reserved, so a repository cannot replace the built-in manager or
-// reviewer with its own text.
+// name in Opts.Reserved, so a repository cannot replace a built-in agent with
+// its own text.
 //
 // The pin is text that goes into every request of the role, so it is cleaned
 // like everything else that reaches a model (hidden Unicode and HTML comments

@@ -298,3 +298,18 @@ func (r *ring[T]) revise(match func(*T) bool, edit func(*T)) {
 		}
 	}
 }
+
+// clipList bounds a list of strings from a payload: at most n of them, each clipped.
+func clipList(in []string, n, maxLen int) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, min(len(in), n))
+	for i, v := range in {
+		if i >= n {
+			break
+		}
+		out = append(out, clip(v, maxLen))
+	}
+	return out
+}

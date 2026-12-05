@@ -8,7 +8,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/agentdefs"
 )
 
-// A markdown definition becomes a swarm role plus a permission profile.
+// A markdown definition becomes a definition plus a permission profile.
 func Example() {
 	root, _ := os.MkdirTemp("", "agentdefs-example")
 	defer func() { _ = os.RemoveAll(root) }()
@@ -18,8 +18,7 @@ func Example() {
 	defs, warnings := agentdefs.Load(agentdefs.Opts{Root: root, Home: filepath.Join(root, "home"), TrustProject: true, ReservedShorts: []string{"mgr", "rv"}})
 	fmt.Println("warnings:", len(warnings))
 	d := defs[0]
-	r := d.ToRole()
-	fmt.Printf("%s (%s) readonly=%v steps=%d\n", r.Name, r.Short, r.ReadOnly, r.MaxSteps)
+	fmt.Printf("%s (%s) readonly=%v steps=%d\n", d.Name, d.Short, d.ReadOnly, d.MaxSteps)
 	fmt.Println(d.Profile().Mode, d.Profile().Deny)
 	// Output:
 	// warnings: 0

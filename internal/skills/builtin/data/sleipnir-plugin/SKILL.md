@@ -27,10 +27,9 @@ wrong.
   plugin.json             the manifest (required)
   skills/<name>/SKILL.md  skills: front matter with name and description, then the instructions
   commands/<name>.md      slash commands: optional front matter (description, argument-hint), then the prompt; $ARGUMENTS is what follows the command
-  agents/<name>.md        roles for the team: front matter (name, description, tools), then the role's instructions
+  agents/<name>.md        agent definitions a child agent can be started from: front matter (name, description, tools), then its instructions
   hooks.json              hooks: {"EventName": [{"matcher": "tool", "hooks": [{"type": "command", "command": "..."}]}]}
   mcp.json                tool servers: {"mcpServers": {"name": {"command": "...", "args": [...]}}}
-  web/card.js             a card for the web page (optional web/card.css)
 ```
 
 Only `plugin.json` is required; add only what the request needs. A skill is the cheapest way to teach the agents something; a slash

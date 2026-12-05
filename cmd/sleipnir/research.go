@@ -147,8 +147,8 @@ func researchListCLI(out io.Writer, root string, asJSON bool) error {
 	return tw.Flush()
 }
 
-// researchRoot is where a project's research runs are: the project itself, or, for a linked git worktree of it (a worker's tree
-// of an isolated team), the main checkout, whose .sleipnir holds the runs the team's research tool keeps.
+// researchRoot is where a project's research runs are: the project itself, or, for a linked git worktree of it (a child agent's
+// worktree), the main checkout, whose .sleipnir holds the runs the session's research tool keeps.
 func researchRoot(project string) string {
 	if _, err := os.Stat(research.Dir(project)); err == nil {
 		return project

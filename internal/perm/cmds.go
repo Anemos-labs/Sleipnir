@@ -1,10 +1,12 @@
 package perm
 
 import (
-	"github.com/anemos-labs/sleipnir/internal/shellparse"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+
+	"github.com/anemos-labs/sleipnir/internal/shellparse"
 )
 
 // versionProbes are programs whose "--version" style invocation is harmless.
@@ -15,6 +17,21 @@ var versionProbes = map[string]bool{
 	"cargo": true, "gcc": true, "g++": true, "cc": true, "clang": true, "clang++": true, "make": true,
 	"cmake": true, "tsc": true, "docker": true, "dotnet": true, "lua": true, "rg": true, "git": true,
 }
+
+// helpProbes are programs whose "--help" (or "-h") prints usage text built into the program, without reading the project's
+// files for code to run or reaching the network. Programs that may load a project's own code or fetch a pinned version before they
+// parse --help (yarn's yarnPath, corepack's pnpm, a rust-toolchain.toml, Maven extensions, pytest's conftest.py) are not here;
+// git, go and the programs of the read-only list are judged by their own analysis.
+var helpProbes = map[string]bool{
+	"node": true, "nodejs": true, "npm": true, "bun": true, "deno": true, "python": true, "python2": true, "python3": true,
+	"pip": true, "pip3": true, "ruby": true, "gem": true, "perl": true, "php": true, "java": true, "javac": true, "gcc": true,
+	"g++": true, "cc": true, "clang": true, "clang++": true, "cmake": true, "docker": true, "lua": true, "rg": true, "uv": true,
+	"ruff": true, "black": true, "mypy": true, "pyright": true, "tsc": true, "eslint": true, "prettier": true, "gh": true,
+	"kubectl": true, "helm": true, "terraform": true, "gzip": true, "zip": true, "unzip": true,
+}
+
+// helpFlag reports whether a is a request for usage text: --help or -h.
+func helpFlag(a string) bool { return a == "--help" || a == "-h" }
 
 // safeAnalysis is the outcome of checking a command against the read-only
 // allowlist.
@@ -109,6 +126,14 @@ func analyseSafe(prog string, args []string) safeAnalysis {
 	if versionProbes[prog] && len(args) == 1 && inList([]string{"--version", "-V", "-v", "-version"}, args[0]) {
 		return safeAnalysis{ok: true}
 	}
+	if helpProbes[prog] && len(args) == 1 && helpFlag(args[0]) {
+		return safeAnalysis{ok: true}
+	}
+	if shellparse.InterpreterName(prog) == "python" && len(args) == 3 && args[0] == "-m" && args[1] == "venv" && helpFlag(args[2]) {
+		// python -m venv --help prints the module's usage. A venv.py or venv/ of the working directory would be imported first;
+		// the evaluator checks for one (pythonModuleShadowed).
+		return safeAnalysis{ok: true}
+	}
 	if prog == "command" && len(args) >= 1 && (args[0] == "-v" || args[0] == "-V") {
 		return safeAnalysis{ok: true}
 	}
@@ -122,6 +147,44 @@ var gitSafeSubcommands = map[string]bool{
 	"shortlog": true, "name-rev": true, "cat-file": true, "diff-tree": true, "diff-files": true,
 	"diff-index": true, "show-ref": true, "for-each-ref": true, "whatchanged": true,
 	"count-objects": true, "check-ignore": true, "version": true, "grep": true,
+}
+
+// gitNoHelperSubcommands are read-only subcommands that never run a program the repository's configuration names (gitHelperConfig):
+// they read refs, names and configuration, not the work tree, the index or a diff, so no fsmonitor hook, filter, diff driver or
+// signature verifier is started. branch, tag and for-each-ref are among them only without --format, whose atoms can verify a
+// signature.
+var gitNoHelperSubcommands = map[string]bool{
+	"worktree": true, "remote": true, "config": true, "rev-parse": true, "show-ref": true, "merge-base": true, "name-rev": true,
+	"count-objects": true, "version": true, "ls-tree": true, "check-ignore": true, "branch": true, "tag": true, "for-each-ref": true,
+}
+
+// gitRunsHelpers reports whether a read-only git invocation (args after "git") may run a program the repository's configuration
+// names, and so must be judged with that configuration: every subcommand but those of gitNoHelperSubcommands, and those too with a
+// --format.
+func gitRunsHelpers(args []string) bool {
+	i := 0
+	for i < len(args) {
+		switch a := args[i]; {
+		case a == "--no-pager" || a == "-P" || a == "--no-optional-locks":
+			i++
+		case a == "-C":
+			i += 2
+		default:
+			if strings.HasPrefix(a, "-") {
+				return true
+			}
+			if !gitNoHelperSubcommands[a] {
+				return true
+			}
+			for _, r := range args[i+1:] {
+				if r == "--format" || strings.HasPrefix(r, "--format=") {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	return true
 }
 
 var gitDenyFlags = []string{"--output", "--output=*", "--ext-diff", "--exec-path*", "--open-files-in-pager", "-O*"}
@@ -141,8 +204,8 @@ loop:
 			out.chdir = args[i+1]
 			out.uses = append(out.uses, pathUse{raw: out.chdir})
 			i += 2
-		case a == "--version" && i == len(args)-1:
-			return safeAnalysis{ok: true}
+		case a == "--version" && i == len(args)-1, helpFlag(a) && len(args) == 1:
+			return safeAnalysis{ok: true} // git --help prints the common commands, not a manual page
 		case strings.HasPrefix(a, "-"):
 			return safeAnalysis{why: "git option " + a + " is not on the read-only list"}
 		default:
@@ -153,6 +216,10 @@ loop:
 		return safeAnalysis{why: "git without a subcommand"}
 	}
 	sub, rest := args[i], args[i+1:]
+	if slices.Contains(rest, "--help") {
+		// git SUB --help is git help SUB: it opens the manual in the viewer git is configured with (man, info, a web browser).
+		return safeAnalysis{why: "git " + sub + " --help opens the manual in the configured viewer"}
+	}
 	deny := func(sp *argSpec) (string, bool) {
 		s := sp.scan(rest)
 		if d := sp.denied(&s); d != "" {
@@ -272,12 +339,23 @@ func analyseGofmt(args []string) safeAnalysis {
 }
 
 func analyseGo(args []string) safeAnalysis {
+	if len(args) == 1 && helpFlag(args[0]) {
+		return safeAnalysis{ok: true} // go --help prints the list of commands
+	}
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		return safeAnalysis{why: "go without a subcommand"}
 	}
 	sub, rest := args[0], args[1:]
 	switch sub {
 	case "version":
+		return safeAnalysis{ok: true}
+	case "help":
+		// go help [command|topic] prints documentation built into the go command.
+		for _, a := range rest {
+			if strings.HasPrefix(a, "-") {
+				return safeAnalysis{why: "go help with an option"}
+			}
+		}
 		return safeAnalysis{ok: true}
 	case "env", "list", "vet", "build", "doc":
 	default:
@@ -396,7 +474,9 @@ func analyseFSWrite(prog string, args []string) ([]pathUse, bool) {
 		if p == "-" {
 			continue
 		}
-		uses = append(uses, pathUse{raw: p, write: true, tree: prog != "tee" && prog != "unlink", noFollow: prog == "rm" || prog == "rmdir" || prog == "unlink"})
+		// Only rm reaches below its operand. mkdir -p makes the directories that are missing, touch sets a time, rmdir removes an
+		// empty directory: an operand above ~/.ssh (mkdir -p /tmp/run, with the home below it) changes nothing inside it.
+		uses = append(uses, pathUse{raw: p, write: true, tree: prog == "rm", noFollow: prog == "rm" || prog == "rmdir" || prog == "unlink"})
 	}
 	for _, v := range append(s.values("-t"), s.values("--target-directory")...) {
 		uses = append(uses, pathUse{raw: v, write: true, tree: true})

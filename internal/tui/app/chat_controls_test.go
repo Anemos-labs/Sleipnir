@@ -80,8 +80,8 @@ func TestStatsPanelUpdatesAndLeavesNoTranscriptSnapshots(t *testing.T) {
 	}
 }
 
-func TestStatsFromCockpitReturnsToChat(t *testing.T) {
-	r := startChat(t, rigOpts{cols: 100, rows: 30, team: 4})
+func TestStatsFromTheAgentsPageReturnsToChat(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 100, rows: 30})
 	r.ctrl('g')
 	r.shows("ctrl+g back to the chat")
 	r.ctrl('t')
@@ -89,23 +89,56 @@ func TestStatsFromCockpitReturnsToChat(t *testing.T) {
 	r.special(input.Esc)
 	r.shows("Message Sleipnir")
 	if r.altScreen() {
-		t.Fatal("closing statistics must restore the chat, not an obscured cockpit")
+		t.Fatal("closing statistics must restore the chat, not an obscured agents page")
 	}
 }
 
 func TestExitInterruptsAnActiveTurn(t *testing.T) {
-	r := startChat(t, rigOpts{})
-	started := make(chan struct{})
-	r.host.turn = func(ctx context.Context, _ string) TurnResult {
-		close(started)
-		<-ctx.Done()
-		return TurnResult{Err: ctx.Err()}
+	// /quit is the same command as /exit (the help, the host and the browser say so), and neither waits for the turn
+	for _, line := range []string{"/exit", "/quit", "/exit now"} {
+		t.Run(line, func(t *testing.T) {
+			r := startChat(t, rigOpts{})
+			started := make(chan struct{})
+			r.host.turn = func(ctx context.Context, _ string) TurnResult {
+				close(started)
+				<-ctx.Done()
+				return TurnResult{Err: ctx.Err()}
+			}
+			r.submit("work")
+			<-started
+			r.typeText(line)
+			r.send(input.SpecialKey(input.Enter, 0))
+			if e := r.wait(); e.end != ChatQuit || e.err != nil {
+				t.Fatalf("exit: %+v", e)
+			}
+		})
 	}
-	r.submit("work")
-	<-started
-	r.typeText("/exit")
-	r.send(input.SpecialKey(input.Enter, 0))
-	if e := r.wait(); e.end != ChatQuit || e.err != nil {
-		t.Fatalf("exit: %+v", e)
+}
+
+// A change of width while a code block streams goes on inside the code block: the code after it is still code, its closing fence ends
+// it, and the prose after that is prose (not drawn in a code box with its asterisks showing).
+func TestAResizeInsideACodeBlockKeepsItACodeBlock(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 80, rows: 30})
+	step1 := make(chan struct{})
+	gate := make(chan struct{})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		r.sink.Text("main", "Here:\n\n```go\nfunc a() {}\nfunc b() {}\n")
+		close(step1)
+		<-gate
+		r.sink.Text("main", "func c() {}\n```\n\nAfter **bold** text\n")
+		r.sink.Response("main", nil, 0)
+		return TurnResult{Steps: 1}
+	}
+	r.submit("go")
+	<-step1
+	r.shows("func b() {}")
+	r.resize(70, 30)
+	close(gate)
+	s := r.shows(turnRecord)
+	if strings.Contains(s, "**bold**") || strings.Contains(s, "```") || strings.Contains(s, "● func c") {
+		t.Errorf("after a resize inside a code block the rest of the message is drawn wrongly:\n%s", s)
+	}
+	if !strings.Contains(s, "func c() {}") || !strings.Contains(s, "After bold text") {
+		t.Errorf("the rest of the message is missing:\n%s", s)
 	}
 }

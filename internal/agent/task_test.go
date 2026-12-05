@@ -12,8 +12,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 )
 
-// Run is for what a person typed; RunTask is for what the harness hands over (a swarm's
-// kickoff or a reused worker's next assignment). The two differ in whose word the input
+// Run is for what a person typed; RunTask is for what the harness hands over (a child
+// agent's assignment). The two differ in whose word the input
 // is: compaction pins a person's words into the instructions the agent obeys, and a
 // task never.
 

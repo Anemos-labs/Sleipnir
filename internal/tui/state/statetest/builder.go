@@ -1,5 +1,5 @@
 // Package statetest holds the helpers that tests of the terminal UI share: a builder of hand-made event sequences, and the
-// recording of a real session, made by the repository's own scripted team (internal/demo) against its mock provider. The
+// recording of a real session of an older release, made by its scripted team against the mock provider. The
 // packages that draw from a state (render, widget, the screens) use them to get events in a known condition without a model and
 // without a clock.
 //
@@ -125,9 +125,46 @@ func (b *Builder) Result(agent, id, name string, failed bool, ms int) events.Eve
 	return b.Emit(agent, events.TypeToolResult, map[string]any{"id": id, "name": name, "error": failed, "chars": 10, "ms": ms})
 }
 
-// Spawn makes an agent.spawn.
-func (b *Builder) Spawn(id, role, task, parent string) events.Event {
-	return b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": id, "role": role, "task": task, "by": parent, "parent": parent, "model": "m"})
+// Spawn makes the agent.spawn the agent tree writes when parent starts a child (internal/tree Spawn): a child of the main agent is
+// at depth 1, and the isolation is the one the tree gives the kind of work by default (a worktree for code, test and docs,
+// read-only for plan, review and research).
+func (b *Builder) Spawn(id, parent, work string) events.Event {
+	depth := 1
+	if parent != "main" && parent != "" {
+		depth = 2
+	}
+	iso := "worktree"
+	switch work {
+	case "plan", "review", "research":
+		iso = "readonly"
+	}
+	return b.Emit(id, events.TypeAgentSpawn, map[string]any{"id": id, "parent": parent, "name": id, "work": work, "model": "m", "depth": depth,
+		"isolation": iso, "external": false, "brief": "", "prompt": "do the " + work + " work"})
+}
+
+// TreeState makes the agent.state the agent tree writes when a child's state changes: queued, running (with the turn's number),
+// idle, failed or cancelled (with the turn, the stop reason, the report, the cost so far and, for a failure, the error) or closed.
+// Fields that are empty are left out, as the producer leaves out the error.
+func (b *Builder) TreeState(id, state string, turn int, report string, costUSD float64, errText string) events.Event {
+	data := map[string]any{"id": id, "state": state}
+	switch state {
+	case "running":
+		data["turn"] = turn
+	case "idle", "failed", "cancelled":
+		data["turn"], data["stop"], data["report"], data["cost_usd"] = turn, "end_turn", report, costUSD
+		if state == "cancelled" {
+			data["stop"] = "cancelled"
+		}
+		if errText != "" {
+			data["error"] = errText
+		}
+	}
+	return b.Emit(id, events.TypeAgentState, data)
+}
+
+// Merge makes the agent.merge the agent tree writes when a child's worktree was merged into its parent's directory.
+func (b *Builder) Merge(id, into string, applied, conflicts []string) events.Event {
+	return b.Emit(id, "agent.merge", map[string]any{"id": id, "applied": applied, "conflicts": conflicts, "into": into})
 }
 
 // PermAsk makes the perm.ask the permission engine's audit writes (internal/session permaudit.go) when it has to put a question: the

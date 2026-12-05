@@ -41,14 +41,10 @@ func TestReadSection(t *testing.T) {
 func TestReadSectionRefusals(t *testing.T) {
 	env := testEnv(t)
 	writeFile(t, filepath.Join(env.Cwd, "doc.md"), sectionDoc)
-	writeFile(t, filepath.Join(env.Cwd, "plain.txt"), "no headings here\n")
 
 	msg := mustErr(t, run(t, Read{}, env, map[string]any{"path": "doc.md", "section": "Missing"}))
 	contains(t, msg, `no heading "Missing"`, "# Title", "## Setup", "### Details", "## Usage")
 	notContains(t, msg, "not a heading")
-
-	msg = mustErr(t, run(t, Read{}, env, map[string]any{"path": "plain.txt", "section": "x"}))
-	contains(t, msg, "no Markdown headings")
 
 	writeFile(t, filepath.Join(env.Cwd, "empty.md"), "")
 	msg = mustErr(t, run(t, Read{}, env, map[string]any{"path": "empty.md", "section": "x"}))
@@ -101,4 +97,16 @@ func TestMdHeadingsIgnoresIndentedAndFenced(t *testing.T) {
 	if len(hs) != 1 || hs[0].text != "real" || hs[0].line != 6 {
 		t.Errorf("headings = %+v", hs)
 	}
+}
+
+// A name asked for as a section of a file without headings is where the file is read from (a whole word, a comment is no heading), and
+// the whole file when the name is not in it; both say so.
+func TestReadSectionOfCodeStartsAtTheName(t *testing.T) {
+	env := testEnv(t)
+	writeFile(t, filepath.Join(env.Cwd, "app.py"), "# settings\nOLD_LOGIN_PAGE = 1\nimport os\nLOGIN_PAGE = 'x'\nlast = 1\n")
+	out := mustOK(t, run(t, Read{}, env, map[string]any{"path": "app.py", "section": "LOGIN_PAGE"}))
+	contains(t, out, "LOGIN_PAGE = 'x'", "last = 1", "read from line 4")
+	notContains(t, out, "import os")
+	out = mustOK(t, run(t, Read{}, env, map[string]any{"path": "app.py", "section": "nowhere"}))
+	contains(t, out, "import os", "no Markdown headings")
 }

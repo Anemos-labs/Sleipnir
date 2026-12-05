@@ -13,7 +13,7 @@ import (
 
 // The Plugins page (docs/PLUGINS.md, docs/WEB-API.md): the catalogue with each plugin's state, and the writes that switch one,
 // change its settings, reset it or pick a profile. A write goes to the user's configuration file, or with scope "project" to the
-// project's, as a minimal difference (plugin.Save); a running session keeps its plugin set until its team starts again, and the
+// project's, as a minimal difference (plugin.Save); a running session keeps its plugin set until it starts again, and the
 // rows that differ from it come back in state "restart".
 
 // pluginsView is the body of the catalogue routes.

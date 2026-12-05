@@ -73,10 +73,9 @@ func TestTheCommittedGalleryIsWhatTheCodeDraws(t *testing.T) {
 	}
 }
 
-// The session the recordings are made from has the story they claim to show: a swarm that fans out over one prefix, mail, an agent the
-// harness tells it is going in circles, a provider that loses its cache (and what that cost), a compaction at a warm moment and one at a
-// cold one, a merge that is sent back and a board that ends merged. If the demo is changed and the session made again, this
-// is what has to stay true of it.
+// The session the recordings are made from has the story they claim to show: a main agent whose children fan out over one prefix, a
+// child the harness tells it is going in circles, a provider that loses its cache (and what that cost), and a compaction at a warm
+// moment and one at a cold one. If the demo is changed and the session made again, this is what has to stay true of it.
 func TestTheShowcaseSessionHasTheStoryTheGalleryTells(t *testing.T) {
 	st, err := state.Fold(repoFile(t, showcaseLog))
 	if err != nil {
@@ -87,12 +86,9 @@ func TestTheShowcaseSessionHasTheStoryTheGalleryTells(t *testing.T) {
 		t.Errorf("the terminal UI does not understand the recorded log: %+v", s)
 	}
 	if n := len(Agents(sn)); n != 9 {
-		t.Errorf("%d agents, want the manager, three scouts, four writers and a reviewer", n)
+		t.Errorf("%d agents, want the nine of the recording", n)
 	}
-	if sn.Board.Counts.Merged != 8 || sn.Merge.Counts.Bounced < 1 || sn.Mail.Counts.Sent < 2 {
-		t.Errorf("board %+v, merge queue %+v, mail %+v", sn.Board.Counts, sn.Merge.Counts, sn.Mail.Counts)
-	}
-	if sn.Totals.Anomalies < 3 {
+	if sn.Totals.Anomalies < 1 {
 		t.Errorf("%d cache anomalies: the provider's lost cache is the recording's break", sn.Totals.Anomalies)
 	}
 	for _, id := range []string{"be-1", "be-2"} {
@@ -102,7 +98,7 @@ func TestTheShowcaseSessionHasTheStoryTheGalleryTells(t *testing.T) {
 		}
 		switch id {
 		case "be-2":
-			if len(a.Anomalies) < 3 || a.Stuck.Nudges < 1 {
+			if len(a.Anomalies) < 1 || a.Stuck.Nudges < 1 {
 				t.Errorf("be-2 has %d anomalies and %d nudges: its recording is about a break and a stuck moment", len(a.Anomalies), a.Stuck.Nudges)
 			}
 			if len(a.Compacts) < 1 || a.Compacts[0].Moment != "warm" {

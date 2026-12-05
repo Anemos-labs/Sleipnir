@@ -27,7 +27,7 @@ A project can say things to the harness of its own: instruction files (AGENTS.md
 servers, skills, commands and agents. None of it is used until you trust the project, for one run
 with --trust-project or, with this command, until any of those files changes: the answer is kept
 for exactly the files you saw (a hash of them), in your own state directory, never in the project.
-A chat asks at its start. A run, a swarm and a rollout have no one to ask, and use the answer.
+A chat asks at its start. A run and a rollout have no one to ask, and use the answer.
 
 commands:
   (none)             what in this directory's project trust would unlock, and whether you said yes to exactly that

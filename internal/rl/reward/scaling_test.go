@@ -164,18 +164,15 @@ func TestTestNameMatchingIsBounded(t *testing.T) {
 	})
 }
 
-// bigEpisode builds a long swarm run: a manager that spawns the workers, workers
-// that run tests and write files, a compaction (a compactor fork and a rebase)
-// every 40 steps, mail between neighbours. Inline prompts on the compactor steps
+// bigEpisode builds a long run of an agent tree: a root agent that spawns the
+// children, children that run tests and write files, a compaction (a compactor
+// fork and a rebase) every 40 steps. Inline prompts on the compactor steps
 // and the steps after them give the fidelity probes something to read.
 func bigEpisode(agents, steps int) *rl.Episode {
 	var as []rl.Agent
 	var edges []rl.Edge
 	for a := 0; a < agents; a++ {
 		role := "worker"
-		if a == 0 {
-			role = "manager"
-		}
 		id := fmt.Sprintf("ag%d", a)
 		var sts []rl.Step
 		seg, prompt, turn := 0, 4000, int64(1)
@@ -204,12 +201,11 @@ func bigEpisode(agents, steps int) *rl.Episode {
 		as = append(as, mkAgent(id, role, sts...))
 		if a > 0 {
 			edges = append(edges, rl.Edge{Kind: rl.EdgeSpawn, From: "ag0.0", To: id})
-			edges = append(edges, rl.Edge{Kind: rl.EdgeMail, From: fmt.Sprintf("ag%d.1", a-1), To: fmt.Sprintf("%s.2", id)})
 		}
 	}
 	ep := mkEpisode("big/0", as...)
 	ep.Edges = edges
-	ep.Signals = map[string]float64{rl.SigRequests: float64(agents * steps), rl.SigMailSent: float64(agents), rl.SigCriticalPath: float64(steps)}
+	ep.Signals = map[string]float64{rl.SigRequests: float64(agents * steps), rl.SigSpawns: float64(agents - 1), rl.SigCriticalPath: float64(steps)}
 	return ep
 }
 

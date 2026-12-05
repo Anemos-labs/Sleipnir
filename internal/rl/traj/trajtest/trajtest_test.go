@@ -11,7 +11,7 @@ import (
 // have, so the form is marshalled, not formatted.
 func TestWireOfAToolCallIsJSONWhateverTheNameHolds(t *testing.T) {
 	r := New()
-	a := r.Agent("mgr", "manager", "m")
+	a := r.Agent("main", "worker", "m")
 	a.User("go")
 	const name, id = "to\aol\u2028\"x\x7f", "id\x00<&>"
 	a.Step(Call{Text: "x", Tool: name, ToolID: id, Input: `{"a":1}`, Result: "ok"})

@@ -108,7 +108,7 @@ func (p *Prover) Prove(ctx context.Context, root string, r *Run, lead, by, scrip
 	}
 	pr := Proof{By: by, Script: script, Exit: exit, Network: p.Network, Seconds: int(time.Since(start).Round(time.Second) / time.Second),
 		At: time.Now().UTC().Format(time.RFC3339)}
-	text := string(out)
+	text := relativeTo(string(out), dir)
 	pr.Ready = hasMarker(text, MarkerReady)
 	pr.Exercised = hasMarker(text, MarkerExercised)
 	switch {
@@ -124,6 +124,32 @@ func (p *Prover) Prove(ctx context.Context, root string, r *Run, lead, by, scrip
 		pr.Output += fmt.Sprintf("\n[stopped after %s]", timeout)
 	}
 	return pr, nil
+}
+
+// relativeTo is a proof's output with the copy's absolute path, where the script ran, written as ".": the output goes into
+// reports and issues that leave the machine, and the path names the person's folders.
+func relativeTo(out, dir string) string {
+	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+		for _, f := range shellForms(real) {
+			out = strings.ReplaceAll(out, f, ".")
+		}
+	}
+	for _, f := range shellForms(dir) {
+		out = strings.ReplaceAll(out, f, ".")
+	}
+	return out
+}
+
+// shellForms are the ways a script's shell may write the directory dir: as it is and, for a Windows path with a drive letter, with
+// forward slashes ("C:/Users/x") and as Git Bash and Cygwin write it ("/c/Users/x", "/cygdrive/c/Users/x"), longest first.
+func shellForms(dir string) []string {
+	forms := []string{dir}
+	if len(dir) >= 3 && dir[1] == ':' && (dir[2] == '\\' || dir[2] == '/') && ('a' <= dir[0]|0x20 && dir[0]|0x20 <= 'z') {
+		rest := strings.ReplaceAll(dir[2:], `\`, "/")
+		drive := string(dir[0] | 0x20)
+		forms = append(forms, "/cygdrive/"+drive+rest, dir[:2]+rest, "/"+drive+rest)
+	}
+	return forms
 }
 
 // hasMarker reports whether a line of the output starts with the marker, as a word of its own (a note may follow it, after a colon or not).

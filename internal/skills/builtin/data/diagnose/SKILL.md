@@ -37,7 +37,7 @@ Run the loop and watch it fail with the symptom that was reported, not a nearby 
 
 ## 3. Hypothesise
 
-Write 3 to 5 ranked hypotheses before testing any. Each must be falsifiable: "if X is the cause, changing Y makes the bug disappear". A hypothesis without a prediction is discarded. In a team, post the ranked list where the owner of the code will see it (mail or the task); someone may rule one out at once. Do not wait for an answer.
+Write 3 to 5 ranked hypotheses before testing any. Each must be falsifiable: "if X is the cause, changing Y makes the bug disappear". A hypothesis without a prediction is discarded. As a child agent, put the ranked list in your report; as a coordinator, give each hypothesis that can be tested on its own to a child agent. Do not wait for an answer before testing.
 
 ## 4. Instrument
 

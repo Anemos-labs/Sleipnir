@@ -100,7 +100,7 @@ func DefaultApplyPolicy() ApplyPolicy {
 		UserInstructionKey:       "instructions",
 		UserInstructionMaxTokens: 2000,
 		TaskMaxTokens:            8000,
-		MaxAssignmentBytes:       210000, // above the swarm's bound on one claimed assignment (200000), so a contract it accepted is never cut
+		MaxAssignmentBytes:       210000, // an assignment the harness hands an agent is kept whole up to this size
 		MaxInstructionTokens:     12000,
 		MaxSpineTokens:           3000,
 		MaxNoteOps:               64,
@@ -449,8 +449,10 @@ func retain(turns []core.Turn, units []Unit, keepIdx int, p *Patch, pol ApplyPol
 	refused := map[[2]int64]bool{}
 
 	// The newest persisted notice and the last user turn are the only ones that
-	// still matter.
-	lastNoticeTurn, lastNoticeBlk := -1, -1
+	// still matter. A notice is the whole hot view, written as one block per hot
+	// block (the plan, the agent tree) into one turn, so every notice block of the
+	// newest turn that carries one is kept.
+	lastNoticeTurn := -1
 	lastUser := -1
 	first := 0
 	if keepIdx < len(units) {
@@ -460,9 +462,9 @@ func retain(turns []core.Turn, units []Unit, keepIdx int, p *Patch, pol ApplyPol
 		if turns[ti].Role == core.RoleUser {
 			lastUser = ti
 		}
-		for bi, b := range turns[ti].Blocks {
+		for _, b := range turns[ti].Blocks {
 			if IsNotice(b) {
-				lastNoticeTurn, lastNoticeBlk = ti, bi
+				lastNoticeTurn = ti
 			}
 		}
 	}
@@ -479,14 +481,14 @@ func retain(turns []core.Turn, units []Unit, keepIdx int, p *Patch, pol ApplyPol
 			}
 			nb := make([]core.Block, 0, len(tr.Blocks))
 			resultIdx := 0
-			for bi, b := range tr.Blocks {
+			for _, b := range tr.Blocks {
 				switch b.Kind {
 				case core.BlockThinking, core.BlockRedactedThinking:
 					if pol.StripThinking {
 						continue
 					}
 				case core.BlockText:
-					if IsNotice(b) && !(ti == lastNoticeTurn && bi == lastNoticeBlk) {
+					if IsNotice(b) && ti != lastNoticeTurn {
 						res.NoticesDropped++
 						continue
 					}
@@ -757,7 +759,7 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 	if len(cuts) > 0 {
 		warns = append(warns, "user text kept as beginning and end only (full text: recall): "+strings.Join(cuts, "; "))
 	}
-	// A task the harness handed to the agent in a turn (a reused swarm worker's next
+	// A task the harness handed to the agent in a turn (a reused agent's next
 	// assignment) takes over the assignment section when its turn is folded; the newest
 	// folded one wins. The section is the harness's: this and the spawn are the only
 	// writers, and a task is never pinned as the user's instructions. A kickoff that

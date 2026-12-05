@@ -143,7 +143,7 @@ func newAccumulator(lim provider.StreamLimits) *accumulator {
 // idText bounds and cleans an identifier the server chose: they are logged and shown, never interpreted.
 func idText(s string) string { return provider.SanitizeText(s, 256) }
 
-// start announces the first frame once: the swarm's warm gate waits for it.
+// start announces the first frame once: the start of the reply, which the caller's events record.
 func (a *accumulator) start(begin time.Time, on func(provider.Event)) {
 	if a.started {
 		return

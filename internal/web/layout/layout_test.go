@@ -78,7 +78,7 @@ func (r *rig) get() Document {
 
 func (r *rig) file() string { return filepath.Join(r.home, ".sleipnir", FileName) }
 
-const doc = `{"version":2,"pages":{"cockpit":[{"id":"hero","x":0,"y":0,"w":4,"h":8},{"id":"gov","x":9,"y":15,"w":3,"h":3,"hidden":true}],` +
+const doc = `{"version":2,"pages":{"agents":[{"id":"hero","x":0,"y":0,"w":4,"h":8},{"id":"gov","x":9,"y":15,"w":3,"h":3,"hidden":true}],` +
 	`"cache":[{"id":"cache.hit","x":0,"y":0,"w":12,"h":6,"opts":{"density":"compact"}},{"id":"gov","x":0,"y":6,"w":3,"h":3}]}}`
 
 // Nothing stored is an empty document; a PUT is read back as written, in a file of mode 0600; DELETE ?page forgets that page and
@@ -92,7 +92,7 @@ func TestLayoutRoundTrip(t *testing.T) {
 		t.Fatalf("PUT: %d %s", rec.Code, rec.Body)
 	}
 	d := r.get()
-	if d.Version != 2 || len(d.Pages) != 2 || len(d.Pages["cockpit"]) != 2 || !d.Pages["cockpit"][1].Hidden || d.Pages["cache"][0].Opts["density"] != "compact" {
+	if d.Version != 2 || len(d.Pages) != 2 || len(d.Pages["agents"]) != 2 || !d.Pages["agents"][1].Hidden || d.Pages["cache"][0].Opts["density"] != "compact" {
 		t.Fatalf("read back: %+v", d)
 	}
 	if runtime.GOOS != "windows" {
@@ -107,7 +107,7 @@ func TestLayoutRoundTrip(t *testing.T) {
 	if rec := r.do(http.MethodDelete, "/api/layout?page=cache", "", nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("DELETE page: %d %s", rec.Code, rec.Body)
 	}
-	if d := r.get(); len(d.Pages) != 1 || d.Pages["cockpit"] == nil {
+	if d := r.get(); len(d.Pages) != 1 || d.Pages["agents"] == nil {
 		t.Fatalf("after DELETE ?page=cache: %+v", d)
 	}
 	if rec := r.do(http.MethodDelete, "/api/layout?page=nothing", "", nil); rec.Code != http.StatusNoContent {

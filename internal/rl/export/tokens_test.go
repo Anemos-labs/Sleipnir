@@ -200,10 +200,10 @@ func cloneTrace(tr *core.TokenTrace, edit func(*core.TokenTrace)) *core.TokenTra
 }
 
 func TestHotTailSegmentsCannotBePacked(t *testing.T) {
-	src := swarmSource(t, true)
+	src := treeSource(t, true)
 	out, st := run(t, []export.Source{src}, tokenOpts())
 	recs := decode(t, out)
-	// Manager: two segments of two steps, worker segment 0 (three steps), all pack.
+	// Root: two segments of two steps, child segment 0 (three steps), all pack.
 	// The worker's second segment carries a hot tail and cannot chain.
 	if st.Packed != 3 || st.PackedSteps != 7 || st.PackFailed["prefix_mismatch"] != 1 {
 		t.Fatalf("stats: %+v", st)
@@ -222,7 +222,7 @@ func TestHotTailSegmentsCannotBePacked(t *testing.T) {
 	if len(recs) != 3+5+1 || packedSteps != 7 || perStep != 6 {
 		t.Fatalf("records %d, packed steps %d, per-step %d", len(recs), packedSteps, perStep)
 	}
-	if roles["backend"] != 1+5 || roles["manager"] != 2 || roles["compactor"] != 1 || roles["reviewer"] != 0 {
+	if roles["backend"] != 1+5 || roles["worker"] != 2 || roles["compactor"] != 1 || roles["reviewer"] != 0 {
 		t.Fatalf("roles %v (the reviewer runs on a teacher and is never a token sample)", roles)
 	}
 	// The fork's record is its own sample with its own prompt ids.
@@ -231,7 +231,7 @@ func TestHotTailSegmentsCannotBePacked(t *testing.T) {
 			t.Fatalf("compactor record: %v", r)
 		}
 	}
-	// Rewards: the worker's steps train against the worker's reward, the manager's
+	// Rewards: the backend child's steps train against its reward, the root's
 	// against the episode's; a compactor call against its agent's.
 	for _, r := range recs {
 		want := 0.9

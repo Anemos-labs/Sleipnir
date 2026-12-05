@@ -24,7 +24,7 @@ var (
 // chatHistory prints a small chat session: a banner, what was typed, the assistant's answer with a line that needs wrapping, and a
 // tool line with its result.
 func chatHistory(h *harness) {
-	h.r.Print(cell.Styled(violet, "sleipnir 0.1"), cell.Styled(dim, "a coding-agent harness for swarms"), txt(""))
+	h.r.Print(cell.Styled(violet, "sleipnir 0.1"), cell.Styled(dim, "a coding-agent harness for a tree"), txt(""))
 	h.r.Print(cell.Join(cell.Styled(green, "> "), txt("why does the cache miss after the compaction?")), txt(""))
 	h.r.Print(txt("The compaction rewrites the thread, which is a declared rebase: every byte after the first changed one is written again at the cache-write price, once, for each agent that shares the prefix."), txt(""))
 	h.r.Print(cell.Join(cell.Styled(green, "● "), cell.Styled(cell.Style{}.With(cell.Bold), "Bash "), txt("go test ./internal/kv  "), cell.Styled(green, "✓ 1.4s")))

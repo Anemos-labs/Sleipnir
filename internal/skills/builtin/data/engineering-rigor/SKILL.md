@@ -28,7 +28,7 @@ Write less code of higher quality, and prove it works. Apply the principles belo
 
 ## Verification
 
-- **Prove it works.** Check the real thing directly: run the program, read the actual value, load the page. A proxy (it compiles, a teammate said so, a file changed) is not proof. When a check fails, suspect the observation before the system.
+- **Prove it works.** Check the real thing directly: run the program, read the actual value, load the page. A proxy (it compiles, another agent said so, a file changed) is not proof. When a check fails, suspect the observation before the system.
 - **Script the check.** The strongest proof is a command a reviewer can rerun. Keep it and put it in your report.
 - **Explain the number.** Before reporting a measurement (a speed-up, a latency, a pass rate), name what limits it and rule out that it measured something else: errors, cached or skipped work, code that never ran, noise. Give the run count and the spread.
 - **Sequence verifiable units.** Split long work into small steps that each end in a check, and verify each before the next.

@@ -639,3 +639,22 @@ func TestCompletionOpensOnTheArgumentOfASlashCommand(t *testing.T) {
 		t.Error("an ordinary sentence opens nothing")
 	}
 }
+
+// A command of two words has a menu for each: taking the first opens the second, and a first word with nothing after it ends there.
+func TestChoicesThenOpensTheSecondMenu(t *testing.T) {
+	r := newRig(t, Options{Completer: ChoicesThen("rewind", func() []Choice { return []Choice{{Text: "2"}, {Text: "cp_1"}} }, func(w string) []Choice {
+		if w != "2" {
+			return nil
+		}
+		return []Choice{{Text: "both"}, {Text: "code"}}
+	})})
+	r.send("/rewind ")
+	r.send(kTab)
+	if got := candTexts(r.ed.Completion().Candidates); !reflect.DeepEqual(got, []string{"both", "code"}) {
+		t.Fatalf("after the first word: %q", got)
+	}
+	r.send(kTab)
+	if r.state() != "/rewind 2 both|" || r.ed.Completion().Open {
+		t.Errorf("the line is %q", r.state())
+	}
+}

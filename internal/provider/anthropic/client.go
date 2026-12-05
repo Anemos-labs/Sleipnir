@@ -165,7 +165,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-// newTransport returns a transport sized for many concurrent streams: a swarm
+// newTransport returns a transport sized for many concurrent streams: an agent tree
 // multiplexes dozens of long-lived requests over a few connections.
 func newTransport() *http.Transport {
 	return &http.Transport{
@@ -188,7 +188,7 @@ func newTransport() *http.Transport {
 // pre-warms. model sizes the minimum cacheable prefix (an unknown or empty model
 // gets a conservative 1024) and decides TurnScopedSystem: the families without
 // mid-conversation system messages (Sonnet 5, Opus 4.7 and earlier, Haiku) get
-// false, so kv delivers the board view another way instead of earning a 400.
+// false, so kv delivers the live view another way instead of earning a 400.
 func DefaultProfile(name, baseURL, model string) provider.Profile {
 	return defaultProfile(name, baseURL, model, DefaultModelInfo)
 }

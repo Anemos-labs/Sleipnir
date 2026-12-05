@@ -53,12 +53,11 @@ const HarnessToolName = "sleipnir"
 
 // harnessTool is the sleipnir tool: what a person does with slash commands, the Plugins page and the schedule, done by the agent
 // they talk to when they ask for it. Every change goes through the permission engine as a change of state, so it asks the person
-// unless the session's mode lets it through, and only the agent the person talks to (a single agent, or a team's manager) may
-// use it.
+// unless the session's mode lets it through, and only the agent the person talks to may use it.
 type harnessTool struct{ s *Session }
 
 const harnessDescription = "Sleipnir's own features, for when the person asks for one (\"run this every morning\", \"start a deep scan\", " +
-	"\"turn on X\", \"make a plugin that...\"). Only the manager, or a single agent, uses it. Actions: " +
+	"\"turn on X\", \"make a plugin that...\"). Only the agent the person talks to uses it. Actions: " +
 	"help (what this harness can do, and what is on); " +
 	"run (line: a slash command as the person would type it: /scan [survey|standard|deep] [DIR], /research [quick|standard|deep] QUESTION, " +
 	"/goal TEXT|pause|resume|clear, /delivery fix|merge|both|off, /jobs stop ID; /status, /cost, /skills, /mcp, /jobs and /agents answer at once, " +
@@ -68,10 +67,10 @@ const harnessDescription = "Sleipnir's own features, for when the person asks fo
 	"sleipnir-plugin skill before you write one); " +
 	"reload (start the session again when your turn ends, with this conversation, so plugin and configuration changes apply; you are told " +
 	"to go on after it); " +
-	"sessions (the other sessions running beside this one, a team's manager or a single agent each: op list; op read with id; op send with id " +
+	"sessions (the other sessions running beside this one: op list; op read with id; op send with id " +
 	"and text, a message its agent reads as mail, whose answer comes back to you as mail by itself; op wait with id: one call that returns " +
 	"its answer when it comes, for when you cannot go on without it (never poll with sleep or read); op spawn with text and/or goal, and " +
-	"dir, name, model, workers: a new session, whose first answer comes back to you). Changes ask the person unless the permission mode allows them."
+	"dir, name, model: a new session, whose first answer comes back to you). Changes ask the person unless the permission mode allows them."
 
 const harnessSchema = `{"type":"object","properties":{` +
 	`"action":{"type":"string","enum":["help","run","schedule","plugins","reload","sessions"]},` +
@@ -86,7 +85,6 @@ const harnessSchema = `{"type":"object","properties":{` +
 	`"dir":{"type":"string","description":"schedule add, sessions spawn: the folder it works in (default: this project)"},` +
 	`"text":{"type":"string","description":"sessions send: the message; sessions spawn: the new session's first message"},` +
 	`"name":{"type":"string","description":"sessions spawn: the new session's name"},` +
-	`"workers":{"type":"integer","description":"sessions spawn: worker slots of its team, 0 for a single agent (default: as many as this session has)"},` +
 	`"n":{"type":"integer","description":"sessions read: how many of its newest transcript rows (default 20)"},` +
 	`"timeout_sec":{"type":"integer","description":"sessions wait: the longest it waits, in seconds (default 300, at most 600)"},` +
 	`"source":{"type":"string","description":"plugins install, check: a plugin directory (relative to the project) or a git URL"},` +
@@ -116,7 +114,6 @@ type harnessInput struct {
 	Why       string   `json:"why"`
 	Text      string   `json:"text"`
 	Name      string   `json:"name"`
-	Workers   *int     `json:"workers"`
 	N         *int     `json:"n"`
 	// TimeoutSec is sessions wait's bound on the wait, in seconds.
 	TimeoutSec *int `json:"timeout_sec"`
@@ -129,16 +126,23 @@ func (t harnessTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		env = &tools.Env{}
 	}
 	env = env.Defaults()
-	if env.Agent != "" && env.Agent != t.s.mainAgent() {
-		return tools.Errorf("only the agent the person talks to (the manager) uses the sleipnir tool: tell the manager what the person needs"), nil
+	if env.Agent != "" && env.Agent != RootAgent {
+		return tools.Errorf("only the agent the person talks to uses the sleipnir tool: say in your report what the person needs"), nil
 	}
 	var in harnessInput
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return tools.Errorf("sleipnir: the input is not valid JSON: %v", err), nil
 	}
 	cwd := firstNonEmpty(env.Cwd, t.s.Cwd())
-	ask := func(summary string) *tools.Result {
-		d := env.Perm.Check(ctx, perm.Request{Agent: env.Agent, Role: env.Role, Tool: HarnessToolName, Input: c.Input, Summary: summary, Writes: true, Risk: perm.RiskMedium})
+	// askAt is ask for a change that outlives the session (a plugin, its settings, a scheduled job): it names the file of the
+	// state directory it writes, so the engine judges it as the write to that directory it is, asked in every mode and refused
+	// with nobody to ask or in bypass, as installing a cron job is. A change that only lasts the session names none.
+	askAt := func(summary, path string) *tools.Result {
+		req := perm.Request{Agent: env.Agent, Role: env.Role, Tool: HarnessToolName, Input: c.Input, Summary: summary, Writes: true, Risk: perm.RiskMedium}
+		if path != "" {
+			req.Paths = []string{path}
+		}
+		d := env.Perm.Check(ctx, req)
 		if d.Allow {
 			return nil
 		}
@@ -148,15 +152,17 @@ func (t harnessTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		}
 		return tools.Errorf("permission denied (%s): %s", summary, reason)
 	}
+	ask := func(summary string) *tools.Result { return askAt(summary, "") }
 	switch strings.ToLower(strings.TrimSpace(in.Action)) {
 	case "help", "":
 		return &tools.Result{Text: t.help()}, nil
 	case "run":
 		return t.run(ctx, in.Line, ask), nil
 	case "schedule":
-		return t.schedule(in, cwd, ask), nil
+		return t.schedule(in, cwd, ask, func(s string) *tools.Result { return askAt(s, t.s.scheduleStore().Path) }), nil
 	case "plugins":
-		return t.plugins(ctx, in, cwd, ask), nil
+		// a plugin's hooks and tool servers run in every later session, and its settings decide which of them do
+		return t.plugins(ctx, in, cwd, func(s string) *tools.Result { return askAt(s, filepath.Join(StateRoot(t.s.Home()), "plugins")) }), nil
 	case "reload":
 		return t.reload(in.Why, ask), nil
 	case "sessions":
@@ -176,8 +182,7 @@ var queuedLines = map[string]bool{"/scan": true, "/research": true, "/goal": tru
 var personOnly = map[string]string{
 	"/mode": "the permission mode", "/allow": "the permission rules", "/permissions": "the permission rules", "/trust": "trusting the project's files",
 	"/budget": "the budget", "/model": "the model", "/roles": "the roles' models", "/effort": "the reasoning effort", "/login": "signing in",
-	"/swarm": "the team's shape", "/team": "the team's shape", "/restart": "a restart with other flags (reload applies changed settings)",
-	"/new": "starting the conversation over", "/clear": "starting the conversation over", "/resume": "switching sessions",
+	"/restart": "a restart with other flags (reload applies changed settings)", "/new": "starting the conversation over", "/clear": "starting the conversation over", "/resume": "switching sessions",
 	"/rewind": "undoing files", "/exit": "closing the session", "/quit": "closing the session", "/compact": "folding the conversation",
 }
 
@@ -231,8 +236,8 @@ func (t harnessTool) reload(why string, ask func(string) *tools.Result) *tools.R
 	if h == nil {
 		return tools.Errorf("this session has no interactive chat (a headless run, or the line chat): a change applies when it starts again")
 	}
-	if n := t.s.runningWorkers(); n > 0 {
-		return tools.Errorf("%d worker(s) are at work: a reload would stop them. Wait until they are done, then reload", n)
+	if n := t.s.runningChildren(); n > 0 {
+		return tools.Errorf("%d child agent(s) are at work: a reload would stop them. Wait until they are done, then reload", n)
 	}
 	why = clipLine(why, 300)
 	if r := ask("start the session again to apply: " + firstNonEmpty(why, "changed settings")); r != nil {
@@ -245,18 +250,12 @@ func (t harnessTool) reload(why string, ask func(string) *tools.Result) *tools.R
 	return &tools.Result{Text: msg}
 }
 
-// runningWorkers counts a team's workers that are running now.
-func (s *Session) runningWorkers() int {
-	if s.Swarm == nil {
+// runningChildren counts the child agents with a turn running or queued.
+func (s *Session) runningChildren() int {
+	if s.Tree == nil {
 		return 0
 	}
-	n := 0
-	for _, a := range s.Swarm.Board.Snapshot().Agents {
-		if a.State == "running" && a.ID != s.mainAgent() {
-			n++
-		}
-	}
-	return n
+	return s.Tree.Running("")
 }
 
 // help says what the tool can do in this session.
@@ -269,17 +268,17 @@ func (t harnessTool) help() string {
 		return ""
 	}
 	b.WriteString("What you can do for the person with this tool:\n")
-	b.WriteString("- Deep scan: run /scan [survey|standard|deep] [DIR]: a team maps the repository at HEAD, hunts it for holes and reports what it proved" + state(plugin.Scan) + ". /scan alone lists the scans.\n")
-	b.WriteString("- Deep research: run /research [quick|standard|deep] QUESTION: a team researches on the web and publishes a wiki" + state(plugin.Research) + ".\n")
+	b.WriteString("- Deep scan: run /scan [survey|standard|deep] [DIR]: agents map the repository at HEAD, hunts it for holes and reports what it proved" + state(plugin.Scan) + ". /scan alone lists the scans.\n")
+	b.WriteString("- Deep research: run /research [quick|standard|deep] QUESTION: agents research on the web and publishes a wiki" + state(plugin.Research) + ".\n")
 	b.WriteString("- Standing goal: run /goal TEXT: the session keeps working until a judge finds the goal met on evidence" + state(plugin.Goal) + ".\n")
 	b.WriteString("- GitHub delivery: run /delivery fix|merge|both|off: CI and review fixes, and merging, for this objective" + state(plugin.Delivery) + ".\n")
 	b.WriteString("- Schedules: schedule op add with cron and goal: a headless run on that schedule (the web page and `sleipnir daemon` start the due ones).\n")
 	b.WriteString("- Plugins: plugins op list|enable|disable|reset, then reload. A plugin of your own (skills, slash commands, roles, hooks, tool servers, a web card): load the sleipnir-plugin skill, write it in the project or $TMPDIR, plugins op check, op install, then reload.\n")
 	b.WriteString("- Look: run /status, /cost, /skills, /mcp, /jobs, /agents.\n")
 	if _, ok := t.s.currentHost().(Peers); ok {
-		b.WriteString("- Other sessions: sessions op list shows the sessions running beside this one (a team's manager or a single agent each), op read what one said, op send writes to one (its answer comes back to you as mail by itself), op wait returns that answer when you cannot go on without it, op spawn starts a new one on a goal or a first message.\n")
+		b.WriteString("- Other sessions: sessions op list shows the sessions running beside this one, op read what one said, op send writes to one (its answer comes back to you as mail by itself), op wait returns that answer when you cannot go on without it, op spawn starts a new one on a goal or a first message.\n")
 	}
-	b.WriteString("The person's own: the permission mode and rules, models and roles, the team's shape, the budget, sign-in, project trust, and starting the conversation over.\n")
+	b.WriteString("The person's own: the permission mode and rules, models and roles, the budget, sign-in, project trust, and starting the conversation over.\n")
 	if h := t.s.currentHost(); h == nil {
 		b.WriteString("This session has no interactive chat: run and reload are not available here; schedule and plugins are.\n")
 	}
@@ -303,7 +302,7 @@ func (s *Session) scheduleStore() sched.Store {
 }
 
 // schedule lists and changes the scheduled goals.
-func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *tools.Result) *tools.Result {
+func (t harnessTool) schedule(in harnessInput, cwd string, ask, askLasting func(string) *tools.Result) *tools.Result {
 	st := t.s.scheduleStore()
 	now := time.Now()
 	switch op := strings.ToLower(strings.TrimSpace(in.Op)); op {
@@ -325,7 +324,7 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 			if !j.LastRun.IsZero() {
 				last = "last " + j.LastRun.Format("2006-01-02 15:04") + " " + j.LastExit
 			}
-			fmt.Fprintf(&b, "%s  %q  %s; %s; mode %s; %s\n  %s\n", j.ID, j.Cron, next, last, firstNonEmpty(j.Mode, "default"), j.Dir, clipLine(j.Goal, 300))
+			fmt.Fprintf(&b, "%s  %q  %s; %s; mode %s, %s; %s\n  %s\n", j.ID, j.Cron, next, last, firstNonEmpty(j.Mode, "default"), j.Limits(), j.Dir, clipLine(j.Goal, 300))
 		}
 		return &tools.Result{Text: b.String()}
 	case "add":
@@ -365,7 +364,10 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		if fi, err := os.Stat(j.Dir); err != nil || !fi.IsDir() {
 			return tools.Errorf("schedule add: %s is not a folder", j.Dir)
 		}
-		if r := ask(fmt.Sprintf("schedule %q at %q in %s (mode %s, budget %s)", clipLine(j.Goal, 160), j.Cron, j.Dir, j.Mode, budgetText(j.BudgetUSD))); r != nil {
+		if why := t.s.limitJob(&j); why != "" {
+			return tools.Errorf("schedule add: %s", why)
+		}
+		if r := askLasting(fmt.Sprintf("schedule %q at %q in %s (mode %s, %s, budget %s)", clipLine(j.Goal, 160), j.Cron, j.Dir, j.Mode, j.Limits(), budgetText(j.BudgetUSD))); r != nil {
 			return r
 		}
 		j, err := st.Add(j, now)
@@ -378,7 +380,11 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		if in.ID == "" {
 			return tools.Errorf("schedule %s: id names the job (schedule op list shows them)", op)
 		}
-		if r := ask("schedule " + op + " " + in.ID); r != nil {
+		lasting := ask // removing or pausing a job only takes something away
+		if op == "resume" {
+			lasting = askLasting
+		}
+		if r := lasting("schedule " + op + " " + in.ID); r != nil {
 			return r
 		}
 		var err error
@@ -393,6 +399,41 @@ func (t harnessTool) schedule(in harnessInput, cwd string, ask func(string) *too
 		return &tools.Result{Text: "schedule: " + in.ID + " " + map[string]string{"remove": "removed", "rm": "removed", "pause": "paused", "resume": "resumed"}[op]}
 	}
 	return tools.Errorf("schedule: op is list, add, remove, pause or resume")
+}
+
+// limitJob gives a job the session adds the session's git mode, sandbox and budget, and says why it is refused when its mode is looser
+// than the session's: a run nobody watches publishes no more, runs its commands no less contained, may do no more and spends no more
+// on a run than the session that scheduled it.
+func (s *Session) limitJob(j *sched.Job) string {
+	if s.Perm != nil {
+		j.Git = s.Perm.GitMode()
+		// in plan mode the permission check refuses the change itself, and says so
+		if mine := string(s.Perm.Mode()); mine != "plan" && modeRank(j.Mode) > modeRank(mine) {
+			return fmt.Sprintf("mode %s allows more than this session's %s: a scheduled run may do no more than the session that adds it", j.Mode, firstNonEmpty(mine, "default"))
+		}
+	}
+	if sb := s.opts.Sandbox; sb.Enabled() {
+		j.Sandbox, j.SandboxNetwork = sb.String(), sb.Network
+	}
+	if b := s.Budget(); b > 0 && (j.BudgetUSD == 0 || j.BudgetUSD > b) {
+		j.BudgetUSD = b
+	}
+	return ""
+}
+
+// modeRank orders the permission modes by what they allow: plan, default, accept-edits, bypass, yolo.
+func modeRank(mode string) int {
+	switch mode {
+	case "plan":
+		return 0
+	case "", "default":
+		return 1
+	case "accept-edits":
+		return 2
+	case "bypass":
+		return 3
+	}
+	return 4
 }
 
 // budgetText is a run's budget as the person reads it.

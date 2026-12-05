@@ -3,7 +3,9 @@ package acpserve
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // promptParams are the fields of an ACP session/prompt request this agent uses.
@@ -58,6 +60,7 @@ func (s *Server) prompt(ctx context.Context, m *message) {
 	j := &Job{
 		sess: sess, srv: s, goal: goal, done: make(chan struct{}), state: turnRunning,
 		gen: map[string]int{}, tools: map[string]string{}, streamed: map[string]bool{},
+		turn: strconv.FormatInt(time.Now().UnixNano(), 36),
 	}
 	args, dir, err := j.runArgs(sess, goal, sess.resumeID())
 	if err != nil {

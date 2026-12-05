@@ -11,9 +11,10 @@ go build -o "$bin" ./cmd/sleipnir
 
 {
   echo '<!-- SIM:BEGIN -->'
-  echo '`sleipnir sim` replays one synthetic swarm workload (20 workers, 40 tasks, about 32 work steps per task; an agent'
-  echo 'without a shared pin spends 30k tokens orienting itself in the repository) under a plain harness, the same with'
-  echo 'summary compaction, and the layered policy, pricing every request against an explicit model of the provider'"'"'s cache.'
+  echo '`sleipnir sim` replays one synthetic workload of an agent tree (a main agent and 20 child agents working at once'
+  echo 'through 40 tasks, about 32 work steps per task; an agent without a shared pin spends 30k tokens orienting itself in'
+  echo 'the repository) under a plain harness, the same with summary compaction, and the layered policy, pricing every'
+  echo 'request against an explicit model of the provider'"'"'s cache.'
   echo 'Costs are in millions of input-token equivalents, lower is better. Regenerate with `make readme-sim`.'
   echo
   echo 'Provider with explicit cache breakpoints (reads 0.1x, writes 1.25x, 5 minute TTL):'

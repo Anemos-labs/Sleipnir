@@ -77,15 +77,14 @@ func TestMinimalProfileIsASingleAgentWithoutSkillsOrInstructions(t *testing.T) {
 	}
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	o := opts(t, repo, client, model)
-	o.Swarm, o.Workers, o.DefaultTeam = true, 8, true
 	writeUserConfig(t, o.Home, `{"plugins":{"profile":"minimal"}}`)
 	s, err := session.New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if s.Swarm != nil {
-		t.Error("the team plugin is off in minimal: a single agent")
+	if !s.Tree.Policy().Off || !strings.Contains(s.Shared.Text(), "Delegation is off") {
+		t.Error("the agents plugin is off in minimal: no agent may start a child")
 	}
 	if strings.Contains(s.Shared.Text(), "Never touch vendor") {
 		t.Error("instruction files are a plugin that minimal leaves off")
@@ -93,32 +92,8 @@ func TestMinimalProfileIsASingleAgentWithoutSkillsOrInstructions(t *testing.T) {
 	if got := specNames(s); slices.Contains(got, "skill") || slices.Contains(got, "web_fetch") {
 		t.Errorf("minimal sends %v", got)
 	}
-	if flags := strings.Join(s.StartFlags(), " "); !strings.Contains(flags, "--swarm 8") {
-		t.Errorf("a restart still asks for the team: %s", flags)
-	}
 	if msg, off := s.SlashOff("/goal"); !off || !strings.Contains(msg, "plugins enable goal") {
 		t.Errorf("/goal off = %v %q", off, msg)
-	}
-}
-
-func TestRolePluginOffLeavesTheRoleOutOfTheTeam(t *testing.T) {
-	repo := newRepo(t)
-	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
-	o := opts(t, repo, client, model)
-	o.Swarm, o.Workers, o.DefaultTeam = true, 8, true
-	writeUserConfig(t, o.Home, `{"plugins":{"enabled":{"role:devops":false,"auto-docs":false}}}`)
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	for _, slot := range s.Team() {
-		if slot.Role == "devops" {
-			t.Fatalf("devops is in the team: %v", s.Team())
-		}
-	}
-	if len(s.Team()) == 0 {
-		t.Fatal("the other roles stay")
 	}
 }
 

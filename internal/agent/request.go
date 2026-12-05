@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"math/rand"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode/utf8"
@@ -175,29 +176,6 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 
 	a.recordRequest(reqID, r, hot, check, prof, KindMain, true)
 
-	started := func(bool) {}
-	sharedWarm := false
-	if a.cfg.Gate != nil {
-		key := a.gateKey(&stack, prof, r.Prompt.Params)
-		// A gate that can tell who is asking lets a request that outranks the primer of
-		// a cold prefix through at once, as the governor would (a manager's request must
-		// not wait for a worker that is still queued for its slot).
-		var s func(bool)
-		var gerr error
-		if pg, ok := a.cfg.Gate.(PriorityGate); ok {
-			s, gerr = pg.EnterPrio(ctx, key, a.cfg.Priority)
-		} else {
-			s, gerr = a.cfg.Gate.Enter(ctx, key)
-		}
-		if gerr != nil {
-			return nil, 0, gerr
-		}
-		started = s
-		if w, ok := a.cfg.Gate.(interface{ Warm(string) bool }); ok {
-			sharedWarm = w.Warm(key)
-		}
-	}
-
 	req := &provider.Request{Prompt: r.Prompt, Label: reqID, Capture: a.cfg.CaptureTokens}
 	if prof.BindingControls && (opt.dropBinding || rebased) {
 		// Right after a declared rebase any thinking the strip missed would be a
@@ -205,29 +183,56 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 		req.BindingMode = "drop_block"
 	}
 	start := a.cfg.Now()
-	callCtx, cancelCall := context.WithCancelCause(ctx)
-	defer cancelCall(nil)
-	var stall *time.Timer
-	if promptImages(req.Prompt) > 0 {
-		// An endpoint that takes the images and never answers would hold the run for as long as its timeout: past ImageStall
-		// without a start, the request counts as a refusal of its images (request sends it again with them described).
-		stall = time.AfterFunc(ImageStall, func() { cancelCall(errImageStall) })
-		defer stall.Stop()
+	var (
+		resp    *provider.Response
+		err     error
+		reps    repeatWatch
+		callCtx context.Context
+	)
+	for attempt := 0; ; attempt++ {
+		var cancelCall context.CancelCauseFunc
+		callCtx, cancelCall = context.WithCancelCause(ctx)
+		var stall *time.Timer
+		if promptImages(req.Prompt) > 0 {
+			// An endpoint that takes the images and never answers would hold the run for as long as its timeout: past ImageStall
+			// without a start, the request counts as a refusal of its images (request sends it again with them described).
+			stall = time.AfterFunc(ImageStall, func() { cancelCall(errImageStall) })
+		}
+		// A model that reasons on and on without writing anything (a reasoning loop: 32,000 reasoning tokens over 25 minutes, then
+		// max_tokens) holds its agent and every agent waiting on it. Past ThinkingStall with nothing but reasoning, the call is
+		// given up and asked once more; a fresh sample rarely loops again.
+		think := time.AfterFunc(ThinkingStall, func() { cancelCall(errThinkingStall) })
+		reps = repeatWatch{}
+		resp, err = a.call(callCtx, req, a.cfg.Priority, func(e provider.Event) {
+			a.forward(e)
+			if stall != nil && e.Kind != provider.EvStart && e.Kind != provider.EvReset {
+				stall.Stop() // the model is answering: headers alone are not an answer (a stalled gateway sends them)
+			}
+			switch e.Kind {
+			case provider.EvText, provider.EvToolStart, provider.EvToolDelta:
+				think.Reset(ThinkingStall) // something the model wrote, not reasoning: the stretch of reasoning alone starts again
+			}
+			if reps.observe(e) {
+				cancelCall(nil)
+			}
+		})
+		think.Stop()
+		if stall != nil {
+			stall.Stop()
+		}
+		stalled := err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errThinkingStall)
+		cancelCall(nil)
+		if stalled && attempt == 0 {
+			a.forward(provider.Event{Kind: provider.EvReset}) // what it reasoned is not part of the answer that follows
+			a.emit(events.TypeModelError, map[string]any{"req": reqID, "kind": "thinking_stall", "error": thinkingStallError().Error()})
+			a.cfg.Sink.Notice(a.cfg.ID, "warn", thinkingStallError().Error()+"; asking again")
+			continue
+		}
+		if stalled {
+			err = thinkingStallError()
+		}
+		break
 	}
-	var reps repeatWatch
-	resp, err := a.call(callCtx, req, a.cfg.Priority, func(e provider.Event) {
-		a.forward(e)
-		if e.Kind == provider.EvStart {
-			started(true)
-		}
-		if stall != nil && e.Kind != provider.EvStart && e.Kind != provider.EvReset {
-			stall.Stop() // the model is answering: headers alone are not an answer (a stalled gateway sends them)
-		}
-		if reps.observe(e) {
-			cancelCall(nil)
-		}
-	})
-	started(err == nil)
 	if err != nil && ctx.Err() == nil && errors.Is(context.Cause(callCtx), errImageStall) {
 		err = stallError()
 	}
@@ -240,24 +245,24 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 
 	u := resp.Usage
+	estAll := kv.PromptTokens(r.Prompt, a.est)
+	// An answer that reports no usage at all (an endpoint that never sends it, a stream cut between its finish and its usage
+	// chunk) is not free: priced at nothing, a budget would never stop the run. It is counted at the estimated sizes instead.
+	guessed := u == (core.Usage{}) && resp.CostUSD == nil && estAll > 0
+	if guessed {
+		u = core.Usage{InputTokens: estAll, OutputTokens: kv.TurnTokens(resp.Turn, a.est)}
+	}
 	usd := a.cfg.Model.Price.USD(u)
 	if resp.CostUSD != nil {
 		usd = *resp.CostUSD
 	}
 	list := a.cfg.Model.ListUSD(u) // a plan's usage at the API list price: shown, never budgeted
 	totalIn := u.TotalInput()
-	estAll := kv.PromptTokens(r.Prompt, a.est)
 
 	// What should the provider have read? The exact prefix shared with the
 	// previous request, up to what its cache markers let it find, scaled by how far
-	// off our estimator was on that request. A first request has no predecessor;
-	// if the gate says the shared prefix was already warm when it was admitted,
-	// the shared prefix is the expectation.
+	// off our estimator was on that request. A first request has no predecessor.
 	expected := int(float64(check.ReadableTokens) * scale)
-	firstCheck := false
-	if first && sharedWarm && !prof.Cache.MessageBoundaries {
-		expected, firstCheck = r.SharedPrefixTokens(a.est), true
-	}
 
 	a.mu.Lock()
 	prevStart := a.lastStart
@@ -279,7 +284,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	} else {
 		a.rollValid = false
 	}
-	if estAll > 0 && totalIn > 0 {
+	if estAll > 0 && totalIn > 0 && !guessed {
 		a.lastEstAll, a.lastTotalIn = estAll, totalIn
 	}
 	a.hotAge++
@@ -302,7 +307,11 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 		a.anomStreak = 0
 	}
 	a.mu.Unlock()
-	a.est.Observe(kv.PromptBytes(r.Prompt), totalIn)
+	// images are billed in the count but have no bytes in PromptBytes: the estimate is calibrated on the text's share alone, and a
+	// prompt that is mostly pictures teaches it nothing
+	if text := totalIn - kv.PromptImageTokens(r.Prompt); text > totalIn/4 {
+		a.est.Observe(kv.PromptBytes(r.Prompt), text)
+	}
 	if a.cfg.Model.Provider == "unknown" { // a model whose window nobody told the harness: a server that cuts the prompt off shows itself here
 		a.noteTruncation(kv.PromptBytes(r.Prompt), totalIn)
 	}
@@ -310,7 +319,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	if anomaly {
 		a.emit(events.TypeCacheAnomaly, map[string]any{
 			"kind": "low_hit", "req": reqID, "expected_read": expected, "actual_read": u.CacheReadTokens,
-			"missed": missed, "diverged": check.Diverged, "first_request": firstCheck,
+			"missed": missed, "diverged": check.Diverged,
 		})
 		if streak == 0 {
 			why, level := "", "warn"
@@ -342,7 +351,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 	a.emit(events.TypeModelResponse, a.responsePayload(withList(map[string]any{
 		"req": reqID, "id": resp.ID, "model": resp.Model, "provider": resp.Provider,
-		"usage": u, "cost_usd": usd, "gateway_cost": resp.CostUSD != nil && !resp.CostEstimated,
+		"usage": u, "usage_estimated": guessed, "cost_usd": usd, "gateway_cost": resp.CostUSD != nil && !resp.CostEstimated,
 		"hit_ratio": u.HitRatio(), "expected_read": expected, "missed": missed, "anomaly": anomaly,
 		"expected_cold": expectedCold, "hot_mode": caps.HotMode.String(),
 		"stop": resp.Stop, "ttfb_ms": resp.TTFB.Milliseconds(), "total_ms": resp.Total.Milliseconds(),
@@ -532,22 +541,6 @@ func (a *Agent) cacheKey(s *kv.Stack) string {
 	return fmt.Sprintf("sl:%s:%s:%d", sid, s.GlobalKey().Short(), a.shard())
 }
 
-// gateKey identifies the physical prefix a request needs warm, for the fan-out
-// gate. It is two levels joined by "|", outermost first: the shared prefix on
-// this agent's engine (model, tools, constitution, shared pin, the request
-// parameters that key the messages tier, and the routing shard where the provider
-// routes by key) and, inside it, the role prefix (the role pin too). The gate
-// elects one primer per level, so agents of a second role, or on a second shard,
-// are not released onto a prefix that is still cold for them.
-func (a *Agent) gateKey(s *kv.Stack, prof provider.Profile, p core.Params) string {
-	shard := 0
-	if prof.Cache.KeyRouting {
-		shard = a.shard()
-	}
-	shared := fmt.Sprintf("%s/%d/%s.%s.%s", s.GlobalKey().Short(), shard, p.Thinking, p.Effort, p.ToolChoice)
-	return shared + "|" + s.PrefixKey().Short()
-}
-
 // retryNotice is the line a person sees while a request is being repeated: what failed (the kind of
 // failure, the HTTP status and what the endpoint said, bounded) and when the next attempt is. "server;
 // retrying in 877ms" says nothing to someone who has to decide whether to wait or to change model.
@@ -581,7 +574,7 @@ func outage(pe *provider.Error, unreachable bool) bool {
 }
 
 // maxOutageDelay is the longest wait between two attempts of a request that keeps failing for an outage: often enough to
-// notice when the endpoint is back, rarely enough that a swarm of workers waiting together is not a load on it.
+// notice when the endpoint is back, rarely enough that many agents waiting together are not a load on it.
 const maxOutageDelay = 30 * time.Second
 
 // retryDelay says whether a request that failed on attempt (counting from 0) is tried again, and after how long. Every failure gets
@@ -645,7 +638,11 @@ func (a *Agent) callOn(ctx context.Context, prov provider.Provider, req *provide
 			return nil, err
 		}
 		began := time.Now()
-		resp, err := prov.Do(ctx, req, on)
+		heard := on
+		if !failed.IsZero() && on != nil {
+			heard = a.recovered(on, req.Label, attempt, failed)
+		}
+		resp, err := prov.Do(ctx, req, heard)
 		if resp != nil {
 			rel(&resp.Usage, err)
 		} else {
@@ -704,6 +701,20 @@ func (a *Agent) callOn(ctx context.Context, prov provider.Provider, req *provide
 		}
 	}
 	return nil, last
+}
+
+// recovered is on for an attempt that follows failed ones: the first piece of the response it passes on is recorded as the endpoint
+// answering again (model.recover), so that nobody is told of an outage while a long answer streams.
+func (a *Agent) recovered(on func(provider.Event), label string, attempts int, failed time.Time) func(provider.Event) {
+	var once sync.Once
+	return func(e provider.Event) {
+		if e.Kind != provider.EvReset {
+			once.Do(func() {
+				a.emit(events.TypeModelRecover, map[string]any{"req": label, "attempts": attempts, "down_ms": time.Since(failed).Milliseconds()})
+			})
+		}
+		on(e)
+	}
 }
 
 // clipError is an error's text as a retry's event keeps it: at most 300 bytes, cut at a rune boundary.

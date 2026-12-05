@@ -279,7 +279,7 @@ func TestTheContinuationArrivesOnTheStreamAndEndsInTheSameStateAsTheJournal(t *t
 func TestAMessageAndAnAnswerComeBackAsEvents(t *testing.T) {
 	r := StartT(t, Options{})
 	ch, _ := openStream(t, r, "")
-	// The canned manager is in the middle of a turn: the line waits its turn.
+	// The canned main agent is in the middle of a turn: the line waits its turn.
 	code, b, _ := call(t, r, "POST", "/api/sessions/shop/messages", `{"text":"keep going"}`, nil)
 	var res wire.SendResult
 	strictDecode(t, b, &res)
@@ -330,7 +330,7 @@ func TestAMessageAndAnAnswerComeBackAsEvents(t *testing.T) {
 	if code, b, _ := call(t, r, "POST", "/api/questions/not-a-question/answer", `{"choice":1}`, nil); code != 400 || errorCode(b) != "bad_request" {
 		t.Errorf("bad question id = %d %s", code, b)
 	}
-	// Once the script has run to its end the manager is idle, and a message starts a turn that ends.
+	// Once the script has run to its end the main agent is idle, and a message starts a turn that ends.
 	_, _, _ = call(t, r, "POST", "/api/_fake/play", "", nil)
 	code, b, _ = call(t, r, "POST", "/api/sessions/shop/messages", `{"text":"thanks"}`, nil)
 	strictDecode(t, b, &res)
@@ -409,21 +409,21 @@ func TestPrivilegedRoutesAskForAConfirmation(t *testing.T) {
 	if code, _, _ := call(t, r, "POST", "/api/sessions", `{"cwd":"`+Cwd+`","name":"fresh","goalText":"do it"}`, nil); code != 201 {
 		t.Errorf("a trusted project needs no step: %d", code)
 	}
-	// the isolation and the commit switch of the form reach the new tab
-	code, b, _ = call(t, r, "POST", "/api/sessions", `{"cwd":"`+Cwd+`","name":"iso","isolation":"worktree","commit":true}`, nil)
+	// the delegation policy of the form reaches the new tab
+	code, b, _ = call(t, r, "POST", "/api/sessions", `{"cwd":"`+Cwd+`","name":"iso","agents":{"models":[{"model":"acme/small","work":["test"]}],"maxDepth":1}}`, nil)
 	var made struct {
 		Tab wire.TabSummary `json:"tab"`
 	}
 	if code != 201 || json.Unmarshal(b, &made) != nil {
-		t.Fatalf("a session with an isolation = %d %s", code, b)
+		t.Fatalf("a session with a delegation policy = %d %s", code, b)
 	}
 	tab, _ := r.Host.Tab(made.Tab.ID)
 	snap, err := tab.Snapshot(context.Background())
-	if err != nil || snap.Meta.Isolation == nil || *snap.Meta.Isolation != "worktree" || snap.Meta.Commit == nil || !*snap.Meta.Commit {
-		t.Errorf("the new tab's isolation and commit = %+v, %v", snap.Meta, err)
+	if err != nil || snap.Meta.Agents == nil || snap.Meta.Agents.MaxDepth != 1 || len(snap.Meta.Agents.Models) != 1 {
+		t.Errorf("the new tab's delegation policy = %+v, %v", snap.Meta, err)
 	}
-	if code, b, _ := call(t, r, "POST", "/api/sessions", `{"cwd":"`+Cwd+`","isolation":"jail"}`, nil); code != 400 || errorCode(b) != "bad_isolation" {
-		t.Errorf("an unknown isolation = %d %s", code, b)
+	if code, b, _ := call(t, r, "POST", "/api/sessions", `{"cwd":"`+Cwd+`","agents":{"models":[{"model":"nonsense"}]}}`, nil); code != 400 || errorCode(b) != "bad_flags" {
+		t.Errorf("a bad delegation policy = %d %s", code, b)
 	}
 }
 

@@ -145,7 +145,7 @@ type RuleOrigin struct {
 	Effect string
 	// Rule is the rule as written ("Bash(go test:*)").
 	Rule string
-	// Role is empty for a rule of every agent, or the swarm role it is for (permissions.roles.<role>).
+	// Role is empty for a rule of every agent, or the permission role it is for (permissions.roles.<role>).
 	Role string
 	// Layer is the kind of layer: user, project, local, env or overrides.
 	Layer string

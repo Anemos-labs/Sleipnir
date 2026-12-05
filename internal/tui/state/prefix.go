@@ -143,3 +143,29 @@ func (s *State) ttlEntries() []TTLEntry {
 	})
 	return out
 }
+
+// sharedSeen and noteShared remember which shared layers (G1 hashes) have been sent, so that an agent whose first request carries
+// one that another agent already used can be shown as inheriting it.
+func (s *State) sharedSeen(hash string) bool {
+	if hash == "" {
+		return false
+	}
+	for _, h := range s.shared {
+		if h == hash {
+			return true
+		}
+	}
+	return false
+}
+
+// noteShared retains distinct nonempty shared-prefix hashes up to MaxPrefixes, evicting the oldest
+// when full.
+func (s *State) noteShared(hash string) {
+	if hash == "" || s.sharedSeen(hash) {
+		return
+	}
+	if len(s.shared) >= MaxPrefixes {
+		s.shared = append(s.shared[:0], s.shared[1:]...)
+	}
+	s.shared = append(s.shared, hash)
+}

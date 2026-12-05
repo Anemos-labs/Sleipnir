@@ -149,3 +149,53 @@ func TestTextSinkSaysCacheMissesThreeTimes(t *testing.T) {
 		t.Errorf("log:\n%s", got)
 	}
 }
+
+// A run's answer streams without a closing newline; EndLine gives it one, once, so stdout ends with a line and what follows on the
+// terminal starts on its own.
+func TestTextSinkEndLineClosesTheAnswer(t *testing.T) {
+	var out, log strings.Builder
+	sink := session.NewTextSink(&out, &log, "main", false)
+	sink.Text("main", "internal/perm/gitmode.go: NormalGitMode")
+	sink.EndLine()
+	sink.EndLine()
+	if got := out.String(); got != "internal/perm/gitmode.go: NormalGitMode\n" {
+		t.Errorf("stdout = %q", got)
+	}
+	var empty strings.Builder
+	session.NewTextSink(&empty, &log, "main", false).EndLine()
+	if empty.String() != "" {
+		t.Errorf("with no line open EndLine wrote %q", empty.String())
+	}
+}
+
+// On a terminal the answer (stdout) and the progress (stderr) share the screen. The main agent's message before its wait ends
+// without a newline, and the lines of a child's tool calls and of a notice then ran on from it ("Waiting.[kid-1] ✓ bash ...");
+// once that message is over they start on a line of their own. A line the main agent is still streaming is not broken, and
+// stdout holds the same text either way.
+func TestTextSinkStartsAChildsLineOnItsOwnAfterTheMainAgentsMessage(t *testing.T) {
+	var screen strings.Builder
+	sink := session.NewTextSink(&screen, &screen, "main", false)
+	sink.Text("main", "Wait")
+	sink.ToolEnd("kid-1", bashCall("ls"), &tools.Result{Text: "ok"}, time.Millisecond)
+	sink.Text("main", "ing.")
+	sink.Response("main", nil, 0)
+	sink.ToolEnd("kid-1", bashCall("make"), &tools.Result{Text: "ok"}, time.Millisecond)
+	sink.Notice("kid-1", "warn", "slow")
+	sink.ToolEnd("main", bashCall("wait"), &tools.Result{Text: "ok"}, time.Millisecond)
+	sink.Text("main", "Done.")
+	sink.EndLine()
+	want := "Wait[kid-1] ✓ bash ls (1ms)\ning.\n[kid-1] ✓ bash make (1ms)\n[kid-1] warn: slow\n✓ bash wait (1ms)\nDone.\n"
+	if got := screen.String(); got != want {
+		t.Errorf("the screen:\n%q\nwant\n%q", got, want)
+	}
+	var out, log strings.Builder
+	sink = session.NewTextSink(&out, &log, "main", false)
+	sink.Text("main", "Waiting.")
+	sink.Response("main", nil, 0)
+	sink.ToolEnd("kid-1", bashCall("make"), &tools.Result{Text: "ok"}, time.Millisecond)
+	sink.Text("main", "Done.")
+	sink.EndLine()
+	if got := out.String(); got != "Waiting.\nDone.\n" {
+		t.Errorf("stdout = %q", got)
+	}
+}

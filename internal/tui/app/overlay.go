@@ -70,7 +70,7 @@ func helpBox(p widget.Palette, replay bool) []cell.Line {
 	st := stylesOf(p)
 	type key struct{ keys, what string }
 	rows := []key{
-		{"o c m b", "cockpit, cache, mail, board  (1-4 and tab too)"},
+		{"g c", "agents, cache  (1-2 and tab too)"},
 		{"↑ ↓", "choose the agent the cache view is about"},
 		{"f", "follow the agent that was answered last"},
 		{"space", "pause and go on"},

@@ -52,17 +52,14 @@ func TestStandardProfileKeepsTodaysDefaults(t *testing.T) {
 	if s.Profile != DefaultProfile {
 		t.Errorf("profile = %q", s.Profile)
 	}
-	for _, id := range []string{FS, Shell, Web, MCP, Skills, BuiltinSkills, Swarm, AutoDocs, ManagerApproves, "view:cache", "core:kernel"} {
+	for _, id := range []string{FS, Shell, Web, MCP, Skills, BuiltinSkills, Agents, Goal, Recon, "view:cache", "core:kernel"} {
 		if !s.On(id) {
 			st, _ := s.Get(id)
 			t.Errorf("%s should be on: %+v", id, st)
 		}
 	}
-	if s.On(Mailman) {
-		t.Error("mailman is off by default, as swarm.mailman was")
-	}
-	if s.On(PushProgress) {
-		t.Error("push-progress publishes the work, so it is off until someone turns it on")
+	if s.On(Scan) {
+		t.Error("the deep scan is off by default")
 	}
 }
 
@@ -71,7 +68,7 @@ func TestMinimalProfileKeepsOnlyItsPlugins(t *testing.T) {
 	if !s.On(FS) || !s.On(Shell) || !s.On("core:agent-loop") {
 		t.Error("minimal keeps files, shell and core")
 	}
-	for _, id := range []string{Web, Swarm, Skills, "view:cache"} {
+	for _, id := range []string{Web, Agents, Skills, "view:cache"} {
 		if s.On(id) {
 			t.Errorf("%s should be off in minimal", id)
 		}
@@ -87,8 +84,8 @@ func TestHigherLayerWinsAndCoreStaysOn(t *testing.T) {
 	in.Add(Web, false, LayerFlag)
 	in.Add(Web, true, LayerUser)
 	in.Add("core:kernel", false, LayerFlag)
-	in.Add(Mailman, true, LayerProject)
-	in.Add(Mailman, false, LayerProject) // a later choice of the same layer wins
+	in.Add(Scan, true, LayerProject)
+	in.Add(Scan, false, LayerProject) // a later choice of the same layer wins
 	s, _ := Resolve(Builtin(), in)
 	if s.On(Web) {
 		t.Error("the flag turned web off")
@@ -99,21 +96,21 @@ func TestHigherLayerWinsAndCoreStaysOn(t *testing.T) {
 	if !s.On("core:kernel") {
 		t.Error("core cannot be turned off")
 	}
-	if s.On(Mailman) {
-		t.Error("the later project choice turns the mailman off")
+	if s.On(Scan) {
+		t.Error("the later project choice turns the deep scan off")
 	}
 }
 
 func TestPendingWhenARequirementIsOff(t *testing.T) {
 	in := Input{}
-	in.Add(Swarm, false, LayerUser)
-	in.Add(Mailman, true, LayerUser)
+	in.Add(Goal, false, LayerUser)
+	in.Add(Scan, true, LayerUser)
 	s, _ := Resolve(Builtin(), in)
-	st, _ := s.Get(Mailman)
-	if st.State != StatePending || !strings.Contains(st.Reason, "needs swarm") {
-		t.Fatalf("mailman = %s (%s), want pending on swarm", st.State, st.Reason)
+	st, _ := s.Get(Scan)
+	if st.State != StatePending || !strings.Contains(st.Reason, "needs goal") {
+		t.Fatalf("scan = %s (%s), want pending on goal", st.State, st.Reason)
 	}
-	if s.On(Mailman) {
+	if s.On(Scan) {
 		t.Error("a pending plugin is not on")
 	}
 	// transitively: built-in skills need skills, which need the skill tool
@@ -160,10 +157,10 @@ func indexOf(list []string, s string) int {
 
 func TestUnknownIDsWarnWithASuggestion(t *testing.T) {
 	in := Input{Profile: "nope"}
-	in.Add("mailmen", true, LayerUser)
+	in.Add("pentests", true, LayerUser)
 	_, warns := Resolve(Builtin(), in)
 	joined := strings.Join(warns, "\n")
-	if !strings.Contains(joined, `did you mean "mailman"`) || !strings.Contains(joined, `unknown profile "nope"`) {
+	if !strings.Contains(joined, `did you mean "pentest"`) || !strings.Contains(joined, `unknown profile "nope"`) {
 		t.Errorf("warnings = %v", warns)
 	}
 }
@@ -251,15 +248,15 @@ func TestMarkRestart(t *testing.T) {
 
 func TestMarkRestartKeepsFlagDecisions(t *testing.T) {
 	in := Input{}
-	in.Add(Mailman, true, LayerFlag)
+	in.Add(Scan, true, LayerFlag)
 	run, _ := Resolve(Builtin(), in)
-	next, _ := Resolve(Builtin(), Input{}) // the files alone: the mailman is off in the standard profile
+	next, _ := Resolve(Builtin(), Input{}) // the files alone: the deep scan is off in the standard profile
 	m, any := MarkRestart(run, next)
 	if any {
 		t.Error("a plugin a flag turned on does not wait for a restart")
 	}
-	if st, _ := m.Get(Mailman); st.State != StateOn || st.Layer != LayerFlag {
-		t.Errorf("mailman = %+v, want on by flag", st)
+	if st, _ := m.Get(Scan); st.State != StateOn || st.Layer != LayerFlag {
+		t.Errorf("scan = %+v, want on by flag", st)
 	}
 }
 
@@ -274,7 +271,7 @@ func TestFromConfigReadsRowsLegacyAndLayers(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(config.UserConfigPath(home), `{"swarm":{"mailman":true},"plugins":{"enabled":{"web":false,"view:cache":false}}}`)
+	write(config.UserConfigPath(home), `{"tools":{"builtin_skills":false},"plugins":{"enabled":{"web":false,"view:cache":false}}}`)
 	write(config.ProjectConfigPath(root), `{"plugins":{"enabled":{"web":true,"shell":false}}}`)
 	cfg, rep, err := config.Load(config.LoadOpts{Cwd: root, Root: root, Home: home, UntrustedProject: true})
 	if err != nil {
@@ -284,8 +281,8 @@ func TestFromConfigReadsRowsLegacyAndLayers(t *testing.T) {
 	if len(warns) != 0 {
 		t.Errorf("warnings: %v", warns)
 	}
-	if !s.On(Mailman) {
-		t.Error("swarm.mailman=true still turns the mailman on")
+	if s.On(BuiltinSkills) {
+		t.Error("tools.builtin_skills=false still turns the built-in skills off")
 	}
 	if s.On(Web) {
 		t.Error("an untrusted project cannot turn web back on")
@@ -303,14 +300,14 @@ func TestFromConfigReadsRowsLegacyAndLayers(t *testing.T) {
 
 func TestSaveWritesAMinimalDifference(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(p, []byte(`{"swarm":{"mailman":true}}`), 0o600); err != nil {
+	if err := os.WriteFile(p, []byte(`{"tools":{"builtin_skills":false}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	f, tr := false, true
 	if err := Save(p, "", Web, &f, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(p, "", Mailman, &f, nil); err != nil { // equal to the default: removed, and the old key folded in
+	if err := Save(p, "", BuiltinSkills, &tr, nil); err != nil { // equal to the default: removed, and the old key folded in
 		t.Fatal(err)
 	}
 	if err := Save(p, "", "ext-thing", &tr, map[string]any{"color": "red"}); err != nil {
@@ -323,8 +320,8 @@ func TestSaveWritesAMinimalDifference(t *testing.T) {
 			t.Errorf("file lacks %s:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "mailman") {
-		t.Errorf("mailman should be gone:\n%s", got)
+	if strings.Contains(got, "builtin_skills") || strings.Contains(got, "builtin-skills") {
+		t.Errorf("builtin_skills should be gone:\n%s", got)
 	}
 	if err := Save(p, "", Web, &tr, nil); err != nil {
 		t.Fatal(err)
@@ -370,9 +367,28 @@ func TestPluginFilesExpandTheDirectoryAndSettings(t *testing.T) {
 // An untrusted project may turn off a built-in plugin, but not the hooks plugin or an external one, whose hooks may be the
 // user's guards.
 func TestProjectMayNotTurnOffGuards(t *testing.T) {
-	for id, keep := range map[string]bool{Hooks: true, "acme-guard": true, Mailman: false, RolePrefix + "docs": false} {
+	for id, keep := range map[string]bool{Hooks: true, "acme-guard": true, Scan: false, ViewPrefix + "cache": false} {
 		if got := config.KeepEnabledAgainstProject(id); got != keep {
 			t.Errorf("%s: kept=%v, want %v", id, got, keep)
 		}
+	}
+}
+
+// --no-web turns web access off for the session, and with it what needs it: a restart has the same flag, so nothing waits for one.
+func TestNothingWaitsForARestartThatKeepsTheFlag(t *testing.T) {
+	in := Input{}
+	in.Add(Web, false, LayerFlag)
+	run, _ := Resolve(Builtin(), in)
+	next, _ := Resolve(Builtin(), Input{})
+	m, any := MarkRestart(run, next)
+	if st, _ := m.Get(Research); any || st.State != StatePending {
+		t.Errorf("research: %+v, waits %v", st, any)
+	}
+	off := Input{}
+	off.Add(Research, false, LayerUser)
+	next, _ = Resolve(Builtin(), off)
+	m, _ = MarkRestart(run, next)
+	if st, _ := m.Get(Research); st.State != StateOff {
+		t.Errorf("research turned off in the settings shows as %+v", st)
 	}
 }

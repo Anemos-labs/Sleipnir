@@ -18,21 +18,17 @@ var required = map[string][]string{
 	"say":       {"who", "text"},
 	"sys":       {"ch", "glyph", "text"},
 	"tool":      {"id", "name", "arg", "out", "ok"},
-	"note":      {"id", "g", "text"},
-	"state":     {"id", "s", "doing", "task"},
-	"task":      {"id"},
+	"state":     {"id", "s", "doing"},
+	"agent":     {"id", "s"},
 	"plan":      {"steps", "st"},
 	"verdict":   {"text"},
 	"req":       {"id", "ratio"},
 	"use":       {"id", "rd", "un", "out"},
 	"warm":      {},
 	"gov":       {"rpm", "r429", "retries"},
-	"mail":      {"from", "to", "text"},
 	"ckpt":      {"cid", "ts", "files", "note"},
 	"ask":       {"q.id", "q.agent", "q.cmd", "q.cwd", "q.why", "q.what", "q.kind"},
 	"answer":    {"qid", "choice", "by"},
-	"queue":     {"head", "conflicts", "bounced"},
-	"merge":     {"id", "cmd", "ms"},
 	"break":     {"id", "kind", "read", "expected", "why"},
 	"compact":   {"id", "from", "to", "pct"},
 	"stream":    {"id", "text", "rate", "mid"},
@@ -44,13 +40,8 @@ var required = map[string][]string{
 	"refuse":    {"id", "name", "arg", "reason"},
 	"more":      {"mid", "text"},
 	"turn":      {"s"},
-	"stall":     {"kind", "s", "text"},
-	"handover":  {"task", "from", "s"},
 	"layers":    {"id", "toks"},
-	"alert":     {"s", "kind"},
-	"mailstat":  {"sent", "delivered", "dropped"},
-	"svc":       {"rd", "un", "out", "wr", "cost", "saved"},
-	"tally":     {"breaks", "loud", "compacts", "mails"},
+	"tally":     {"breaks", "loud", "compacts"},
 }
 
 // notProduced are the kinds of the reference page that the server never sends: the page makes them itself, or they belong to a
@@ -72,7 +63,7 @@ func has(e map[string]any, field string) bool {
 }
 
 // checkStream checks what every journal must keep: consecutive seqs from the first, t never decreasing, a known kind on every
-// event, the fields the page reads, and a say of the manager or a stream that names its message.
+// event and the fields the page reads.
 func checkStream(tb testing.TB, raws []wire.Raw) {
 	tb.Helper()
 	evs := decodeAll(tb, raws)
@@ -147,20 +138,27 @@ func readFields(t *testing.T) map[string][]string {
 // absent are the fields the reducer reads that the server leaves out on purpose, with the reason: a field that is
 // optional (read with a default), or one of a form the server does not produce.
 var absent = map[string]string{
-	"say.lines": "scouts rows are not produced", "say.title": "local rows are page-made", "say.html": "local rows are page-made",
-	"say.glyph": "optional (◇ by default)", "say.plan": "optional", "say.task": "optional", "say.stream": "the manager's live say only", "say.rate": "streamed says only",
-	"sys.ag": "optional", "sys.task": "optional",
-	"tool.refused": "refusals only", "tool.reason": "refusals only", "tool.file": "file tools only", "tool.add": "file tools only",
-	"tool.del": "file tools only", "tool.mem": "changes of the agents' notes only (TestAMemoryChangeIsMarked)", "tool.task": "an agent with a task only", "tool.ok": "",
-	"note.task": "optional", "task.title": "the creating event", "task.parent": "pool children (TestPoolTaskMapping)", "task.poolPhase": "pool parents (TestPoolTaskMapping)", "task.poolMembers": "pool parents (TestPoolTaskMapping)", "task.owner": "an owned task", "task.deps": "a task with deps",
-	"task.scope": "", "task.s": "", "plan.n": "the single-index form is not produced", "plan.eff": "a plan with estimates only (omitempty; TestAPlanCarriesItsEstimatesAndMilestones)", "plan.mile": "a plan whose steps name milestones only (omitempty; TestAPlanCarriesItsEstimatesAndMilestones)", "plan.s": "the single-index form is not produced",
-	"req.p": "live requests only", "req.o": "live requests only", "req.hist": "keyframes and history only",
-	"ckpt.step": "pack change sets are not produced", "ckpt.id": "the cid form is sent", "ckpt.skipped": "optional (false)", "ckpt.safety": "optional (false)",
-	"break.layer": "a break of a layer of the prompt only (omitempty: the endpoint's own miss has none)", "break.missUsd": "a miss at a known price only (omitempty)", "break.quiet": "omitempty",
-	"queue.cmd": "a queued submission only", "queue.step": "a queued submission only", "queue.ms": "a verified submission only",
-	"stream.code": "code streams only", "goal.paused": "a paused goal only", "goal.turns": "a goal that has run continuation turns (omitempty; TestAGoalCarriesItsTurnsAndReason)", "goal.reason": "a goal the judge has given a reason for (omitempty; TestAGoalCarriesItsTurnsAndReason)", "goal.spec": "a goal that names a spec file only (omitempty; TestAGoalCarriesItsMilestones)", "task.plan": "a task whose spend a subscription plan covered only (omitempty)", "goal.rubric": "a goal in a project with a rubric only (omitempty; TestAGoalCarriesItsMilestones)", "goal.milestones": "a goal with milestones only (omitempty; TestAGoalCarriesItsMilestones)", "say.open": "host rows only", "say.peer": "host rows of another session's message only (cmd/sleipnir TestSessionsOfAServerSeeAndMessageEachOther)", "say.peerName": "host rows of another session's message only", "say.reply": "host rows of another session's answer only (omitempty)", "use.savedPartial": "reads at unknown prices only (TestHonestPrices)", "use.unpriced": "reads at unknown prices only (TestHonestPrices)",
+	"say.glyph": "optional (◇ by default)", "say.plan": "optional", "say.stream": "the main agent's live say only", "say.rate": "streamed says only",
+	"sys.ag": "optional", "tool.refused": "refusals only", "tool.reason": "refusals only", "tool.file": "file tools only",
+	"tool.add": "file tools only", "tool.del": "file tools only", "tool.mem": "changes of the agents' notes only (TestAMemoryChangeIsMarked)",
+	"tool.ok": "", "plan.eff": "a plan with estimates only (omitempty; TestAPlanCarriesItsEstimatesAndMilestones)", "plan.mile": "a plan whose steps name milestones only (omitempty; TestAPlanCarriesItsEstimatesAndMilestones)",
+	"req.p": "live requests only", "req.o": "live requests only", "req.hist": "keyframes and history only", "ckpt.skipped": "optional (false)",
+	"ckpt.safety": "optional (false)", "break.layer": "a break of a layer of the prompt only (omitempty: the endpoint's own miss has none)",
+	"break.missUsd": "a miss at a known price only (omitempty)", "break.quiet": "omitempty", "stream.code": "code streams only",
+	"goal.paused": "a paused goal only", "goal.turns": "a goal that has run continuation turns (omitempty; TestAGoalCarriesItsTurnsAndReason)",
+	"goal.reason": "a goal the judge has given a reason for (omitempty; TestAGoalCarriesItsTurnsAndReason)", "goal.spec": "a goal that names a spec file only (omitempty; TestAGoalCarriesItsMilestones)",
+	"goal.rubric": "a goal in a project with a rubric only (omitempty; TestAGoalCarriesItsMilestones)", "goal.milestones": "a goal with milestones only (omitempty; TestAGoalCarriesItsMilestones)",
+	"say.open": "host rows only", "say.peer": "host rows of another session's message only (cmd/sleipnir TestSessionsOfAServerSeeAndMessageEachOther)",
+	"say.origin":      "host rows of a fork or a rewind only (cmd/sleipnir TestRewindAndForkFromAMessage)",
+	"say.carried":     "the origin row of a fork whose log had spent something only (omitempty; TestTheOriginOfAForkSaysWhatItCarried)",
+	"say.carriedList": "the origin row of a fork of a session on a subscription plan only (omitempty; TestTheOriginOfAForkSaysWhatItCarried)",
+	"say.carriedFrom": "the origin row of a fork whose log had spent something only (omitempty; TestTheOriginOfAForkSaysWhatItCarried)", "say.continues": "the origin row of a conversation rewind only (omitempty; cmd/sleipnir TestRewindAndForkFromAMessage)", "say.peerName": "host rows of another session's message only", "say.reply": "host rows of another session's answer only (omitempty)",
+	"use.savedPartial": "reads at unknown prices only (TestHonestPrices)", "use.unpriced": "reads at unknown prices only (TestHonestPrices)",
 	"use.list": "a subscription plan's usage only (omitempty; TestPlanUsageIsShownAtTheListPrice)", "use.plan": "a subscription plan's usage only (omitempty; TestPlanUsageIsShownAtTheListPrice)",
-	"svc.list": "a subscription plan's usage only (omitempty; TestPlanUsageIsShownAtTheListPrice)", "svc.plan": "a subscription plan's usage only (omitempty; TestPlanUsageIsShownAtTheListPrice)", "sys.open": "host rows only", "alert.text": "raises only", "alert.key": "optional", "steer.quiet": "optional", "answer.note": "optional", "mail.id": "",
+	"state.down": "a provider outage only (cmd/sleipnir TestWebHostSwitchesTheModelOfATurnThatWaitsForItsProvider)",
+	"sys.open":   "host rows only", "sys.more": "the row that counts the notices the rate limit held back only (omitempty; TestFeedRowsAreLimited)",
+	"steer.quiet": "optional", "answer.note": "optional",
+	"compact.fallback": "a compaction whose compactor patch could not be used only (omitempty; TestACompactionSaysWhenTheHarnessFoldedIt)",
 }
 
 // Every field the page's reducer reads of an event is in what the server sends, or is listed with the reason it may be absent: the

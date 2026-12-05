@@ -66,14 +66,20 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 		writeRubric(g, out)
 		return ""
 	case "clear":
+		if g == nil {
+			fmt.Fprintln(out, "no goal to clear")
+			return ""
+		}
 		*gp = nil
 		fmt.Fprintln(out, "goal cleared")
 		return ""
 	case "pause":
-		if g != nil {
-			g.Paused = "paused by you"
-			fmt.Fprintln(out, "goal paused; /goal resume goes on")
+		if g == nil {
+			fmt.Fprintln(out, "no goal to pause")
+			return ""
 		}
+		g.Paused = "paused by you"
+		fmt.Fprintln(out, "goal paused; /goal resume goes on")
 		return ""
 	case "resume":
 		if g == nil {
@@ -239,7 +245,7 @@ func (g *goalLoop) Pause(s *session.Session, why string) error {
 
 // Resume takes the pause off the goal and returns the continuation to send ("" when there is none: a goal judged met, or paused again,
 // on resuming). A goal paused on a turn that was not judged is judged first (session.GoalResume), and that judgment is reported
-// through emit as a turn's is, as is the note that says why it was not (a board with unfinished tasks); the goal's state is reported
+// through emit as a turn's is, as is the note that says why it was not; the goal's state is reported
 // either way.
 func (g *goalLoop) Resume(ctx context.Context, s *session.Session, emit func(goalEvent)) (string, error) {
 	st := g.State()
@@ -288,7 +294,7 @@ func (g *goalLoop) Turn(ctx context.Context, s *session.Session, prompt string, 
 			emit(goalEvent{Kind: "state", Goal: cloneGoal(cur)})
 			return err
 		}
-		if err == nil && cur.Paused == "" && (res == nil || res.Stopped == "") {
+		if err == nil && cur.Paused == "" {
 			emit(goalEvent{Kind: "judging"})
 		}
 		wasPaused, prev := cur.Paused != "", cur

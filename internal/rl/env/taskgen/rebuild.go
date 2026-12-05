@@ -25,7 +25,7 @@ import (
 
 // Rebuild tasks.
 //
-// A rebuild task asks a team to write a library again from its specification.
+// A rebuild task asks an agent and the child agents it starts to write a library again from its specification.
 // Rebuild takes a repository at a reference version and a scope of packages
 // (Go package directories or Python packages), and makes the start state the
 // repository with the scope's sources reduced to stubs (RebuildStubs) or
@@ -592,11 +592,11 @@ func rebuildTask(ctx context.Context, r *repo, lib *rebuildLib, opts RebuildOpti
 	tags := append([]string{"long", "rebuild", "harvested", lib.lang, "rebuild-" + opts.Tier, opts.IDPrefix}, opts.Tags...)
 	return &rl.Task{
 		ID:       in.id,
-		Kind:     rl.TaskSwarm,
+		Kind:     rl.TaskTree,
 		Repo:     rl.RepoSpec{Path: repoPath, Commit: in.start, License: in.license},
 		Setup:    setup,
 		Prompt:   rebuildPrompt(lib, opts.Tier, in.apiPath),
-		Team:     rl.Team{Mode: "swarm", Agents: rebuildAgents(in.loc)},
+		Team:     rl.Team{Mode: rl.ModeTree, Agents: rebuildAgents(in.loc)},
 		Verifier: rl.Verifier{Hidden: hidden, Protected: dedupe(protected)},
 		Budget:   rebuildBudget(in.loc, opts.Budget),
 		Tags:     dedupe(tags),
@@ -609,14 +609,14 @@ func utf8ValidText(data []byte) bool {
 	return utf8.Valid(data) && bytes.IndexByte(data, 0) < 0
 }
 
-// rebuildAgents is the team's size for a scope of loc lines: 3 workers at 2,000 lines and below, 6 at 10,000 and
-// above, linear in between.
+// rebuildAgents is the child agents a rollout runs at once for a scope of loc lines: 3 at 2,000 lines and below,
+// 6 at 10,000 and above, linear in between.
 func rebuildAgents(loc int) int {
 	return clamp(3+int(math.Round(3*float64(loc-2000)/8000)), 3, 6)
 }
 
 // rebuildBudget scales the budget with the scope's lines: 6 hours of wall clock at 2,000 lines and below, 12 at
-// 10,000 and above, linear in between; steps in proportion, and requests for the team of rebuildAgents as
+// 10,000 and above, linear in between; steps in proportion, and requests for rebuildAgents agents as
 // teamRequests has them. Fields set in override win.
 func rebuildBudget(loc int, override rl.Budget) rl.Budget {
 	b := override

@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/checkpoint"
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider"
@@ -20,7 +21,7 @@ import (
 )
 
 // TextSink renders progress for a human. The main agent's words go to out;
-// everything else (tool activity, worker chatter, notices) goes to log, so
+// everything else (tool activity, child agents' chatter, notices) goes to log, so
 // `sleipnir run ... > answer.txt` captures just the answer.
 type TextSink struct {
 	out, log io.Writer
@@ -31,11 +32,13 @@ type TextSink struct {
 	mu       sync.Mutex
 	misses   int  // cache-miss notices seen
 	midLine  bool // out has an unterminated line
+	ended    bool // the main agent's message that left the line open is over: another agent's line may close it
 	lastTool map[string]string
+	calls    int // the calls every agent has started (ToolCalls)
 
 	// said and lead track, per agent, how the message in progress began. Some models open a turn
 	// that is all tool calls with a newline or two, and each of those left an empty line on the answer
-	// stream: thirty of them before the final answer of a small swarm. What a message has said while
+	// stream: thirty of them before a final answer. What a message has said while
 	// it is only white space is held in lead, written without its blank lines when a word arrives
 	// (said is then true) and dropped when the message ends without one.
 	said map[string]bool
@@ -95,9 +98,14 @@ func (s *TextSink) Text(a, d string) {
 		d = trimBlankLines(s.lead[a])
 		delete(s.lead, a)
 		s.said[a] = true
+		if s.ended {
+			// the main agent's previous message (one it was sent back from to read a report, say) left its last line open: this one
+			// starts on a line of its own instead of running on from it
+			s.endLine()
+		}
 	}
 	fmt.Fprint(s.out, d)
-	s.midLine = !strings.HasSuffix(d, "\n")
+	s.midLine, s.ended = !strings.HasSuffix(d, "\n"), false
 }
 
 // maxLead bounds the white space kept before an agent's first words: past it, more of it is not kept (a response of nothing but
@@ -127,18 +135,46 @@ func (s *TextSink) endLine() {
 	}
 }
 
-// ToolStart stores the latest tool summary for an agent under the text sink lock.
+// endEnded closes the line the main agent's finished message left open, before a line of another agent or a notice: on a terminal
+// both streams share the screen, and that line would run on into it. A message still streaming is left whole.
+func (s *TextSink) endEnded() {
+	if s.ended {
+		s.endLine()
+	}
+}
+
+// EndLine ends the line the answer left open, once a run is over, so that stdout ends with a newline and what is printed after it
+// starts on a line of its own; with no line open it writes nothing.
+func (s *TextSink) EndLine() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.endLine()
+}
+
+// ToolStart stores the latest tool summary for an agent under the text sink lock, and counts the call.
 func (s *TextSink) ToolStart(a string, call core.Block) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastTool[a] = toolSummary(call)
+	s.calls++
 }
 
+// ToolCalls is how many tool calls every agent has started so far: the line a turn ends on counts those it made.
+func (s *TextSink) ToolCalls() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
+}
+
+// ToolEnd writes the call's line to the log: its mark, what it was and how long it worked (took, which the agent gives without the
+// time its questions waited for answers), and why it failed, when it did.
 func (s *TextSink) ToolEnd(a string, call core.Block, res *tools.Result, took time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.isMain(a) {
 		s.endLine()
+	} else {
+		s.endEnded()
 	}
 	mark, how := "✓", took.Round(time.Millisecond).String()
 	if res.Failed() {
@@ -186,14 +222,20 @@ func (s *TextSink) Response(a string, _ *provider.Response, _ float64) {
 	defer s.mu.Unlock()
 	delete(s.said, a)
 	delete(s.lead, a)
+	if s.isMain(a) {
+		s.ended = true
+	}
 }
 
+// Notice writes a warning (and, verbose, an informational line) to the log, on a line of its own; after three cache-miss notices it
+// says once that the rest are not said.
 func (s *TextSink) Notice(a, level, msg string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if level == "info" && !s.Verbose {
 		return
 	}
+	s.endEnded()
 	if strings.HasPrefix(msg, agent.CacheMissNoticePrefix) {
 		// an endpoint whose cache misses all the time: three are said, then one line that the rest are not
 		s.misses++
@@ -381,11 +423,17 @@ func LinePrompter(answer func(ctx context.Context, show func()) (string, error),
 			case perm.ToolProjectTrust:
 				// The files that come with the project: the answer that remembers is for exactly these.
 				fmt.Fprintf(out, "\nSleipnir asks: %s\n  use them? [y]es this time / [r]emember until they change / [n]o: ", indentLines(r.Summary))
+			case perm.ToolPentestTarget:
+				fmt.Fprintf(out, "\nSleipnir tests a live target. Confirm only what is true: %s\n  [y]es, I own it or have permission to test it / [n]o: ", r.Summary)
 			default:
 				fmt.Fprintf(out, "\n%s wants to: %s\n", who, r.Summary)
 				if r.Command != "" && r.Command != r.Summary {
 					// the summary is the model's words: what is approved is the command, shown whole
 					fmt.Fprintf(out, "  $ %s\n", indentLines(tools.EscapeForTerminal(r.Command)))
+				}
+				// what a write, an edit or a patch is about to change, as the full chat and the web page show it
+				if diff := pendingDiff(r); len(diff) > 0 {
+					fmt.Fprintf(out, "  %s\n\n", strings.Join(diff, "\n  ")) // a blank line: the answers are not a line of it
 				}
 				for _, a := range perm.Answers(r) {
 					fmt.Fprintf(out, "  %d %s\n", a.Key, a.Label)
@@ -432,6 +480,29 @@ func LinePrompter(answer func(ctx context.Context, show func()) (string, error),
 		}
 		return perm.Decision{Allow: false, Reason: "denied by user"}
 	}
+}
+
+// maxAskDiffLines bounds the diff a question shows, as the full chat's dialog bounds one change: only a request that is absurd
+// reaches it.
+const maxAskDiffLines = 5000
+
+// pendingDiff is the change a file tool's request asks to make, line by line, drawn against the files as they are now
+// (checkpoint.ProposeOnDisk): without the header of a single file, which the question names already; at most maxAskDiffLines lines,
+// the last of which then says how many more there are. Nil for another tool.
+func pendingDiff(r perm.Request) []string {
+	pc, ok := checkpoint.ProposeOnDisk(r.Tool, r.Input, r.Paths, r.Cwd)
+	if !ok || pc.Unified == "" {
+		return nil
+	}
+	lines := strings.Split(strings.TrimRight(pc.Unified, "\n"), "\n")
+	if !strings.EqualFold(r.Tool, "apply_patch") && len(lines) >= 2 && strings.HasPrefix(lines[0], "--- ") && strings.HasPrefix(lines[1], "+++ ") {
+		lines = lines[2:]
+	}
+	if len(lines) > maxAskDiffLines {
+		more := len(lines) - (maxAskDiffLines - 1)
+		lines = append(lines[:maxAskDiffLines-1:maxAskDiffLines-1], fmt.Sprintf("… %d more lines", more))
+	}
+	return lines
 }
 
 // LineAnswerPrompt ends the question about an action that the line prompter prints, after the numbered answers (perm.Answers).

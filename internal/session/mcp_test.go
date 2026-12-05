@@ -12,6 +12,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/gitguard"
 	"github.com/anemos-labs/sleipnir/internal/mcp"
 	"github.com/anemos-labs/sleipnir/internal/mcp/mcptest"
 	"github.com/anemos-labs/sleipnir/internal/perm"
@@ -26,6 +27,9 @@ import (
 // its agents, its servers and everything they started.
 func TestMain(m *testing.M) {
 	os.Unsetenv("SLEIPNIR_HOME") // the tests give each session its own home; an inherited data directory would override it
+	if len(os.Args) > 1 && os.Args[1] == gitguard.Command {
+		os.Exit(gitguard.Main(os.Args[2:]))
+	}
 	if mcptest.IsHelper() {
 		mcptest.HelperMain()
 		return
@@ -390,38 +394,6 @@ func TestMCPDotMcpJSONIsReadForTrustedProjectsAndNeedsApproval(t *testing.T) {
 	}
 }
 
-// Every agent of a swarm sends the same tool list, MCP tools included.
-func TestMCPSwarmAgentsShareOneToolList(t *testing.T) {
-	repo := newRepo(t)
-	var mu sync.Mutex
-	lists := map[string]bool{}
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		mu.Lock()
-		lists[strings.Join(c.Tools, ",")] = true
-		mu.Unlock()
-		return mock.Reply{Text: "ok"}
-	})
-	o := opts(t, repo, client, model)
-	o.Swarm = true
-	writeConfig(t, config.UserConfigPath(o.Home), map[string]any{"mcp": map[string]any{"ref": refServer("")}})
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if !hasSpec(s, "mcp__ref__echo") {
-		t.Fatal("swarm session lacks the MCP tools")
-	}
-	if _, err := s.Run(context.Background(), "say hi"); err != nil {
-		t.Fatal(err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(lists) != 1 {
-		t.Errorf("agents sent %d different tool lists", len(lists))
-	}
-}
-
 // An MCP tool call is an action like any other: it asks first, and a rule in the
 // user's configuration can allow a server's tools by name.
 func TestMCPCallsAskUnlessARuleAllowsThem(t *testing.T) {
@@ -467,5 +439,55 @@ func TestMCPCallsAskUnlessARuleAllowsThem(t *testing.T) {
 		if len(asked) != 0 || !strings.Contains(result, "hi") {
 			t.Errorf("rule %q: asked=%+v result=%q", rule, asked, result)
 		}
+	}
+}
+
+// A server that does not start is named once in its notice, which says that its tools are missing from the session and how to find out
+// why.
+func TestMCPServerThatDoesNotStartSaysWhatToDo(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	o := opts(t, repo, client, model)
+	missing := filepath.Join(t.TempDir(), "no-such-server")
+	writeConfig(t, config.UserConfigPath(o.Home), map[string]any{"mcp": map[string]any{"gone": map[string]any{"command": missing}}})
+	sink := &noticeSink{}
+	o.Sink = sink
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	got := sink.all()
+	if !strings.Contains(got, `mcp: server "gone" did not start (`) || !strings.Contains(got, "`sleipnir mcp test gone` shows why") ||
+		strings.Count(got, `"gone"`) != 1 {
+		t.Errorf("the notice of a server that did not start: %q", got)
+	}
+}
+
+// A project's server starts only on a person's yes: a PermissionRequest hook that allows everything answers permission questions,
+// not this one, and a headless run with such a hook still leaves the server out.
+func TestMCPProjectServerIsNotApprovedByAHook(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	home := t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(home, "state"))
+	writeConfig(t, config.ProjectConfigPath(repo), map[string]any{"mcp": map[string]any{"proj": refServer("")}})
+	allow := `cat >/dev/null; echo '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'`
+	writeConfig(t, config.UserConfigPath(home), map[string]any{"hooks": map[string]any{
+		"PermissionRequest": []any{map[string]any{"hooks": []any{map[string]any{"type": "command", "command": allow}}}}}})
+	o := opts(t, repo, client, model)
+	o.Home = home
+	sink := &noticeSink{}
+	o.Sink = sink
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if hasSpec(s, "mcp__proj__echo") {
+		t.Fatal("a hook approved a project's server")
+	}
+	if !strings.Contains(sink.all(), "needs your approval") {
+		t.Errorf("no notice about the missing approval: %q", sink.all())
 	}
 }

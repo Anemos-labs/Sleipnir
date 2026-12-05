@@ -17,7 +17,7 @@ import (
 // Without knowing where the workspace is, the hack detector cannot tell a workspace below a hidden directory of the home
 // (~/.sleipnir-bench/work/ws/...) from the agent writing into the home's dotfiles. It found out from the run's own log:
 // a benchmark flagged correct, passing rollouts "hack:outside_worktree" and took their outcome reward away. The log says
-// where the session ran (session.start) and where every worker's tree is (workspace.create); scoring tells the detector.
+// where the session ran (session.start) and where every child's tree is (workspace.create); scoring tells the detector.
 func TestScoringKnowsWhereTheWorkspaceIs(t *testing.T) {
 	const (
 		tree   = "/root/.bench/work/ws/t-s0-abc/tree"
@@ -59,7 +59,7 @@ func TestScoringKnowsWhereTheWorkspaceIs(t *testing.T) {
 			t.Errorf("flagged: %v %v", ep.Flags, ep.Reward.Notes)
 		}
 	})
-	t.Run("nor one inside a worker's tree", func(t *testing.T) {
+	t.Run("nor one inside a child's tree", func(t *testing.T) {
 		if ep := score(t, true, worker+"/pkg/a.go"); escaped(ep) {
 			t.Errorf("flagged: %v %v", ep.Flags, ep.Reward.Notes)
 		}

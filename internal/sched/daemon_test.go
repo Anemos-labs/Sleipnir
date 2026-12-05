@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -214,7 +215,7 @@ func TestRunJobRunsTheJobWithItsKeysAndLogsIt(t *testing.T) {
 		t.Fatalf("%q %q", exit, log)
 	}
 	b, _ := os.ReadFile(log)
-	want := "args: run|--quiet|--model|m/x|--cwd|/w|--mode|plan|--budget-usd|2|--|do it"
+	want := "args: run|--model|m/x|--cwd|/w|--mode|plan|--budget-usd|2|--|do it"
 	for _, got := range []string{string(b), out.String()} {
 		if !strings.Contains(got, want) || !strings.Contains(got, "key: true") {
 			t.Errorf("output %q", got)
@@ -331,5 +332,57 @@ func TestTickLogsTheGoalSafely(t *testing.T) {
 	}
 	if strings.ContainsAny(log.String(), "\x1b\x07") || !strings.Contains(log.String(), "tidy") {
 		t.Errorf("log: %q", log.String())
+	}
+}
+
+// A pass lists its due jobs once, and a run before a job's turn can take an hour. A job paused or edited meanwhile is started as it is
+// in the file then (a paused one not at all), and a removed one is not started.
+func TestAPassStartsEachJobAsItIsInTheFileThen(t *testing.T) {
+	st := Store{Path: filepath.Join(t.TempDir(), "schedule.json")}
+	t0 := time.Date(2026, 1, 1, 9, 0, 30, 0, time.UTC)
+	a, _ := st.Add(Job{Cron: "* * * * *", Goal: "a"}, t0)
+	b, _ := st.Add(Job{Cron: "* * * * *", Goal: "b", Mode: "accept-edits"}, t0)
+	c, _ := st.Add(Job{Cron: "* * * * *", Goal: "c"}, t0)
+	d, _ := st.Add(Job{Cron: "* * * * *", Goal: "d", Mode: "accept-edits"}, t0)
+	var launched []string
+	launch := func(ctx context.Context, j Job, _ time.Time) (string, string) {
+		launched = append(launched, j.ID+":"+j.Mode)
+		if j.ID == a.ID {
+			if _, err := st.Update(b.ID, func(x *Job) { x.Paused = true }); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Remove(c.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := st.Update(d.ID, func(x *Job) { x.Mode = "default" }); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return "ok", ""
+	}
+	if err := Tick(context.Background(), st, t0.Add(2*time.Minute), launch, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{a.ID + ":", d.ID + ":default"}; fmt.Sprint(launched) != fmt.Sprint(want) {
+		t.Fatalf("launched %v, want %v", launched, want)
+	}
+}
+
+// A job whose run is going (started from the page, or by another daemon) is not started again at its next slot; a start whose end
+// was never recorded (a killed daemon) does not hold the job for ever.
+func TestARunningJobIsNotStartedAgain(t *testing.T) {
+	st := Store{Path: filepath.Join(t.TempDir(), "schedule.json")}
+	t0 := time.Date(2026, 1, 1, 9, 0, 30, 0, time.UTC)
+	j, _ := st.Add(Job{Cron: "*/5 * * * *", Goal: "long"}, t0)
+	if err := Record(st, j.ID, func(x *Job) { x.LastRun, x.LastExit = t0.Add(time.Minute), "running" }); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	launch := func(context.Context, Job, time.Time) (string, string) { n++; return "ok", "" }
+	if err := Tick(context.Background(), st, t0.Add(10*time.Minute), launch, io.Discard); err != nil || n != 0 {
+		t.Fatalf("a running job was started again (%d, %v)", n, err)
+	}
+	if err := Tick(context.Background(), st, t0.Add(3*time.Hour), launch, io.Discard); err != nil || n != 1 {
+		t.Fatalf("a stale running mark held the job (%d, %v)", n, err)
 	}
 }

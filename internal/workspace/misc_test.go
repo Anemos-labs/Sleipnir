@@ -10,134 +10,18 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/gitx"
 )
 
-func TestTailBuffer(t *testing.T) {
-	// exactly at the cap: nothing elided
-	b := newTailBuffer(1000)
-	line := strings.Repeat("x", 99) + "\n"
-	for i := 0; i < 10; i++ {
-		b.Write([]byte(line))
-	}
-	out, trunc := b.String()
-	if trunc || len(out) != 1000 || strings.Contains(out, "omitted") {
-		t.Fatalf("at the cap: %d bytes truncated=%v", len(out), trunc)
-	}
-	// over the cap: head and tail kept, the count of the middle is exact
-	b = newTailBuffer(1000)
-	total := 0
-	for i := 0; i < 500; i++ {
-		l := fmt.Sprintf("line %04d\n", i)
-		total += len(l)
-		b.Write([]byte(l))
-	}
-	out, trunc = b.String()
-	if !trunc || !strings.HasPrefix(out, "line 0000\n") || !strings.HasSuffix(out, "line 0499\n") {
-		t.Fatalf("head/tail: %.60q ... %q", out, out[len(out)-20:])
-	}
-	var omitted int
-	if _, err := fmt.Sscanf(out[strings.Index(out, "[... "):], "[... %d bytes omitted ...]", &omitted); err != nil {
-		t.Fatalf("no omitted marker in %q", out)
-	}
-	kept := len(out) - len(fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted))
-	if kept+omitted != total {
-		t.Fatalf("kept %d + omitted %d != written %d", kept, omitted, total)
-	}
-	if len(out) > 1000+60 {
-		t.Fatalf("output %d bytes for a cap of 1000", len(out))
-	}
-	// one huge write, and writes that split multi-byte characters
-	b = newTailBuffer(64)
-	b.Write([]byte(strings.Repeat("日本語", 1000)))
-	out, _ = b.String()
-	if !utf8.ValidString(out) {
-		t.Fatalf("invalid UTF-8 in %q", out)
-	}
-	// concurrent writers (stdout and stderr share one buffer)
-	b = newTailBuffer(4096)
-	var wg sync.WaitGroup
-	for g := 0; g < 8; g++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for i := 0; i < 500; i++ {
-				b.Write([]byte("goroutine output line\n"))
-			}
-		}()
-	}
-	wg.Wait()
-	if out, trunc := b.String(); !trunc || len(out) > 4096+80 {
-		t.Fatalf("concurrent: %d bytes truncated=%v", len(out), trunc)
-	}
-}
-
-func TestVerifyResultSummaries(t *testing.T) {
-	for _, c := range []struct {
-		r    VerifyResult
-		ok   bool
-		want string
-	}{
-		{VerifyResult{Cmd: "make test"}, true, "passed"},
-		{VerifyResult{Cmd: "make test", ExitCode: 2}, false, "failed (exit 2)"},
-		{VerifyResult{Cmd: "make test", TimedOut: true, ExitCode: -1}, false, "timed out"},
-		{VerifyResult{Cmd: "make test", Err: errors.New("boom")}, false, "could not run"},
-	} {
-		if c.r.OK() != c.ok || !strings.Contains(c.r.Summary(), c.want) {
-			t.Errorf("%+v: OK=%v summary=%q", c.r, c.r.OK(), c.r.Summary())
-		}
-	}
-}
-
-// A wrap prefix runs the shell under another program (a sandbox), and a base
-// environment replaces the process's own (secrets still removed).
-func TestRunShellWrapAndBaseEnv(t *testing.T) {
-	skipWithoutUnix(t)
-	dir := t.TempDir()
-	res := RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: `echo "$WRAPPED/$ONLY_BASE/$GITHUB_TOKEN"`,
-		Wrap:    []string{"/usr/bin/env", "WRAPPED=yes"},
-		BaseEnv: []string{"PATH=/usr/bin:/bin", "ONLY_BASE=base", "GITHUB_TOKEN=ghp-secret"}})
-	if !res.OK() || strings.TrimSpace(res.Output) != "yes/base/" {
-		t.Fatalf("output %q err %v", res.Output, res.Err)
-	}
-	res = RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: `echo "[$OPENAI_API_KEY]"`, BaseEnv: []string{"PATH=/usr/bin:/bin", "OPENAI_API_KEY=sk-secret"}})
-	if strings.Contains(res.Output, "sk-secret") {
-		t.Fatalf("a secret from the base environment reached the command: %q", res.Output)
-	}
-}
-
-func TestRunShellBasics(t *testing.T) {
-	skipWithoutUnix(t)
-	dir := t.TempDir()
-	res := RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: "echo out; echo err >&2; exit 5", Agent: "a", Task: "t"})
-	if res.ExitCode != 5 || res.Err != nil || res.TimedOut || !strings.Contains(res.Output, "out") || !strings.Contains(res.Output, "err") {
-		t.Fatalf("%+v", res)
-	}
-	if res := RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: "   "}); res.Err == nil || res.OK() {
-		t.Fatalf("empty command: %+v", res)
-	}
-	if res := RunShell(tctx(t), VerifyRequest{Dir: filepath.Join(dir, "missing"), Cmd: "true"}); res.Err == nil || res.OK() {
-		t.Fatalf("missing directory: %+v", res)
-	}
-	if res := RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: "pwd"}); !res.OK() || strings.TrimSpace(res.Output) != dir {
-		t.Fatalf("pwd: %+v", res)
-	}
-	// stdin is closed: a command that reads it does not hang
-	if res := RunShell(tctx(t), VerifyRequest{Dir: dir, Cmd: "cat >/dev/null; echo done"}); !res.OK() {
-		t.Fatalf("stdin: %+v", res)
-	}
-}
-
 func TestEmitToAdaptsAnEventLog(t *testing.T) {
 	log := events.NewMemLog()
 	fn := EmitTo(log)
-	fn.emit(EventMerged, "be-1", "T-9", map[string]any{"tip": "abc"})
+	fn.emit(EventCommit, "be-1", "T-9", map[string]any{"tip": "abc"})
 	fn.emit(EventPrune, "", "", nil)
 	evs := log.All()
-	if len(evs) != 2 || evs[0].Type != EventMerged || evs[0].Agent != "be-1" || !bytes.Contains(evs[0].Data, []byte(`"task":"T-9"`)) || !bytes.Contains(evs[0].Data, []byte(`"tip":"abc"`)) {
+	if len(evs) != 2 || evs[0].Type != EventCommit || evs[0].Agent != "be-1" || !bytes.Contains(evs[0].Data, []byte(`"task":"T-9"`)) || !bytes.Contains(evs[0].Data, []byte(`"tip":"abc"`)) {
 		t.Fatalf("events: %+v", evs)
 	}
 	if EmitTo(nil) != nil {
@@ -239,23 +123,15 @@ func TestManagerOverALinkedWorktree(t *testing.T) {
 		t.Fatal("not linked")
 	}
 	m := newManager(t, repo)
-	q1 := mustQueue(t, m, QueueOptions{})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q1.Tip()})
+	a := mustCreate(t, m, "a")
 	edit(t, a, "README.md", "# from a linked worktree\n")
-	if r := mustSubmit(t, q1, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("%+v", r)
+	if _, err := a.Commit(tctx(t), "linked"); err != nil {
+		t.Fatal(err)
 	}
-	ff, err := q1.FastForward(tctx(t))
-	if err != nil || ff.Branch != "feature" {
-		t.Fatalf("FastForward: %+v, %v", ff, err)
+	if readFile(t, filepath.Join(userWT, "README.md")) != "# project\n" || readFile(t, filepath.Join(dir, "README.md")) != "# project\n" {
+		t.Fatal("a checkout of the user's was touched")
 	}
-	if readFile(t, filepath.Join(userWT, "README.md")) != "# from a linked worktree\n" {
-		t.Fatal("the user's worktree did not follow")
-	}
-	if readFile(t, filepath.Join(dir, "README.md")) != "# project\n" {
-		t.Fatal("the main checkout was touched")
-	}
-	must(t, a.Remove(tctx(t), false))
+	must(t, a.Remove(tctx(t), true))
 	list, _ := m.List(tctx(t))
 	for _, i := range list {
 		if strings.Contains(i.Path, "user-worktree") {

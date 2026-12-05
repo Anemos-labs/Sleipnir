@@ -1,19 +1,19 @@
-/* 84-ui-chat.js: SL.chat, the Radio rail: the conversation with the manager (the person talks to the manager only), the read-only Team activity
- * feed below it, the plan box and the composer. A row is drawn as soon as its event reaches the view (live, the frame after it arrived),
- * wherever the pointer or the focus is; a log that is scrolled to its end stays at the end, one scrolled up counts what came below it.
+/* 84-ui-chat.js: SL.chat, the conversation: what the person writes, what the main agent says, the steps of its work (tool calls that
+ * follow one another between two messages fold into one group that opens), its child agents as cards (84b-ui-agents.js draws them),
+ * and under it the notices, the goal plan, the question that waits, what runs now and the message box. The person talks to the main
+ * agent only; a child agent's card is read-only.
  *
- * DOM budget: at most ROW_CAP rows exist per log; older rows are folded into one marker.
- * The entries themselves live in the model (m.chan.mgr); this file only renders them. A message the server is still streaming (an
- * entry with a `mid` that is not done) keeps growing: its row reads the entry's current text every frame until the server ends it. */
+ * A row is drawn as soon as its event reaches the view (live, the frame after it arrived). A log that is scrolled to its end stays at
+ * the end; one scrolled up counts what came below it. At most ROW_CAP rows exist per log; older rows fold into one marker. The entries
+ * live in the model (m.chan); this file renders them. A message the server is still streaming keeps growing: its row reads the entry's
+ * current text every frame until the server ends it. SL.chat.makeLog is the same log over any channel: a child's card uses it for the
+ * child's own transcript. */
 (function (SL) {
   'use strict';
   const U = SL.u, { $, $$, esc, mk, frag, tod, fmtK, fmtUsd, agCol, own, clip1 } = U, calc = SL.calc, ui = SL.ui = SL.ui || {};
   /** A number from an entry for markup: a finite number, else d (never the server's text). */
   const nm = (x, d) => typeof x === 'number' && isFinite(x) ? x : (d == null ? 0 : d);
   const ROW_CAP = 220;
-  const FEED_G = { tool: '⚙', edit: '✎', done: '✓', mail: '✉', ask: '?', steer: '⤷', x: '⊘' };
-  const TOOL_GLYPH = n => /^(Write|Edit)$/.test(String(n)) ? '✎' : '⚙';
-  const WORDS = { think: 'thinking', tool: 'running a tool', edit: 'editing', wait: 'waiting', ask: 'asking you', idle: 'idle', done: 'done', stuck: 'stuck' };
   const pasteChips = t => esc(t).replace(/\[pasted text #\d+ \+\d+ lines\]/g, m => '<span class="pastechip">' + m + '</span>');
   /** An image a person attached, as a message carries it ([[image:REF|name]], agent.ImageToken). */
   const IMG_TOK = /\[\[image:([0-9a-f]{64})(?:\|([^\]\n]{0,200}))?\]\]/g;
@@ -38,26 +38,6 @@
       body: '<img class="uimg-full" src="' + esc(im.getAttribute('src')) + '" alt="' + esc(im.alt) + '">' });
   });
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('error', e => { const t = e.target; if (t && t.tagName === 'IMG' && t.closest && t.closest('.uimg')) t.remove(); }, true);
-  const hms = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); };
-  /** The time of day of an entry or event: its real time when the server sent one (`at`, history), else the session's start plus t. */
-  const todAt = (S, e) => e && e.at ? hms(e.at) : tod(S.meta.t0, e ? e.t : 0);
-  U.todAt = todAt; ui.todAt = todAt;
-  const OPEN = { providers: 'Open Providers', models: 'Open Models' };
-  /** An agent's words as the terminal draws them: Markdown (SL.media.md escapes every piece of text it is given), plain text when the
-   *  renderer is not loaded. */
-  const prose = t => SL.media && SL.media.md ? SL.media.md(t, {}) : esc(t);
-  ui.prose = prose;
-
-  /* ---------- rows ---------- */
-  /** The picture under a tool row that read or wrote an image of the project (as the file is now), in a session that has a workspace. A
-   *  read names its file in its argument (the row's file is the file a tool changed). */
-  function thumb(e, S) {
-    const M = SL.media, f = e.file || (/^read$/i.test(String(e.name)) && typeof e.arg === 'string' ? e.arg : ''), k = f && M ? M.kind(f) : '';
-    if ((k !== 'image' && k !== 'svg') || !S || S.id == null || S.id === '' || S.placeholder || S.recorded || S.follow || S.readOnly || !SL.api) return '';
-    return M.thumbHtml(M.rawUrl(S.id, f, 'live', String(nm(e.t))), f);
-  }
-  /** Whether a tool row can open the whole call (ui.toolDetail): it has the call's id and its tab is a live session the server reads. */
-  const detailable = (e, S) => !!(e && e.tid && e.ag && S && S.id != null && S.id !== '' && !S.placeholder && !S.recorded && !S.follow && !S.replay && SL.api);
   /** The whole of one tool call, read from the session's log (GET /api/sessions/{id}/tools/{agent}/{tid}): the full command or path,
    *  its full output, its arguments as JSON. The rows show a line of each; this is where the rest is. */
   ui.toolDetail = {
@@ -98,151 +78,224 @@
     if (!row || (!btn && (row.dataset.file || (window.getSelection && window.getSelection().toString()) || t.closest('a,button,img')))) return false;
     const b = $('.tb > b', row) || $('b', row); ui.toolDetail.open(S || SL.sessions.active, row.dataset.ag, row.dataset.tid, { name: b ? b.textContent : '' }); return true;
   };
+  const hms = ms => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0'); };
+  /** The time of day of an entry or event: its real time when the server sent one (`at`, history), else the session's start plus t. */
+  const todAt = (S, e) => e && e.at ? hms(e.at) : tod(S.meta.t0, e ? e.t : 0);
+  U.todAt = todAt; ui.todAt = todAt;
+  const OPEN = { providers: 'Open Providers', models: 'Open Models' };
+  /** An agent's words as the terminal draws them: Markdown (SL.media.md escapes every piece of text it is given), plain text when the
+   *  renderer is not loaded. */
+  const prose = t => SL.media && SL.media.md ? SL.media.md(t, {}) : esc(t);
+  ui.prose = prose;
+
+  /* ---------- tool icons ---------- */
+  const ic = d => '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+  const TOOL_IC = {
+    bash: ic('<rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2"/><path d="M4.6 6.4l2 1.6-2 1.6M8.4 10h3"/>'),
+    read: ic('<path d="M4 1.8h5.2L12.4 5v9.2H4z"/><path d="M9 1.8V5h3.4"/>'),
+    edit: ic('<path d="M10.8 2.6l2.6 2.6-7.6 7.6H3.2v-2.6z"/>'),
+    search: ic('<circle cx="7" cy="7" r="4.2"/><path d="M10.2 10.2l3.6 3.6"/>'),
+    web: ic('<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c2 2 2 10 0 12M8 2c-2 2-2 10 0 12"/>'),
+    agent: ic('<circle cx="5.2" cy="5" r="2.2"/><path d="M1.8 13c.4-2.4 1.8-3.6 3.4-3.6s3 1.2 3.4 3.6"/><path d="M10.6 4.2h3.6M10.6 7.2h3.6M11.6 10.2h2.6"/>'),
+    plan: ic('<path d="M5.6 3.6h8M5.6 8h8M5.6 12.4h8"/><path d="M2.2 3.6l.8.8 1.4-1.6M2.2 8l.8.8 1.4-1.6M2.2 12.4l.8.8 1.4-1.6"/>'),
+    note: ic('<path d="M3 2.4h10v11.2H3z"/><path d="M5.4 5.6h5.2M5.4 8h5.2M5.4 10.4h3"/>'),
+    plug: ic('<path d="M6 1.8v3M10 1.8v3M4.2 4.8h7.6v2.4a3.8 3.8 0 0 1-7.6 0zM8 11v3.2"/>'),
+    other: ic('<circle cx="8" cy="8" r="2.2"/><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6L5 5M11 11l1.4 1.4M3.6 12.4L5 11M11 5l1.4-1.4"/>'),
+  };
+  /** The icon of a tool by its display name (wire.Tool.Name). */
+  function toolIcon(n) {
+    n = String(n || '');
+    if (/^bash$/i.test(n)) return TOOL_IC.bash; if (/^read$/i.test(n)) return TOOL_IC.read; if (/^(write|edit)$/i.test(n)) return TOOL_IC.edit;
+    if (/^(glob|grep|ls)$/i.test(n)) return TOOL_IC.search; if (/^web/i.test(n)) return TOOL_IC.web; if (n === 'Agent') return TOOL_IC.agent;
+    if (n === 'Plan') return TOOL_IC.plan; if (/^(notes|recall|skill)$/i.test(n)) return TOOL_IC.note; if (n.indexOf('.') > 0) return TOOL_IC.plug;
+    return TOOL_IC.other;
+  }
+  ui.toolIcon = toolIcon;
+
+  /* ---------- rows ---------- */
+  /** The picture under a tool row that read or wrote an image of the project (as the file is now), in a session that has a workspace. */
+  function thumb(e, S) {
+    const M = SL.media, f = e.file || (/^read$/i.test(String(e.name)) && typeof e.arg === 'string' ? e.arg : ''), k = f && M ? M.kind(f) : '';
+    if ((k !== 'image' && k !== 'svg') || !S || S.id == null || S.id === '' || S.placeholder || S.recorded || S.follow || S.readOnly || !SL.api) return '';
+    return M.thumbHtml(M.rawUrl(S.id, f, 'live', String(nm(e.t))), f);
+  }
+  /** Whether a tool row can open the whole call (ui.toolDetail): it has the call's id and its tab is a live session the server reads. */
+  const detailable = (e, S) => !!(e && e.tid && e.ag && S && S.id != null && S.id !== '' && !S.placeholder && !S.recorded && !S.follow && !S.replay && SL.api);
+  /** The markup of one transcript entry (an entry of m.chan). Every string of the server is escaped. */
   function rowHtml(e, S, m) {
-    const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"' + (e.task ? ' data-task="' + esc(e.task) + '"' : '');
+    const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"';
     switch (e.k) {
-      case 'you': return '<div class="msg you" data-ag="you"><div class="who">You <time>' + T + '</time></div><span class="' + (e.text.charAt(0) === '/' ? 'code' : '') + '">' + chip(e.text, S) + '</span></div>';
-      case 'say': { const who = e.ag === 'mgr' ? 'Manager' : e.ag, col = agCol(e.ag); return '<div class="msg ' + (e.ag === 'mgr' ? 'mgr' : 'agsay') + '"' + at + ' style="--c:' + col + '"><div class="who">' + esc(who) + ' <time>' + T + '</time></div><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div></div>'; }
-      case 'sys': return '<div class="msg sys"' + (e.ag ? at : '') + '><span class="sg">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + (e.plan ? ' <span class="dim">' + nm(S.plan.length) + ' steps, see Goal plan</span>' : '') + (own(OPEN, e.open) ? ' <button class="btn sm" type="button" data-open-page="' + esc(e.open) + '">' + esc(OPEN[e.open]) + '</button>' : '') + '</span></div>';
+      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + '">' + chip(e.text, S) + '</div><div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
+      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div></div>';
+      case 'sys': if (e.origin) return '<div class="msg origin"><span aria-hidden="true">' + esc(e.glyph) + '</span><span>' + esc(e.text) + '</span></div>';
+        /* the row that counts the notices the rate limit held back (wire.Sys.More) opens to list them */
+        if (e.more) return '<div class="msg sys smore"><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><details' + (e.mOpen ? ' open' : '') + '><summary>' + esc(e.text) + '</summary><ul>' + e.more.map(l => '<li><span class="sg" aria-hidden="true">' + esc((l && l.glyph) || '◇') + '</span><span>' + (l && l.ag && String(l.text).indexOf(l.ag) < 0 ? '<b>' + esc(l.ag) + '</b> ' : '') + esc(l && l.text) + '</span></li>').join('') + '</ul></details></div>';
+        return '<div class="msg sys"' + (e.ag ? at : '') + '><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + (e.plan ? ' <span class="dim">' + nm(S.plan.length) + ' steps: see the goal plan</span>' : '') + (own(OPEN, e.open) ? ' <button class="btn sm" type="button" data-open-page="' + esc(e.open) + '">' + esc(OPEN[e.open]) + '</button>' : '') + '</span></div>';
       case 'tool': {
-        const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output">⤢</button>' : '';
-        if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg bad">⊘</span><span class="tb"><b>' + esc(e.name) + '</b> ' + esc(e.arg || '') + ' <span class="bad">refused</span><span class="rsn">' + esc(e.reason || '') + '</span></span>' + db + '</div>';
+        const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
+        if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
         const fl = e.file ? ' data-file="' + esc(e.file) + '"' : '';
-        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in the Workspace"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + TOOL_GLYPH(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b> ' + esc(e.arg || '') + (nm(e.add) ? ' <span class="ok">+' + nm(e.add) + '</span>' + (nm(e.del) ? ' <span class="err">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + db + '<span class="ts ' + (e.ok === false ? 'err">✗' : 'ok">✓') + '</span></div>';
+        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in Changes"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
       }
-      case 'feed': return '<div class="msg live" data-g="' + esc(e.g || '') + '"' + at + (e.to ? ' data-to="' + esc(e.to) + '"' : '') + ' style="--c:' + agCol(e.ag) + '"><span class="lid">' + esc(e.ag) + '</span><span class="lg ' + (e.g === 'ask' ? 'warm' : e.g === 'done' ? 'ok' : e.g === 'x' ? 'bad' : '') + '">' + (own(FEED_G, e.g) || '·') + '</span><span>' + esc(e.text) + '</span></div>';
-      case 'note': return '<div class="msg note"' + at + '><span class="lg ' + (e.g === 'done' ? 'ok' : '') + '">' + (own(FEED_G, e.g) || '·') + '</span><span>' + esc(e.text) + '</span></div>';
-      case 'st': return '<div class="msg st"' + at + '><span class="lg">' + (own(ui.SG, e.s) ? ui.SG[e.s][0] : '·') + '</span><span><b>' + esc(e.s) + '</b> ' + esc(e.text || '') + '</span></div>';
-      case 'scouts': return '<div class="msg scouts">' + (Array.isArray(e.lines) ? e.lines : []).map(([id, t]) => '<div data-ag="' + esc(id) + '"><b style="color:' + agCol(id) + '">' + esc(id) + '</b><span class="ok">✓</span><span>' + esc(t) + '</span></div>').join('') + '</div>';
-      /* a quiet break (wire.Break.Quiet) is drawn with qbrk: the feed shows it only with /verbose on */
-      case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ' · layer ' + esc(e.layer) : ''; if (SL.settings.cache === 'quiet') return '<div class="msg break calm' + qb + '"' + at + ' title="' + esc('cache break (' + e.kind + (e.layer ? ', layer ' + e.layer : '') + '): ' + e.why) + '"><span class="lg warm">⚠</span><span class="bt"><b style="color:' + agCol(e.ag) + '">' + esc(e.ag) + '</b> cache break · ' + esc(e.why) + '</span></div>';
-        return '<div class="msg break' + qb + '"' + at + '><b>⚠ cache break</b> (' + esc(e.kind) + lay + ') · <b style="color:' + agCol(e.ag) + '">' + esc(e.ag) + '</b> · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected · extra cost <span class="warm">≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span><em>' + esc(e.why) + '</em></div>'; }
-      case 'compact': { const note = calc.compactNote(e, false); return '<div class="msg compact"' + at + '><b>◆ compacted</b><span class="num">' + fmtK(nm(e.from)) + ' → ' + fmtK(nm(e.to)) + '</span><span class="dim">' + (nm(e.pct) > 0 ? '+' : '−') + Math.abs(nm(e.pct)) + '%</span><span class="dim">· <span style="color:' + agCol(e.ag) + '">' + esc(e.ag) + '</span>' + (note ? ' · ' + note : '') + '</span></div>'; }
-      case 'stream': return e.code ? '<div class="msg stream code"' + at + ' style="--c:' + agCol(e.ag) + '"><div class="who">' + esc(e.ag) + ' <time>writing</time></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>' : '<div class="msg stream"' + at + ' style="--c:' + agCol(e.ag) + '"><span class="lid">' + esc(e.ag) + '</span> <span class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></span></div>';
-      case 'final': { const c = calc.totals(m); return '<div class="msg final">-- ' + Math.round(e.t) + 's · ' + (m.final ? m.final.steps : m.steps) + ' steps · ' + U.fmtSpend(c, 2) + U.planTag(c) + (SL.settings.cache === 'full' && c.prompt ? ' · cache hit ' + c.pct + '%' : '') + '</div>'; }
-      case 'local': return '<div class="msg local"><div class="who">' + esc(e.title) + ' <time>' + T + '</time></div>' + e.html + '</div>';
-      case 'mail': return '<div class="msg mailrow" data-ag="' + esc(e.from) + ' ' + esc(e.to) + '"><div class="who"><span style="color:' + agCol(e.from) + '">' + esc(e.from) + '</span> <span class="dim">→</span> <span style="color:' + agCol(e.to) + '">' + esc(e.to) + '</span> <time>' + T + '</time></div><span class="mailtxt">“' + esc(e.text) + '”</span></div>';
+      /* a quiet break (wire.Break.Quiet) is drawn with qbrk: the log shows it only with /verbose on */
+      case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ', layer ' + esc(e.layer) : ''; return '<div class="msg break' + qb + '"' + at + ' title="' + esc(ui.breakTitle ? ui.breakTitle(e) : '') + '"><span aria-hidden="true">⚠</span><b>cache break</b><span>' + esc(e.ag) + ' · ' + esc(e.kind) + lay + ' · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected' + '<span class="qfull"> · extra ≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span></span><em>' + esc(e.why) + '</em></div>'; }
+      case 'compact': { const note = calc.compactNote(e, false); return '<div class="msg compact"' + at + '><span aria-hidden="true">◆</span><b>compacted</b><span class="num">' + fmtK(nm(e.from)) + ' → ' + fmtK(nm(e.to)) + '</span><span>' + (nm(e.pct) > 0 ? '+' : '−') + Math.abs(nm(e.pct)) + '%' + (e.ag && e.ag !== 'main' ? ' · ' + esc(e.ag) : '') + (note ? ' · ' + note : '') + (e.fallback ? ' · folded by the harness: the compactor’s patch could not be used' : '') + '</span></div>'; }
+      case 'stream': return e.code ? '<div class="msg stream code"' + at + (e.file ? ' data-file="' + esc(e.file) + '"' : '') + '><div class="who">' + TOOL_IC.edit + '<span>' + esc(e.file || 'writing') + '</span></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>'
+        : '<div class="msg say"' + at + '><div class="mt md" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></div></div>';
+      /* how long the turn ran, the tool calls every agent made while it ran (none is not said), what the session has spent: the terminal's
+         line under a turn says the same */
+      case 'final': { const c = e.spent || calc.totals(m), d = e.dur == null ? null : Math.round(nm(e.dur)), n = nm(e.steps, nm(m.steps)); return '<div class="msg final">' + (d == null ? '' : U.elapsed(d) + ' · ') + (n > 0 ? n + (n === 1 ? ' tool call · ' : ' tool calls · ') : '') + U.fmtSpend(c, 2) + U.planTag(c) + (SL.settings.cache === 'full' && c.prompt ? ' · cache hit ' + c.pct + '%' : '') + '</div>'; }
+      case 'local': return '<div class="msg local"><div class="who">' + esc(e.title) + '</div>' + e.html + '</div>';
       /* a message of another session of the server to this one's agent (sessions op send), or its answer to one of this one's */
-      case 'peer': return '<div class="msg peer" data-ag="peer"><div class="who"><span aria-hidden="true">✉</span> ' + (e.reply ? 'Answer' : 'Message') + ' from <button class="peerlink" type="button" data-peer-tab="' + esc(e.peer) + '" title="switch to session ' + esc(e.name) + '">' + esc(e.name) + '</button> <span class="dim">another session</span> <time>' + T + '</time></div><span class="pt">' + esc(e.text) + '</span></div>';
-      case 'steer': return '<div class="msg steer" data-ag="' + esc(e.to) + '"><div class="who">You → <span style="color:' + agCol(e.to) + '">' + esc(e.to) + '</span> <time>' + T + '</time></div><span>' + esc(e.text) + '</span></div>';
-      /* the manager's answers to the workers' routine questions: one collapsed line that grows while no other row comes between */
-      case 'mgrdec': return '<div class="msg mgrdec">' + (ui.approvals ? ui.approvals.mgrHtml(Array.isArray(e.list) ? e.list : [], !!e.open, 'qmgr', typeof e.n === 'number' ? { n: e.n, d: e.nd || 0 } : null) : '') + '</div>';
-      case 'ask': return '<div class="msg askrow"' + at + '><span class="lg warm">?</span><span><b>asks:</b> <span class="mono">' + esc(U.clip1(e.q.cmd, 200)) + '</span><span class="rsn">' + esc(U.clip1(e.q.why, 300)) + '</span></span></div>';
+      case 'peer': return '<div class="msg peer" data-ag="peer"><div class="who">' + (e.reply ? 'Answer' : 'Message') + ' from <button class="peerlink" type="button" data-peer-tab="' + esc(e.peer) + '" title="switch to session ' + esc(e.name) + '">' + esc(e.name) + '</button>, another session · ' + T + '</div><span class="pt">' + esc(e.text) + '</span></div>';
+      case 'steer': return e.quiet ? '' : '<div class="msg steer" data-ag="you"><div class="who">You, while it worked · ' + T + '</div><span>' + esc(e.text) + '</span></div>';
+      case 'ask': return '<div class="msg askrow"' + at + '><span class="lg" aria-hidden="true">?</span><span><b>asks:</b> <span class="mono">' + esc(U.clip1(e.q.cmd, 200)) + '</span><span class="rsn">' + esc(U.clip1(e.q.why, 300)) + '</span></span></div>';
     }
     return '';
   }
 
-  /** An entry of the manager's log that is team activity (a worker's tool call, mail, a cache break, a compaction): it is shown
-   * read-only in the Team activity feed. Everything else is the conversation with the manager. */
-  function isFeed(e) { return e.k === 'feed' || e.k === 'break' || e.k === 'compact' || (e.k === 'stream' && e.ag !== 'mgr'); }
   /** What the harness says about itself rather than about the work: the start-up lines (starting…, ready: model · mode · session) and
    *  the warnings of loading the configuration and the extensions (a skill whose name differs from its directory, a hook, a command,
    *  an agent definition, settings of the project that were ignored, a flag that has no effect). They go to the Notices line above the
-   *  conversation, collapsed, never into the conversation itself. */
+   *  message box, collapsed, never into the conversation itself. */
   const NOTICE_RE = /^(skills?|hooks?|commands?|agents?|roles?|mcp|config|plugins?|settings|output[- ]styles?|rules|permissions|trust)\b[^:]{0,240}:|^ignored security-sensitive settings|^--[a-z][a-z-]* (has no effect|is ignored)/i;
-  function isNotice(e) { return e.k === 'sys' && !e.ag && !e.open && !e.plan && typeof e.text === 'string' && (e.text === 'starting…' || /^ready: /.test(e.text) || NOTICE_RE.test(e.text)); }
-  /** A row of the conversation that is a step of the work rather than something said: a tool call of the manager, a note, a state, the
-   *  scouts' lines, a mail, the code the manager writes and the harness's lines about the work (a merge, an answer, an interruption). Steps
-   *  that follow one another between two messages are drawn as one collapsed line (a group), so that what the person and the manager say
-   *  stays easy to find; a line of the harness with a button (Open Providers) is said, not grouped. */
-  function isStep(e) { return e.k === 'tool' || e.k === 'note' || e.k === 'st' || e.k === 'scouts' || e.k === 'mail' || e.k === 'stream' || (e.k === 'sys' && !e.open); }
-  /** What a group of steps says when it is closed: how many, and the tools by how often they were called ("Read 3 · Edit 2 · 1 merge"). */
+  function isNotice(e) { return e.k === 'sys' && !e.ag && !e.open && !e.plan && !e.origin && typeof e.text === 'string' && (e.text === 'starting…' || /^ready: /.test(e.text) || NOTICE_RE.test(e.text)); }
+  /** A row that is a step of the work rather than something said: a tool call, the code an agent writes and the harness's lines about
+   *  the work (a child's end or merge, an answer, an interruption). Steps that follow one another between two messages are drawn as one
+   *  group, so that what the person and the agent say stays easy to find; a harness line with a button (Open Providers) is said, not
+   *  grouped, and so is the line that sets a goal's plan. */
+  function isStep(e) { return e.k === 'tool' || (e.k === 'stream' && e.code) || e.k === 'ask' || (e.k === 'sys' && !e.open && !e.plan && !e.origin); }
+  /** What a group of steps says when it is closed: the tools by how often they were called ("Read 3 · Edit 2 · 1 update"). */
   function stepSum(g) {
-    const parts = Object.keys(g.tools).sort((a, b) => g.tools[b] - g.tools[a] || (a < b ? -1 : 1)).slice(0, 4).map(n => esc(n) + (g.tools[n] > 1 ? ' <b class="num">' + g.tools[n] + '</b>' : ''));
+    const parts = Object.keys(g.tools).sort((a, b) => g.tools[b] - g.tools[a] || (a < b ? -1 : 1)).slice(0, 4).map(n => esc(n) + (g.tools[n] > 1 ? ' ' + g.tools[n] : ''));
     const more = Object.keys(g.tools).length - 4; if (more > 0) parts.push('+' + more + ' more');
-    if (g.notes) parts.push(g.notes + ' note' + (g.notes === 1 ? '' : 's'));
-    if (g.other) parts.push(g.other + ' update' + (g.other === 1 ? '' : 's'));
+    const na = g.about.length;   /* a burst of child agents' starts, ends and merges: how many children, and the first three by name */
+    if (g.other) parts.push(g.other + ' update' + (g.other === 1 ? '' : 's') + (na > 3 ? ' of ' + na + ' child agents' : '') + (na ? ': ' + g.about.slice(0, 3).map(esc).join(', ') + (na > 3 ? ' and ' + (na - 3) + ' more' : '') : ''));
     return parts.join(' · ');
   }
-  /** The kind of step e is, for its group's summary. */
   function stepKind(g, e) {
     if (e.k === 'tool') { const n = String(e.name || 'tool'); g.tools[n] = (g.tools[n] || 0) + 1; if (e.refused) g.refused++; }
     else if (e.k === 'stream') g.tools.Write = (g.tools.Write || 0) + 1;
-    else if (e.k === 'note') g.notes++; else g.other++;
+    else { g.other++; const who = e.ag && e.ag !== 'main' ? e.ag : ''; if (who && g.about.indexOf(who) < 0) g.about.push(who); }
   }
-  /** The last step of a group in words, for the line's tooltip. */
-  const stepText = e => e.k === 'tool' ? e.name + ' ' + (e.arg || '') : e.k === 'stream' ? 'writing' : e.k === 'scouts' ? 'the scouts reported' : e.k === 'mail' ? e.from + ' → ' + e.to + ': ' + e.text : e.k === 'st' ? e.s + ' ' + (e.text || '') : String(e.text || '');
+  const stepText = e => e.k === 'tool' ? e.name + ' ' + (e.arg || '') : e.k === 'stream' ? 'writing ' + (e.file || '') : String(e.text || (e.q && e.q.cmd) || '');
 
-  function mount(sc) {
-    const talk = $('#talk'), feed = $('#feed'), pill = $('#newPill');
-    /** a log view over the manager's channel: its own rows, scroll position and typing state (the chat and the Team activity feed are two of them) */
-    const mkLog = (el, want, cap, none) => ({ el, want, cap, none, pos: 0, m: null, sid: null, mode: null, rows: [], stream: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null, groups: false });
-    const TR = mkLog(talk, e => !isFeed(e) && !isNotice(e), ROW_CAP, 'Your conversation with the manager appears here. Write below what you want done and press Enter; / lists the commands.'), FD = mkLog(feed, isFeed, 90, 'What the workers do (their tool calls, edits, mail and merges) appears here once the manager hands them work.');
-    TR.groups = true;
-
-    /* ---------- the logs ---------- */
-    const atEdge = L => L.el.scrollHeight - L.el.scrollTop - L.el.clientHeight < 40;
-    const toEdge = L => { L.programmatic = true; L.el.scrollTop = L.el.scrollHeight; sc.raf(() => { L.programmatic = false; }); };
-    function pillUpdate() { const n = TR.newCount; pill.hidden = !(n > 0 && !TR.stick); pill.textContent = n + ' new ↓'; }
-    [TR, FD].forEach(L => {
-      sc.listen(L.el, 'scroll', () => { if (!L.programmatic) { L.stick = atEdge(L); if (L.stick && L === TR) { TR.newCount = 0; pillUpdate(); } } });
-      sc.listen(L.el, 'wheel', () => { L.programmatic = false; }, { passive: true });
-    });
-    sc.listen(pill, 'click', () => { TR.stick = true; TR.newCount = 0; pillUpdate(); toEdge(TR); });
-    /** The open group of steps of log L that row e joins: the last one when nothing was said since, else a new one at the end. */
-    function groupFor(L, e, S) {
-      if (L.grp && L.grp.el.parentNode === L.el) return L.grp;   /* every other row that is appended ends the group (L.grp = null) */
-      const el = mk('div', { class: 'msg agrp one' }), g = { el, n: 0, tools: {}, notes: 0, other: 0, refused: 0, first: e, last: e, t0: e, head: null, body: null };
-      el.innerHTML = '<button type="button" class="agrp-h" data-agrp aria-expanded="false"></button><div class="agrp-b"></div>';
-      g.head = $('.agrp-h', el); g.body = $('.agrp-b', el); el._g = g; L.el.appendChild(el); L.grp = g; paintGroup(g, S);
+  /**
+   * A log of one channel of the active session's view model, drawn into el. opts: {ch: the channel ('main' or a child's id), cap: the
+   * most rows kept in the DOM, empty: the markup shown while the channel has nothing, want(e): whether an entry is drawn (the notices are
+   * not), card(e, S, m): a child's card that the entry stands for (an element) or null, stick: whether the log keeps to its end,
+   * scroller: the element that scrolls (el by default), onAdd(n): called with how many rows a sync added}. Returns {sync(S, m, force),
+   * frame(vt), stick, newCount, toEdge()}.
+   */
+  function makeLog(el, opts) {
+    const L = { el, ch: opts.ch || 'main', cap: opts.cap || ROW_CAP, pos: 0, m: null, sid: null, mode: null, vb: null, rows: [], stream: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null };
+    const want = e => (opts.want ? opts.want(e) : true);
+    const scroller = () => opts.scroller ? opts.scroller() : el;
+    const atEdge = () => { const s = scroller(); return s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
+    L.toEdge = () => { if (opts.noScroll) return; const s = scroller(); L.programmatic = true; s.scrollTop = s.scrollHeight; requestAnimationFrame(() => { L.programmatic = false; }); };
+    if (!opts.noScroll) {
+      el.addEventListener('scroll', () => { if (!L.programmatic) { L.stick = atEdge(); if (L.stick) { L.newCount = 0; if (opts.onAdd) opts.onAdd(0); } } });
+      el.addEventListener('wheel', () => { L.programmatic = false; }, { passive: true });
+    }
+    /** The open group of steps that row e joins: the last one when nothing was said since, else a new one at the end. */
+    function groupFor(e, S) {
+      if (L.grp && L.grp.el.parentNode === el) return L.grp;
+      const gel = mk('div', { class: 'agrp one' }), g = { el: gel, n: 0, tools: {}, other: 0, about: [], refused: 0, first: e, last: e, head: null, body: null };
+      gel.innerHTML = '<button type="button" class="agrp-h" data-agrp aria-expanded="false"></button><div class="agrp-b"></div>';
+      g.head = $('.agrp-h', gel); g.body = $('.agrp-b', gel); gel._g = g; el.appendChild(gel); L.grp = g; paintGroup(g, S);
       return g;
     }
     /** Whether group g shows its steps: what the person chose for it, else open with /verbose on and closed otherwise. */
     const groupOpen = (g, S) => (typeof g.first.gOpen === 'boolean' ? g.first.gOpen : !!(S && S.ui && S.ui.verbose === true));
     function paintGroup(g, S) {
-      const open = g.n < 2 || groupOpen(g, S), T = S ? todAt(S, g.t0) : '';
+      const open = g.n < 2 || groupOpen(g, S);
       g.el.classList.toggle('one', g.n < 2); g.el.classList.toggle('open', open); g.head.setAttribute('aria-expanded', String(open));
-      const h = '<span class="ag-c" aria-hidden="true">' + (open ? '▾' : '▸') + '</span><span class="ag-n"><b class="num">' + g.n + '</b> steps</span><span class="ag-s">' + stepSum(g) + '</span>' + (g.refused ? '<span class="ag-x bad">' + g.refused + ' refused</span>' : '') + '<time>' + T + '</time>';
+      const steps = g.n + (g.n === 1 ? ' step' : ' steps');
+      const h = '<span class="ag-c" aria-hidden="true">›</span><span class="ag-n">' + steps + '</span><span class="ag-s">' + stepSum(g) + '</span>' + (g.refused ? '<span class="ag-x">' + g.refused + ' refused</span>' : '') + '<time>' + (S ? todAt(S, g.first) : '') + '</time>';
       if (g.head._h !== h) { g.head._h = h; g.head.innerHTML = h; }
-      g.head.title = (open ? 'Hide' : 'Show') + ' these ' + g.n + ' steps · last: ' + clip1(stepText(g.last), 160);
-      g.head.setAttribute('aria-label', g.n + ' steps of the work: ' + g.head.textContent.replace(/^[▸▾]/, '') + '. ' + (open ? 'Hide them' : 'Show them'));
+      g.head.title = (open ? 'Hide' : 'Show') + (g.n === 1 ? ' this step' : ' these ' + steps) + ' · last: ' + clip1(stepText(g.last), 160);
+      g.head.setAttribute('aria-label', steps + ' of the work: ' + stepSum(g).replace(/<[^>]*>/g, '') + '. ' + (open ? 'Hide them' : 'Show them'));
     }
-    function addRow(L, e, S, m) {
-      const el = frag(rowHtml(e, S, m)); if (!el) return null; const rec = { e, el };
-      if (L.groups && isStep(e)) { const g = groupFor(L, e, S); g.body.appendChild(el); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
-      else { L.el.appendChild(el); L.grp = null; }
+    L.toggleGroup = (gel, S) => { const g = gel && gel._g; if (g && g.n > 1) { g.first.gOpen = !groupOpen(g, S); paintGroup(g, S); } };
+    function addRow(e, S, m) {
+      const card = opts.card ? opts.card(e, S, m) : null;
+      if (card === false) return null;   /* an entry a card stands for elsewhere (a spawn row whose card is already placed) */
+      const node = card || frag(rowHtml(e, S, m)); if (!node) return null; const rec = { e, el: node, card: !!card };
+      if (!card && isStep(e)) { const g = groupFor(e, S); g.body.appendChild(node); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
+      else { el.appendChild(node); L.grp = null; }
       L.rows.push(rec);
-      if (e.k === 'stream' || (e.k === 'say' && e.stream)) { const t = $('.st,.mt', el); if (t) { rec.t = t; rec.done = false; L.stream.push(rec); } }
-      if (e.k === 'sys' && e.open) $$('[data-open-page]', el).forEach(b => b.addEventListener('click', () => ui.settingsPage(b.dataset.openPage)));
-      if (e.k === 'peer') $$('[data-peer-tab]', el).forEach(b => b.addEventListener('click', () => { if (Object.prototype.hasOwnProperty.call(SL.sessions.reg.byId, b.dataset.peerTab)) SL.sessions.activate(b.dataset.peerTab); }));
-      if (e.k === 'mgrdec') { rec.v = e.v; L.dec = rec; }
+      if (!card && (e.k === 'stream' || (e.k === 'say' && e.stream))) { const t = $('.st,.mt', node); if (t) { rec.t = t; L.stream.push(rec); } }
+      if (!card && e.k === 'sys' && e.open) $$('[data-open-page]', node).forEach(b => b.addEventListener('click', () => ui.settingsPage(b.dataset.openPage)));
+      if (!card && e.k === 'sys' && e.more) $$('details', node).forEach(d => d.addEventListener('toggle', () => { e.mOpen = d.open; }));   /* a rebuilt log keeps it open */
+      if (!card && e.k === 'peer') $$('[data-peer-tab]', node).forEach(b => b.addEventListener('click', () => { if (Object.prototype.hasOwnProperty.call(SL.sessions.reg.byId, b.dataset.peerTab)) SL.sessions.activate(b.dataset.peerTab); }));
       return rec;
     }
-    function foldOld(L) {
+    function foldOld() {
       const over = L.rows.length - L.cap; if (over <= 0) return;
       const gone = L.rows.splice(0, over); gone.forEach(r => { r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.nfold += over;
-      if (!L.foldEl) { L.foldEl = mk('div', { class: 'msg foldmark' }); L.el.insertBefore(L.foldEl, L.el.firstChild); }
+      if (!L.foldEl) { L.foldEl = mk('div', { class: 'msg foldmark' }); el.insertBefore(L.foldEl, el.firstChild); }
       L.foldEl.textContent = L.nfold + ' earlier rows folded (the log keeps them)';
     }
-    /** Bring one log in line with the model: append new entries; rebuild after a session/model/cache-detail change. */
-    function syncLog(L, S, m, force) {
-      const list = m.chan.mgr || [], mode = SL.settings.cache;
-      if (force || L.m !== m || L.sid !== S.id || L.mode !== mode || list.length < L.pos || (L.groups && L.vb !== S.ui.verbose)) {
-        L.vb = S.ui.verbose; L.el.innerHTML = ''; L.rows = []; L.stream = []; L.dec = null; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
-        let start = list.length; for (let n = 0, i = list.length - 1; i >= 0 && n < L.cap; i--) { start = i; if (L.want(list[i])) n++; }
-        L.nfold = list.slice(0, start).filter(e => L.want(e)).length; L.pos = start;
-        if (L.nfold) { L.foldEl = mk('div', { class: 'msg foldmark' }, L.nfold + ' earlier rows folded (the log keeps them)'); L.el.appendChild(L.foldEl); }
-        if (!list.some(e => L.want(e))) L.el.appendChild(mk('div', { class: 'msg empty' }, L.none));
-        const empty = $('.empty', L.el);
-        while (L.pos < list.length) { const e = list[L.pos++]; if (!L.want(e)) continue; if (empty && empty.parentNode) empty.remove(); addRow(L, e, S, m); }
-        L.stick = true; toEdge(L); if (L === TR) pillUpdate(); return;
+    /** Bring the log in line with the model: append new entries; rebuild after a session, model or cache-detail change. */
+    L.sync = function (S, m, force) {
+      const list = m.chan[L.ch] || [], mode = SL.settings.cache;
+      if (force || L.m !== m || L.sid !== S.id || L.mode !== mode || list.length < L.pos || L.vb !== S.ui.verbose) {
+        L.vb = S.ui.verbose; el.innerHTML = ''; L.rows = []; L.stream = []; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
+        if (opts.reset) opts.reset();
+        el.classList.toggle('verbose', S.ui.verbose === true);
+        let start = list.length; for (let n = 0, i = list.length - 1; i >= 0 && n < L.cap; i--) { start = i; if (want(list[i])) n++; }
+        L.nfold = list.slice(0, start).filter(want).length + (m.folded[L.ch] || 0); L.pos = start;
+        if (L.nfold) { L.foldEl = mk('div', { class: 'msg foldmark' }, L.nfold + ' earlier rows folded (the log keeps them)'); el.appendChild(L.foldEl); }
+        while (L.pos < list.length) { const e = list[L.pos++]; if (want(e)) addRow(e, S, m); }
+        if (!L.rows.length && opts.empty) el.appendChild(frag(opts.empty(S)));
+        L.stick = true; L.toEdge(); if (opts.onAdd) opts.onAdd(0); return;
       }
-      let added = 0, empty = $('.empty', L.el);
-      /* the manager's line of decisions grew: drawn again in place, open if it was open */
-      const dec = L.dec; if (dec && dec.v !== dec.e.v && dec.el.parentNode) { const t = $('[data-mgrtog]', dec.el); dec.e.open = !!t && t.getAttribute('aria-expanded') === 'true'; const nx = frag(rowHtml(dec.e, S, m)); if (nx) { dec.el.parentNode.replaceChild(nx, dec.el); dec.el = nx; } dec.v = dec.e.v; }
-      while (L.pos < list.length) { const e = list[L.pos++]; if (!L.want(e)) continue; if (empty && empty.parentNode) { empty.remove(); empty = null; } if (addRow(L, e, S, m)) added++; }
-      if (added) { foldOld(L); if (L.stick) toEdge(L); else if (L === TR) { L.newCount += added; pillUpdate(); } }
-    }
+      let added = 0;
+      while (L.pos < list.length) { const e = list[L.pos++]; if (!want(e)) continue; if (!L.rows.length) { const em = $('.msg.empty', el); if (em) em.remove(); } if (addRow(e, S, m)) added++; }
+      if (added) { foldOld(); if (L.stick) L.toEdge(); else { L.newCount += added; if (opts.onAdd) opts.onAdd(added); } }
+    };
+    /** Streaming text: each growing row shows what has been typed by view time vt. */
+    L.frame = function (vt) {
+      for (let i = L.stream.length - 1; i >= 0; i--) {
+        const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
+        const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt), done = typedAll && !growing;
+        const shown = s + (done ? '' : '▍'); if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
+        if (done) { if (t.classList.contains('md')) { t.innerHTML = prose(full); t._t = null; if (L.stick) L.toEdge(); } L.stream.splice(i, 1); }
+      }
+    };
+    return L;
+  }
+
+  /** The first screen of a session with nothing said yet. */
+  const emptyHtml = S => '<div class="msg empty"><h2>' + (S && S.placeholder ? 'No session yet' : 'What should we build?') + '</h2><p>' + (S && S.placeholder ? 'Start a session with <b>New session</b> in the sidebar.' : 'Write what you want done and press Enter. <span class="mono">/</span> lists the commands, <span class="mono">@</span> completes a path, <span class="mono">/goal</span> gives the agent a goal it keeps working on.') + '</p></div>';
+
+  function mount(sc) {
+    const talk = $('#talk'), pill = $('#newPill');
+    /* the conversation: the main agent's channel, without the notices; a child's start (or the main agent's spawn row) is the child's card */
+    const placed = new Set();
+    /* a line about a deeper child (its start, end or merge) is left out: its card, inside its parent's card, says it */
+    const deeper = e => { if (e.k !== 'sys' || !e.ag || e.ag === 'main') return false; const S = SL.sessions.active, A = S && S.m && S.m.ag[e.ag]; return !!A && A.parent !== 'main'; };
+    const TR = makeLog(talk, { ch: 'main', cap: ROW_CAP, want: e => !isNotice(e) && !deeper(e), empty: emptyHtml, reset: () => placed.clear(),
+      card: (e, S, m) => {
+        const id = e.k === 'sys' && e.start ? e.ag : e.k === 'tool' && e.spawn && e.ag === 'main' && SL.agents ? SL.agents.childNamed(m, 'main', e.spawn) : '';
+        if (!id || !m.ag[id] || m.ag[id].parent !== 'main' || !SL.agents) return null;
+        if (placed.has(id)) return false;
+        placed.add(id); return SL.agents.card(S, id);
+      },
+      onAdd: () => pillUpdate() });
+    function pillUpdate() { const n = TR.newCount; pill.hidden = !(n > 0 && !TR.stick); pill.textContent = n + ' new ↓'; }
+    sc.listen(pill, 'click', () => { TR.stick = true; TR.newCount = 0; pillUpdate(); TR.toEdge(); });
     function sync(force) {
       const S = SL.sessions.active; if (!S || !S.m) return; const m = S.m;
-      chHead(S, m); syncNotices(S, m, force); syncLog(TR, S, m, force); syncLog(FD, S, m, force); feedHead(S);
+      chHead(S, m); syncNotices(S, m, force); TR.sync(S, m, force);
+      if (SL.agents && SL.agents.update(S, m) && TR.stick) TR.toEdge();
     }
-    /* ---------- the Notices line: the harness's own start-up lines and warnings, one collapsed line above the conversation ---------- */
+    /* ---------- the Notices line: the harness's own start-up lines and warnings, one collapsed line above the message box ---------- */
     const nBar = $('#noticeBar'), NT = { pos: 0, m: null, sid: null, list: [], sig: '' };
     function syncNotices(S, m, force) {
-      if (!nBar) return; const list = m.chan.mgr || [];
+      if (!nBar) return; const list = m.chan.main || [];
       if (force || NT.m !== m || NT.sid !== S.id || list.length < NT.pos) { NT.m = m; NT.sid = S.id; NT.pos = 0; NT.list = []; }
-      while (NT.pos < list.length) { const e = list[NT.pos++]; if (isNotice(e)) NT.list.push(e); }
+      while (NT.pos < list.length) { const e = list[NT.pos++]; if (isNotice(e) && !NT.list.some(x => x.text === e.text && x.glyph === e.glyph)) NT.list.push(e); }   /* each start of a resumed or rewound session says its lines again: each one once */
       const open = !!S.ui.noticesOpen, warn = NT.list.filter(e => e.glyph === '⚠').length, sig = S.id + '|' + NT.list.length + '|' + open; if (NT.sig === sig) return; NT.sig = sig;
       nBar.hidden = !NT.list.length; if (!NT.list.length) { nBar.innerHTML = ''; return; }
       const sum = warn ? warn + ' warning' + (warn === 1 ? '' : 's') + ' from loading the configuration' : 'start-up messages, nothing to fix';
@@ -251,51 +304,48 @@
         (open ? '<ul class="nb-list" id="noticeList">' + NT.list.map(e => '<li class="' + (e.glyph === '⚠' ? 'warm' : '') + '"><span class="lg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + '</span></li>').join('') + '</ul>' : '');
     }
     if (nBar) sc.listen(nBar, 'click', e => { if (!e.target.closest('[data-ntog]')) return; const S = SL.sessions.active; if (!S) return; S.ui.noticesOpen = !S.ui.noticesOpen; NT.sig = ''; syncNotices(S, S.m, false); });
-    /** the task thread of an agent as a stepper: lease, work, submit, verify, merge (drawn in the read-only Details drawer) */
-    function thread(m, A) {
-      const T = A.task && m.tasks[A.task]; if (!T) return '<div class="tsteps off">no task: ' + esc(A.doing || '') + '</div>';
-      const verifying = m.qHead && m.qHead.task === T.id, asks = A.state === 'ask', idx = T.st === 'merged' ? 5 : verifying ? 4 : T.st === 'verify' ? 3 : T.st === 'running' ? 2 : 1;
-      const names = ['lease', 'work', 'submit', 'verify', 'merge'], deps = T.deps && T.deps.length ? T.deps.filter(d => m.tasks[d] && m.tasks[d].st !== 'merged') : [];
-      return '<div class="tsteps" role="img" aria-label="' + esc(T.id + ' ' + T.title + ': ' + (T.st === 'merged' ? 'merged' : T.st === 'todo' ? 'waits' + (deps.length ? ' for ' + deps.join(' ') : '') : asks ? 'asks you' : names[Math.min(4, idx - 1)])) + '"><span class="tt" data-task="' + esc(T.id) + '"><b>' + esc(T.id) + '</b> ' + esc(T.title) + '</span><ol>' + names.map((n, i) => { const done = i + 1 < idx || idx === 5, cur = i + 1 === idx && idx < 5; return '<li class="' + (done ? 'done' : cur ? 'cur' + (asks ? ' ask' : '') : '') + '"><i aria-hidden="true">' + (done ? '✓' : cur ? (asks ? '?' : '●') : '·') + '</i>' + n + '</li>'; }).join('') + '</ol>' + (T.st === 'todo' && deps.length ? '<span class="dim tw">waits for ' + esc(deps.join(' ')) + '</span>' : '') + '</div>';
-    }
-    ui.thread = thread;
-    /** the workers of S at work now (spawned, and neither idle, done nor failed) */
-    const workersAtWork = m => Object.keys((m && m.ag) || {}).filter(id => { const A = m.ag[id]; return id !== 'mgr' && A && A.spawned && !['idle', 'done', 'failed'].includes(A.state); }).length;
-    /** the line that interrupts the running turn, and stops the whole team: shown while a turn runs or a worker is at work (what the
-     *  manager does is the status bar's). Stop all is there without a turn too: the workers of an idle manager are a run of their own. */
+    /** what runs now: a line while a turn runs or a child agent works, with Stop all and Interrupt (what the main agent does is the status line's) */
+    const hd = $('#chHead');
     function chHead(S, m) {
-      let hd = $('#chHead'); if (!hd) { hd = mk('div', { id: 'chHead', class: 'chhead' }); talk.parentNode.parentNode.insertBefore(hd, $('#qSlot')); }
-      const live = !S.readOnly && !S.replay, run = live && turnBusy(S), n = live ? workersAtWork(m) : 0; hd.hidden = !run && !n;
-      const what = run ? 'the manager is working on your message' + (n ? ' · ' + n + (n === 1 ? ' worker' : ' workers') + ' at work' : '') : n + (n === 1 ? ' worker is' : ' workers are') + ' at work';
-      const h = run || n ? '<span class="dim">' + what + '</span><span class="sp"></span>' +
-        (n ? '<button class="btn sm" type="button" data-ch="stopall" title="stop every agent, the manager included, and cancel the open tasks: nothing starts until you write again">■ Stop all</button>' : '') +
-        (run ? '<button class="btn sm" type="button" data-ch="turn" title="interrupt the turn and pause the goal">Interrupt turn <kbd>esc</kbd></button>' : '') : '';
+      const live = !S.readOnly && !S.replay, run = live && turnBusy(S), n = live ? calc.active(m) : 0; hd.hidden = !run && !n;
+      const what = run ? 'Working' + (n ? ' · ' + n + (n === 1 ? ' child agent' : ' child agents') + ' at work' : '') : n + (n === 1 ? ' child agent is' : ' child agents are') + ' at work';
+      const O = ui.outage, d = live && O ? O.of(S, m) : null;
+      if (d) {   /* the provider does not answer: said here, where the person looks, with the ways out; only its clock changes by itself */
+        hd.hidden = false; const kids = O.children(m), sig = 'down|' + S.id + '|' + d.since + '|' + d.why + '|' + kids;
+        if (hd._h !== sig) { hd._h = sig; hd.innerHTML = O.html(S, d, kids, S.vt); }
+        const cl = $('[data-ouclock]', hd), t = O.clock(d, S.vt); if (cl && cl.textContent !== t) cl.textContent = t;
+        return;
+      }
+      const h = run || n ? '<span class="spin" aria-hidden="true"></span><span class="mst">' + what + '</span>' +
+        (n ? '<button class="btn sm" type="button" data-ch="stopall" title="stop every agent, the main agent included: nothing starts until you write again">Stop all</button>' : '') +
+        (run ? '<button class="btn sm" type="button" data-ch="turn" title="interrupt the turn and pause the goal">Interrupt <kbd>esc</kbd></button>' : '') : '';
       if (hd._h !== h) { hd._h = h; hd.innerHTML = h; }
     }
-    /** the Team activity section: read-only, collapsible; it never takes an input */
-    const feedWrap = $('#feedWrap'), feedTog = $('#feedTog');
-    function feedHead(S) {
-      const open = S.ui.feedOpen !== false; feedWrap.classList.toggle('shut', !open); feedTog.setAttribute('aria-expanded', String(open)); feed.hidden = !open;
-      feedTog.title = open ? 'Collapse Team activity' : 'Show Team activity';
-    }
-    sc.listen(feedTog, 'click', () => { const S = SL.sessions.active; S.ui.feedOpen = S.ui.feedOpen === false; feedHead(S); if (S.ui.feedOpen !== false) { FD.stick = true; toEdge(FD); } });
-    sc.listen(talk, 'click', e => { if (ui.toolDetailClick(e)) return; const gh = e.target.closest('[data-agrp]'); if (gh) { const g = gh.parentNode._g, S = SL.sessions.active; if (g && g.n > 1) { g.first.gOpen = !groupOpen(g, S); paintGroup(g, S); } return; } const c = e.target.closest('[data-cli]'); if (c) { ui.runCli([c.dataset.cli], null, true); return; } const r = e.target.closest('.msg.tool[data-file]'); if (r && !window.getSelection().toString()) { ui.ws.open(r.dataset.file, 'changes'); } });
-    sc.listen(feed, 'click', e => { const r = e.target.closest('.msg[data-ag]'); if (!r || window.getSelection().toString()) return; const id = (r.dataset.ag || '').split(' ')[0], S = SL.sessions.active; if (S && S.m && S.m.ag[id]) ui.openDrawer(id); });
-    sc.listen(document.getElementById('chatBox') || document.getElementById('rail'), 'click', e => { const b = e.target.closest('#chHead [data-ch]'); if (!b) return; const S = SL.sessions.active;
+    sc.listen(hd, 'click', e => { const b = e.target.closest('[data-ch]'); if (!b) return; const S = SL.sessions.active;
       if (b.dataset.ch === 'stopall') { ui.confirm({ title: 'Stop all', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S), ok: 'Stop all', danger: true, run: () => { const r2 = SL.act.stopAll(); if (r2 && r2.ok === false) ui.toast(r2.why || 'nothing was running', 'warm'); } }); return; }
+      if (b.dataset.ch === 'model') { ui.outage.switchModel(S); return; }
       const r = SL.act.interrupt('turn'); ui.toast(r.ok ? SL.interruptText(S) : (r.why || 'nothing to interrupt'), r.ok ? 'warm' : ''); });
+    /** A click in a log: a group opens or closes, a tool row opens its whole call or its file. */
+    function logClick(L, e) {
+      if (ui.toolDetailClick(e)) return true;
+      if (ui.rewind && ui.rewind.click(e, SL.sessions.active)) return true;
+      const gh = e.target.closest('[data-agrp]'); if (gh) { L.toggleGroup(gh.parentNode, SL.sessions.active); return true; }
+      const c = e.target.closest('[data-cli]'); if (c) { ui.runCli([c.dataset.cli], null, true); return true; }
+      const r = e.target.closest('.msg.tool[data-file],.msg.stream.code[data-file]'); if (r && !window.getSelection().toString() && ui.ws) { ui.ws.open(r.dataset.file, 'changes'); return true; }
+      return false;
+    }
+    sc.listen(talk, 'click', e => { if (e.target.closest('.acard')) return; logClick(TR, e); });
+    if (SL.agents) SL.agents.mount(sc);
 
     /* ---------- per-frame: streaming text ---------- */
-    function frameFn(dt, vt, S) {
-      if (!S || !S.m) return;
-      [TR, FD].forEach(L => { for (let i = L.stream.length - 1; i >= 0; i--) { const r = L.stream[i], el = r.t; if (!el || el.dataset.full == null) continue; const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : el.dataset.full; const [s, typedAll] = ui.typed(full, +el.dataset.t0, +el.dataset.rate, vt), done = typedAll && !growing; const t = s + (done ? '' : '▍'); if (el._t !== t) { el._t = t; el.textContent = t; if (L.stick) toEdge(L); } if (done) { if (el.classList.contains('md')) { el.innerHTML = prose(full); el._t = null; if (L.stick) toEdge(L); } r.done = true; L.stream.splice(i, 1); } } });
-    }
+    sc.frame((dt, vt, S) => { if (!S || !S.m) return; TR.frame(vt); if (S.m.ag.main && S.m.ag.main.down) chHead(S, S.m); if (SL.agents) SL.agents.frame(vt, S); });
+
 
     /* ---------- plan box ---------- */
     const planBox = $('#planBox'), GL = { done: '✓', claimed: '◐', verify: '▸', act: '✎', edit: '✎', ask: '?', queued: '◌', pending: '◌' };
     const SHORT = { done: 'done', claimed: 'not met yet', verify: 'verify', act: 'running', edit: 'editing', ask: 'asks you', queued: 'queued', pending: 'pending' };
     function renderPlan(S, m) {
-      if (!S.meta.goalText && !(m.goal.objective && m.goal.state !== 'cleared') && !m.torder.length) { planBox.hidden = true; return; } planBox.hidden = false;
+      if (!S.meta.goalText && !(m.goal.objective && m.goal.state !== 'cleared') && !m.plan.length) { planBox.hidden = true; return; } planBox.hidden = false;
       const open = S.ui.planOpen, P = calc.plan(m), n = m.plan.filter(s => s === 'done').length, hrs = SL.u.fmtHours;
       /* one bar, each step a share of it as large as its estimate: done (green), claimed (marked done, its milestone ruled unmet), in hand, open, and a share for each milestone no step names */
       const segs = m.plan.map((s, i) => '<i class="' + (s === 'done' ? (P.unmet[i] ? 'claimed' : 'done') : ['verify', 'edit', 'act', 'ask'].includes(s) ? 'act' : '') + '" style="flex-grow:' + P.w[i].toFixed(3) + '"></i>').join('') + P.missing.map(() => '<i class="miss" style="flex-grow:' + (P.total > 0 && P.w.length ? (P.w.reduce((a, b) => a + b, 0) / P.w.length).toFixed(3) : 1) + '"></i>').join('');
@@ -306,10 +356,11 @@
       const tag = i => { const t = [m.planMs[i], (m.planEff[i] || 0) > 0 ? hrs(m.planEff[i]) : ''].filter(Boolean).join(' · '); return t ? ' <span class="ptag">' + esc(t) + '</span>' : ''; };
       const list = '<ul class="plist cp">' + S.plan.map((p, i) => { const st = m.plan[i] === 'done' && P.unmet[i] ? 'claimed' : m.plan[i]; return '<li class="' + st + '"><span class="pg">' + (GL[st] || GL[m.plan[i]]) + '</span><span class="pt">' + (i + 1) + '. ' + esc(p) + tag(i) + '</span><span class="pc">' + (SHORT[st] || st) + '</span></li>'; }).join('') +
         P.missing.map(id => '<li class="miss"><span class="pg">◌</span><span class="pt">' + esc(id) + ' <span class="dim">' + esc(((ms.find(x => x.id === id) || {}).text || '').slice(0, 120)) + '</span></span><span class="pc">no step yet</span></li>').join('') + '</ul>';
-      const html = '<button type="button" id="planTgl" aria-expanded="' + open + '"><span class="ptitle">Goal plan</span>' + pnum + msTag + '<span class="pprog">' + segs + '</span><span class="dim" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' + (open ? '<div>' + list + verdict + '</div>' : '');
+      const html = '<button type="button" id="planTgl" aria-expanded="' + open + '"><span class="ptitle">Plan</span>' + pnum + msTag + '<span class="pprog">' + segs + '</span><span class="dim" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' + (open ? '<div>' + list + verdict + '</div>' : '');
       if (planBox._h !== html) { planBox._h = html; planBox.innerHTML = html; }
     }
     sc.listen(planBox, 'click', e => { if (e.target.closest('#planTgl')) { const S = SL.sessions.active; S.ui.planOpen = !S.ui.planOpen; planBox._h = ''; renderPlan(S, S.m); } });
+
 
     /* ---------- composer ---------- */
     const inp = $('#input'), form = $('#composer'), SLASH = { open: false, items: [], idx: 0, mode: 'cmd' }, slashEl = $('#slash'), RS = { pasted: [], hi: -1, imgs: [] };
@@ -348,7 +399,7 @@
     sc.listen(form, 'drop', e => { form.classList.remove('drop'); const fs = e.dataTransfer && Array.from(e.dataTransfer.files || []).filter(f => /^image\//.test(f.type)); if (fs && fs.length) { e.preventDefault(); fs.forEach(attachFile); inp.focus(); } });
     /** Whether an attached picture is still being stored (a send is refused with a toast until it is). */
     const imagesPending = () => RS.imgs.some(it => !it.token && !it.err);
-    const autosize = () => { inp.style.height = 'auto'; inp.style.height = Math.min(120, inp.scrollHeight) + 'px'; };
+    const autosize = () => { inp.style.height = 'auto'; inp.style.height = Math.min(220, inp.scrollHeight) + 'px'; };
     /** A queued line: its text and, once the server has it, Send now (a message only: it steers the running turn), Edit (takes it out and
      *  puts it back in the composer) and × (takes it out). An action of the session (a goal change) has no buttons: it stays. */
     function queuedHtml(q) {
@@ -379,18 +430,15 @@
       if (v.charAt(0) === '/') { ui.toast('a command cannot steer: Enter queues it', 'warm'); return; }
       if (imagesPending()) { ui.toast('an image is still being stored: send again in a moment', 'warm'); return; }
       const pasted = RS.pasted.slice(), full = withImages(v, RS.imgs).replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
-      const r = SL.act.steer('mgr', full); if (!r || r.ok === false) { if (r && r.why) ui.toast(r.why, 'warm'); return; }
-      inp.value = ''; S.ui.draft = ''; autosize(); closeSlash(); RS.pasted = []; RS.imgs = []; paintStrip(); RS.hi = -1; if (S.hist[S.hist.length - 1] !== v) S.hist.push(v);
+      const r = SL.act.steer('main', full); if (!r || r.ok === false) { if (r && r.why) ui.toast(r.why, 'warm'); return; }
+      inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; RS.imgs = []; paintStrip(); RS.hi = -1; if (S.hist[S.hist.length - 1] !== v) S.hist.push(v);
       r.done.then(res => { if (res && res.ok === false) restore(S, v, pasted); });
     }
     /* while a turn runs the hint says what Enter and Ctrl+Enter do: short in the bar, the whole sentence in its title */
     const HINT_IDLE = '/ commands', HINT_BUSY = 'Enter queues · Ctrl+Enter steers', HINT_BUSY_T = 'Enter queues for after this turn · Ctrl+Enter sends now (steer)';
-    /* a team's manager runs while its members work, so Enter reaches it at once (the server steers it; while the judge rules the line waits) */
-    const HINT_TEAM = 'Enter tells the manager now', HINT_TEAM_T = 'the manager reads your message with its next step and answers it first; while the judge rules, it waits for the next turn';
-    const teamSession = S => !!((S.meta && S.meta.swarm > 0) || (S.roster && S.roster.length > 1));
     function composerUpdate(S) {
-      feed.classList.toggle('quiet', S.ui.verbose === false); feed.classList.toggle('verbose', S.ui.verbose === true); const qh = S.ui.queued.map(queuedHtml).join(''), ql = $('#queuedLines'); if (ql._h !== qh) { ql._h = qh; ql.innerHTML = qh; }
-      const hint = $('#cHint'), ht = !S.readOnly && turnBusy(S) ? (teamSession(S) ? HINT_TEAM : HINT_BUSY) : HINT_IDLE; if (hint && hint.textContent !== ht) { hint.textContent = ht; hint.title = ht === HINT_BUSY ? HINT_BUSY_T : ht === HINT_TEAM ? HINT_TEAM_T : ''; }
+      const qh = S.ui.queued.map(queuedHtml).join(''), ql = $('#queuedLines'); if (ql._h !== qh) { ql._h = qh; ql.innerHTML = qh; }
+      const hint = $('#cHint'), ht = !S.readOnly && turnBusy(S) ? HINT_BUSY : HINT_IDLE; if (hint && hint.textContent !== ht) { hint.textContent = ht; hint.title = ht === HINT_BUSY ? HINT_BUSY_T : ''; }
       paintDelivery(S);
       const ro = !!S.readOnly, t = S.placeholder ? 'start a session first: + New' : S.follow ? 'watching ' + S.sid + ' · read-only · the run belongs to another process' : S.recorded ? 'a recorded session is read-only: ↺ Resume continues it' : '';
       if (inp.disabled !== ro) { inp.disabled = ro; $('.send', form).disabled = ro; } if (inp.title !== t) inp.title = t;
@@ -410,17 +458,19 @@
     function closeSlash() { SLASH.open = false; slashEl.hidden = true; }
     function pick(c, run) {
       if (SLASH.mode === 'file') { const pos = inp.selectionStart, pre = inp.value.slice(0, pos).replace(/@[\w./-]*$/, '@' + c.name + ' '); inp.value = pre + inp.value.slice(pos); closeSlash(); inp.focus(); return; }
-      closeSlash(); if (run && !c.args) { inp.value = ''; SL.palette.run(c, ''); } else { inp.value = c.name + ' '; inp.focus(); }
+      /* the box and the session's draft change together: a draft left behind would come back when the page draws the session again */
+      const S = SL.sessions.active, put = v => { inp.value = v; autosize(); if (S) { S.ui.draft = v; keepDraft(S); } };
+      closeSlash(); if (run && !c.args) { put(''); SL.palette.run(c, ''); } else { put(c.name + ' '); inp.focus(); }
     }
     /** Put a line that was not sent back into the composer (when nothing new was typed there meanwhile), with its pasted text. */
-    function restore(S, v, pasted, imgs) { if (S !== SL.sessions.active || inp.value.trim()) return false; inp.value = v; S.ui.draft = v; RS.pasted = pasted; if (imgs) { RS.imgs = imgs; paintStrip(); } autosize(); return true; }
+    function restore(S, v, pasted, imgs) { if (S !== SL.sessions.active || inp.value.trim()) return false; inp.value = v; S.ui.draft = v; keepDraft(S); RS.pasted = pasted; if (imgs) { RS.imgs = imgs; paintStrip(); } autosize(); return true; }
     function submit() {
       const S = SL.sessions.active; let v = inp.value.trim(); if (!v && !RS.imgs.length) return;
       /* a replay never changes the session: the line stays in the composer */
       if (v.charAt(0) !== '/' && S.replay) { ui.toast('go live to talk: a replay never changes the session (the line is kept)', 'warm'); return; }
       if (v.charAt(0) !== '/' && imagesPending()) { ui.toast('an image is still being stored: send again in a moment', 'warm'); return; }
       const imgs = RS.imgs.slice(), vs = v.charAt(0) !== '/' ? withImages(v, imgs).trim() : v;
-      const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
+      const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
       /* a slash line that is an action of the session (/goal TEXT) comes back into the composer when it is refused, as a message does */
       if (v.charAt(0) === '/') { const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
       /* the agent gets the pasted text; the transcript keeps the chips */
@@ -437,29 +487,32 @@
     /* ---------- the GitHub switches: what they do, and why they are off when they cannot work ---------- */
     const DLV_ON = 'GitHub, for your next message only: open a pull request, fix CI and reviews, merge when green.';
     const DLV_TIP = { autoFixCI: 'Sleipnir opens a pull request for the work of your next message, then fixes failing CI checks and review comments until they pass (needs the gh command signed in to GitHub)', autoMergePR: 'Sleipnir merges that pull request on GitHub once its checks and the repository\'s rules pass (needs the gh command signed in to GitHub)' };
-    /** Why the switches cannot be used now ('' when they can): the Delivery plugin is off, or the session is read-only. Whether the gh
+    /** Why the switches cannot be used now ('' when they can): the Delivery plugin is off, the session is read-only, or it does not
+     *  publish to GitHub (its git mode is local or fork). Whether the gh
      *  command is signed in is not known to the page (no route or field reports it); a send whose GitHub step fails says so in the chat. */
     function deliveryBlock(S) {
       if (SL.plugins && !SL.plugins.on('delivery')) return 'plugin';
       if (S.readOnly) return 'ro';
+      if (S.meta.git && S.meta.git !== 'github') return 'git';   // the session publishes nothing to GitHub (--git local or fork)
       const dp = SL.plugins && SL.plugins.find && SL.plugins.find('delivery'); if (dp && dp.unavailable) return 'gh';   // the server found no gh command
       return '';
     }
     const DLV = { sig: '' };
     function paintDelivery(S) {
-      const why = deliveryBlock(S), sig = S.id + '|' + why; if (DLV.sig === sig) return; DLV.sig = sig;
+      const why = deliveryBlock(S), sig = S.id + '|' + why + '|' + (S.meta.git || ''); if (DLV.sig === sig) return; DLV.sig = sig;
       const fx = $('#autoFixCI'), mg = $('#autoMergePR'), line = $('#deliveryWhy'), box = $('#deliveryCtl'); if (!fx || !mg || !line) return;
       fx.disabled = mg.disabled = !!why; if (box) box.classList.toggle('off', !!why);
       if (why) { fx.checked = mg.checked = false; if (S.ui.delivery && (S.ui.delivery.autoFix || S.ui.delivery.autoMerge)) S.ui.delivery = {}; }
-      const reason = why === 'plugin' ? 'Off: the Delivery plugin is turned off. ' : why === 'ro' ? 'Off: a read-only session starts no GitHub work. ' : why === 'gh' ? 'Off: GitHub delivery needs the gh command, which is not installed. ' : '';
+      const reason = why === 'plugin' ? 'Off: the Delivery plugin is turned off. ' : why === 'ro' ? 'Off: a read-only session starts no GitHub work. ' : why === 'git' ? 'Off: GitHub access is ' + U.gitName(S.meta.git) + '; these need Full (Settings › Permissions & trust › GitHub access). ' : why === 'gh' ? 'Off: GitHub delivery needs the gh command, which is not installed. ' : '';
       [['autoFixLab', 'autoFixCI'], ['autoMergeLab', 'autoMergePR']].forEach(([l, id]) => { const el = $('#' + l); if (el) el.title = reason + DLV_TIP[id]; });
       line.innerHTML = why === 'plugin' ? 'Off: turn on the Delivery plugin to let Sleipnir open, fix and merge pull requests (needs gh signed in to GitHub). <button type="button" class="linkbtn" data-dlv="plugins">Open Plugins</button>'
         : why === 'ro' ? 'Off: a read-only session starts no GitHub work.'
+        : why === 'git' ? '<button type="button" class="linkbtn" data-dlv="git" title="This session’s GitHub access is ' + U.gitName(S.meta.git) + '; Auto-fix CI and Auto-merge need Full. Opens Settings › Permissions &amp; trust.">Needs full GitHub access</button>'
         : why === 'gh' ? 'Off: GitHub delivery needs the <span class="mono">gh</span> command, which is not installed on the machine running Sleipnir. Install it and run <span class="mono">gh auth login</span>.' : esc(DLV_ON);
     }
-    sc.listen(form, 'click', e => { if (e.target.closest('[data-dlv="plugins"]')) { e.preventDefault(); if (ui.nav) { $('#app').dataset.pv = 'main'; ui.nav.go('plugins'); } else SL.views.show('plugins'); } });
+    sc.listen(form, 'click', e => { if (e.target.closest('[data-dlv="plugins"]')) { e.preventDefault(); SL.views.show('plugins'); } else if (e.target.closest('[data-dlv="git"]')) { e.preventDefault(); ui.settingsPage('git'); } });
     sc.on('plugins-changed', () => { DLV.sig = ''; const S = SL.sessions.active; if (S) paintDelivery(S); });
-    sc.listen(inp, 'input', () => { autosize(); SL.time.noteKey(); updateSlash(); const S = SL.sessions.active; if (S) S.ui.draft = inp.value; });
+    sc.listen(inp, 'input', () => { autosize(); SL.time.noteKey(); updateSlash(); const S = SL.sessions.active; if (S) { S.ui.draft = inp.value; keepDraft(S); } });
     sc.listen(inp, 'keydown', e => {
       SL.time.noteKey();
       if (SLASH.open) {
@@ -493,57 +546,29 @@
     ui.composeFocus = () => inp.focus();
 
     /* ---------- wiring ---------- */
-    sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) inp.value = S.ui.draft || ''; ui.approvals.render(S, S.wm); });
-    sc.frame(frameFn);
+    /** What is typed in a session's message box outlives a reload and a restart of the server: this browser keeps it by session until it
+     *  is sent (a convenience: the page works without storage). The first time a session is shown, an empty box takes what was kept. */
+    const DRAFT = 'sleipnir.web.draft.';
+    function keepDraft(S) {
+      if (!S.sid || S.readOnly) return; const u = S.ui;
+      if (!u.draftRead) { u.draftRead = true; if (!u.draft) { try { u.draft = localStorage.getItem(DRAFT + S.sid) || ''; } catch (e) { /* no storage */ } } u.draftKept = u.draft; return; }
+      if (u.draft === u.draftKept) return; u.draftKept = u.draft;
+      try { if (u.draft) localStorage.setItem(DRAFT + S.sid, u.draft); else localStorage.removeItem(DRAFT + S.sid); } catch (e) { /* no storage */ }
+    }
+    sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); keepDraft(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) { inp.value = S.ui.draft || ''; autosize(); } ui.approvals.render(S, S.wm); });
     sc.on('delivery-choice', e => { const S = SL.sessions.active; if (S && S.id === e.sid) { const d = S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; } });
-    sc.on('activated', () => { const S = SL.sessions.active, d = S && S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; TR.m = null; FD.m = null; sync(true); });
-    sc.on('rebuilt', () => { TR.m = null; FD.m = null; });
-    sc.on('cache-detail', () => { TR.m = null; FD.m = null; sync(true); });
+    /* what is pasted and attached belongs to the session it was pasted in: kept with it while another is shown, never sent to another */
+    RS.owner = SL.sessions.active;
+    const switchComposer = S => {
+      if (RS.owner === S) return;
+      if (RS.owner) RS.owner.ui.composer = { pasted: RS.pasted, imgs: RS.imgs };
+      const c = (S && S.ui.composer) || {}; RS.pasted = c.pasted || []; RS.imgs = c.imgs || []; RS.hi = -1; RS.owner = S; paintStrip();
+    };
+    sc.on('activated', () => { const S = SL.sessions.active, d = S && S.ui.delivery || {}; switchComposer(S); $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; TR.m = null; sync(true); });
+    sc.on('rebuilt', () => { TR.m = null; });
+    sc.on('cache-detail', () => { TR.m = null; sync(true); });
     sc.on('files-ready', () => { if (SLASH.mode === 'file' && document.activeElement === inp) updateSlash(); });
-    ui.chat = { sync, TR, FD };
-
-    /* ---------- the chat and the questions as cards: the Manager chat card and the Questions for you card of a page (83b-ui-dash.js)
-       hold the rail's conversation, or only its questions, while that page shows; on any other page they are in the rail ---------- */
-    const box = $('#chatBox'), qSlot = $('#qSlot'), app = $('#app');
-    /** What a card holds: the element it takes, where that element goes back to (its parent, before), the attribute of #app it sets,
-     *  the class of the card's body, and what a narrow screen says (the part then stays in Talk). */
-    const PARTS = {
-      chat: { el: box, home: () => $('#rail'), before: () => null, attr: 'data-chat', cls: 'dc-chat', what: 'chat' },
-      questions: { el: qSlot, home: () => box, before: () => $('#planBox'), attr: 'data-qcard', cls: 'dc-q', what: 'question box' },
-    };
-    const DK = { chat: null, questions: null };
-    const narrow = () => { try { return !!(window.matchMedia && window.matchMedia('(max-width: 900px)').matches); } catch (e) { return false; } };
-    /** Put part k back where the rail has it (when a card holds it). */
-    function giveBack(k) {
-      const P = PARTS[k]; if (!DK[k] || !P.el) return; DK[k] = null; const h = P.home(); if (h) h.insertBefore(P.el, P.before()); app.removeAttribute(P.attr);
-      [TR, FD].forEach(L => { L.stick = true; toEdge(L); }); SL.loop.dirty = true;   /* a moved node scrolls back to its top: the logs go to their end */
-    }
-    /** Draw part k in body, a card's body, for as long as the card's scope cs lives. A narrow screen keeps it in the rail (Talk), and only
-     *  one card holds it at a time: the card says so instead. */
-    function take(k, cs, body) {
-      const P = PARTS[k]; if (!P.el) return;
-      const note = t => { body.innerHTML = '<p class="stubnote" style="padding:10px 12px;margin:0">' + t + '</p>'; };
-      if (DK[k] && DK[k] !== body) { note('The ' + P.what + ' is in another card of this page.'); return; }
-      const dock = () => {
-        if (narrow()) { if (DK[k] === body) giveBack(k); note('On a narrow screen the ' + P.what + ' stays in Talk.'); return; }
-        if (DK[k] === body) return; body.innerHTML = ''; body.classList.add(P.cls); body.appendChild(P.el); DK[k] = body; app.setAttribute(P.attr, 'card');
-        [TR, FD].forEach(L => { L.stick = true; toEdge(L); }); SL.loop.dirty = true;
-      };
-      dock(); cs.listen(window, 'resize', dock);
-      cs.onUnmount(() => { if (DK[k] === body) giveBack(k); body.classList.remove(P.cls); });
-    }
-    ui.chatDock = {
-      /** Whether a card holds the chat now. */
-      get docked() { return !!DK.chat; },
-      /** Whether a card holds the questions now. */
-      get questionsDocked() { return !!DK.questions; },
-      /** The Manager chat card draws the chat in body (see take). */
-      take: (cs, body) => take('chat', cs, body),
-      /** The Questions for you card draws the question box in body (see take). */
-      takeQuestions: (cs, body) => take('questions', cs, body),
-      /** Take the card of part k (chat or questions; chat by default) off the page that shows it: the part goes back to the rail. */
-      release(k) { k = PARTS[k] ? k : 'chat'; if (DK[k] && ui.dash) ui.dash.remove(k); else giveBack(k); },
-    };
+    ui.chat = { sync, TR, logClick };
   }
-  SL.chat = { mount, rowHtml, ROW_CAP, isNotice };
+  SL.chat = { mount, rowHtml, makeLog, isNotice, isStep, ROW_CAP, emptyHtml };
 })(SL);

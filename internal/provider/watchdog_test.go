@@ -298,7 +298,7 @@ func drain(ctx context.Context, r io.Reader) {
 
 // A stream that carries nothing but keep-alive comments outlives the first-byte and idle deadlines (the connection is alive) and
 // is ended by the content deadline: a gateway whose upstream hung sent ": keep-alive" for twenty minutes, and the request was
-// cut only by the swarm's stuck-worker watchdog.
+// cut only by a stuck-agent watchdog.
 func TestWatchdogContentDeadlineEndsAStreamOfKeepAlives(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

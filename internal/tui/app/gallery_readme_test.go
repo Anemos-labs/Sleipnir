@@ -10,7 +10,7 @@ import (
 // These two say what the README and the gallery owe each other. They use nothing but the manifest and the README, so they say it of any
 // checkout, whatever the program can play.
 
-// The chat is a recording of the gallery like the swarm's. It is the program a person is in for most of the time, and it was the one
+// The chat is a recording of the gallery like the agent tree's. It is the program a person is in for most of the time, and it was the one
 // that had no recording of itself, only a hand-drawn sketch.
 func TestTheGalleryHasTheRecordingOfTheChat(t *testing.T) {
 	recs, err := LoadGallery(repoFile(t, galleryManifest))

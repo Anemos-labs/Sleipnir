@@ -381,7 +381,7 @@ func TestCacheStampedeOverAColdPrefix(t *testing.T) {
 	})
 
 	t.Run("a request launched at the first streamed byte reads the entry", func(t *testing.T) {
-		// This is the contract the swarm's warm gate relies on: EvStart from the
+		// This is the contract a cache warm-up relies on: EvStart from the
 		// adapter means "entries written by this request are now readable". The
 		// follower is sent from inside the primer's EvStart callback, so it starts
 		// after the first byte by construction, while the primer is still streaming:
@@ -592,7 +592,7 @@ func newLoop(t *testing.T, mcfg mock.AnthropicConfig, cfg anthropic.Config, mode
 }
 
 func (a *loopAgent) hotText(round int) string {
-	return fmt.Sprintf("board view %d: %s", round, big(150, "tasks"))
+	return fmt.Sprintf("live view %d: %s", round, big(150, "tasks"))
 }
 
 // step renders and sends the next request the way kv would: the persistent thread

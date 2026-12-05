@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
@@ -13,6 +14,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/shellparse"
+	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
 // allowFlag is --allow: rules that need no question in this run. A run that nobody is there to answer (a script, CI, a cron job)
@@ -71,6 +73,9 @@ var harmless = map[string]bool{
 var interpreters = map[string]bool{"python": true, "python3": true, "node": true, "ruby": true, "perl": true, "php": true, "bash": true, "sh": true, "zsh": true}
 var neverSuggested = map[string]bool{"sudo": true, "doas": true, "rm": true, "curl": true, "wget": true, "ssh": true, "scp": true, "xargs": true, "eval": true, "dd": true, "chmod": true, "chown": true}
 
+// plainPattern is what a suggested rule's program and subcommand may be made of: words of letters, digits and ._/+@=- only.
+var plainPattern = regexp.MustCompile(`^[A-Za-z0-9._/+@=-]+( [A-Za-z0-9._/+@=-]+)?$`)
+
 // suggestAllow is the rules that would let a refused command run: one for each program in it that is not harmless, naming the
 // subcommand of the tools that have them (go test, cargo build). A command that cannot be read gets none.
 func suggestAllow(command string) []string {
@@ -93,6 +98,9 @@ func suggestAllow(command string) []string {
 			continue
 		} else if subcommandTools[prog] && len(c.Args) > 0 && !strings.HasPrefix(c.Args[0], "-") {
 			pattern += " " + c.Args[0]
+		}
+		if !plainPattern.MatchString(pattern) {
+			continue // a rule is printed to be pasted into a shell: a name with quotes, controls or spaces of its own gets none
 		}
 		rule := "Bash(" + pattern + ":*)"
 		if !seen[rule] {
@@ -143,9 +151,10 @@ func printRefusals(w io.Writer, refused []session.RefusedCommand, cwd string) {
 		what := ""
 		if r.Path != "" {
 			edits = true
-			what = "edit " + relativeTo(r.Path, cwd)
+			what = "edit " + tools.EscapeForTerminal(relativeTo(r.Path, cwd))
 		} else {
-			what = strings.Join(strings.Fields(r.Command), " ")
+			// the command is the model's: what would steer the terminal (an escape, a control) is shown, not sent
+			what = tools.EscapeForTerminal(strings.Join(strings.Fields(r.Command), " "))
 			if len(what) > 100 {
 				what = what[:99] + "…"
 			}

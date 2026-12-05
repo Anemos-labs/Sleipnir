@@ -67,7 +67,7 @@ func TestHarvestReplaysTheRequestOfAFailedCall(t *testing.T) {
 		t.Fatalf("%d cases: %+v", len(cs), cs)
 	}
 	c := cs[0]
-	if c.Role != "solo" || c.Prompt == nil || !strings.Contains(c.Source, "request") || !strings.Contains(c.Failure, "missing.go") {
+	if c.Role != Main || c.Prompt == nil || !strings.Contains(c.Source, "request") || !strings.Contains(c.Failure, "missing.go") {
 		t.Fatalf("case %+v", c)
 	}
 	if err := validate(cs); err != nil {
@@ -93,7 +93,7 @@ func TestHarvestReplaysTheRequestOfAFailedCall(t *testing.T) {
 }
 
 func TestRoleOfAgent(t *testing.T) {
-	for id, want := range map[string]string{"mgr": "manager", "main": "solo", "be-1": "be", "fe-12": "fe", "judge": "judge"} {
+	for id, want := range map[string]string{"": "main", "main": "main", "scout-1": "scout", "fix-the-parser-12": "fix-the-parser", "-3": "-3", "judge": "judge"} {
 		if got := roleOfAgent(id); got != want {
 			t.Errorf("%s: %s", id, got)
 		}

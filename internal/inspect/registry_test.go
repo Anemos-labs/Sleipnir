@@ -15,7 +15,7 @@ func sessionTree(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	mk := func(rel string, seed int64) {
-		writeSynth(t, filepath.Join(root, filepath.FromSlash(rel)), synthCfg{Seed: seed, Workers: 1, Steps: 10, Session: "s-" + filepath.Base(rel)})
+		writeSynth(t, filepath.Join(root, filepath.FromSlash(rel)), synthCfg{Seed: seed, Children: 1, Steps: 10, Session: "s-" + filepath.Base(rel)})
 	}
 	mk("r001/taskA/0", 1)
 	mk("r001/taskA/1", 2)
@@ -32,7 +32,7 @@ func sessionTree(t *testing.T) string {
 	}
 	// A symlinked directory and a symlinked log are not followed.
 	outside := t.TempDir()
-	writeSynth(t, outside, synthCfg{Seed: 9, Workers: 1, Steps: 5})
+	writeSynth(t, outside, synthCfg{Seed: 9, Children: 1, Steps: 5})
 	if err := os.Symlink(outside, filepath.Join(root, "linkdir")); err == nil {
 		if err := os.MkdirAll(filepath.Join(root, "linklog"), 0o755); err != nil {
 			t.Fatal(err)
@@ -109,7 +109,7 @@ func TestOpenSessionMatchesOnlyDiscoveredIDs(t *testing.T) {
 }
 
 func TestEntryLoadsInTheBackgroundAndProgressIsReported(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 2, Steps: 40})
+	dir, _ := synthDir(t, synthCfg{Children: 2, Steps: 40})
 	reg, err := newRegistry(dir, Options{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -145,7 +145,7 @@ func TestLoadedSessionsAreBoundedInMultiSessionMode(t *testing.T) {
 	root := t.TempDir()
 	n := maxLoaded + 4
 	for i := 0; i < n; i++ {
-		writeSynth(t, filepath.Join(root, "s"+string(rune('a'+i))), synthCfg{Seed: int64(i + 1), Workers: 0, MgrSteps: 3, Steps: 3})
+		writeSynth(t, filepath.Join(root, "s"+string(rune('a'+i))), synthCfg{Seed: int64(i + 1), Children: 0, MainSteps: 3, Steps: 3})
 	}
 	reg, err := newRegistry(root, Options{}, nil)
 	if err != nil {
@@ -184,7 +184,7 @@ func TestLoadedSessionsAreBoundedInMultiSessionMode(t *testing.T) {
 func TestSessionListOrdersLiveFirstThenNewest(t *testing.T) {
 	root := t.TempDir()
 	for _, n := range []string{"old", "new", "live"} {
-		writeSynth(t, filepath.Join(root, n), synthCfg{Workers: 0, MgrSteps: 2, Steps: 2, Session: n})
+		writeSynth(t, filepath.Join(root, n), synthCfg{Children: 0, MainSteps: 2, Steps: 2, Session: n})
 	}
 	now := time.Now()
 	for n, age := range map[string]time.Duration{"old": 3 * time.Hour, "new": time.Hour, "live": time.Second} {
@@ -209,7 +209,7 @@ func TestSessionListOrdersLiveFirstThenNewest(t *testing.T) {
 func TestRolloutEpisodesAreShownInTheList(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "task1", "0")
-	writeSynth(t, dir, synthCfg{Workers: 0, MgrSteps: 2, Steps: 2})
+	writeSynth(t, dir, synthCfg{Children: 0, MainSteps: 2, Steps: 2})
 	ep := `{"id":"task1/0","task_id":"task1","sample":0,"outcome":{"verifier":{"pass":false,"score":0.2}},"reward":{"total":-0.1},"flags":["budget_exceeded"]}`
 	if err := os.WriteFile(filepath.Join(dir, "episode.json"), []byte(ep), 0o600); err != nil {
 		t.Fatal(err)
@@ -244,7 +244,7 @@ func TestASymlinkedRootIsResolved(t *testing.T) {
 }
 
 func TestAFailedLoadIsRetriedLater(t *testing.T) {
-	dir, _ := synthDir(t, synthCfg{Workers: 0, MgrSteps: 2, Steps: 2})
+	dir, _ := synthDir(t, synthCfg{Children: 0, MainSteps: 2, Steps: 2})
 	reg, err := newRegistry(dir, Options{}, nil)
 	if err != nil {
 		t.Fatal(err)

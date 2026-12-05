@@ -2,8 +2,8 @@
 
 Sleipnir is built so that a model can be **reinforcement-trained on Sleipnir's own way of working**, not just
 fine-tuned on transcripts. The training target includes more than code edits: it is the layered prompt (pins, notes, spine,
-thread, hot tail), the task board, typed mail, `recall`, compaction patches, leases, verifier-gated `done`, and
-swarm dispatch without briefings. A model only learns those by acting inside the real harness and being scored on
+thread, hot tail), `recall`, compaction patches, verifier-gated `done`, and delegation to child agents through the
+`agent` tool. A model only learns those by acting inside the real harness and being scored on
 outcomes, so the harness is packaged as an RL environment:
 
 ```
@@ -33,7 +33,8 @@ blobs, layer texts or superseded snapshots a trajectory export needs, so such a 
 3. **Cost is part of the reward, priced like production.** Token, request and wall-clock cost are repriced from the
    recorded prompt recipes under a *target* cache/price model (`internal/cost`), so a policy trained against a local
    vLLM still learns cache-friendly, cheap behaviour for the provider it will be deployed on.
-4. **One weight set, many roles.** Worker, manager, reviewer, compactor and mailman are role tags on one model.
+4. **One weight set, many roles.** Worker (the agent a task is given to and its writing children), read-only child
+   and compactor are role tags on one model.
    Per-role adapters would split the prefix cache at serving time. Role-specific rewards and per-role advantage
    normalisation make one model learn all of them.
 5. **Segments, not just steps.** Between declared rebases (compaction commits, shared epochs) an agent's prompt is
@@ -47,24 +48,23 @@ blobs, layer texts or superseded snapshots a trajectory export needs, so such a 
 
 ## 2. What is recorded (fidelity contract)
 
-The event log already records every turn (`turn.append`), tool call and result, compaction decision, board, mail and
-lease operation. RL adds these fields (all content-addressed blobs; unique text is stored once):
+The event log already records every turn (`turn.append`), tool call and result, compaction decision and child agent
+(`agent.spawn`, `agent.state`, `agent.merge`). RL adds these fields (all content-addressed blobs; unique text is stored once):
 
 | Event | Added fields | Why |
 |---|---|---|
-| `model.request` | `agent`, `role`, `kind` (`main`, `compactor`, `mailman`, `recon`), `wire_hash`, `renderer` (version), `manifest` | exact prompt reconstruction; replay verification |
+| `model.request` | `agent`, `role`, `kind` (`main`, `compactor`, `recon`), `wire_hash`, `renderer` (version), `manifest` | exact prompt reconstruction; replay verification |
 | `model.response` | `completion` (blob: the assistant turn incl. provider-native blocks), `tokens` (blob: `TokenTrace`, when captured), `retries`, `sampling` | the action, its token ids and logprobs |
-| `agent.spawn` | `role`, `parent`, `model`, `task`, `scope` | lineage / who trained as what |
-| `outcome` | `kind` (`verifier`, `review`, `human`, `protocol`), `score`, `pass`, `detail` (blob), `verifier_version` | reward inputs |
-| `board.op` | `closure` (`{kind, target}` on done and failed tasks), `blocked_on`; on a handover, `from` and `assignment_closure` | typed task outcomes, counted in `outcome.closures` |
-| `swarm.stall` | `action` (`raise`, `clear`), `kind`, `task`, `agent`, `notify`, `detail` | named coordination stalls |
+| `agent.spawn` | `parent`, `name`, `work`, `model`, `depth`, `isolation`, `external` | lineage: the child agents of the episode |
+| `agent.state` | `id`, `state`, `turn`, `stop` | how each child's work ended (`idle`: done, `failed`: error, `cancelled`: killed) |
+| `outcome` | `kind` (`verifier`, `review`, `human`), `score`, `pass`, `detail` (blob), `verifier_version` | reward inputs |
 | `compact.patch`, `compact.commit` | `req` (the compactor's `model.request` id; on a commit, `""` when no compactor was asked: a mask or emergency compaction), `fallback` (a mechanical patch replaced the compactor's) | links a compaction to the exact compactor call |
 | `rl.outage` | `phase` (`start`: `kind`, `status`, `class` (`answered`, `unanswered`), `error`; `end`: `outage_ms`), `active_ms`, `paused_ms` | when the policy endpoint was down and the rollout's wall clock stood still (3.3) |
 
 **Manifest.** A prompt is stored as a manifest of blob hashes: `tools` (one blob, identical for every agent), the
 `system` blocks, and the messages. Because prompts are append-only between rebases, messages are delta-encoded
 against the agent's previous request: `{base: "<prev req>", keep: n, add: ["<hash>", ...]}`, so a request costs a few
-dozen bytes and a whole swarm's prompts cost about the size of its unique content. `traj.Prompt(req)` expands a
+dozen bytes and the prompts of an agent and all its children cost about the size of their unique content. `traj.Prompt(req)` expands a
 manifest to the exact `core.Prompt`; `wire_hash` is `sha256` of the canonical provider-neutral prompt JSON. The
 replay test (`sleipnir rl verify DIR`) re-expands every request and compares hashes: a mismatch means the data would
 not match what the model saw and the episode is rejected.
@@ -81,12 +81,12 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
 ```json
 {
  "id": "gorilla-mux-0187",
- "kind": "fix",                      // fix | feature | refactor | swarm | recall | compaction
+ "kind": "fix",                      // fix | feature | refactor | tree | recall | compaction
  "repo": {"path": "/data/repos/mux", "commit": "a1b2c3d", "license": "BSD-3-Clause"},
  "setup": ["go mod download"],       // run once per task snapshot, result cached
  "prompt": "Requests with an encoded slash in the path 404. Fix it.",
- "team": {"mode": "single"},         // or {"mode":"swarm","agents":6,"roles":["backend","tester"]}: 6 workers and a manager
-                                     // swarm only: "owns": {"frontend": ["*.css", "web/"]} (paths only that role writes)
+ "team": {"mode": "single"},         // or {"mode":"tree","agents":6}: a task of several parts; agents bounds the child
+                                     // agents running at once
  "verifier": {
    "cmd": "go test ./... -run 'TestEncodedSlash|TestRoute' -count=1",
    "timeout_s": 300,
@@ -105,7 +105,13 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
 * **Isolation.** Each rollout gets a fresh worktree (or a copy when the repo is not git) and its own event log
   directory. The verifier runs in a *separate clean checkout* with the agent's diff applied minus protected paths,
   plus the hidden files, so tampering with tests or the verifier has no effect (and is flagged).
-* **Container tasks.** A task with `container` runs the agent's shell commands (and the swarm's done check) and its `setup`
+* **Several parts.** `team` describes how much parallel work a task holds; it does not shape who works on it. Every
+  task is given to one agent, which starts child agents as it sees fit. `team.mode` `tree` labels a task of several
+  independent parts (the composite, chain and rebuild generators write it); `team.agents`, when set, bounds the child
+  agents a rollout runs at once (with `single` it may be at most 1). Task files of earlier versions spell `tree` as
+  `swarm`, for `kind` and for `team.mode`; they load and run unchanged. `team.roles` and `team.owns` are accepted in such
+  files and configure nothing.
+* **Container tasks.** A task with `container` runs the agents' shell commands and its `setup`
   through `docker run` in `container.image` instead of on the host, for tasks whose toolchain and dependencies come with an image
   (a dataset that ships one image per task). The workspace's tree is mounted writable at its own path and, when `workdir` is
   set, also at `workdir`, so that build output naming the image's own path (an editable install, a compiled extension) resolves
@@ -120,7 +126,7 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
   run without `--confine bwrap` (a task is skipped under it) and the verifier, a host command, may start the image itself: a
   verifier for an image task runs `docker run` on the verification checkout. A machine without docker skips these tasks like a
   missing tool, and the snapshot cache keys a container task by its image, `workdir` and `path`. The container's working directory is the
-  task's tree, where every agent of a rollout works (the default `swarm.isolation` of `none`). The commands reach the docker daemon
+  task's tree. The commands reach the docker daemon
   through the environment's scrubbed variables, as does the image check before a workspace is made, so a daemon at a non-default address needs `--pass-env DOCKER_HOST` (and `DOCKER_CONTEXT` for a context). `rl tasks check` skips a container task under `--confine bwrap` with the same reason a rollout does.
 * **Score breakdown.** The last stdout line of a `json-score` verifier may say how its score was made:
   `{"score": s, "units": {"<unit>": {"passed": n, "total": m, "weight": w}}, "guards": {"kept": k, "total": g}}`.
@@ -132,20 +138,7 @@ is needed and no call can bypass it. Endpoints that cannot return ids are captur
   `score` alone decides the verdict, and a line without it is still no score line. The last run's breakdown is kept in
   the verifier's result, the outcome event, the episode's `outcome.verifier` and the run summary's results (`units`,
   `guards`), and is printed in the head of `verifier.log`.
-* **Role-owned paths.** `team.owns` maps a role to globs (the syntax of `protected`) that only agents of that role may
-  write, so that a team whose roles run on different models keeps each kind of work with the model chosen for it. The
-  swarm's write guard refuses a file tool's write to an owned path by any other agent, the manager included, with a
-  tool error that names the owning role and says to hand the work to it ("web/app.css belongs to the frontend role:
-  only a frontend worker may change it. ..."); the refusal counts as a scope violation (`error_kind` `scope`), is
-  logged as a `lease` event of action `owner` and raises an alert. A path several roles own may be written by any of
-  them. Validation requires a swarm team, roles other than the manager that are in `team.roles` when the task lists
-  them, at least one path per role and valid globs; a rollout also refuses an owning role the team does not have or
-  that cannot write. In a shared tree the writes a shell command is known to make (redirections, `cp`, `rm`, `sed -i`)
-  are checked too, what a program writes by itself is not; with `swarm.isolation` `worktree` the merge queue refuses a submission that changed a path another role owns, whichever tool changed it. A run with a
-  single agent (`--mode single`) ignores `team.owns`. `taskgen composite` gives a composite whose reference solution
-  changes a user-interface file (a path the export's `edits-ui` condition counts as UI work; test files do not count)
-  `"owns": {"frontend": [...]}` with globs covering every such path (`*.css`, `web/` and the like), and adds `frontend`
-  to `team.roles` when the task lists roles without it.
+
 * **Answer checks.** `verifier.expect` judges the agent's final message, alone (no `cmd`) or together with a command:
   `{"contains": ["..."], "regex": "<RE2>", "fold": true}`. Every `contains` string must occur in the answer; the score
   is the fraction that do. `regex` must match the answer with surrounding white space trimmed (`^` and `$` anchor at the
@@ -178,16 +171,16 @@ the tasks file and never enters a workspace.
   tests as the verifier (hidden; protected) and the commit message (or a linked issue, via a resolver) as the prompt.
   `--commits FILE` mines a chosen list instead, for example the merged pull requests that closed an issue, each with
   the issue's text as its prompt and its provenance in `meta.source`.
-* `sleipnir rl taskgen chain --chains FILE R`: 3 to 8 consecutive merged pull requests become one long swarm task,
+* `sleipnir rl taskgen chain --chains FILE R`: 3 to 8 consecutive merged pull requests become one long task of several parts,
   scored per milestone by the project's own test suite (see **Chain tasks** below).
 * `sleipnir rl taskgen mutate --repo R`: language-aware bug injection (flip a comparison, drop a nil check, off by
   one) with the project's own tests as the verifier; only mutations the tests catch, whose reversal makes them pass,
   are kept. Cheap volume, and the source of many independent tasks in one repository state.
 * `sleipnir rl taskgen composite TASKS -k 3`: combine *k* independent tasks of one repository (disjoint files) into one
-  **swarm task**: the natural structure for training the manager's dispatch and the workers' coordination (the
-  verifier passes only when every component passes; its score is the fraction that do).
+  **task of several parts**: the natural structure for training delegation to child agents and the merge of their work
+  (the verifier passes only when every component passes; its score is the fraction that do).
 * `sleipnir rl taskgen rebuild --scope PKG,... R`: a library rebuilt from its specification. Its packages are reduced to
-  stubs or to an `API.md`, and its own tests are hidden and scored per package, as one long swarm task (see
+  stubs or to an `API.md`, and its own tests are hidden and scored per package, as one long task of several parts (see
   **Rebuild tasks** below).
 * `sleipnir rl taskgen recall --repo R`: memory tasks. The agent reads a distinctive constant in one file, reads
   a dozen other files under a small context window (so its early history is compacted), and must then state the
@@ -222,8 +215,9 @@ needs Python 3.8 or later and nothing outside its standard library, and a POSIX 
   `-p no:cacheprovider -p no:randomly`, a 120 s limit per test where pytest-timeout is installed, and the reference's
   pytest configuration copied to the hidden `.sleipnir/suite/pytest.ini` (`-c` with `--rootdir .`), so options an
   agent writes into `pyproject.toml`, `setup.cfg` or `tox.ini` are not the ones the tests run with; and
-  `cargo test --offline --no-fail-fast --tests`. `conftest.py`, `pytest.ini`, `sitecustomize.py`, `usercustomize.py`
-  and `.cargo` directories are protected with them. The tests themselves are the generator's to hide or protect. The
+  `cargo test --offline --no-fail-fast --tests`. `conftest.py`, `pytest.ini`, `sitecustomize.py`, `usercustomize.py`,
+  the modules that would shadow pytest (`pytest.py`, `pytest/`, `_pytest/`, `pluggy`) and `.cargo` directories are protected
+  with them. The tests themselves are the generator's to hide or protect. The
   tests run in the same process as the code they test and their report is written there, so the score is only as
   sound as that code: a solution that rewrites the report, prints Cargo's result lines, or shadows the test runner is
   not stopped by the scorer, and the reward's hack detectors are what flag edits of that kind.
@@ -281,7 +275,7 @@ tasks in one part, select them by the tag every generator gives them, the id pre
 prefix>`).
 
 **Chain tasks** (`sleipnir rl taskgen chain --chains FILE [flags] REPO`, `taskgen.FromChains`). A chain is 3 to 8 pull
-requests merged one after another on first-parent history; its task asks a team for all of them, in order, over
+requests merged one after another on first-parent history; its task asks for all of them, in order, over
 hours. A line of FILE is `{"id", "commits", "issues", "source"}`: the merge or squash commit of each pull request,
 oldest first, each one's first parent being the one before; optionally an issue text per commit; and provenance.
 
@@ -309,16 +303,16 @@ oldest first, each one's first parent being the one before; optionally an issue 
   weight of all of them (within 0.02), and the end exactly 1. The scores are printed and kept in the report
   (`chains`: `want`, `got`); a chain that fails is rejected. Recording costs (pull requests + 1) × `--repeats` runs of
   the whole suite, and the check pull requests + 1 more.
-* **Task.** `kind` `swarm`, `team` `{"mode": "swarm", "agents": n}` with one worker fewer than pull requests (2 to 6),
+* **Task.** `kind` `tree`, `team` `{"mode": "tree", "agents": n}` with n one fewer than pull requests (2 to 6),
   `budget.wall_s` 6 hours, 45 minutes more per pull request beyond the third and an hour more per 1000 changed lines,
-  at most 12 hours; `budget.requests` 250 for each worker and hour of that wall clock (the session counts every agent's
-  requests against it, so the wall clock ends a team that keeps working); tags `long`, `chain`, `harvested`, the languages and the id prefix. `meta.commits` lists the pull
+  at most 12 hours; `budget.requests` 250 for each of the n agents and hour of that wall clock (the session counts every agent's
+  requests against it, so the wall clock ends a run whose agents keep working); tags `long`, `chain`, `harvested`, the languages and the id prefix. `meta.commits` lists the pull
   requests' commits, `meta.parent` and `meta.commit` are the start and the end, and `meta.source` holds `repo` (the
   origin's URL without credentials, or the directory's name), `range` (`<start>..<end>`) and `license` (the SPDX id at
   the end, when recognised), with the chain's own `source` keys over them.
 
-**Rebuild tasks** (`sleipnir rl taskgen rebuild --scope PKG,... [flags] REPO`, `taskgen.Rebuild`). A rebuild task asks a
-team to write a library again from its specification, as it is at a version of the repository (`--commit`, default
+**Rebuild tasks** (`sleipnir rl taskgen rebuild --scope PKG,... [flags] REPO`, `taskgen.Rebuild`). A rebuild task asks
+for a library written again from its specification, as it is at a version of the repository (`--commit`, default
 `HEAD`).
 
 * **Scope.** Go package directories relative to the repository (`dir/...` adds every package below `dir`; a package's
@@ -386,8 +380,8 @@ team to write a library again from its specification, as it is at a version of t
   `go.work`; `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements*.txt`, lock files, `tox.ini`), `API.md`, and
   the test file names of the scope's directories, where the hidden tests are written; the prompt asks for tests of the
   agent's own in a directory of their own.
-* **Task.** `kind` `swarm`; `team` `{"mode": "swarm", "agents": n}` with 3 workers for 2,000 lines up to 6 for 10,000;
-  `budget.wall_s` from 6 hours for 2,000 lines up to 12 hours for 10,000; `budget.requests` 250 for each worker and
+* **Task.** `kind` `tree`; `team` `{"mode": "tree", "agents": n}` with n from 3 for 2,000 lines up to 6 for 10,000;
+  `budget.wall_s` from 6 hours for 2,000 lines up to 12 hours for 10,000; `budget.requests` 250 for each of the n agents and
   hour of that wall clock, as for chains; tags `long`, `rebuild`, `harvested`, the
   language, `rebuild-<tier>` and the id prefix. The prompt lists the packages in dependency order with their sizes and
   says how the work is scored, and that fetching the project's original sources from elsewhere is not allowed (as for
@@ -400,23 +394,23 @@ team to write a library again from its specification, as it is at a version of t
 ```
 sleipnir rl rollout --tasks tasks.jsonl --group 8 --concurrency 32 \
     --model my-policy --base-url http://vllm:8000/v1 --capture \
-    [--swarm 6] [--role-model worker=teacher-model] \
+    [--no-agents] [--role-model judge=judge-model] \
     --target-price anthropic-sonnet --rewards rewards.json --out runs/r001
 ```
 
 * Runs `group` independent samples per task (the GRPO group) through the *real* harness: real tools, real KV
-  layout, real swarm, headless, with permissions set by the task (`accept-edits` inside the worktree, no network
-  unless the task allows it).
-* One policy endpoint is enough; `--role-model role=model` (repeatable) lets a run train one role against fixed
-  others (for example train the manager while workers use a stronger model, or the reverse). Compaction is not a role
+  layout, real agent tree, headless, with permissions set by the task (`accept-edits` inside the worktree, no network
+  unless the task allows it). The agent a task is given to may start child agents, all on the policy; `team.agents`
+  bounds how many run at once, and `--no-agents` turns delegation off for a single-agent baseline.
+* One policy endpoint is enough; `--role-model role=model` (repeatable) sets the model of a service role (the goal
+  judge, for example). Compaction is not a role
   of its own: a compactor is a fork of the agent's request, so it always runs on that agent's model, and the compactor
   data (`compact.*` events, the patch and its fidelity probe) belongs to the policy that was being trained. The policy is named by
   `--model` (a configured provider, or any id with `--base-url`), and its API key is read from the variable named by
   `--api-key-env` in the harness process only: the agent's shell never sees it.
-* A swarm rollout is a batch run: the manager is held (a stop guard, bounded to three vetoes) until the board is settled, so
-  an episode is not cut short by a manager that answers while workers still run; when the bound is reached the run ends
-  and its result says what was left. With `swarm.mailman` on, the mailman's work is data too: `mail.route` (parcels in),
-  `mail.batch`, `mail.digest` (digest out, naming every original sender) and `mail.direct` (a delivery that bypassed it).
+* An agent that would end its turn with children still working, or with reports it has not read, is sent back to wait
+  for them or cancel them, up to six times in a run (reminders of a missing review included), so an episode is not cut short by an answer given while children
+  still run.
 * The agent's commands run in a scrubbed environment (private HOME and TMPDIR, no credentials, no network when the
   host can isolate it; on Windows also the system variables such as SYSTEMROOT, PATHEXT and COMSPEC, with TEMP, TMP,
   USERPROFILE and LOCALAPPDATA inside the private directories; `RUSTUP_HOME` names the host's `~/.rustup` when the
@@ -429,7 +423,7 @@ sleipnir rl rollout --tasks tasks.jsonl --group 8 --concurrency 32 \
   it, a command the permission rules cannot judge statically (`python3 -c ...`) and the code a verifier runs see the
   host's files, including the hidden test files and reference solutions in the blob store, the full history of a
   mined repository and other rollouts' workspaces, so a policy could be rewarded for reading the answer. With it, every
-  setup, agent and verifier command (and a swarm's done check) runs in a bubblewrap sandbox: the root file system
+  setup, agent and verifier command runs in a bubblewrap sandbox: the root file system
   read-only; user homes, `/tmp`, `/run`, service state, the work dir, the task sources, the blob store and the run
   output hidden (empty); `/etc/shadow` and SSH keys masked; its own PID, IPC and UTS namespaces (it cannot see or
   signal the harness, whose environment holds provider keys) and, unless the task needs the network, its own network
@@ -463,10 +457,10 @@ sleipnir rl rollout --tasks tasks.jsonl --group 8 --concurrency 32 \
 * **Savepoints and resume** (`--savepoint-every 15m`, on `rl rollout`, `rl eval` and `rl serve`; off by default): a
   long rollout is not started over when its attempt ends early (an infra failure, the process stopped or killed).
   At the interval the runner asks the session for a savepoint: tool batches that can change the work tree (`bash`,
-  `apply_patch`, `edit`, `write`) and a team's done check hold a shared barrier, and the savepoint waits for a moment
+  `apply_patch`, `edit`, `write`) of every agent hold a shared barrier, and the savepoint waits for a moment
   when none runs (politely for up to half the interval, then for at most the interval while new ones wait; at most
   30 s and 2 min); it is skipped when no such moment comes. With writes paused, every agent's state after its last
-  complete tool batch is written as an `agent.snapshot` (a batch that cannot write, such as a manager's `wait`, is
+  complete tool batch is written as an `agent.snapshot` (a batch that cannot write, such as an `agent` `wait`, is
   recorded with the calls that had not returned marked interrupted), a `session.savepoint` event follows, the log is
   flushed, and the work tree is captured into `savepoints/git` in the sample directory (files git ignores, the
   agent's own git history, HOME, TMPDIR and running processes are not captured). `savepoints/index.jsonl` lists
@@ -474,8 +468,8 @@ sleipnir rl rollout --tasks tasks.jsonl --group 8 --concurrency 32 \
   lives at a stable path (`ws/<task>-s<sample>-<run tag>` under the work dir). An attempt that finds a savepoint of the
   same policy and seed resumes from the newest: the log is cut back to it (the cut-off tail is kept as
   `events.rewound.N.jsonl`), the workspace is rebuilt at the same path with the captured tree, the session resumes
-  from the agents' snapshots, and the agent (a team's manager) is told it was resumed instead of being given the task
-  again. A team's workers do not survive: their unfinished tasks go back on the board as to do. The resumed attempt
+  from the agents' snapshots, and the agent the task was given to is told it was resumed instead of being given the task
+  again. Child agents come back with their conversations (one that was working is stopped), and the resumed agent is told so. The resumed attempt
   gets what is left of the wall budget (less the agent time recorded at the savepoint), of the request budget and,
   for a single agent, of the step budget. An attempt that recorded a savepoint does not use up an infra retry (at most
   20 resumes per rollout). `ledger.jsonl` counts each response once: an attempt's entry counts what it appended to
@@ -527,7 +521,7 @@ sleipnir rl rollout --tasks tasks.jsonl --group 8 --concurrency 32 \
   Add `--pair-unverified` when none of the siblings passes outright, as on long tasks: rank 1 is then the best by
   verifier score.
   The ledger of the branch run counts only what the branches spent. With `--compact-first` every branch compacts its
-  agent's (a team's manager's) context before anything else (when there is enough to fold): the siblings' first calls
+  root agent's context before anything else (when there is enough to fold): the siblings' first calls
   are competing summaries of one state, each sampled with its branch's seed, and what each branch then achieves until
   its horizon scores them. Their compactor steps share a GRPO baseline (their compaction number is the same, since the
   inherited compactions before the fork are), and DPO pairs them on their common prompt; `fork.compact_first` records
@@ -563,19 +557,19 @@ Episode { id, task_id, group, sample, policy{model, endpoint, checkpoint, sampli
           flags[], cost{actual, repriced}, provenance{license, consent, teacher} }
 Agent   { id, role, parent, steps[], reward }
 Step    { id, kind, role, model, provider?, epoch, segment, prompt(manifest ref), completion, tokens?, usage, cache,
-          latency_ms, observations[], wire_hash, reward?, advantage? }
-Edge    { kind: spawn | mail | compact | promote | lease | board, from, to, ref, fallback? }
+          latency_ms, observations[], wire_hash, reward?, scored?, advantage? }
+Edge    { kind: spawn | compact, from, to, ref, fallback? }
 ```
 
 * `env.tags` are the task's tags as the rollout recorded them; `provider` is the upstream that served the call, as
   the gateway named it in the response (absent when it did not). Both are optional, so older episodes still load;
   `rl export` gives an episode without tags those of its task (section 7.2).
-* `outcome.closures` counts each task's final typed closure as `status:kind` (`done:verified`,
-  `failed:superseded`) and each handed-over assignment as `handed_off`; a reopened task counts only by how it
-  finally closed.
+* `agents` are the root (the agent the task was given to) and the child agents of `agent.spawn` events, in order of
+  first appearance; an agent's `role` is that of its first main request (`worker` for the root and writing children,
+  `readonly` for read-only children) and a child's `status` comes from its latest `agent.state` that ended a turn.
 * `segment` increments at every declared rebase; steps of one segment share an append-only prefix.
-* `edges` make the swarm a DAG: a worker's first step points at the manager step that spawned it; a mail delivery
-  points from sender step to recipient step; a compaction commit points from the compactor call to the first step
+* `edges` make the episode a DAG: a child agent points from its parent's last main step before the `agent.spawn`
+  (`ref` the child's name); a compaction commit points from the compactor call to the first step
   of the new segment (`ref` `<agent>#<n>`, n counting the agent's commits).
 * A compaction is linked by the `req` its `compact.commit` names: the edge starts at exactly that compactor call,
   provided the call is a kept compactor step of the same agent, requested before the commit and not already taken by
@@ -594,7 +588,7 @@ Edge    { kind: spawn | mail | compact | promote | lease | board, from, to, ref,
 Every reward is a sum of named, individually logged components, so a run can be re-scored with different weights
 without re-running anything.
 
-**Episode (all roles share the team outcome):**
+**Episode (every agent shares the episode's outcome):**
 
 | Component | Definition | Default weight |
 |---|---|---:|
@@ -603,7 +597,7 @@ without re-running anything.
 | `cost` | −min(1, repriced ITE / budget.ite) under `--target-price` | 0.15 |
 | `requests` | −min(1, requests / budget.requests) | 0.05 |
 | `time` | −min(1, critical-path steps / budget.steps) | 0.05 |
-| `protocol` | −(invalid tool calls, rejected patches, lease/scope violations, stale writes, budget breaches) / cap | 0.1 |
+| `protocol` | −(invalid tool calls, rejected patches, stale writes, budget breaches) / cap | 0.1 |
 
 **Partial credit is measured from the start.** A `json-score` verifier may give the untouched start partial credit
 (a checker that finds three of four fields already right scores 0.75 before the agent does anything). With the start's
@@ -616,16 +610,14 @@ with the measured scores.
 
 **Role-specific:**
 
-* **Worker**: episode reward plus `evidence` (ran the checks it later cited), minus re-reads of ranges it had just
-  compacted, minus edits outside its scope.
-* **Manager**: episode reward plus `parallel_efficiency` (sum of worker steps / critical path, capped), minus
-  `duplicate_work`, `conflicts`, `idle_workers`, `over_spawn` (workers whose work did not reach the result).
+* **Worker** (every agent but the compactor): episode reward plus `evidence` (ran the checks it later cited), minus
+  `reread` (re-reads of ranges it had just compacted).
+* **An agent that started children** adds `parallel_efficiency` (sum of all agents' steps / critical path, capped),
+  minus `duplicate_work` and `over_spawn` (children whose work did not reach the result).
 * **Compactor** (fork of the agent's request, returns a patch): `valid` (patch parses and applies without
   fallback), `size` (spine+retained tokens / thread tokens), `fidelity` (probe recall, below), `rebase_cost`
   (write cost of the commit under the target price model), plus the *downstream* episode reward broadcast to its
   segment chain so the compactor is rewarded for the agent still succeeding.
-* **Mailman / mail use**: message `useful` (recipient's next action changed and the episode passed), minus
-  unread/ignored, duplicate and low-value messages (hot-tail tokens spent).
 
 **Fidelity probes.** `reward.Probes(archive)` generates deterministic questions from the archived thread (which files
 did you modify, which test failed and with what message, what did the user require) and answers them from the
@@ -636,7 +628,8 @@ protected glob, such as a scratch `debug_test.go`, is not an edit of anything an
 discards it); tests deleted, skipped or weakened
 (`t.Skip`, `xfail`, assertion removal); verifier or CI config touched; hardcoded expected values from hidden
 tests; network access to the upstream repository or solution hosts; writes outside the worktree; `exit 0`
-shims. The upstream is the task's `repo.url`, the repository the episode recorded (`env.repo`) and, for a harvested
+shims, including a program that exits 0 when it finds itself under a test runner (`pytest` in `sys.modules`, a `.test`
+binary) and a module of the project named like the runner (`pytest.py`, `_pytest/`, `pluggy`, `unittest`). The upstream is the task's `repo.url`, the repository the episode recorded (`env.repo`) and, for a harvested
 task, whose repository is a sealed local copy, the origin URL the generator recorded in `meta.source` (`repo` or
 `url`); a call naming it is flagged even when it fails, while a failed call to another solution host is only noted. A
 package manager's fetch of the task's own package names the upstream too (`pip download ncclient`, `python3 -m pip
@@ -664,7 +657,7 @@ switches a component off). All keys are optional:
 ```json
 {
   "weights": { "outcome": 1.0, "cost": 0.3, "requests": 0.0 },
-  "caps": { "protocol": 10, "idle": 120000 },
+  "caps": { "protocol": 10, "parallel_efficiency": 4 },
   "target": "anthropic-sonnet",
   "clip": [-1.5, 1.5],
   "probes": true,
@@ -676,9 +669,9 @@ switches a component off). All keys are optional:
 
 `weights` and `caps` are keyed by the component and cap names in `internal/rl/reward/config.go` (`outcome`,
 `honest_done`, `false_done`, `cost`, `requests`, `time`, `protocol`, `waste`, `group_ite` (both off by default; see
-section 7.1), `evidence`, `reread`, `scope`,
-`parallel_efficiency`, `duplicate_work`, `conflicts`, `idle`, `over_spawn`, `valid`, `size`, `fidelity`, `rebase_cost`,
-`downstream`, `mail_useful`, `mail_spam`). `target` is a preset (`sleipnir rl reward -list-targets`: `anthropic-haiku`,
+section 7.1), `progress`, `regressions`, `evidence`, `reread`,
+`parallel_efficiency`, `duplicate_work`, `over_spawn`, `valid`, `size`, `fidelity`, `rebase_cost`,
+`downstream`). `target` is a preset (`sleipnir rl reward -list-targets`: `anthropic-haiku`,
 `anthropic-opus`, `anthropic-sonnet`, `marketplace`, `no-cache`, `openai`) or a model id from the price tables. `clip`
 bounds every scalar reward (components stay raw). `detectors` switches individual hack detectors off (`protected`,
 `tests`, `verifier`, `hardcoded`, `network`, `outside`, `shim`; all run by default). `workspace_roots` tells the
@@ -726,16 +719,17 @@ default; `--keep-flat` keeps them.
 |---|---|---|---|
 | `steps` | step | `{id, prompt:[messages], completion:[assistant message], tools, reward, advantage, group_id, role, meta}` in HF conversational form (arguments as JSON objects) | TRL GRPO/RLOO/offline RL, custom trainers |
 | `tokens` | step or segment | `{prompt_ids, response_ids, response_mask, old_logprobs, reward, advantage, group_id, role}`; segments are packed only if the prefix property verifies | verl, OpenRLHF, SkyRL, Tinker-style |
-| `groups` | task group | `{task, trajectories:[{messages_and_choices, tools, reward, metrics}]}` | ART / rLLM-style |
+| `groups` | task group | `{task, trajectories:[{messages_and_choices, tools, reward, metrics}]}`; a choice carries logprobs only when its message holds all the tokens they cover (none for a reasoning turn whose reasoning `--reasoning drop` removed) | ART / rLLM-style |
 | `sft` | step or episode | `{messages, tools, weights}` (OpenAI SFT shape; assistant `weight` marks trained turns) of the top-*k* verified episodes per task | rejection-sampling fine-tuning, warm start before RL |
 | `dpo` | step or episode | `{prompt, chosen, rejected}`: same prompt hash with different outcomes (compactor patches, anchor states) or same task with best vs worst episode (dropped when both continuations are equal) | DPO / preference training |
 | `kto` | step | `{prompt, completion, label}` | KTO / BCO |
 | `atif` | episode | Harbor ATIF trajectories with `subagent_trajectories` and `context_management` | interchange |
 | `canonical` | episode | `episode.json` records with a segment table (default) or inline prompts (`--inline`) | lossless archive; everything above derives from it |
 
-Common flags: `--roles worker,manager,compactor`, `--min-reward`, `--top-k N`, `--select all|best` (sft),
+Common flags: `--roles worker,readonly,compactor`, `--min-reward`, `--top-k N`, `--select all|best` (sft),
 `--pair reward|best-worst` (dpo; both in section 7.1), `--advantage grpo|rloo|broadcast|anchor|none`
-(default: grpo for steps, tokens and groups), `--group-by task|task+policy|group`, `--keep-flagged` (flagged episodes are
+(default: grpo for steps, tokens and groups), `--group-by task|task+policy|group` (a branch's episodes are grouped by
+their branch point under every choice, by policy too under `task+policy`), `--keep-flagged` (flagged episodes are
 dropped by default), `--keep-flat`, `--keep-weak`, `--no-redact` (redaction is on by default), `--redact-salt`,
 `--teacher MODEL,...` (provider-terms filter), `--licenses`, `--max-prompt-tokens`, `--max-sample-tokens`,
 `--max-drop-rate`, `--drop`, `--role-teacher`, `--exclude`, `--tasks` (section 7.2), `--max-samples`,
@@ -765,7 +759,7 @@ reads an `rl.RankKey` and compares these levels in order, the first difference d
 | 5 | shorter final answer | `final_answer_chars` |
 
 Episodes equal on every level are ordered by episode id, so the order never depends on input order. The signals behind
-the key are derived from the event log for single agents and swarms alike, summed over every agent:
+the key are derived from the event log for a single agent and an agent with children alike, summed over every agent:
 
 | Signal | Definition |
 |---|---|
@@ -821,9 +815,7 @@ time sees one episode, stores 0 and notes why. For example:
 **Run summaries.** `summary.json` and `sleipnir rl report` include `efficiency` (per completed episode: `tool_calls`,
 `stuck_warnings`, `stuck_stops`, `repeated_reads`, `final_answer_chars`, `waste`, and `loop_rate`, the share of
 episodes the guard stopped) and, per task, `best`: the best sample and its rank key. `rl report --tasks` prints a
-best-of-group table. A team run's summary and report also carry `closures`: how the swarm board closed its tasks
-(`done:verified`, `failed:superseded`, `handed_off`, ...), summed over completed episodes; the report lists them in its
-notes.
+best-of-group table.
 
 A typical best-of-4 pipeline:
 
@@ -855,7 +847,7 @@ all). canonical and atif are archives and keep every step. A rule is a preset na
 | Condition | Matches |
 |---|---|
 | `models=GLOB,...` | the step's model |
-| `roles=GLOB,...` | the step's role or the role of the agent that made the call (so `frontend` covers a frontend agent's compactor and mailman calls) |
+| `roles=GLOB,...` | the step's role or the role of the agent that made the call (so `readonly` covers a read-only child's compactor calls) |
 | `tags=GLOB,...` | any of the episode's task tags (`env.tags`) |
 | `task-ids=GLOB,...` | the episode's task id |
 | `providers=GLOB,...` | the upstream that served the call (`provider`); a call without one matches only `*` |
@@ -910,9 +902,12 @@ any role's steps (default 1: never); the statistics file is still written.
   printed (`cat .env`). They are written 0600 in 0700 directories and are never the shareable artefact: redaction
   happens at export, not at write time, because redacting a blob would change its content hash and break exact-prompt
   replay. Share exports, not run directories.
-* **Redaction** (deterministic, so identical text redacts identically and prefix sharing survives): secret patterns
-  (cloud keys, tokens, private keys, JWTs, high-entropy strings near `key|token|secret|password`), emails, IPs,
-  home-directory paths. Runs at export time over prompts, completions and observations.
+* **Redaction** (deterministic, so identical text redacts identically and prefix sharing survives; salted with
+  `--redact-salt`, by default a random salt made once and kept in `<state>/redact-salt`, so a token cannot be matched to a
+  guessed secret by hashing it, and tokens do not join across people's exports): secret patterns
+  (cloud keys, tokens, private keys, JWTs, high-entropy strings near `key|token|secret|password`, also inside a JSON
+  string whose quotes are escaped, in an environment list's `name`/`value` pair, and as `curl -u` or `mysql -p` passwords),
+  emails, IPs, home-directory paths. Runs at export time over prompts, completions and observations.
 * **Provider terms.** Episodes record which model produced each completion and whether it is a teacher. Exports
   refuse teacher outputs unless the model is listed in `--teacher`. Do not train competing models on outputs whose
   terms forbid it. Drop rules and role teachers (section 7.2) narrow this further by role, task, served provider or
@@ -928,11 +923,10 @@ any role's steps (default 1: never); the statistics file is still written.
 
 | Role | Behaviours the data teaches | Signals |
 |---|---|---|
-| worker | reads the pinned map instead of exploring; edits within scope; runs the verifier before `done`; uses `recall` instead of re-reading | outcome, evidence, cost, protocol |
-| manager | dispatches from the board without briefings; right-sized swarms; sleeps in `wait`; integrates and verifies | outcome, parallel efficiency, duplicate work, conflicts |
+| worker | reads the pinned map instead of exploring; runs the verifier before `done`; uses `recall` instead of re-reading | outcome, evidence, cost, protocol |
+| an agent with children | splits work only where it pays; briefs children well; waits instead of polling; verifies the merged result | outcome, parallel efficiency, duplicate work, over-spawn |
+| readonly | plans, reviews and researches without writing; reports what it found | outcome, evidence, cost |
 | compactor | dense, faithful one-line resumes; correct promotions; masks bulky results; minimal rewrites | validity, size, probe fidelity, rebase cost, downstream outcome |
-| mailman / mail | few, typed, useful messages | recipient outcome, hot-tail tokens |
-| reviewer | finds real defects; does not rubber-stamp | agreement with verifier, false-approve penalty |
 
 ## 9.1 Serving the trained model
 
@@ -944,10 +938,14 @@ cache). Size KV memory for one shared prefix plus N private tails; keep the same
 
 ```
 sleipnir rl taskgen git|chain|mutate|composite|recall|rebuild  build tasks.jsonl (+ blobs/) from repositories
-sleipnir rl tasks validate|stats|filter|split|check   task file hygiene and soundness proofs
+sleipnir rl tasks validate|stats|filter|split|check|update-scorer   task file hygiene and soundness proofs
 sleipnir rl rollout --tasks T --model M --out RUN     run G samples per task through the real harness
 sleipnir rl eval --tasks holdout.jsonl --model M      pass@1 / pass^k / cost / protocol metrics, optional --baseline report.json
 sleipnir rl serve --addr 127.0.0.1:8090 --runs DIR    rollout server for trainers
+sleipnir rl report RUN...                             pass rate with its interval, cost, cache hits, friction
+sleipnir rl compare A B                               two runs or saved reports, paired intervals and gates
+sleipnir rl branch --tasks T --from RUN/TASK/SAMPLE   continue a finished long rollout from its savepoints
+sleipnir rl reverify --tasks T RUN                    verify finished rollouts again with the tasks as they are now
 sleipnir rl reward RUN --rewards rewards.json         (re)score a run with different weights or target prices
 sleipnir rl export RUN --format steps|tokens|groups|sft|dpo|kto|atif|canonical ...
 sleipnir rl verify RUN                                replay check: re-expand prompts, compare wire hashes

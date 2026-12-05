@@ -77,10 +77,6 @@ const (
 	ByCanceled = "canceled"
 	ByClosed   = "closed"
 	ByNobody   = "nobody"
-	// ByManager is the team's manager: a worker's routine question it answered never reaches the bridge, and the translator sends
-	// its ask and answer together from the log's perm.decide; a question the person left unanswered that it answered after the
-	// wait (perm.Config.Fallback) ends with this.
-	ByManager = "manager"
 )
 
 // noAnswer is the decision of a question that ended without an answer: a refusal that the engine words for the model (it turns it
@@ -107,7 +103,7 @@ type Config struct {
 	// question's body; ok is false when it cannot be shown, and the edit is then refused without being asked. Nil shows the path
 	// only.
 	Change func(tab string, r perm.Request) (path, change string, ok bool)
-	// Where renders a directory of a tab as the question shows it (relative to the project, or naming an isolated worker's tree);
+	// Where renders a directory of a tab as the question shows it (relative to the project, or naming a child agent's worktree);
 	// nil shows it relative to the prompter's root.
 	Where func(tab, dir string) string
 	// OnRefused reports a request that was refused without being asked because the question could not be shown whole (a command
@@ -193,10 +189,11 @@ func (b *Bridge) slot(tab string) chan struct{} {
 	return s
 }
 
-// Prompter is the perm.Prompter of one tab. root is the project root (question paths are shown relative to it); describe gives an
-// agent's task and the globs of its scope ("" when it has none); starting reports whether the tab's session is still being made,
-// when questions about the project's own files and its tool servers are refused without being asked.
-func (b *Bridge) Prompter(tab, root string, describe func(agent string) (task, scope string), starting func() bool) perm.Prompter {
+// Prompter is the perm.Prompter of one tab. root is the project root (question paths are shown relative to it); worktree gives the
+// directory of an agent's own worktree as the question shows it ("" for an agent that works in the project's directory); starting
+// reports whether the tab's session is still being made, when questions about the project's own files and its tool servers are
+// refused without being asked.
+func (b *Bridge) Prompter(tab, root string, worktree func(agent string) string, starting func() bool) perm.Prompter {
 	return func(ctx context.Context, r perm.Request) perm.Decision {
 		if (r.Tool == perm.ToolProjectTrust || r.Tool == perm.ToolMCPServer) && starting != nil && starting() {
 			return perm.Decision{Allow: false, Reason: "not asked while the session starts: the New session dialog decides this"}
@@ -213,15 +210,15 @@ func (b *Bridge) Prompter(tab, root string, describe func(agent string) (task, s
 		if err != nil {
 			return perm.Decision{Allow: false, Reason: "no answer: the question could not be given an id"}
 		}
-		var task, scope string
-		if describe != nil {
-			task, scope = describe(r.Agent)
+		var tree string
+		if worktree != nil {
+			tree = worktree(r.Agent)
 		}
 		q := &question{id: id, tab: tab, agent: r.Agent, tests: r.OffersTests,
 			project: r.Tool == perm.ToolProjectTrust || r.Tool == perm.ToolMCPServer,
 			ans:     make(chan perm.Decision, 1), asked: make(chan struct{})}
 		var unshown string
-		q.q, unshown = b.shape(tab, id, root, task, scope, r)
+		q.q, unshown = b.shape(tab, id, root, tree, r)
 		if unshown == "" {
 			unshown = b.fits(q.q)
 		}
@@ -252,14 +249,7 @@ func (b *Bridge) Prompter(tab, root string, describe func(agent string) (task, s
 			return d
 		case <-ctx.Done():
 			by, choice := ByCanceled, 3
-			var settled *perm.Settled
-			switch {
-			case errors.As(context.Cause(ctx), &settled):
-				by = settled.By // the manager answered it for the person who was away
-				if settled.Allow {
-					choice = 1
-				}
-			case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 				by = ByTimeout
 			}
 			if b.resolve(q, noAnswer, wire.Answer{QID: id, Choice: choice, By: by}) {
@@ -527,10 +517,10 @@ func (b *Bridge) Close() {
 
 // ---- shaping a question for the page ----
 
-// agentID is the agent as the page names it: the single agent is the manager's place.
+// agentID is the agent as the page names it: the harness's id, and "main" for a request that names no agent.
 func agentID(a string) string {
-	if a == "" || a == "main" {
-		return "mgr"
+	if a == "" {
+		return "main"
 	}
 	return a
 }
@@ -720,7 +710,7 @@ func mcpCall(r perm.Request) (server, tool, text string, ok bool) {
 
 // shape builds the question the page shows (wire.Question), every field whole; unshown says why it cannot be shown whole (the request
 // is then refused without being asked).
-func (b *Bridge) shape(tab, id, root, task, scope string, r perm.Request) (q wire.Question, unshown string) {
+func (b *Bridge) shape(tab, id, root, tree string, r perm.Request) (q wire.Question, unshown string) {
 	kind := kindOf(r)
 	summary, why := splitWhy(r.Summary)
 	if r.Why != "" {
@@ -760,10 +750,22 @@ func (b *Bridge) shape(tab, id, root, task, scope string, r perm.Request) (q wir
 		}
 		return relDir(root, dir)
 	}
+	// the paths the tool's words and the engine's reason name whole are shown as the question's other paths are: relative to the
+	// project or to the child's copy of it, whose worktree's own path is in the scope
+	for _, p := range r.Paths {
+		if p != "" && (filepath.IsAbs(p) || strings.HasPrefix(p, "/")) { // a slash-rooted path is whole wherever the server runs
+			if shown := strings.TrimSuffix(where(p), "/"); shown != "" && shown != p {
+				if (kind == "edit" || kind == "read" || kind == "other") && !isMCP {
+					cmd = strings.ReplaceAll(cmd, p, shown)
+				}
+				why = strings.ReplaceAll(why, p, shown)
+			}
+		}
+	}
 	cwd := where(r.Cwd)
 	scopeText := "cwd " + cwd
-	if scope != "" {
-		scopeText += " (inside " + agentID(r.Agent) + "'s lease " + scope + ")"
+	if tree != "" {
+		scopeText += " (in " + agentID(r.Agent) + "'s worktree " + tree + ")"
 	}
 	what := r.Remembers
 	if what == "" {
@@ -790,7 +792,7 @@ func (b *Bridge) shape(tab, id, root, task, scope string, r perm.Request) (q wir
 	}{
 		{&q.Cmd, cmdName, cmd, cmdLimit}, {&q.Cwd, "directory", cwd, 4096}, {&q.What, "remembered request", what, maxField},
 		{&q.Rule, "rule", rule, MaxCommand + maxField}, {&q.Why, "reason", why, maxField}, {&q.Scope, "scope", scopeText, maxField},
-		{&q.Task, "task", task, 256}, {&q.Tool, "tool", r.Tool, 256},
+		{&q.Tool, "tool", r.Tool, 256},
 	}
 	for _, f := range fields {
 		v, why := b.showWhole(f.name, f.raw, f.limit)

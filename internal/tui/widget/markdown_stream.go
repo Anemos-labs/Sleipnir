@@ -53,6 +53,18 @@ func (s *MDStream) Append(chunk string) { s.src = append(s.src, chunk...) }
 // Len is the number of bytes appended so far.
 func (s *MDStream) Len() int { return len(s.src) }
 
+// OpenFence is the line that opened a fenced code block that the text so far ends inside, and "" when it ends outside one. A caller
+// that goes on with the text in a new stream (the chat does at a change of width) starts it with this line, so that what follows is
+// still read as code, and its closing fence as the end of it.
+func (s *MDStream) OpenFence() string {
+	_, lines, _, _ := mdSplit(string(s.src))
+	blocks := mdParse(lines, 0)
+	if n := len(blocks); n > 0 && blocks[n-1].fenced && !blocks[n-1].closed && blocks[n-1].lo < len(lines) {
+		return lines[blocks[n-1].lo]
+	}
+	return ""
+}
+
 // Reset forgets the text and everything remembered about it, for reuse by the next message.
 func (s *MDStream) Reset() {
 	s.src, s.done, s.valid = s.src[:0], nil, false

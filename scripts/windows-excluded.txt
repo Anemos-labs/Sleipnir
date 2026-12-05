@@ -20,7 +20,6 @@ internal/rl/harness           # the rollout harness's workspaces are POSIX paths
 internal/rl/traj              # trajectories record POSIX workspace paths
 internal/session              # recon fixtures use POSIX paths and names; runtime tests run in a separate required job
 internal/shellparse           # differential tests against bash
-internal/swarm                # isolation tests compare POSIX paths
 internal/tools/fs             # file modes, symlinks and open-file semantics of POSIX
 internal/web/runner           # starts POSIX commands in their own process group and scans /proc
 internal/web/settings         # POSIX file modes (0600) that Windows does not keep

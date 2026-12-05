@@ -3,14 +3,12 @@ package session_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,8 +25,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // newRepo makes a small Go project under git.
@@ -93,6 +91,8 @@ func opts(t *testing.T, repo string, client *openaichat.Client, model cost.Model
 		Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(),
 		Provider: client, ModelInfo: &model, Model: "mock-1",
 		Mode: perm.ModeBypass, NoWeb: true, TrustProject: true, CaptureTokens: true,
+		// The scripted models of these tests start no reviewer: the review requirement has tests of its own (agents_test.go).
+		Agents: &tree.Policy{Review: tree.ReviewOff},
 	}
 }
 
@@ -294,99 +294,6 @@ func contains(s []string, x string) bool {
 		}
 	}
 	return false
-}
-
-// TestSwarmSessionDispatchesWorkersWithRealTools drives manager + worker through
-// the assembled session: real fs/bash tools, the swarm's board, leases and the
-// shared prefix.
-func TestSwarmSessionDispatchesWorkersWithRealTools(t *testing.T) {
-	repo := newRepo(t)
-	whoRe := regexp.MustCompile(`you: (\S+) \((\w+)\)`)
-	taskRe := regexp.MustCompile(`task (T\d+)`)
-	var mu sync.Mutex
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		mu.Lock()
-		defer mu.Unlock()
-		id, role, tid := "", "", ""
-		for i := len(c.Messages) - 1; i >= 0; i-- {
-			if c.Messages[i].Role != "user" {
-				continue
-			}
-			if m := whoRe.FindStringSubmatch(c.Messages[i].Content); m != nil && id == "" {
-				id, role = m[1], m[2]
-			}
-			if m := taskRe.FindStringSubmatch(c.Messages[i].Content); m != nil && tid == "" {
-				tid = m[1]
-			}
-		}
-		n := assistantTurns(c)
-		if role == "manager" {
-			switch n {
-			case 0:
-				return mock.Reply{Text: "plan", ToolCalls: []mock.ToolCall{
-					call("m1", "task", map[string]any{"action": "create", "title": "Add notes.txt", "role": "backend", "files": []string{"notes.txt"}}),
-					call("m2", "spawn", map[string]any{"role": "backend", "task": "T1"}),
-					call("m3", "wait", map[string]any{"until": []string{"T1"}, "timeout_sec": 20}),
-				}}
-			case 1:
-				return mock.Reply{Text: "accepting", ToolCalls: []mock.ToolCall{call("m4", "task", map[string]any{"action": "accept", "id": "T1"})}}
-			}
-			return mock.Reply{Text: "all done: notes.txt added"}
-		}
-		switch n {
-		case 0:
-			return mock.Reply{Text: "on it", ToolCalls: []mock.ToolCall{call("w1", "write", map[string]any{"path": "notes.txt", "content": "written by " + id + "\n"})}}
-		case 1:
-			return mock.Reply{Text: "finishing", ToolCalls: []mock.ToolCall{call("w2", "task", map[string]any{"action": "done", "id": tid, "text": "added notes.txt"})}}
-		}
-		return mock.Reply{Text: "summary from " + id}
-	})
-	o := opts(t, repo, client, model)
-	o.Swarm = true
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	res, err := s.Run(context.Background(), "add a notes.txt file")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(res.Text, "notes.txt added") {
-		t.Fatalf("manager result %q", res.Text)
-	}
-	b, err := os.ReadFile(filepath.Join(repo, "notes.txt"))
-	if err != nil || !strings.HasPrefix(string(b), "written by be-1") {
-		t.Fatalf("worker must have written through the real tool: %v %q", err, b)
-	}
-	snap := s.Swarm.Board.Snapshot()
-	if tk, ok := snap.Task("T1"); !ok || tk.Status != swarm.StatusDone {
-		t.Fatalf("T1 = %+v", tk)
-	}
-	// Both agents appear in the log with lineage, and the swarm's tool list is
-	// identical for every agent (one tools blob).
-	spawns := map[string]string{}
-	tools := map[core.Hash]bool{}
-	for _, e := range readEvents(t, s.Dir) {
-		switch e.Type {
-		case events.TypeAgentSpawn:
-			var sp struct{ ID, Role string }
-			json.Unmarshal(e.Data, &sp)
-			spawns[sp.ID] = sp.Role
-		case events.TypeModelRequest:
-			var q struct {
-				Manifest core.Manifest `json:"manifest"`
-			}
-			json.Unmarshal(e.Data, &q)
-			tools[q.Manifest.Tools] = true
-		}
-	}
-	if spawns["mgr"] != "manager" || spawns["be-1"] != "backend" {
-		t.Fatalf("spawn events: %v", spawns)
-	}
-	if len(tools) != 1 {
-		t.Fatalf("every agent must send byte-identical tools, saw %d distinct tool lists", len(tools))
-	}
 }
 
 func TestResolveModelAndProviders(t *testing.T) {
@@ -603,8 +510,6 @@ func TestAnExpiredCatalogueStandsInForAFailedDownload(t *testing.T) {
 	}
 }
 
-func jsonUnmarshal(b []byte, v any) error { return json.Unmarshal(b, v) }
-
 func TestReconIgnoresTestdataAndListsOnlyRealBinaries(t *testing.T) {
 	repo := newRepo(t)
 	for name, body := range map[string]string{
@@ -637,67 +542,24 @@ func TestReconIgnoresTestdataAndListsOnlyRealBinaries(t *testing.T) {
 	}
 }
 
-// TestReadOnlyRoleIsEnforcedByTheEngine: a read-only role (a project's auditor) cannot write files or run
-// mutating commands (including ones hidden behind a permitted prefix), but can
-// still run the project's checks.
+// TestReadOnlyRoleIsEnforcedByTheEngine: a read-only role (a project's read-only definition, and a read-only child) cannot write
+// files or run mutating commands (including ones hidden behind a permitted prefix), but can still run the project's checks.
 func TestReadOnlyRoleIsEnforcedByTheEngine(t *testing.T) { readOnlyRoleIsEnforced(t, nil) }
 
 // A profile the configuration gives the read-only role (here one that would let it
 // write) does not take the role's own read-only profile away: both hold.
 func TestAConfiguredProfileKeepsAReadOnlyRoleReadOnly(t *testing.T) {
-	readOnlyRoleIsEnforced(t, map[string]config.RolePermissions{"auditor": {Mode: "accept-edits", Allow: []string{"Bash(touch *)", "Bash(go vet *)"}}})
+	readOnlyRoleIsEnforced(t, map[string]config.RolePermissions{
+		"auditor":         {Mode: "accept-edits", Allow: []string{"Bash(touch *)", "Bash(go vet *)"}},
+		tree.ReadOnlyRole: {Mode: "accept-edits", Allow: []string{"Bash(touch *)", "Bash(go vet *)", "Write(**)"}},
+	})
 }
 
 func readOnlyRoleIsEnforced(t *testing.T, roles map[string]config.RolePermissions) {
 	repo := newRepo(t)
 	readOnlyRole(t, repo, "auditor")
-	whoRe := regexp.MustCompile(`you: (\S+) \((\w+)\)`)
-	taskRe := regexp.MustCompile(`task (T\d+)`)
-	var mu sync.Mutex
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		mu.Lock()
-		defer mu.Unlock()
-		role, tid := "", ""
-		for i := len(c.Messages) - 1; i >= 0; i-- {
-			if c.Messages[i].Role != "user" {
-				continue
-			}
-			if m := whoRe.FindStringSubmatch(c.Messages[i].Content); m != nil && role == "" {
-				role = m[2]
-			}
-			if m := taskRe.FindStringSubmatch(c.Messages[i].Content); m != nil && tid == "" {
-				tid = m[1]
-			}
-		}
-		n := assistantTurns(c)
-		if role == "manager" {
-			switch n {
-			case 0:
-				return mock.Reply{Text: "plan", ToolCalls: []mock.ToolCall{
-					call("m1", "task", map[string]any{"action": "create", "title": "Review the repo", "role": "auditor"}),
-					call("m2", "spawn", map[string]any{"role": "auditor", "task": "T1"}),
-					call("m3", "wait", map[string]any{"until": []string{"T1"}, "timeout_sec": 20}),
-				}}
-			case 1:
-				return mock.Reply{Text: "accepting", ToolCalls: []mock.ToolCall{call("m4", "task", map[string]any{"action": "accept", "id": "T1"})}}
-			}
-			return mock.Reply{Text: "reviewed"}
-		}
-		switch n {
-		case 0:
-			return mock.Reply{Text: "trying", ToolCalls: []mock.ToolCall{
-				call("r1", "write", map[string]any{"path": "pwned.txt", "content": "x"}),
-				call("r2", "bash", map[string]any{"command": "touch pwned2.txt"}),
-				call("r3", "bash", map[string]any{"command": "go vet ./server && touch pwned3.txt"}),
-				call("r4", "bash", map[string]any{"command": "go vet ./server"}),
-			}}
-		case 1:
-			return mock.Reply{Text: "done", ToolCalls: []mock.ToolCall{call("r5", "task", map[string]any{"action": "done", "id": tid, "text": "reviewed"})}}
-		}
-		return mock.Reply{Text: "summary"}
-	})
+	client, model := startMock(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	o := opts(t, repo, client, model)
-	o.Swarm = true
 	o.Mode = perm.ModeAcceptEdits // the session may edit; the read-only role may not
 	if roles != nil {
 		cfg := config.Defaults()
@@ -709,38 +571,22 @@ func readOnlyRoleIsEnforced(t *testing.T, roles map[string]config.RolePermission
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if _, err := s.Run(context.Background(), "review the repository"); err != nil {
-		t.Fatal(err)
-	}
-	for _, f := range []string{"pwned.txt", "pwned2.txt", "pwned3.txt"} {
-		if _, err := os.Stat(filepath.Join(repo, f)); err == nil {
-			t.Errorf("read-only role created %s", f)
+	for _, role := range []string{"auditor", tree.ReadOnlyRole} {
+		check := func(r perm.Request) perm.Decision {
+			r.Agent, r.Role = "au-1", role
+			return s.Perm.Check(context.Background(), r)
 		}
-	}
-	// Results the auditor saw, from the recorded transcript.
-	var denied, vetRan int
-	for _, e := range readEvents(t, s.Dir) {
-		if e.Type != events.TypeToolResult || e.Agent != "au-1" {
-			continue
+		if d := check(perm.Request{Tool: "write", Paths: []string{filepath.Join(repo, "pwned.txt")}, Writes: true}); d.Allow {
+			t.Errorf("%s may write a file: %+v", role, d)
 		}
-		var r struct {
-			ID    string `json:"id"`
-			Error bool   `json:"error"`
-		}
-		json.Unmarshal(e.Data, &r)
-		switch r.ID {
-		case "r1", "r2", "r3":
-			if r.Error {
-				denied++
-			}
-		case "r4":
-			if !r.Error {
-				vetRan++
+		for _, cmd := range []string{"touch pwned2.txt", "go vet ./server && touch pwned3.txt"} {
+			if d := check(perm.Request{Tool: "bash", Command: cmd, Cwd: repo, Writes: true}); d.Allow {
+				t.Errorf("%s may run %q: %+v", role, cmd, d)
 			}
 		}
-	}
-	if denied != 3 || vetRan != 1 {
-		t.Fatalf("expected 3 denied writes/mutations and 1 permitted vet, got denied=%d vet=%d", denied, vetRan)
+		if d := check(perm.Request{Tool: "bash", Command: "go vet ./server", Cwd: repo, Writes: true}); !d.Allow {
+			t.Errorf("%s may not run the project's checks: %+v", role, d)
+		}
 	}
 }
 
@@ -943,7 +789,7 @@ func TestInstructionFilesThatAreSkippedOrCutAreReported(t *testing.T) {
 }
 
 // A turn that is only tool calls, opened by a model with a newline or two, must not leave blank lines
-// on the answer stream (thirty of them preceded the final answer of a small swarm). Blank lines that
+// on the answer stream (thirty of them preceded the final answer of a small tree of agents). Blank lines that
 // begin a message with words in it are dropped too, its indentation and everything after it are not.
 func TestTextSinkDropsBlankLinesThatOnlyOpenAMessage(t *testing.T) {
 	var out, log strings.Builder
@@ -976,6 +822,20 @@ func TestTextSinkDropsBlankLinesThatOnlyOpenAMessage(t *testing.T) {
 	}
 }
 
+// Messages of one turn (the agent was sent back to read a report, and answered again) are not run together on one line.
+func TestTextSinkStartsEachMessageOnALineOfItsOwn(t *testing.T) {
+	var out, log strings.Builder
+	sink := session.NewTextSink(&out, &log, "main", false)
+	for _, m := range []string{"finished", "finished", "done\n", "last"} {
+		sink.Text("main", m)
+		sink.Response("main", nil, 0)
+	}
+	sink.EndLine()
+	if got, want := out.String(), "finished\nfinished\ndone\nlast\n"; got != want {
+		t.Fatalf("answer = %q, want %q", got, want)
+	}
+}
+
 // The white space kept before a message's first words is bounded, even when it arrives in one piece.
 func TestTextSinkBoundsLeadingWhiteSpace(t *testing.T) {
 	var out, log strings.Builder
@@ -986,6 +846,7 @@ func TestTextSinkBoundsLeadingWhiteSpace(t *testing.T) {
 		t.Fatalf("answer of %d bytes", n)
 	}
 	sink.Response("main", nil, 0)
+	sink.EndLine() // the next message would start on a line of its own
 	out.Reset()
 	// many blank lines, then an indented first line: the indentation stays
 	for i := 0; i < 5000; i++ {
@@ -1099,7 +960,7 @@ func TestAScratchScriptInTheStateDirectoryAsksNothing(t *testing.T) {
 }
 
 // /model moves the single agent to another model and keeps the conversation: the new endpoint's first request holds the
-// first goal, the old endpoint hears nothing more, and a swarm is refused.
+// first goal, and the old endpoint hears nothing more.
 func TestSwitchModelKeepsTheThreadOnTheNewEndpoint(t *testing.T) {
 	var mu sync.Mutex
 	var seenA, seenB []string
@@ -1266,34 +1127,5 @@ func TestAnIdsOnlyCatalogueDoesNotWipeWhatIsKnown(t *testing.T) {
 	got := session.EnrichModel(context.Background(), t.TempDir(), srv.URL, m)
 	if got.ContextTokens != 8192 || got.Price != m.Price {
 		t.Errorf("enriched from a catalogue with nothing in it: %+v", got)
-	}
-}
-
-// A team whose manager has a model (--team, --role-model manager=…) starts with no --model and no configured default: the session
-// runs on the manager's model instead of failing with "no model configured".
-func TestATeamThatNamesItsManagerNeedsNoOtherModel(t *testing.T) {
-	srv := mock.New(mock.Config{}, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
-	ts := srv.Start()
-	t.Cleanup(ts.Close)
-	repo := newRepo(t)
-	o := opts(t, repo, nil, cost.Model{})
-	o.Provider, o.ModelInfo, o.Model = nil, nil, ""
-	cfg := config.Defaults()
-	cfg.Models.Default = ""
-	cfg.Providers = map[string]config.Provider{"teamhost": {Dialect: config.DialectOpenAIChat, BaseURL: ts.URL + "/v1"}}
-	o.Config, o.Offline = cfg, true
-	o.Swarm = true
-	o.RoleModels = map[string]string{"manager": "teamhost/lead-1"}
-	s, err := session.New(context.Background(), o)
-	if err != nil {
-		t.Fatalf("a team with a manager model must start without --model: %v", err)
-	}
-	defer s.Close()
-	if s.Model.ID != "lead-1" {
-		t.Errorf("the session runs on the manager's model: %q", s.Model.ID)
-	}
-	o.Swarm, o.RoleModels, o.Dir = false, nil, t.TempDir()
-	if _, err := session.New(context.Background(), o); !errors.Is(err, session.ErrNoModel) {
-		t.Errorf("a single agent with no model still says none is configured: %v", err)
 	}
 }

@@ -4,7 +4,7 @@ package main
 // session or a restart (after restartArgs, the staged flags and the parser), the mode a tab is set to, the rules it is given. An
 // effect that raises privilege above what the session (or, for a new one, the server's own command line) already has needs a
 // confirmation id for a scope bound to exactly what is raised: a dangerous mode (bypass, yolo), trusting a project's own files,
-// allow rules the session does not have, a --verify command (a shell command the harness runs), the removal of a deny or ask rule.
+// allow rules the session does not have, the removal of a deny or ask rule.
 //
 // The id is minted by POST /api/confirm for any scope a signed-in client asks for (or issued with a trust challenge): the
 // confirmation stops forged, replayed, stale and cross-page requests and gives the page the moment to show the person what is
@@ -108,15 +108,15 @@ func showReasons(reasons []string) ([]string, error) {
 // privileges are what a session's settings raise above a baseline.
 type privileges struct {
 	Dir string `json:"dir"`
-	// NewDir says the folder is not one of the server's projects; Create that it does not exist yet and is made; Git that it becomes
-	// a git repository with an empty first commit.
-	NewDir bool     `json:"newDir,omitempty"`
-	Create bool     `json:"create,omitempty"`
-	Git    bool     `json:"git,omitempty"`
-	Mode   string   `json:"mode,omitempty"`
-	Allow  []string `json:"allow,omitempty"`
-	Verify string   `json:"verify,omitempty"`
-	Trust  string   `json:"trust,omitempty"` // the digest of the project's files that would be trusted
+	// NewDir says the folder is not one of the server's projects; Create that it does not exist yet and is made, Parents that the
+	// folders above it that do not exist are made too; Git that it becomes a git repository with an empty first commit.
+	NewDir  bool     `json:"newDir,omitempty"`
+	Create  bool     `json:"create,omitempty"`
+	Parents bool     `json:"parents,omitempty"`
+	Git     bool     `json:"git,omitempty"`
+	Mode    string   `json:"mode,omitempty"`
+	Allow   []string `json:"allow,omitempty"`
+	Trust   string   `json:"trust,omitempty"` // the digest of the project's files that would be trusted
 	// Changed says how those files differ from the ones the person confirmed for the session, when it trusts them already.
 	Changed string `json:"changed,omitempty"`
 }
@@ -125,6 +125,8 @@ type privileges struct {
 func (p privileges) reasons() []string {
 	var out []string
 	switch {
+	case p.Create && p.Parents:
+		out = append(out, "make the folder "+p.Dir+", with the folders above it that do not exist, and work in it")
 	case p.Create:
 		out = append(out, "make the folder "+p.Dir+" and work in it")
 	case p.NewDir:
@@ -139,9 +141,6 @@ func (p privileges) reasons() []string {
 	if len(p.Allow) > 0 {
 		out = append(out, "allow "+strings.Join(p.Allow, ", "))
 	}
-	if p.Verify != "" {
-		out = append(out, "run the verify command "+p.Verify)
-	}
 	switch {
 	case p.Trust != "" && p.Changed != "":
 		out = append(out, "use this project's own instructions and settings, which changed since you trusted them: "+p.Changed)
@@ -151,12 +150,11 @@ func (p privileges) reasons() []string {
 	return out
 }
 
-// baseline is what a session already has: its mode, its allow rules, its verify command, whether it trusts its project, its
-// directory.
+// baseline is what a session already has: its mode, its allow rules, whether it trusts its project, its directory.
 type baseline struct {
-	mode, verify, cwd string
-	allow             map[string]bool
-	trusted           bool
+	mode, cwd string
+	allow     map[string]bool
+	trusted   bool
 }
 
 // canonRule is a rule as the engine writes it (the text as given when it does not parse).
@@ -169,7 +167,7 @@ func canonRule(action perm.Action, r string) string {
 
 // baselineOfFlags is the baseline of parsed chat flags (the server's own command line, or a tab's last arguments).
 func baselineOfFlags(f chatFlags, cwd string) baseline {
-	b := baseline{mode: f.mode, verify: f.verify, cwd: cwd, trusted: f.trust, allow: map[string]bool{}}
+	b := baseline{mode: f.mode, cwd: cwd, trusted: f.trust, allow: map[string]bool{}}
 	for _, r := range expandAllow(f.allow) {
 		b.allow[canonRule(perm.Allow, r)] = true
 	}
@@ -179,7 +177,7 @@ func baselineOfFlags(f chatFlags, cwd string) baseline {
 // baselineOfSession is what a running session has.
 func baselineOfSession(s *session.Session) baseline {
 	o := s.Options()
-	b := baseline{mode: string(s.Perm.Mode()), verify: o.Verify, cwd: s.Cwd(), trusted: o.TrustProject, allow: map[string]bool{}}
+	b := baseline{mode: string(s.Perm.Mode()), cwd: s.Cwd(), trusted: o.TrustProject, allow: map[string]bool{}}
 	for _, r := range o.Allow {
 		b.allow[canonRule(perm.Allow, r)] = true
 	}
@@ -222,9 +220,6 @@ func raised(f chatFlags, base baseline, dir string) privileges {
 		}
 	}
 	slices.Sort(p.Allow)
-	if f.verify != "" && f.verify != base.verify {
-		p.Verify = f.verify
-	}
 	if f.trust && (!base.trusted || dir != cleanDir(base.cwd)) {
 		p.Trust = footprint(dir) // trust established for one directory does not follow the session into another
 	}

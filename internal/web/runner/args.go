@@ -117,8 +117,8 @@ func (r *Runs) Plan(_ context.Context, path []string, pos map[string]string, fla
 			return nil, errBadFlags("sleipnir %s takes no argument %s", key, quoteShort(name))
 		}
 	}
-	var lead, tail []string
-	for i, p := range c.Positional {
+	var tail []string
+	for _, p := range c.Positional {
 		v := strings.TrimSpace(pos[p.Name])
 		if v == "" {
 			if p.Required {
@@ -141,16 +141,9 @@ func (r *Runs) Plan(_ context.Context, path []string, pos map[string]string, fla
 				return nil, errBadFlags("%s cannot start with -", p.Name)
 			}
 		}
-		if key == "swarm" && i == 0 { // swarm N ...: the number of workers comes first
-			if n, err := strconv.Atoi(v); err != nil || n < 1 {
-				return nil, errBadFlags("N is the number of workers: 1 or more")
-			}
-			lead = append(lead, words...)
-			continue
-		}
 		tail = append(tail, words...)
 	}
-	args = append(append(append(args, lead...), flagArgs...), tail...)
+	args = append(append(args, flagArgs...), tail...)
 	// the mode is decided on the vector as the command will parse it, not on the request
 	parsed, err := parseArgv(c, args[len(c.Path):])
 	if err != nil {
@@ -187,8 +180,8 @@ var (
 	// person's word, and would send the key there) and needs a confirmation.
 	keyRouteFlags = []string{"base-url", "api-key-env", "policy-host", "policy-key-env", "allow-insecure-http"}
 	// wideningFlags let a run do more than its mode: run commands without asking, use a project's own settings, reach the network
-	// from a sandbox, pass the server's environment on, run a verification command, start the tool servers a file names.
-	wideningFlags = []string{"allow", "trust-project", "no-net-isolation", "pass-env", "set-env", "verify", "mcp-config"}
+	// from a sandbox, pass the server's environment on, start the tool servers a file names.
+	wideningFlags = []string{"allow", "trust-project", "no-net-isolation", "pass-env", "set-env", "mcp-config"}
 	// modeFlags are permission modes; bypass and yolo are dangerous ones.
 	modeFlags      = []string{"mode", "perm-mode"}
 	dangerousModes = []string{"bypass", "yolo"}
@@ -233,9 +226,8 @@ func judge(c *wire.CLICommand, parsed map[string][]string) (mode string, noKeys 
 			reasons = append(reasons, "--"+name+" "+strings.ToLower(v)+" runs without asking")
 		}
 	}
-	if (slices.Equal(c.Path, []string{"run"}) || slices.Equal(c.Path, []string{"swarm"})) && !modeGiven && !on(c, parsed, "allow") {
-		// A run started from here has no terminal: with no mode and no --allow, sleipnir run (and swarm, the same command with a
-		// team) chooses bypass for itself, as it does in a script (session.Options.Unattended). That is the same run as --mode
+	if slices.Equal(c.Path, []string{"run"}) && !modeGiven && !on(c, parsed, "allow") {
+		// A run started from here has no terminal: with no mode and no --allow, sleipnir run chooses bypass for itself, as it does in a script (session.Options.Unattended). That is the same run as --mode
 		// bypass and needs the same confirmation.
 		reasons = append(reasons, "without --mode, a run nobody can answer chooses bypass: it runs without asking")
 	}
@@ -366,7 +358,7 @@ func parseArgv(c *wire.CLICommand, argv []string) (map[string][]string, error) {
 }
 
 // flagValues turns the value the page sent for a flag into the values of the command line: none (the flag is left out), one, or
-// several for a repeatable flag. A bool is "true" or "false" ("false" only when the flag's default is true: --mailman=false).
+// several for a repeatable flag. A bool is "true" or "false" ("false" only when the flag's default is true: --probes=false).
 func flagValues(f *wire.CLIFlag, v any) ([]string, error) {
 	bad := func(want string) error { return errBadFlags("--%s takes %s", f.Name, want) }
 	if v == nil {

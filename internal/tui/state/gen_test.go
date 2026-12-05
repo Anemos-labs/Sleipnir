@@ -11,8 +11,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/state/statetest"
 )
 
-// genEvents makes a deterministic log of n events of every kind the State knows, over more agents, tasks, prefixes, models, files
-// and messages than any cap allows, with valid payloads mostly and a few broken ones. It writes payloads as text, so making a
+// genEvents makes a deterministic log of n events of every kind the State knows (the events of an older release's team among them),
+// over more agents, prefixes, models and files than any cap allows, with valid payloads mostly and a few broken ones. It writes payloads as text, so making a
 // few hundred thousand of them costs next to nothing.
 func genEvents(n int, seed int64) []events.Event {
 	r := rand.New(rand.NewSource(seed))
@@ -38,15 +38,17 @@ func genEvents(n int, seed int64) []events.Event {
 		}
 		evs = append(evs, events.Event{Seq: uint64(len(evs) + 1), TS: t, Session: "gen", Agent: ag, Type: typ, Data: raw})
 	}
-	add("", events.TypeSessionStart, `{"model":"model-1","swarm":true,"root":"/r","models":{"model-1":{"source":"given","input_per_m":3,"cache_read_per_m":0.3,"output_per_m":15,"cache_write_5m_per_m":3.75,"cache_write_1h_per_m":6,"ttl_s":300}}}`)
+	add("", events.TypeSessionStart, `{"model":"model-1","root":"/r","models":{"model-1":{"source":"given","input_per_m":3,"cache_read_per_m":0.3,"output_per_m":15,"cache_write_5m_per_m":3.75,"cache_write_1h_per_m":6,"ttl_s":300}}}`)
 	for len(evs) < n {
 		t = t.Add(time.Duration(r.Intn(400)) * time.Millisecond)
 		a := agent()
 		switch k := r.Intn(100); {
 		case k < 4:
-			add("swarm", events.TypeAgentSpawn, fmt.Sprintf(`{"id":%q,"role":"role%d","task":%q,"by":"a-0","parent":"a-0","model":%q}`, a, r.Intn(6), task(), model()))
+			add(a, events.TypeAgentSpawn, fmt.Sprintf(`{"id":%q,"parent":%q,"name":"n%d","work":%q,"model":%q,"depth":%d,"isolation":%q,"brief":"b","prompt":"do %d"}`,
+				a, agent(), r.Intn(99), []string{"plan", "code", "test", "review", "research", "docs"}[r.Intn(6)], model(), 1+r.Intn(3), []string{"worktree", "shared", "readonly"}[r.Intn(3)], r.Intn(99)))
 		case k < 7:
-			add(a, events.TypeAgentState, fmt.Sprintf(`{"id":%q,"state":%q,"line":"doing %d","task":%q}`, a, []string{"running", "idle", "failed", "done", "waiting"}[r.Intn(5)], r.Intn(99), task()))
+			add(a, events.TypeAgentState, fmt.Sprintf(`{"id":%q,"state":%q,"turn":%d,"stop":"end_turn","report":"did %d","cost_usd":%g,"error":"e"}`,
+				a, []string{"queued", "running", "idle", "failed", "cancelled", "closed"}[r.Intn(6)], r.Intn(9), r.Intn(99), r.Float64()/10))
 		case k < 8:
 			add(a, events.TypeAgentEnd, fmt.Sprintf(`{"id":%q,"state":%q,"evidence":"edited %d files"}`, a, []string{"idle", "failed"}[r.Intn(2)], r.Intn(9)))
 		case k < 20:
@@ -61,28 +63,20 @@ func genEvents(n int, seed int64) []events.Event {
 		case k < 34:
 			add(a, events.TypeModelError, fmt.Sprintf(`{"req":"%s.%d","kind":"rate_limit","status":429,"attempt":%d,"delay_ms":%d,"error":"boom"}`, a, r.Intn(50), r.Intn(3), r.Intn(9000)))
 		case k < 52:
-			add(a, events.TypeToolCall, fmt.Sprintf(`{"id":"c%d","name":%q,"input":{"command":"go test ./%d","path":"p/%d.go","pattern":"x"}}`, r.Intn(30), []string{"bash", "read", "edit", "wait", "grep", "task", "mail"}[r.Intn(7)], r.Intn(99), r.Intn(99)))
+			add(a, events.TypeToolCall, fmt.Sprintf(`{"id":"c%d","name":%q,"input":{"command":"go test ./%d","path":"p/%d.go","pattern":"x"}}`, r.Intn(30), []string{"bash", "read", "edit", "agent", "grep", "write", "web_fetch"}[r.Intn(7)], r.Intn(99), r.Intn(99)))
 		case k < 68:
 			add(a, events.TypeToolResult, fmt.Sprintf(`{"id":"c%d","name":"bash","error":%v,"chars":12,"ms":%d}`, r.Intn(30), r.Intn(5) == 0, r.Intn(3000)))
-		case k < 72:
-			ops := []string{"create", "claim", "assign", "update", "finish", "block", "resume", "requeue"}
-			st := []string{"todo", "doing", "blocked", "review", "done", "failed"}
-			add("mgr", events.TypeBoardOp, fmt.Sprintf(`{"op":%q,"version":%d,"task":%q,"status":%q,"owner":%q,"line":"x","result":"r","evidence":"e","attempts":%d,"rev":%d,"files":["a/%d/**","b"],"title":"task title %d","role":"backend","deps":["T1"]}`,
-				ops[r.Intn(len(ops))], len(evs), task(), st[r.Intn(len(st))], agent(), r.Intn(3), len(evs), r.Intn(50), r.Intn(99)))
-		case k < 73:
-			add("mgr", events.TypeBoardOp, fmt.Sprintf(`{"op":"agent","version":%d,"agent":%q,"role":"role2","state":"running","task":%q,"line":"x","ctx_tokens":%d,"cost_usd":0.1}`, len(evs), a, task(), r.Intn(90000)))
 		case k < 74:
-			add("harness", events.TypeBoardOp, fmt.Sprintf(`{"op":%q,"version":%d,"kind":"lease","text":"warn %d","key":"k%d","note":%d,"evicted":[%d],"notes":[%d],"dropped":1,"n":2}`, []string{"alert", "alert-clear", "alert-expire", "note", "notes-take", "dropped", "agent-remove"}[r.Intn(7)], len(evs), r.Intn(9), r.Intn(30), r.Intn(900), r.Intn(900), r.Intn(900)))
-		case k < 80:
-			add(a, events.TypeMailSend, fmt.Sprintf(`{"id":"m%d","from":%q,"to":%q,"kind":"info","text":"message number %d with some words"}`, len(evs), a, agent(), r.Intn(999)))
-		case k < 84:
-			add(a, events.TypeMailDeliver, fmt.Sprintf(`{"id":"m%d","from":%q}`, r.Intn(len(evs)+1), agent()))
-		case k < 85:
-			add(a, "mail.drop", fmt.Sprintf(`{"id":"m%d","from":%q,"reason":"gone"}`, r.Intn(len(evs)+1), agent()))
+			add(a, TypeAgentMerge, fmt.Sprintf(`{"id":%q,"applied":["a/%d.go","b.go"],"conflicts":%s,"into":%q}`, a, r.Intn(99), []string{"[]", `["c.go"]`}[r.Intn(2)], agent()))
+		case k < 78:
+			add(a, TypeAgentWorktree, fmt.Sprintf(`{"id":%q,"dir":"/w/%s","base":"abc%d"}`, a, a, r.Intn(9)))
 		case k < 86:
-			add(a, events.TypeMailDigest, fmt.Sprintf(`{"id":"m%d","to":"x","parcels":["m%d","m%d"]}`, len(evs), r.Intn(len(evs)+1), r.Intn(len(evs)+1)))
+			// The events of an older release's fixed team: known, and passed over.
+			add(a, []string{events.TypeBoardOp, events.TypeMailSend, events.TypeMailDeliver, "mail.drop", events.TypeLease, events.TypeSwarmHold, "agent.assign"}[r.Intn(7)],
+				fmt.Sprintf(`{"op":"create","task":%q,"id":"m%d","from":%q,"to":%q,"text":"x","action":"acquire","path":"/r/f%d"}`, task(), len(evs), a, agent(), r.Intn(99)))
 		case k < 90:
-			add(a, events.TypeLease, fmt.Sprintf(`{"action":%q,"agent":%q,"path":"/r/dir%d/file%d.go","holder":%q}`, []string{"acquire", "acquire", "acquire", "release", "conflict", "scope", "overlap"}[r.Intn(7)], a, r.Intn(50), r.Intn(900), agent()))
+			add(a, events.TypeToolCall, fmt.Sprintf(`{"id":"c%d","name":"agent","input":{"action":%q,"work":"code","name":"x%d","prompt":"p","ids":[%q]}}`,
+				r.Intn(30), []string{"spawn", "send", "wait", "status", "cancel", "merge", "close"}[r.Intn(7)], r.Intn(9), agent()))
 		case k < 91:
 			add(a, events.TypeCompactPlan, fmt.Sprintf(`{"decision":%q,"warm":%v,"yes":true,"mode":"fork"}`, []string{"start", "commit?"}[r.Intn(2)], r.Intn(2) == 0))
 		case k < 92:
@@ -99,7 +93,7 @@ func genEvents(n int, seed int64) []events.Event {
 		case k < 97:
 			add("swarm", events.TypeTaskMerge, fmt.Sprintf(`{"task":%q,"outcome":%q,"commit":"0123456789abcdef","files":["a"]}`, task(), []string{"merged", "empty", "conflict", "error"}[r.Intn(4)]))
 		case k < 98:
-			add("swarm", events.TypeGovernor, fmt.Sprintf(`{"action":"rate-limited","rate_per_min":%d,"pause_ms":%d,"inflight":3,"queued":4}`, r.Intn(600), r.Intn(9000)))
+			add("", events.TypeGovernor, fmt.Sprintf(`{"action":"rate-limited","rate_per_min":%d,"pause_ms":%d,"inflight":3,"queued":4}`, r.Intn(600), r.Intn(9000)))
 		case k < 99:
 			cmd := fmt.Sprintf("run something %d", r.Intn(40))
 			if r.Intn(2) == 0 {

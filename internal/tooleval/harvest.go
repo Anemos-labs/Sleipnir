@@ -102,20 +102,20 @@ func paren(s string) string {
 	return " (" + s + ")"
 }
 
-// roleOfAgent is the role a request label's agent id names: "mgr" the manager, "main" a solo session, else the id's role
-// prefix (a worker "be-1" is "be").
+// roleOfAgent is the role a request label's agent id names: "main" (or none) the main agent, else the stem of a child
+// agent's id, its name or work kind before the "-" and number the tree adds (a child "scout-2" is "scout").
 func roleOfAgent(id string) string {
-	switch id {
-	case "mgr", "":
-		return "manager"
-	case "main":
-		return "solo"
+	if id == "" {
+		return Main
 	}
-	if i := regexp.MustCompile(`-\d+$`).FindStringIndex(id); i != nil {
+	if i := childSuffix.FindStringIndex(id); i != nil && i[0] > 0 {
 		return id[:i[0]]
 	}
 	return id
 }
+
+// childSuffix is the "-" and number the agent tree ends a child's id with.
+var childSuffix = regexp.MustCompile(`-\d+$`)
 
 // exactArgs is a rule's arguments that match input: each string as an anchored literal, an array as one holding each of its
 // elements, anything else as JSON.

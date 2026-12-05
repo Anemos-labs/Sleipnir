@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -52,12 +53,27 @@ func (s *Session) newScanTool() *scan.Tool {
 		s.scan = &scanState{store: st, code: map[string]scan.Code{}}
 	}
 	t := scan.NewTool(s.scan.store, s.scanCode)
+	t.Held = s.holdsClaim
 	if s.box != nil {
 		if repo, err := s.scanRepo(); err == nil {
 			t.Prover = &scan.Prover{Repo: repo, Run: s.runProof, Network: s.box.Spec.Network}
 		}
 	}
 	return t
+}
+
+// holdsClaim reports whether holder keeps caller off what it claimed in a ledger: while it works, unless caller works for it. A child
+// that ended its turn with the claim open would keep everyone off for good.
+func (s *Session) holdsClaim(holder, caller string) bool {
+	if s.Tree == nil {
+		return true
+	}
+	for p := s.Tree.ParentOf(caller); p != ""; p = s.Tree.ParentOf(p) {
+		if p == holder {
+			return false
+		}
+	}
+	return holder == RootAgent || s.Tree.Busy(holder)
 }
 
 // scanRepo is the project's repository, opened once.
@@ -325,7 +341,7 @@ func (s *Session) RerunScan(ctx context.Context, slug string, pull bool) (string
 		return "", err
 	}
 	if r.Commit == prev.Commit {
-		s.notice("", fmt.Sprintf("scan %s reruns %s at the same commit %s: the comparison shows what this team finds that the last one did not", r.Slug, prev.Slug, r.Commit[:min(len(r.Commit), 12)]))
+		s.notice("", fmt.Sprintf("scan %s reruns %s at the same commit %s: the comparison shows what this run finds that the last one did not", r.Slug, prev.Slug, r.Commit[:min(len(r.Commit), 12)]))
 	}
 	return scan.Objective(r, s.scanBriefSpec(r)), nil
 }
@@ -361,9 +377,6 @@ func (s *Session) ScanCompare(slug, since string) (scan.Comparison, error) {
 // scanBriefSpec is the scan's brief as its goal names it (see briefSpec).
 func (s *Session) scanBriefSpec(r *scan.Run) string {
 	abs := filepath.Join(s.opts.Root, filepath.FromSlash(scan.BriefPath(r.Slug)))
-	if s.iso != nil {
-		return filepath.ToSlash(abs)
-	}
 	if rel, err := filepath.Rel(s.opts.Cwd, abs); err == nil && !strings.HasPrefix(rel, "..") {
 		return filepath.ToSlash(rel)
 	}
@@ -399,31 +412,14 @@ func (s *Session) ScanRuns() []wire.ScanRun {
 		c := rep.Counts
 		workers := 0
 		if r.Slug == active && rep.Phase != scan.PhaseDone {
-			workers = s.scanWorkers()
+			workers = s.runningChildren()
 		}
 		out = append(out, wire.ScanRun{Slug: r.Slug, Commit: r.Commit, Depth: r.Depth, Focus: r.Focus, Phase: rep.Phase, Created: r.Created,
-			Team: r.Team(), Workers: workers, Problems: rep.Blocking(), Files: c.Files, Funcs: c.Funcs, Lines: c.Lines, Shards: c.Shards, Mapped: c.Mapped,
+			Wanted: r.Wanted(), Workers: workers, Problems: rep.Blocking(), Files: c.Files, Funcs: c.Funcs, Lines: c.Lines, Shards: c.Shards, Mapped: c.Mapped,
 			Hunted: c.Hunted, Seams: c.Seams, SeamsDue: c.SeamsDue, SeamsChecked: c.SeamsChecked, Points: c.Points, Edges: c.Edges, Leads: c.Leads, Open: c.Open, Confirmed: c.Confirmed, Unproven: c.Unproven,
 			Rejected: c.Rejected, BySeverity: c.BySeverity, Active: r.Slug == active, Previous: r.Previous, Review: r.IsReview()})
 	}
 	return out
-}
-
-// scanWorkers is how many workers this session's team runs, 0 for a single agent.
-func (s *Session) scanWorkers() int {
-	if s.Swarm == nil {
-		return 0
-	}
-	return teamWorkers(len(s.team), s.Swarm.MaxWorkers())
-}
-
-// teamWorkers is the size of a team: its slots when it has them (the ceiling may be larger than a saved team), else the
-// --swarm size.
-func teamWorkers(slots, max int) int {
-	if slots > 0 {
-		return slots
-	}
-	return max
 }
 
 // ScanDepths are the depths a scan can have, for the forms that start one.
@@ -490,9 +486,9 @@ func (s *Session) ScanDetail(slug string) (map[string]any, error) {
 	sum := scan.Summarize(findings)
 	workers := 0
 	if r.Slug == s.scan.store.Active() && rep.Phase != scan.PhaseDone {
-		workers = s.scanWorkers()
+		workers = s.runningChildren()
 	}
-	return map[string]any{"slug": r.Slug, "commit": r.Commit, "depth": r.Depth, "focus": r.Focus, "created": r.Created, "team": r.Team(), "workers": workers,
+	return map[string]any{"slug": r.Slug, "commit": r.Commit, "depth": r.Depth, "focus": r.Focus, "created": r.Created, "wanted": r.Wanted(), "workers": workers,
 		"verifiers": d.Verifiers, "defender": d.Defender, "proveFrom": d.ProveFrom, "sandbox": s.box != nil,
 		"phase": rep.Phase, "counts": rep.Counts, "problems": problems, "moreProblems": len(rep.Problems) - len(problems),
 		"findings": findings, "summary": sum, "headline": sum.Headline(rep.Phase == scan.PhaseDone), "intake": r.Intake(), "shards": shards, "points": r.Points, "edges": scan.MapDoc(r)["edges"],
@@ -511,9 +507,34 @@ func (s *Session) ScanIssue(slug, lead string) (title, body string, err error) {
 // maxIssueBody is the longest issue body OpenScanIssue sends (GitHub takes 65536 characters).
 const maxIssueBody = 60000
 
-// OpenScanIssue opens the issue the person approved on the project's GitHub repository, with gh on this machine (its own login
-// and the project's remote), and returns its address.
-func (s *Session) OpenScanIssue(ctx context.Context, title, body string) (string, error) {
+// repoNameRE is a GitHub repository written owner/name.
+var repoNameRE = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// ScanIssueTarget is the GitHub repository gh would open an issue on for the project (owner/name, from its remote) and whether
+// it is public, so that the person sees where a finding goes before it goes: for another's project a public issue discloses an
+// unfixed hole. It is "" when gh is missing or names none.
+func (s *Session) ScanIssueTarget(ctx context.Context) (repo string, public bool) {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gh", "repo", "view", "--json", "nameWithOwner,visibility")
+	cmd.Dir = s.opts.Root
+	out, err := cmd.Output()
+	if err != nil {
+		return "", false
+	}
+	var v struct{ NameWithOwner, Visibility string }
+	if json.Unmarshal(out, &v) != nil || !repoNameRE.MatchString(v.NameWithOwner) {
+		return "", false
+	}
+	return v.NameWithOwner, strings.EqualFold(v.Visibility, "public")
+}
+
+// OpenScanIssue opens the issue the person approved on repo (owner/name: the repository the draft named), with gh on this
+// machine and its own login, and returns its address. An empty repo leaves gh to take the project's remote.
+func (s *Session) OpenScanIssue(ctx context.Context, title, body, repo string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" || strings.TrimSpace(body) == "" {
 		return "", errors.New("an issue needs a title and a body")
@@ -526,7 +547,14 @@ func (s *Session) OpenScanIssue(ctx context.Context, title, body string) (string
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "issue", "create", "--title", title, "--body-file", "-")
+	args := []string{"issue", "create", "--title", title, "--body-file", "-"}
+	if repo = strings.TrimSpace(repo); repo != "" {
+		if !repoNameRE.MatchString(repo) {
+			return "", errors.New("the repository is written owner/name")
+		}
+		args = append(args, "--repo", repo)
+	}
+	cmd := exec.CommandContext(ctx, "gh", args...)
 	cmd.Dir = s.opts.Root
 	cmd.Stdin = strings.NewReader(body)
 	out, err := cmd.CombinedOutput()
@@ -541,7 +569,7 @@ func (s *Session) OpenScanIssue(ctx context.Context, title, body string) (string
 	return strings.TrimSpace(lines[len(lines)-1]), nil
 }
 
-// ScanFix is the goal that has the team fix a finding.
+// ScanFix is the goal that has the agent fix a finding.
 func (s *Session) ScanFix(slug, lead string) (string, error) {
 	if !s.pluginOn(plugin.Goal) {
 		return "", errors.New("a fix is driven as a goal, and the goal plugin is off: /plugins enable goal")
@@ -582,7 +610,7 @@ const maxScanLeft = 8
 
 // scanJudgment is the verdict of a goal that drives a deep scan, judged from the scan's ledger rather than by a model: the brief's
 // milestones are all the ledger's own measures, so the ledger is the evidence, and a model reading it can only add doubt that
-// keeps the team working past the end. The goal is met when the ledger says done; when only the report is missing, the harness
+// keeps the agents working past the end. The goal is met when the ledger says done; when only the report is missing, the harness
 // writes it, as the report action would. Otherwise the verdict is continue, with the ledger's problems as what is left and its
 // version in the reason, so that a turn that changes nothing in the ledger counts as no progress. ok is false when g does not
 // drive a scan of this session.
@@ -611,7 +639,7 @@ func (s *Session) scanJudgment(g *goal.State) (v goal.Verdict, ok bool) {
 		}
 		return g.Reconcile(v), true
 	}
-	v = goal.Verdict{Kind: goal.Continue, Reason: fmt.Sprintf("the scan is in its %s phase with %d problems left (ledger version %d)", rep.Phase, rep.Blocking(), r.Version)}
+	v = goal.Verdict{Kind: goal.Continue, Reason: fmt.Sprintf("the scan is in its %s phase with %d %s left (ledger version %d)", rep.Phase, rep.Blocking(), pluralS(rep.Blocking(), "problem", "problems"), r.Version)}
 	for i, p := range rep.Problems {
 		if i == maxScanLeft {
 			v.Left = append(v.Left, fmt.Sprintf("and %d more: scan check lists them", len(rep.Problems)-i))

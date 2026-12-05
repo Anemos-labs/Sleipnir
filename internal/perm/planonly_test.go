@@ -42,15 +42,14 @@ func TestPlanOnlyDropsTheAllowRulesAndStaysInPlanMode(t *testing.T) {
 	}
 }
 
-// PlanOnly is a probe: a request it would ask about is refused by it alone. It puts no question to the manager or the person and records
+// PlanOnly is a probe: a request it would ask about is refused by it alone. It puts no question to the person and records
 // nothing in the session's audit (a pool's probe once left "perm.ask" and "perm.decide by no one" in the log for questions nobody was
 // asked) and keeps no rule.
 func TestPlanOnlyAsksNoOneAndRecordsNothing(t *testing.T) {
 	home := t.TempDir()
-	var audits, delegated, prompted, persisted int
+	var audits, prompted, persisted int
 	e, err := NewEngine(Config{Root: t.TempDir(), Home: home, Mode: ModeAcceptEdits, Ask: []string{"Edit(~/.sleipnir/**)"},
 		Audit:    func(Audit) { audits++ },
-		Delegate: func(context.Context, Request) (Decision, string) { delegated++; return Decision{}, "" },
 		Prompter: func(context.Context, Request) Decision { prompted++; return Decision{Allow: true} },
 		Persist:  func(Scope, Rule) { persisted++ },
 	})
@@ -62,8 +61,8 @@ func TestPlanOnlyAsksNoOneAndRecordsNothing(t *testing.T) {
 	if d := po.Check(context.Background(), note); d.Allow {
 		t.Fatalf("plan mode wrote: %+v", d)
 	}
-	if audits+delegated+prompted+persisted != 0 {
-		t.Errorf("the probe reached out: audit %d, delegate %d, prompter %d, persist %d", audits, delegated, prompted, persisted)
+	if audits+prompted+persisted != 0 {
+		t.Errorf("the probe reached out: audit %d, prompter %d, persist %d", audits, prompted, persisted)
 	}
 	// the session's own engine still asks
 	if d := e.Check(context.Background(), note); !d.Allow || prompted != 1 {
@@ -365,5 +364,32 @@ func TestAYesThatArrivesInBypassIsRefused(t *testing.T) {
 	d := e.Check(context.Background(), Request{Tool: "bash", Command: "echo hi", Cwd: root})
 	if d.Allow || !strings.Contains(d.Reason, BypassRefusal) {
 		t.Errorf("a yes that arrived in bypass mode was taken: %+v", d)
+	}
+}
+
+// A glob whose wildcard is in a credential directory's own name (~/.ss?/id_*) keeps its protection when it is not expanded: the
+// pattern names whatever it may match. A pattern that cannot match a dot-directory does not.
+func TestAnUnexpandedGlobThatMayNameACredentialDirectory(t *testing.T) {
+	for raw, suspect := range map[string]bool{"/h/.ss?/id_*": true, "/h/.s*h/id_rsa": true, "/h/.[sS]sh/x": true, "/h/.a?s/c": true,
+		"/h/.config/g*/x": true, "/h/*/id_rsa": false, "/h/.cache/*": false, "/h/src/*.go": false} {
+		if got := dynamicSuspect(raw, false) != ""; got != suspect {
+			t.Errorf("dynamicSuspect(%q) suspect %v, want %v", raw, got, suspect)
+		}
+	}
+	root, home := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 20100; i++ { // the glob reads the home directory past its budget
+		if err := os.WriteFile(filepath.Join(home, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := NewEngine(Config{Mode: ModeBypass, Root: root, Home: home})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := e.Check(context.Background(), Request{Tool: "bash", Command: "cat " + home + "/.ss?/id_*", Cwd: root}); d.Allow {
+		t.Errorf("a glob naming ~/.ssh by a pattern, past the budget, was allowed: %+v", d)
 	}
 }

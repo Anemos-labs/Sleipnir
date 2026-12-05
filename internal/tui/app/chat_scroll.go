@@ -2,8 +2,6 @@ package app
 
 import (
 	"fmt"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
-	"strconv"
 	"strings"
 	"time"
 
@@ -17,20 +15,12 @@ import (
 
 // bannerLines is the start of the chat: what this is, which model, where, and how to get about.
 func (k *chatLook) bannerLines(info ChatInfo, width int) []cell.Line {
-	// The line is brand, version, model, directory, budget, team. What cannot be left out is the brand, the model and the size of the team
-	// (nothing else says the chat is one); the budget comes next, then the version, and the directory takes what room is left, keeping its
-	// tail, which is the part that says which project this is. On a narrow screen the parts that do not fit are dropped, not cut off the end.
+	// The line is brand, version, model, directory, budget. What cannot be left out is the brand and the model; the budget comes next,
+	// then the version, and the directory takes what room is left, keeping its tail, which is the part that says which project this is. On a narrow screen the parts that do not fit are dropped, not cut off the end.
 	brand := k.g.compact + " sleipnir"
-	var model, budget, team, version string
+	var model, budget, version string
 	if m := clean(info.Model); m != "" {
 		model = "  " + m
-	}
-	if info.Workers > 0 {
-		workers := strconv.Itoa(info.Workers) + " workers"
-		team = "  " + k.g.dot + " manager + " + workers
-		if cell.StringWidth(brand+model+team) > width {
-			team = "  " + k.g.dot + " " + workers // a narrow screen keeps the number, which is what the team is
-		}
 	}
 	if b := clean(info.Budget); b != "" {
 		budget = "  " + k.g.dot + " " + b
@@ -38,7 +28,7 @@ func (k *chatLook) bannerLines(info ChatInfo, width int) []cell.Line {
 	if v := clean(info.Version); v != "" {
 		version = " " + v
 	}
-	room := width - cell.StringWidth(brand+model+team)
+	room := width - cell.StringWidth(brand+model)
 	fits := func(s string) string {
 		if w := cell.StringWidth(s); s != "" && w <= room {
 			room -= w
@@ -56,7 +46,7 @@ func (k *chatLook) bannerLines(info ChatInfo, width int) []cell.Line {
 	if model != "" {
 		l1.add(cell.Style{}, "  ").add(k.st.info, strings.TrimPrefix(model, "  "))
 	}
-	l1.add(k.st.dim, cwd).add(k.st.dim, budget).add(k.st.dim, team)
+	l1.add(k.st.dim, cwd).add(k.st.dim, budget)
 	out := []cell.Line{k.fit(l1.line(), width)}
 	if info.Resumed != "" {
 		out = append(out, paragraph(k.st.dim, "  "+info.Resumed, width)...)
@@ -66,9 +56,6 @@ func (k *chatLook) bannerLines(info ChatInfo, width int) []cell.Line {
 	}
 	help := "Message Sleipnir, / for commands, @ for files. Esc interrupts a turn; Ctrl-C twice at the prompt, Ctrl-D or /exit quits."
 	out = append(out, paragraph(k.st.dim, help, width)...)
-	if info.Workers > 0 && info.Resumed == "" {
-		out = append(out, paragraph(k.st.dim, swarm.ManagerAuthorityText+" "+swarm.ManagerAuthorityNote, width)...)
-	}
 	if info.Update != "" {
 		out = append(out, paragraph(k.st.info, clean(info.Update), width)...)
 	}
@@ -169,7 +156,7 @@ func (k *chatLook) noticeLines(agent, level, msg string, width int, main bool) [
 	}
 	lead := "  " + glyph + " "
 	if !main && agent != "" {
-		lead += "[" + k.agentTag(agent) + "] "
+		lead = k.childGutter(agent) + glyph + " " // a child's notice stands behind its id, as its words and its calls do
 	}
 	pad := strings.Repeat(" ", cell.StringWidth(lead))
 	var out []cell.Line
@@ -203,7 +190,8 @@ func (k *chatLook) foldRecord(c state.Compaction, who string, width int) []cell.
 	r.add(cell.Style{}, widget.Tokens(c.Before)).add(k.st.accent.Without(cell.Bold), " "+strings.Repeat(full, foldWidth)+" ")
 	r.add(k.st.dim, k.g.arrow+" ").add(k.st.accent.Without(cell.Bold), strings.Repeat(small, foldCells(c.Before, c.After, 1, foldWidth))+" ").add(cell.Style{}, widget.Tokens(c.After))
 	if c.Before > c.After && c.Before > 0 {
-		r.add(k.st.dim, fmt.Sprintf("  %s%d%%", minusSign(k), (c.Before-c.After)*100/c.Before))
+		// rounded half away from zero, as the web page's row of the same compaction
+		r.add(k.st.dim, fmt.Sprintf("  %s%d%%", minusSign(k), (2*(c.Before-c.After)*100+c.Before)/(2*c.Before)))
 	}
 	var bits []string
 	if c.SpineAdded > 0 {
@@ -215,11 +203,17 @@ func (k *chatLook) foldRecord(c state.Compaction, who string, width int) []cell.
 	case "warm":
 		bits = append(bits, "a declared, priced rebase")
 	}
+	if c.Fallback && c.Mode != "emergency" && c.Mode != "mask" { // those fold without a compactor: no patch of its failed
+		bits = append(bits, compactFallbackNote)
+	}
 	if len(bits) > 0 {
 		r.add(k.st.dim, "  "+k.g.dot+" "+strings.Join(bits, " "+k.g.dot+" "))
 	}
 	return []cell.Line{k.fit(r.line(), width)}
 }
+
+// compactFallbackNote is said of a compaction whose compactor patch could not be used, in the chat of both interfaces.
+const compactFallbackNote = "folded by the harness: the compactor's patch could not be used"
 
 // foldWidth is how many cells the thread takes in a fold, whatever its size: the bar is a picture of the ratio.
 const foldWidth = 12
@@ -292,11 +286,12 @@ func (k *chatLook) anomalyLines(a state.Anomaly, who string, width int) []cell.L
 	return out
 }
 
-// turnSummary is the record a turn leaves: how long it took, how many steps and what it cost. What the cache did is on the stats page.
-func (k *chatLook) turnSummary(elapsed time.Duration, res TurnResult, width int) cell.Line {
-	parts := []string{duration(elapsed.Round(time.Second))}
-	if res.Steps > 0 {
-		parts = append(parts, count(res.Steps, "step", "steps"))
+// turnSummary is the record a turn leaves: how long it took, the tool calls every agent of the session made while it ran (calls; none
+// is not said) and what the session has spent. The page's line under a turn says the same. What the cache did is on the stats page.
+func (k *chatLook) turnSummary(elapsed time.Duration, calls int, res TurnResult, width int) cell.Line {
+	parts := []string{widget.Elapsed(elapsed)}
+	if calls > 0 {
+		parts = append(parts, count(calls, "tool call", "tool calls"))
 	}
 	parts = append(parts, widget.Spend(res.CostUSD+res.ListUSD, res.Plan))
 	text := k.g.rule + " " + strings.Join(parts, " "+k.g.dot+" ")

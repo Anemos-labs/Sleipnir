@@ -20,7 +20,7 @@ func TestToolRequests(t *testing.T) {
 		{name: "read relative dotdot out of root asks", req: read("../../outside/secret.txt"), want: "ask"},
 		{name: "read /etc/hosts asks", req: read("/etc/hosts"), want: "ask"},
 		{name: "read nonexistent inside root", req: read(R + "nope/none.txt"), want: "allow"},
-		{name: "empty request touches nothing", req: rq{tool: "board"}, want: "allow", why: "touches no files"},
+		{name: "empty request touches nothing", req: rq{tool: "plan"}, want: "allow", why: "touches no files"},
 
 		// --- symlinks are resolved before matching ---
 		{name: "symlink inside to inside", req: read(R + "link-in"), want: "allow"},

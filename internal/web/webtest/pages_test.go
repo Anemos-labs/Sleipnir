@@ -2,7 +2,6 @@ package webtest
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
@@ -82,27 +81,6 @@ func TestResearchRoute(t *testing.T) {
 	}
 	if code, b, _ := call(t, r, "GET", "/api/sessions/nope/research", "", nil); code != 404 {
 		t.Errorf("GET research of a tab that does not exist = %d %s, want 404", code, b)
-	}
-}
-
-func TestMergeRoutesAgreeWithTheCannedTeam(t *testing.T) {
-	r := StartT(t, Options{})
-	var trees struct {
-		Worktrees []wire.Worktree `json:"worktrees"`
-	}
-	getJSON(t, r, "/api/sessions/shop/ws/worktrees", &trees)
-	if len(trees.Worktrees) != 4 {
-		t.Fatalf("want a tree per worker of the canned team, got %+v", trees.Worktrees)
-	}
-	var q wire.MergeQueueStatus
-	getJSON(t, r, "/api/sessions/shop/ws/queue", &q)
-	if !q.Healthy || len(q.Landed) != 1 || q.Landed[0].Task != "T1" || q.Waiting == nil {
-		t.Errorf("the queue does not show the merged T1: %+v", q)
-	}
-	for _, path := range []string{"/api/sessions/nope/ws/worktrees", "/api/sessions/nope/ws/queue"} {
-		if code, b, _ := call(t, r, "GET", path, "", nil); code != 404 {
-			t.Errorf("GET %s = %d %s, want 404", path, code, b)
-		}
 	}
 }
 
@@ -218,28 +196,31 @@ func TestACannedProjectIsAFolderThatExists(t *testing.T) {
 	}
 }
 
-// TestCannedTaskEventsAreWholeTasks checks that every task event of the canned session carries the whole task, as the server's
-// do: the UI reads a field an event omits as empty, so a bare state change would strip a card of its owner, scope and edges.
-func TestCannedTaskEventsAreWholeTasks(t *testing.T) {
-	deps := map[string]string{}
+// TestCannedAgentEventsAreWhole checks that every agent event of the canned session carries what the child's last agent event did,
+// as the server's do: an agent event replaces the last one, so a field it omits reads as gone.
+func TestCannedAgentEventsAreWhole(t *testing.T) {
+	last := map[string]*wire.Agent{}
 	n, sc := 0, Shop()
+	roster := map[string]bool{}
+	for _, e := range sc.Roster {
+		roster[e.ID] = true
+	}
 	for _, ev := range append(append([]wire.Event{}, sc.History...), sc.Live...) {
-		tk, ok := ev.(*wire.Task)
+		a, ok := ev.(*wire.Agent)
 		if !ok {
 			continue
 		}
 		n++
-		if tk.Title == "" || tk.Owner == "" || tk.Scope == "" {
-			t.Errorf("task event %s (%s) lacks its title, owner or scope: %+v", tk.ID, tk.S, tk)
+		if !roster[a.ID] || a.ID == "main" {
+			t.Errorf("an agent event of %q, which is no child of the roster", a.ID)
 		}
-		d := strings.Join(tk.Deps, ",")
-		if was, seen := deps[tk.ID]; seen && was != d {
-			t.Errorf("task %s (%s): deps %q, were %q", tk.ID, tk.S, d, was)
+		if was := last[a.ID]; was != nil && (was.Prompt != a.Prompt || was.Brief != a.Brief || (was.Worktree != "" && a.Worktree == "") || (was.Merge != nil && a.Merge == nil)) {
+			t.Errorf("agent %s (%s) dropped what its last event said: %+v after %+v", a.ID, a.S, a, was)
 		}
-		deps[tk.ID] = d
+		last[a.ID] = a
 	}
-	if n < 8 {
-		t.Fatalf("%d task events in the canned session, want the board's whole story", n)
+	if n == 0 || len(last) != len(sc.Roster)-1 {
+		t.Errorf("%d agent events for %d children", n, len(last))
 	}
 }
 

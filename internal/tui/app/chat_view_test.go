@@ -99,36 +99,6 @@ func TestChatStatsPageBeforeAnyPromptSaysSo(t *testing.T) {
 	}
 }
 
-// The agents page is the cockpit's table, in the chat: who is in the team and what each one is doing. A single agent has no team, and
-// the footer names the key only for a team.
-func TestChatAgentsPageShowsTheTeamAndASingleAgentHasNone(t *testing.T) {
-	solo := startChat(t, rigOpts{cols: 100, rows: 30})
-	if strings.Contains(solo.visible(), "ctrl+g") {
-		t.Errorf("a single agent has no agents page:\n%s", solo.visible())
-	}
-	solo.press(input.RuneKey('g', input.Ctrl))
-	solo.shows("a single agent: /swarm 8 starts a manager and eight workers")
-
-	r := startChat(t, rigOpts{cols: 100, rows: 30, team: 8})
-	if !strings.Contains(r.visible(), "ctrl+t stats") || !strings.Contains(r.visible(), "ctrl+g cockpit") {
-		t.Errorf("the footer of a team names both pages:\n%s", r.visible())
-	}
-	r.submit("/agents")
-	r.shows("ctrl+g back to the chat")
-	if !r.altScreen() {
-		t.Fatal("/agents must open the live cockpit")
-	}
-	b := statetest.NewBuilder()
-	log := sessionLog(b, 2, 0)
-	log = append(log, b.Spawn("w1", "backend", "T1", "main"), b.Spawn("w2", "tester", "T2", "main"))
-	r.at(b.Now().Add(2 * time.Second))
-	r.emit(log...)
-	s := r.shows("AGENT", "backend", "tester")
-	if strings.Contains(s, "a single agent") {
-		t.Errorf("a team is not a single agent:\n%s", s)
-	}
-}
-
 func TestChatACacheBreakIsAWarningInTheScrollback(t *testing.T) {
 	r := startChat(t, rigOpts{cols: 100, rows: 30})
 	b := statetest.NewBuilder()
@@ -264,7 +234,7 @@ func TestChatFollowsTheSizeOfTheWindow(t *testing.T) {
 				return TurnResult{Steps: 1}
 			}
 			r.submit("go")
-			r.shows("1 step")
+			r.shows(turnRecord)
 			box := func(w int) string { return "╭" + strings.Repeat("─", w-2) + "╮" }
 			for _, size := range [][2]int{{60, 24}, {100, 30}, {70, 20}, {80, 24}} {
 				cols, rows := size[0], size[1]
@@ -314,7 +284,7 @@ func TestChatInMonochromeWritesNoColour(t *testing.T) {
 	r.submit("go")
 	r.shows("Edit a.go")
 	close(gate)
-	r.shows("1 step")
+	r.shows("1 tool call")
 	b := statetest.NewBuilder()
 	r.at(b.Now().Add(time.Minute))
 	r.emit(sessionLog(b, 3, 2)...)
@@ -352,7 +322,7 @@ func TestChatInASCIIWritesNothingElse(t *testing.T) {
 		return TurnResult{Steps: 2, CostUSD: 0.01, HitRatio: 0.5}
 	}
 	r.submit("go")
-	r.shows("2 steps")
+	r.shows("2 tool calls")
 	b := statetest.NewBuilder()
 	r.at(b.Now().Add(time.Minute))
 	r.emit(append(sessionLog(b, 3, 2), compactionLog(b)...)...)
@@ -393,7 +363,7 @@ func TestChatALongAnswerInAShortWindowIsPrintedOnceAndInOrder(t *testing.T) {
 		}
 	}
 	close(gate)
-	s := r.shows("1 step")
+	s := r.shows(turnRecord)
 	last := -1
 	for i := 1; i <= 40; i++ {
 		at := strings.Index(s, fmt.Sprintf("paragraph %d says", i))

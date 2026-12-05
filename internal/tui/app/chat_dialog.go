@@ -66,6 +66,9 @@ func dialogOptions(r perm.Request) (opts []widget.DialogOption, decisions []perm
 		no.Label = "No, leave them out"
 		return []widget.DialogOption{{Label: "Yes, use them this time"}, {Label: "Yes, and remember them until they change"}, no},
 			[]perm.Decision{perm.DecisionYes, {Allow: true, Reason: "trusted by user until the files change", Remember: perm.ScopeProject}, perm.DecisionNo}
+	case perm.ToolPentestTarget:
+		no.Label = "No"
+		return []widget.DialogOption{{Label: "Yes, I own it or have permission to test it"}, no}, []perm.Decision{perm.DecisionYes, perm.DecisionNo}
 	}
 	for _, a := range perm.Answers(r) {
 		o := widget.DialogOption{Label: a.Label, Num: a.Key}
@@ -131,8 +134,11 @@ func (d *dialog) choose(k input.Key) (idx int, chosen bool) {
 //
 // call is the tool call the question is about, when the program has seen it start: the file tools do not send their arguments with
 // the question, so what an edit would change is read from the call.
-func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, cwd, current string) (title string, body []cell.Line) {
+//
+// at says where the question's paths are: the project's directory and, for a child that works in a worktree of its own, that worktree.
+func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, at place, current string) (title string, body []cell.Line) {
 	what, why := splitWhy(r.Summary)
+	what, why = at.text(what, r.Paths), at.text(why, r.Paths)
 	tool := strings.ToLower(r.Tool)
 	switch {
 	case r.Tool == perm.ToolMCPServer:
@@ -140,6 +146,9 @@ func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, cwd, cu
 		for _, l := range textLines(what) {
 			body = append(body, cell.Text(l))
 		}
+	case r.Tool == perm.ToolPentestTarget:
+		title = "May this be tested?"
+		body = paragraph(cell.Style{}, what, max(inner, 1))
 	case r.Tool == perm.ToolProjectTrust:
 		// The question, a line for each file the project has, a blank line and what it means: the title is the question, the
 		// files are shown as they are and the explanation is text that wraps.
@@ -178,12 +187,12 @@ func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, cwd, cu
 			}
 			body = append(body, cell.Join(cell.Styled(k.st.dim, pre), cell.Text(l)))
 		}
-		if r.Cwd != "" && cwd != "" && r.Cwd != cwd {
-			body = append(body, cell.Styled(k.st.dim, "in "+relPath(cwd, clean(r.Cwd))))
+		if in := at.dir(clean(r.Cwd)); in != "" {
+			body = append(body, cell.Styled(k.st.dim, "in "+in))
 		}
 	case tool == "edit" || tool == "write" || tool == "apply_patch":
 		title = map[string]string{"edit": "Edit a file", "write": "Write a file", "apply_patch": "Apply a patch"}[tool]
-		body = k.changeBody(tool, r, call, inner, cwd, current)
+		body = k.changeBody(tool, r, call, inner, at, current)
 	case tool == "web_fetch":
 		title = "Fetch a page"
 		body = plainBody(what)
@@ -194,7 +203,7 @@ func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, cwd, cu
 		title = "Allow " + toolTitle(r.Tool) + "?"
 		body = plainBody(what)
 		for _, p := range r.Paths {
-			body = append(body, cell.Styled(k.st.dim, "  "+relPath(cwd, clean(p))))
+			body = append(body, cell.Styled(k.st.dim, "  "+at.path(clean(p))))
 		}
 	}
 	if who := k.agentTag(r.Agent); who != "" && who != "main" {
@@ -207,6 +216,53 @@ func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, cwd, cu
 		}
 	}
 	return title, body
+}
+
+// place is where a question's paths are shown from: the project's directory (cwd) and, for a child that works in a worktree of its
+// own, that worktree (tree) and the child (agent). A path in the project or in the child's copy of it is shown relative to its top,
+// with whose copy it is; any other path is shown whole.
+type place struct{ cwd, tree, agent string }
+
+// path is p as a question shows it: relative to the child's worktree or to the project, else whole.
+func (w place) path(p string) string {
+	if w.tree != "" {
+		if rel := relPath(w.tree, p); rel != p {
+			return rel
+		}
+	}
+	return relPath(w.cwd, p)
+}
+
+// copyOf names the copy of the project p is in ("wr-2's copy"), "" for a path that is not in a child's worktree.
+func (w place) copyOf(p string) string {
+	if w.tree != "" && (p == w.tree || relPath(w.tree, p) != p) {
+		return clean(w.agent) + "'s copy"
+	}
+	return ""
+}
+
+// dir is where a command runs, said after "in": "" for the project's own directory, "wr-2's copy" (with the directory under it) for
+// a child's worktree, else the directory relative to the project or whole.
+func (w place) dir(d string) string {
+	switch {
+	case d == "" || d == w.cwd:
+		return ""
+	case w.tree != "" && d == w.tree:
+		return clean(w.agent) + "'s copy"
+	case w.copyOf(d) != "":
+		return clean(w.agent) + "'s copy: " + w.path(d)
+	}
+	return relPath(w.cwd, d)
+}
+
+// text is a tool's words about a request with every path of it that it names whole shown as path shows it.
+func (w place) text(s string, paths []string) string {
+	for _, p := range paths {
+		if q := w.path(clean(p)); q != p && p != "" {
+			s = strings.ReplaceAll(s, p, q)
+		}
+	}
+	return s
 }
 
 // plainBody converts split text lines into unstyled terminal-cell lines.
@@ -238,17 +294,19 @@ const (
 )
 
 // changeBody shows what a file tool is about to do: the path, then the change as a diff where the call says what it is.
-func (k *chatLook) changeBody(tool string, r perm.Request, call *toolRun, inner int, cwd, current string) []cell.Line {
-	path := ""
-	if len(r.Paths) > 0 {
-		path = relPath(cwd, clean(r.Paths[0]))
-	}
+func (k *chatLook) changeBody(tool string, r perm.Request, call *toolRun, inner int, at place, current string) []cell.Line {
 	var body []cell.Line
-	if path != "" {
-		body = append(body, cell.Styled(cell.Style{Attr: cell.Bold}, path))
+	if len(r.Paths) > 0 {
+		p := clean(r.Paths[0])
+		head := cell.Line{{Style: cell.Style{Attr: cell.Bold}, Text: at.path(p)}}
+		if c := at.copyOf(p); c != "" {
+			head = append(head, cell.Span{Style: k.st.dim, Text: "  (" + c + ")"})
+		}
+		body = append(body, head)
 	}
 	if call == nil {
-		return append(body, plainBody(r.Summary)...)
+		what, _ := splitWhy(r.Summary)
+		return append(body, plainBody(at.text(what, r.Paths))...)
 	}
 	switch tool {
 	case "edit":
@@ -317,8 +375,9 @@ func currentText(paths []string) string {
 }
 
 // fitBody makes a body fit maxRows: a body that is too tall is cut in the middle, where a row says how many are left out, so that
-// both its beginning and its end are in view. The second result is how many rows were cut (0: none, and the body is as it was).
-func (k *chatLook) fitBody(body []cell.Line, maxRows int) ([]cell.Line, int) {
+// both its beginning and its end are in view. That row is said in as many words as w columns hold, so that it stays one row. The second
+// result is how many rows were cut (0: none, and the body is as it was).
+func (k *chatLook) fitBody(body []cell.Line, maxRows, w int) ([]cell.Line, int) {
 	if maxRows < 3 || len(body) <= maxRows {
 		return body, 0
 	}
@@ -326,6 +385,11 @@ func (k *chatLook) fitBody(body []cell.Line, maxRows int) ([]cell.Line, int) {
 	tail := maxRows - 1 - head
 	cut := len(body) - head - tail
 	out := append([]cell.Line(nil), body[:head]...)
-	out = append(out, cell.Styled(k.st.dim, k.g.ellipsis+" "+count(cut, "line", "lines")+" more: the whole of it is in the scrollback above"))
+	more := k.g.ellipsis + " " + count(cut, "line", "lines") + " more"
+	note := more + ": the whole of it is in the scrollback above"
+	if cell.StringWidth(note) > w {
+		note = more + ": all of it is above"
+	}
+	out = append(out, k.fit(cell.Styled(k.st.dim, note), w))
 	return append(out, body[len(body)-tail:]...), cut
 }

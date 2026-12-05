@@ -7,15 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/checkpoint"
 	"github.com/anemos-labs/sleipnir/internal/core"
-	"github.com/anemos-labs/sleipnir/internal/gitx"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
@@ -91,12 +88,7 @@ func (s *service) fileAt(ctx context.Context, sess *session.Session, rel string,
 		out.Text = maskSecrets(out.Text)
 	}
 	out.Exact = a.Exact
-	runs := s.blameRuns(sess, rel, a.Lines)
-	if sess.WorktreeIsolation() {
-		if gr, exact, ok := s.gitBlame(ctx, sess, rel, a.Content); ok {
-			runs, out.Exact = gr, exact
-		}
-	}
+	runs := blameRuns(a.Lines)
 	if out.Truncated { // runs past the text sent are of no use to the page
 		n := strings.Count(out.Text, "\n") + 1
 		runs = cutRuns(runs, n)
@@ -116,12 +108,9 @@ func trimToRune(b []byte) []byte {
 	return b
 }
 
-// blameRuns turns per-line authors into runs, with the task each author was on when it
-// wrote the file in that checkpoint.
-func (s *service) blameRuns(sess *session.Session, rel string, lines []checkpoint.LineAuthor) []wire.BlameRun {
-	logs := s.logOf(sess.Dir)
-	taskOf := map[string]string{}
-	writes := sess.Ckpt.Writes(rel)
+// blameRuns turns per-line authors into runs: the agent that wrote each line (a child's
+// merged change is the child's own write) and the checkpoint it wrote it in.
+func blameRuns(lines []checkpoint.LineAuthor) []wire.BlameRun {
 	var out []wire.BlameRun
 	for i, l := range lines {
 		ag, id := l.Agent, ""
@@ -134,23 +123,7 @@ func (s *service) blameRuns(sess *session.Session, rel string, lines []checkpoin
 			out[n-1].Count++
 			continue
 		}
-		task := ""
-		if ag != "-" && ag != checkpoint.PersonAgent {
-			key := ag + "\x00" + l.Checkpoint
-			t, ok := taskOf[key]
-			if !ok {
-				var at time.Time
-				for _, w := range writes {
-					if w.Agent == ag && w.Checkpoint == l.Checkpoint {
-						at = w.At
-					}
-				}
-				t = logs.taskAt(ag, at)
-				taskOf[key] = t
-			}
-			task = t
-		}
-		out = append(out, wire.BlameRun{Line: i + 1, Count: 1, Ag: ag, ID: id, Task: task})
+		out = append(out, wire.BlameRun{Line: i + 1, Count: 1, Ag: ag, ID: id})
 	}
 	if out == nil {
 		out = []wire.BlameRun{}
@@ -174,105 +147,6 @@ func cutRuns(runs []wire.BlameRun, n int) []wire.BlameRun {
 		out = []wire.BlameRun{}
 	}
 	return out
-}
-
-// gitBlame is the authorship of an isolated team's file from git: the content (the
-// checkout's file at the point asked) blamed against the history of the integration
-// branch, whose commits each agent made in its own tree. Lines no commit introduced, or
-// commits by no agent, have no author ("-"); the result is exact when every line has a
-// commit.
-func (s *service) gitBlame(ctx context.Context, sess *session.Session, rel string, content []byte) ([]wire.BlameRun, bool, bool) {
-	q := sess.MergeQueue()
-	m := sess.Worktrees()
-	if q == nil || m == nil || m.Repo == nil {
-		return nil, false, false
-	}
-	repoRel := rel
-	if sub := subdirOf(sess); sub != "" {
-		repoRel = sub + "/" + rel
-	}
-	lines, err := m.Repo.BlameContents(ctx, q.Branch(), repoRel, content)
-	if err != nil {
-		return nil, false, false
-	}
-	exact := true
-	var out []wire.BlameRun
-	origins := map[string]origin{}
-	for _, l := range lines {
-		ag, id, task := "-", "", ""
-		if l.Commit == gitx.ZeroCommit {
-			exact = false
-		} else if who := commitOrigin(ctx, m.Repo, l, origins); who.agent != "" {
-			ag, id, task = who.agent, shortSHA(l.Commit), who.task
-		}
-		if n := len(out); n > 0 && out[n-1].Ag == ag && out[n-1].ID == id && out[n-1].Line+out[n-1].Count == l.Line {
-			out[n-1].Count++
-			continue
-		}
-		out = append(out, wire.BlameRun{Line: l.Line, Count: 1, Ag: ag, ID: id, Task: task})
-	}
-	if out == nil {
-		out = []wire.BlameRun{}
-	}
-	return out, exact, true
-}
-
-// origin is the agent and board task a harness commit records.
-type origin struct{ agent, task string }
-
-// commitOrigin reads which agent made a blamed line's commit, and on which task: the
-// Sleipnir-Agent and Sleipnir-Task trailers of a commit authored by the person, or,
-// in history written before them, an <agent>@sleipnir.invalid author and a subject
-// that starts with "T3: ". Merges of the queue name no agent. origins caches the
-// answer by commit, so a file blamed to a few commits reads each once.
-func commitOrigin(ctx context.Context, repo *gitx.Repo, l gitx.BlameLine, origins map[string]origin) origin {
-	if o, ok := origins[l.Commit]; ok {
-		return o
-	}
-	var o origin
-	if c, err := repo.CommitInfo(ctx, l.Commit); err == nil {
-		for _, line := range strings.Split(c.Body, "\n") {
-			line = strings.TrimSpace(line)
-			if v, ok := strings.CutPrefix(line, "Sleipnir-Agent:"); ok {
-				o.agent = strings.TrimSpace(v)
-			} else if v, ok := strings.CutPrefix(line, "Sleipnir-Task:"); ok {
-				o.task = strings.TrimSpace(v)
-			}
-		}
-	}
-	if o.agent == "" && strings.HasSuffix(l.Email, "@sleipnir.invalid") && !strings.HasPrefix(l.Email, "queue@") {
-		o.agent = strings.TrimSuffix(l.Email, "@sleipnir.invalid")
-	}
-	if o.agent == "" {
-		o.task = ""
-	} else if o.task == "" {
-		if t := taskID(l.Summary); t != l.Summary {
-			o.task = t
-		}
-	}
-	origins[l.Commit] = o
-	return o
-}
-
-// subdirOf is the session's root relative to its repository ("" at the top).
-func subdirOf(sess *session.Session) string {
-	m := sess.Worktrees()
-	if m == nil || m.Repo == nil {
-		return ""
-	}
-	sub, err := filepath.Rel(m.Repo.Root(), resolved(sess.Root()))
-	if err != nil || sub == "." {
-		return ""
-	}
-	return filepath.ToSlash(sub)
-}
-
-// shortSHA is the first eight characters of a commit name.
-func shortSHA(sha string) string {
-	if len(sha) > 8 {
-		return sha[:8]
-	}
-	return sha
 }
 
 // ---- diffs ----------------------------------------------------------------------------------

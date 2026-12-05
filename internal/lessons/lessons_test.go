@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -772,5 +773,77 @@ func TestDistillShowsEarlierLessonsAndReadsReplaces(t *testing.T) {
 	ds := ParseDrafts(`{"lessons":[{"kind":"strategy","text":"New advice.","replaces":"0123456789AB"},{"kind":"pitfall","text":"Other.","replaces":"rm -rf"}]}`)
 	if len(ds) != 2 || ds[0].Replaces != "0123456789ab" || ds[1].Replaces != "" {
 		t.Fatalf("drafts: %+v", ds)
+	}
+}
+
+// An endpoint that does not answer in time is not asked again for a while: every memory search would otherwise wait out the
+// timeout before it falls back to keywords. A call the caller cancels pauses nothing.
+func TestASlowEndpointIsPaused(t *testing.T) {
+	var hits atomic.Int32
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+	hc := srv.Client()
+	hc.Timeout = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e := NewHTTPEmbedder(srv.URL, "", "m", nil, hc)
+	if _, err := e.Embed(ctx, []string{"x"}); err == nil {
+		t.Fatal("a cancelled call succeeded")
+	}
+	for range 3 {
+		if _, err := e.Embed(context.Background(), []string{"x"}); err == nil {
+			t.Fatal("a call to a stalled endpoint succeeded")
+		}
+	}
+	rr := NewHTTPReranker(srv.URL, "", "m", nil, hc)
+	for range 3 {
+		if _, err := rr.Rerank(context.Background(), "q", []string{"a", "b"}); err == nil {
+			t.Fatal("a call to a stalled reranker succeeded")
+		}
+	}
+	if n := hits.Load(); n > 2 {
+		t.Fatalf("the stalled endpoints were asked %d times; want one timeout each", n)
+	}
+	if _, err := e.Embed(context.Background(), []string{"x"}); err == nil || !strings.Contains(err.Error(), "asked again in") {
+		t.Fatalf("the pause is not said: %v", err)
+	}
+}
+
+// What the embeddings and rerank endpoints are sent has its credentials withheld: a note, an archived turn or a chunk of code may
+// hold a token, and the endpoints are another provider's.
+func TestEndpointsAreNotSentCredentials(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2c3D4e5", 4)[:36]
+	var mu sync.Mutex
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		sent = append(sent, string(b))
+		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/rerank") {
+			_, _ = io.WriteString(w, `{"results":[{"index":0,"relevance_score":1}]}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"data":[{"index":0,"embedding":[1,0]}]}`)
+	}))
+	defer srv.Close()
+	if _, err := NewHTTPEmbedder(srv.URL, "", "m", nil, srv.Client()).Embed(context.Background(), []string{"push with " + token}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewHTTPReranker(srv.URL, "", "m", nil, srv.Client()).Rerank(context.Background(), "token "+token, []string{"push with " + token}); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range sent {
+		if strings.Contains(b, token) || !strings.Contains(b, "push with") {
+			t.Fatalf("sent: %s", b)
+		}
 	}
 }

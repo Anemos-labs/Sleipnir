@@ -67,7 +67,7 @@ h1{position:absolute;left:54px;top:26px;margin:0;font:800 54px 'Liberation Sans'
 p{position:absolute;left:58px;top:92px;margin:0;font:italic 19px 'Liberation Sans',sans-serif;color:#6b6558}
 .cap{position:absolute;left:58px;bottom:26px;font:italic 15px 'Liberation Sans',sans-serif;color:#6b6558}
 </style>
-<div class=sheet><h1>Sleipnir</h1><p>one manager brain, many legs</p>
+<div class=sheet><h1>Sleipnir</h1><p>one shared prefix, many legs</p>
 <svg width=980 height=640 viewBox='0 0 980 640' fill=none stroke-linecap=round stroke-linejoin=round>
 <defs><filter id=rough><feTurbulence type=fractalNoise baseFrequency=0.035 numOctaves=2 seed=4 result=n /><feDisplacementMap in=SourceGraphic in2=n scale=3.2 /></filter></defs>
 <g filter=url(#rough) transform='translate(40 60)'>
@@ -81,7 +81,7 @@ p{position:absolute;left:58px;top:92px;margin:0;font:italic 19px 'Liberation San
   %s%s
   %s
   <g stroke='#c2185b' stroke-width='3'><path d='M380 210 C420 226 470 224 520 214' opacity='.0'/></g>
-</g></svg><div class=cap>eight legs: one for each worker on the shared prefix (a design sketch of the mark)</div></div>"""
+</g></svg><div class=cap>eight legs: one for each agent on the shared prefix (a design sketch of the mark)</div></div>"""
             % (far_legs, body, INK, neck, INK, head, INK, mane, tail, eye, nostril, near_legs))
 
 

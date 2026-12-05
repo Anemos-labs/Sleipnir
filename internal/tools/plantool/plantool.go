@@ -5,14 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/plan"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
-
-// ManagerRole is the role of a team's manager (swarm.ManagerRole), whose plan may have a step doing for each worker on one.
-const ManagerRole = "manager"
 
 // Tool sets the calling agent's plan in a store.
 type Tool struct {
@@ -34,7 +34,7 @@ const schema = `{"type":"object","properties":{"items":{"type":"array","descript
 	`"step":{"type":"string","description":"one concrete step, in one short sentence"},` +
 	`"status":{"type":"string","enum":["pending","doing","done"]},` +
 	`"effort":{"type":"number","description":"your estimate of the step's work in hours"},` +
-	`"milestone":{"type":"string","description":"the id of the goal milestone the step serves, such as M3"}},"required":["step"]}}},"required":["items"]}`
+	`"milestone":{"type":"string","description":"the id of the goal milestone the step serves, such as M3"}},"required":["step","status"]}}},"required":["items"]}`
 
 // Spec implements tools.Tool. The tool changes nothing but the plan, so it is read-only for the permission engine.
 func (*Tool) Spec() core.ToolSpec {
@@ -50,6 +50,50 @@ func (*Tool) Spec() core.ToolSpec {
 	}
 }
 
+var (
+	// brokenTail is what is left at the end of a step when a model writes its list as Python and the endpoint reads it as JSON.
+	brokenTail = regexp.MustCompile(`'\s*,\s*'(?:step|status|effort|milestone)'\s*:\s*'?$`)
+	// doneInText and doingInText are a status a model writes into the step's text: a mark before it, or "— done: what came of it"
+	// after it.
+	doneInText  = regexp.MustCompile(`(?i)^\s*(?:\[x\]|✓|✔|✅)\s*|\s+[—–-]+\s*(?:done|completed)(?:\s*[:.]|$)|\s*\((?:done|completed)\)\s*$`)
+	doingInText = regexp.MustCompile(`(?i)^\s*\[(?:~|>|/)\]\s*|\s+[—–-]+\s*(?:doing|in progress)(?:\s*[:.]|$)|\s*\((?:doing|in progress)\)\s*$`)
+)
+
+// takeStatus reads a step's status from its text when the model gave none: without it the plan of a model that leaves the field out
+// never moves. The text keeps its words.
+func takeStatus(it *plan.Item) {
+	it.Step = brokenTail.ReplaceAllString(it.Step, "")
+	if strings.TrimSpace(it.Status) != "" {
+		return
+	}
+	switch {
+	case doneInText.MatchString(it.Step):
+		it.Status = plan.Done
+	case doingInText.MatchString(it.Step):
+		it.Status = plan.Doing
+	}
+}
+
+// effortInText is an estimate at the end of a step's text, as the plan is shown back ("~0.5h") or in brackets ("(2h)", "(~30 min)").
+var effortInText = regexp.MustCompile(`(?i)[\s,;:–—-]*(?:~\s*(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?|d|days?))|\(\s*~?\s*(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?|d|days?))\s*\))\.?\s*$`)
+
+// takeEffort moves an estimate written at the end of a step's text into its effort field, when that is empty.
+func takeEffort(it *plan.Item) {
+	m := effortInText.FindStringSubmatchIndex(it.Step)
+	if it.Effort > 0 || m == nil || m[0] == 0 {
+		return
+	}
+	from, to := m[2], m[3]
+	if from < 0 {
+		from, to = m[4], m[5]
+	}
+	b, _ := json.Marshal(it.Step[from:to])
+	var h plan.Hours
+	if json.Unmarshal(b, &h) == nil && h > 0 {
+		it.Effort, it.Step = h, it.Step[:m[0]]
+	}
+}
+
 // Run implements tools.Tool.
 func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	var in struct {
@@ -58,13 +102,19 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return tools.Errorf(`invalid arguments (%v): send {"items": [{"step": "...", "status": "pending"}, ...]}`, err), nil
 	}
-	normalize := plan.Normalize
-	if c.Env.Role == ManagerRole {
-		normalize = plan.NormalizeDelegated // its steps are carried by its workers, several at once
+	for i := range in.Items {
+		takeStatus(&in.Items[i])
+		takeEffort(&in.Items[i])
 	}
-	items, err := normalize(in.Items)
+	// Any agent may hand steps to child agents, so several steps may be doing at once.
+	items, err := plan.NormalizeDelegated(in.Items)
 	if err != nil {
 		return tools.Errorf("%v", err), nil
+	}
+	if len(items) > 0 && slices.Equal(items, t.store.Get(c.Env.Agent)) {
+		// Advice about a plan (the check's) was given when it was saved; given again for the same plan, it has a model send the
+		// plan over and over instead of doing the work.
+		return &tools.Result{Text: "this is the plan you already have (" + plan.Summary(items, nil) + "): nothing changed. Go on with the work, and send the plan again when a step's status changes."}, nil
 	}
 	t.store.Set(c.Env.Agent, items)
 	text := fmt.Sprintf("plan saved (%s):\n%s", plan.Summary(items, nil), plan.Lines(items))

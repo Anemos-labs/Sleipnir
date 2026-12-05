@@ -2,7 +2,7 @@ package scan
 
 import "fmt"
 
-// A scan ends. The work is sized by the inventory, and three rules keep the team from finding more to do forever:
+// A scan ends. The work is sized by the inventory, and three rules keep the agents from finding more to do forever:
 //
 //   - a budget: at most Depth.LeadsPerShard leads per shard are verified (Run.LeadBudget);
 //   - diminishing returns: once every shard is hunted, only a few more leads are verified (Run.lateAllowance), and none once the

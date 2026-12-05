@@ -106,7 +106,7 @@ func New(cfg Config) *Client {
 	return c
 }
 
-// newTransport returns a transport sized for many concurrent streams: a swarm multiplexes dozens of long-lived requests over a few
+// newTransport returns a transport sized for many concurrent streams: an agent tree multiplexes dozens of long-lived requests over a few
 // HTTP/2 connections.
 func newTransport() *http.Transport {
 	return &http.Transport{
@@ -257,7 +257,7 @@ func (c *Client) Do(ctx context.Context, req *provider.Request, on func(provider
 		}
 	}
 
-	acc.start(begin, on) // a reply with no frames at all still counts as started, for the warm gate
+	acc.start(begin, on) // a reply with no frames at all still counts as started
 	if acc.model == "" {
 		acc.model = idText(p.Model)
 	}

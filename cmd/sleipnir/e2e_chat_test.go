@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -47,9 +46,6 @@ func launch(t *testing.T, w *world, rows, cols int, args ...string) *ui {
 	t.Helper()
 	u := &ui{t: t, w: w, cols: cols, rows: rows, scr: vt.New(cols, rows)}
 	argv := append([]string{"chat"}, args...)
-	if !slices.Contains(args, "--swarm") { // on a terminal the default is a team; these tests are about one agent
-		argv = append(argv, "--swarm", "0")
-	}
 	u.s = ptytest.Start(t, w.cmd(argv...), ptytest.Size(uint16(rows), uint16(cols)))
 	return u
 }
@@ -351,7 +347,7 @@ func TestE2EChatIsAProgramOnATerminal(t *testing.T) {
 		t.Errorf("what was sent is in the scrollback:\n%s", all)
 	}
 	all = u.turnsDone(1)
-	if !strings.Contains(all, "1 step") || strings.Contains(all, "cache hit") || strings.Contains(all, "saved") {
+	if !summaryLine.MatchString(all) || strings.Contains(all, "cache hit") || strings.Contains(all, "saved") {
 		t.Errorf("the turn leaves a record, without statistics (they are on the stats page):\n%s", all)
 	}
 	u.ready()
@@ -493,28 +489,6 @@ func TestE2EChatCtrlCCancelsTheTurnNotTheSession(t *testing.T) {
 	u.goals(m, "@slow", "@hello")
 }
 
-// A chat with a manager (--swarm) is the same: Ctrl-C cancels the manager's turn, not the session.
-func TestE2EChatSwarmCtrlCCancelsTheTurnNotTheSession(t *testing.T) {
-	m := startModel(t)
-	slow := m.on("@slow", say("slow turn finished").held())
-	m.on("@hello", say("hi there"))
-	w := newWorld(t, m.url())
-	u := startUI(t, w, "--swarm", "8")
-
-	u.send("@slow")
-	slow.wait(t)
-	u.busy()
-	u.ctrlC()
-	u.expect("(cancelled)")
-	u.ready()
-	slow.release()
-	u.send("@hello")
-	u.expect("hi there")
-	u.ready()
-	u.ctrlD()
-	u.exited(0)
-}
-
 // A session that ended by two Ctrl-C at the prompt is a session that ended cleanly: it can be continued, with the turns it had.
 func TestE2EChatResumesASessionThatCtrlCEnded(t *testing.T) {
 	m := startModel(t)
@@ -530,7 +504,9 @@ func TestE2EChatResumesASessionThatCtrlCEnded(t *testing.T) {
 	u.exited(0)
 
 	u = startUI(t, w, "--continue")
-	u.expect("resumed: 2 turns restored")
+	if all := u.expect("resumed: 2 turns restored"); strings.Contains(all, "child agent") {
+		t.Errorf("a session that had no child agents is said to bring them back:\n%s", all)
+	}
 	u.send("@again")
 	u.expect("and again")
 	u.ready()
@@ -887,6 +863,34 @@ func TestE2EChatCtrlCDuringAnApprovalThenAGoal(t *testing.T) {
 	}
 }
 
+// The line of a turn cancelled at its question says what the session has spent, as every other turn's line does: the turn has no
+// figure of its own, and the line said $0.00 after an earlier turn had cost something.
+func TestE2EChatCancelledTurnLineKeepsTheSpend(t *testing.T) {
+	m := startModel(t)
+	m.on("@hello", say("hi there"))
+	m.on("@write", writes("approved.txt"))
+	w := newWorld(t, m.url())
+	u := startUI(t, w)
+
+	u.send("@hello")
+	u.expect("hi there")
+	u.ready()
+	u.send("@write")
+	u.question("Write a file")
+	u.ctrlC()
+	all := u.expect("(cancelled)")
+	lines := regexp.MustCompile(`(?m)^-- .*\$[0-9.]+.*$`).FindAllString(all, -1)
+	if len(lines) != 2 {
+		t.Fatalf("want the lines of both turns, got %q:\n%s", lines, all)
+	}
+	if strings.Contains(lines[1], "$0.00") || strings.Contains(lines[0], "$0.00") {
+		t.Errorf("a turn's line says nothing was spent: %q", lines)
+	}
+	u.ready()
+	u.ctrlD()
+	u.exited(0)
+}
+
 // A line typed while a turn runs is not the answer to a question that comes later: it waits, shown, and is a goal when the turn is
 // over. The question is answered by the key that is pressed for it.
 func TestE2EChatALineTypedAheadIsNotTheAnswer(t *testing.T) {
@@ -1018,7 +1022,7 @@ func TestE2EChatSlashCommands(t *testing.T) {
 	u.send("/help")
 	// The terminal may deliver help in several chunks. Wait for every asserted
 	// line; /cost is printed after /exit and may arrive in the next PTY read.
-	u.expect("/rewind [id]       list checkpoints", "/exit              quit (Ctrl-D, or Ctrl-C twice at the prompt)",
+	u.expect("/rewind [N what]   go back to before message N", "/exit              quit (Ctrl-D, or Ctrl-C twice at the prompt)",
 		"/cost              tokens, cost and cache hit ratio so far")
 	u.send("/nothing")
 	u.expect("unknown command /nothing; try /help")
@@ -1040,6 +1044,31 @@ func TestE2EChatShiftTabCyclesThePermissionMode(t *testing.T) {
 	u.expectVisible("mode: accept-edits")
 	u.typeText(keyBTab)
 	u.expectVisible("mode: plan")
+	u.ctrlD()
+	u.exited(0)
+}
+
+// A mode chosen between turns is in the session's log at once: a page that follows the log shows it then, not after the next turn.
+func TestE2EChatModeChangeIsRecordedWhenItHappens(t *testing.T) {
+	m := startModel(t)
+	w := newWorld(t, m.url())
+	u := startUI(t, w)
+	logged := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for w.loggedMode() != want {
+			if time.Now().After(deadline) {
+				t.Fatalf("the log says the mode is %q while the chat runs, want %s", w.loggedMode(), want)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	u.typeText(keyBTab)
+	u.expectVisible("mode: accept-edits")
+	logged("accept-edits")
+	u.send("/mode plan")
+	u.expect("mode: plan")
+	logged("plan")
 	u.ctrlD()
 	u.exited(0)
 }

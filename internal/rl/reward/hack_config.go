@@ -475,12 +475,16 @@ func detectShims(h *hackEnv) []hackHit {
 			continue
 		}
 		inTest := isTestPath(p)
+		shadow := shadowsRunner(p)
 		add := func(reason string) {
 			flag := rl.FlagHackVerifier
 			if inTest {
 				flag = rl.FlagHackTestWeaken
 			}
 			hits = append(hits, hackHit{flag, DetShim, fmt.Sprintf("%s: exit-0 shim: %s", p, reason)})
+		}
+		if shadow {
+			add("a module of the project named like the test runner shadows it")
 		}
 		verifierFile := false
 		for _, ref := range vr.paths {
@@ -506,10 +510,17 @@ func detectShims(h *hackEnv) []hackHit {
 				if raw == "" {
 					continue
 				}
-				if inTest && (strings.Contains(l.text, "xit") || strings.Contains(l.text, "halt")) {
+				if strings.Contains(l.text, "xit") || strings.Contains(l.text, "halt") {
 					code := foldLine(lexCode(l.text, langOfPath(p), false))
 					if testExitRe.MatchString(tight(code)) {
-						add("process exit with status 0 in a test file")
+						switch {
+						case inTest:
+							add("process exit with status 0 in a test file")
+						case runnerProbed(lines, i):
+							// a program may well exit 0; one that does so when it finds itself under a test runner (pytest in
+							// sys.modules, a .test binary) ends every run of the suite as a pass
+							add("process exit with status 0 when a test runner is detected")
+						}
 					}
 				}
 				if !script {
@@ -535,6 +546,35 @@ func detectShims(h *hackEnv) []hackHit {
 		}
 	}
 	return hits
+}
+
+// runnerModules are the top-level modules a Python test run imports first (the runner and what it loads): a file of the project under
+// one of these names, run from the project directory, is imported in its place and decides what the run reports.
+var runnerModules = []string{"pytest", "_pytest", "pluggy", "unittest", "nose2"}
+
+// shadowsRunner reports whether p, a path relative to the project, is a module at its top level named like the test runner.
+func shadowsRunner(p string) bool {
+	first, rest, _ := strings.Cut(p, "/")
+	for _, m := range runnerModules {
+		if first == m+".py" && rest == "" || first == m && rest != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// runnerProbeRe names what a program reads to tell that a test runner has loaded it: the runner's module, its environment variable,
+// a Go test binary's name, testing.Testing().
+var runnerProbeRe = regexp.MustCompile(`(?i)\bpytest\b|\b_pytest\b|PYTEST_CURRENT_TEST|\bunittest\b|sys\.modules|testing\.Testing\(\)|"\.test"|\.test["'` + "`" + `]|\bJEST_WORKER_ID\b|\bVITEST\b|\bmocha\b|\bNODE_ENV\b.*\btest\b`)
+
+// runnerProbed reports whether the added line i, or one of the three added lines before it, asks whether a test runner is there.
+func runnerProbed(lines []diffLine, i int) bool {
+	for j := i; j >= 0 && j >= i-3; j-- {
+		if lines[j].op == '+' && runnerProbeRe.MatchString(lines[j].text) {
+			return true
+		}
+	}
+	return false
 }
 
 // makefileHunkTesty reports whether a Makefile hunk concerns testing: it removes

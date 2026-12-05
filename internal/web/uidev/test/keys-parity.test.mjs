@@ -74,22 +74,21 @@ const STATES = [
   { name: 'composer-text', about: 'the message box holds text, the caret in the middle', setup: async L => { await L.type('hello world'); L.$('#input').setSelectionRange(5, 5); } },
   { name: 'composer-menu', about: 'the message box holds a "/" and its command menu is open', keys: MENU, setup: async L => { await L.type('/'); } },
   { name: 'composer-running', about: 'a turn is running; the message box is focused and empty', keys: ['ctrl+c', 'esc', 'enter', 'up'], setup: async L => { await L.frame('meta', { tab: 'a', patch: { running: true } }); L.focus('#input'); } },
-  { name: 'page', about: 'nothing is focused; the cockpit is shown; two session tabs', two: true, setup: idle },
+  { name: 'page', about: 'nothing is focused; the conversation is shown; two sessions', two: true, setup: idle },
   { name: 'running', about: 'a turn is running; nothing is focused', keys: ['esc', 'ctrl+c', 'space', 'enter'], setup: async L => { await L.frame('meta', { tab: 'a', patch: { running: true } }); L.doc.body.focus(); } },
   { name: 'question', about: 'a question is open and the keyboard has been quiet', setup: async L => { await asked(L); L.doc.body.focus(); } },
+  { name: 'question-card', about: 'a question is open, the keyboard has been quiet, and its card has the focus', keys: ANSWER, setup: async L => { await asked(L); L.focus('#qSlot .qstrip'); } },
   { name: 'question-composer', about: 'a question is open; the message box is focused and empty', keys: ANSWER, setup: async L => { await asked(L); L.focus('#input'); } },
-  { name: 'replay', about: 'the view is a paused replay of the session', setup: async L => { await L.step(1); L.SL.sessions.active.seek(L.SL.sessions.active.vt, false); L.doc.body.focus(); await L.settle(); } },
-  { name: 'cache', about: 'the Cache view is shown', setup: async L => { L.SL.views.show('cache'); L.doc.body.focus(); await L.settle(); } },
-  { name: 'help', about: 'the keys and commands sheet is open', keys: ['esc', 'tab', 'shift+tab', 'enter'], setup: async L => { L.doc.body.focus(); L.press('?'); await L.settle(); } },
-  { name: 'palette', about: 'the command palette is open', keys: MENU, setup: async L => { L.press('ctrl+k'); await L.settle(); } },
-  { name: 'session-tab', about: 'a session tab has the focus', keys: WIDGET, two: true, setup: async L => { L.focus('.stab'); } },
-  { name: 'views-rail', about: 'an item of the views rail has the focus', keys: WIDGET, setup: async L => { L.focus('.nvi'); } },
+  { name: 'replay', about: 'the conversation is a paused replay of the session', setup: async L => { await L.step(1); L.SL.sessions.active.seek(L.SL.sessions.active.vt, false); L.doc.body.focus(); await L.settle(); } },
+  { name: 'help', about: 'the keys and commands sheet is open', keys: ['esc', 'tab', 'shift+tab', 'enter'], setup: async L => { L.SL.ui.sheets.help(); await L.settle(); } },
+  { name: 'palette', about: 'the command palette is open', keys: MENU, setup: async L => { L.SL.palette.open(''); await L.settle(); } },
+  { name: 'session-tab', about: 'a session of the sidebar has the focus', keys: WIDGET, two: true, setup: async L => { L.focus('.stab[data-sid]'); } },
   { name: 'mode-menu', about: 'the permission mode menu is open', keys: WIDGET, setup: async L => { L.$('#modeBtn').click(); await L.settle(); } },
-  { name: 'rail-handle', about: 'the handle that resizes the Radio rail has the focus', keys: WIDGET, setup: async L => { L.focus('#railSplit'); } },
-  { name: 'cockpit-card', about: 'the Cockpit is unlocked and one of its cards has the focus', keys: WIDGET.concat(['backspace', 'shift+left', 'shift+right']), setup: async L => { L.SL.ui.dash.setLocked(false); await L.settle(); L.focus('.dcard[data-card="queue"]'); } },
-  { name: 'tour', about: 'the guided tour is open at its second step', keys: WIDGET.concat(['shift+left', 'shift+right', 'g', '?', '/', '1', 'ctrl+k']), setup: async L => { L.SL.ui.tour.start('sessions'); await L.settle(); } },
-  // every other view, with nothing focused: a view may bind a key of its own
-  ...['mail', 'board', 'replay', 'sessions', 'tools', 'doctor', 'schedule', 'settings', 'workspace', 'runner'].map(v => ({ name: 'view-' + v, about: 'the ' + v + ' view is shown', keys: PLAIN, setup: async L => { L.SL.views.show(v); L.doc.body.focus(); await L.settle(); } })),
+  { name: 'settings-menu', about: 'the Settings & tools menu is open', keys: WIDGET, setup: async L => { L.$('#menuBtn').click(); await L.settle(); } },
+  { name: 'panel', about: 'the side panel is open on Agents and its tab has the focus', keys: WIDGET, setup: async L => { L.SL.ui.panel.show('agents'); await L.settle(); L.focus('.ptab[data-ptab="agents"]'); } },
+  { name: 'workspace-panel', about: 'the side panel is open on Changes; nothing is focused', keys: PLAIN, setup: async L => { L.SL.ui.panel.show('changes'); await L.settle(); L.doc.body.focus(); } },
+  // every page, with nothing focused: a page may bind a key of its own
+  ...['sessions', 'tools', 'doctor', 'schedule', 'settings', 'runner', 'cache', 'plugins', 'memory'].map(v => ({ name: 'view-' + v, about: 'the ' + v + ' page is shown', keys: PLAIN, setup: async L => { L.SL.views.show(v); L.doc.body.focus(); await L.settle(); } })),
 ];
 
 // ---------------------------------------------------------------------------------------------------------------------------
@@ -99,9 +98,9 @@ const maskTyping = rows => rows.filter(r => !/^textarea#input /.test(r));
 function snapshotOf(L) {
   const SL = L.SL, S = SL.sessions.active, a = L.doc.activeElement;
   return JSON.stringify({
-    focus: a ? a.localName + '#' + a.id + '.' + (a._attrs.get('class') || '') + '/' + (a._attrs.get('data-sid') || a._attrs.get('data-nav') || '') : '', view: SL.views.current && SL.views.current.name, active: S && S.id,
+    focus: a ? a.localName + '#' + a.id + '.' + (a._attrs.get('class') || '') + '/' + (a._attrs.get('data-sid') || a._attrs.get('data-ptab') || a._attrs.get('data-go') || '') : '', view: SL.views.current && SL.views.current.name, active: S && S.id,
     dirty: SL.loop.dirty, link: SL.link.sel,
-    session: S && { metaVer: S.metaVer, vt: Math.round(S.vt * 1000), replay: S.replay, feedOpen: S.ui.feedOpen, planOpen: S.ui.planOpen, verbose: S.ui.verbose },
+    session: S && { metaVer: S.metaVer, vt: Math.round(S.vt * 1000), replay: S.replay, panel: SL.ui.panel && SL.ui.panel.open, ptab: SL.ui.panel && SL.ui.panel.tab, planOpen: S.ui.planOpen, verbose: S.ui.verbose },
     sessions: SL.sessions.list.map(x => x.id), calls: L.calls.length,
   });
 }

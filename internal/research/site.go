@@ -325,7 +325,7 @@ func (w *wiki) layout(id, title, content, toc string) string {
 		b.WriteString("<aside class=\"toc\" aria-label=\"On this page\">" + toc + "</aside>\n")
 	}
 	b.WriteString("</div>\n<footer class=\"foot\">")
-	fmt.Fprintf(&b, "Researched by a Sleipnir team · %s depth · %d sources from %d sites · every quote found on its page by the harness · <a href=\"method.html\">how this was made</a>",
+	fmt.Fprintf(&b, "Researched by Sleipnir agents · %s depth · %d sources from %d sites · every quote found on its page by the harness · <a href=\"method.html\">how this was made</a>",
 		esc(d.Title), len(r.Sources), r.Domains())
 	b.WriteString("</footer>\n<div class=\"pop\" role=\"tooltip\" hidden></div>\n</body>\n</html>\n")
 	return b.String()

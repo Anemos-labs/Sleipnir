@@ -1,11 +1,12 @@
-// Package demo runs a scripted team of agents through the real harness against
-// the built-in cache-faithful mock endpoint, so anyone can see the layered cache
-// at work without an API key.
+// Package demo runs a scripted session through the real harness against the
+// built-in cache-faithful mock endpoint, so anyone can see the layered cache at
+// work without an API key.
 //
 // Everything except the model is real: the session assembly, the tools, the
-// permission engine, the shared and role layers, the board, the mail router, the
-// governor, the warm gate and the cost accounting. The model is a script: the
-// manager decomposes the work, scouts read, writers write, a reviewer checks. It
+// permission engine, the shared and role layers, the agent tree (child agents,
+// their worktrees and merges), the compaction planner and the cost accounting.
+// The model is a script: the main agent splits the work and starts child agents
+// with the agent tool; scouts read, writers write, a reviewer checks. It
 // demonstrates the mechanics and the bill, not intelligence, and it says so.
 package demo
 
@@ -32,14 +33,14 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // Options configures a demo run.
 type Options struct {
-	// Scenario is what the team is asked to do: "handbook" (the default: survey a handbook and summarise it, a second or two) or
-	// "shop" (build a small shop: about twenty seconds, with mail, a stuck agent, a cold cache and a compaction, a cache break and a
-	// merge that is sent back; see shop_script.go).
+	// Scenario is what the session is asked to do: "handbook" (the default: survey a handbook and summarise it, a second or two)
+	// or "shop" (build a small shop: about twenty seconds, with children in worktrees of their own, a stuck agent, a cold cache and
+	// a compaction, a cache break and a child sent back to fix a merged result; see shop_script.go).
 	Scenario string
 	// Scale stretches (above 1) or squeezes (below 1) the time the shop takes, and the lifetime of its cache with it (default 1).
 	Scale float64
@@ -57,17 +58,18 @@ type Options struct {
 // Report is what a demo run measured.
 type Report struct {
 	Dir, Workspace string
-	Agents         int
-	Requests       int
-	TasksDone      int
-	Tasks          int
-	// FirstRequests counts workers' first requests, and FirstReads how many of
+	// Agents counts the agents that made a model request: the main agent and its children.
+	Agents   int
+	Requests int
+	// Children counts the child agents started, and ChildrenDone those whose last turn ended well.
+	Children, ChildrenDone int
+	// FirstRequests counts the children's first requests, and FirstReads how many of
 	// those were served mostly from cache: the shared prefix paid for by others.
 	FirstRequests, FirstReads int
 	Usage                     struct{ Input, CacheRead, CacheWrite, Output int }
 	// CostUSD is what the run cost at the demo's prices. NoShareUSD is the same
 	// run if every agent had kept a private cache (each first request pays full
-	// price for the prefix the team shared), NoCacheUSD if nothing were cached.
+	// price for the prefix the agents shared), NoCacheUSD if nothing were cached.
 	CostUSD, NoShareUSD, NoCacheUSD float64
 	HitRatio                        float64
 	Elapsed                         time.Duration
@@ -135,15 +137,15 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		Cwd: ws, Root: ws, Home: filepath.Join(dir, "home"), Dir: sdir,
 		Provider: client, ModelInfo: &m, Model: m.ID,
 		Mode: perm.ModeYolo, NoWeb: true, TrustProject: true, Offline: true,
-		Swarm: true, Workers: o.Topics + 7,
+		Agents: &tree.Policy{MaxChildren: o.Topics + maxWriters + 1},
 	})
 	if err != nil {
 		return nil, err
 	}
 	defer s.Close()
 
-	fmt.Fprintf(out, "Sleipnir demo: a scripted team writing a handbook of %d topics, against a cache-faithful mock endpoint.\n", o.Topics)
-	fmt.Fprintf(out, "Everything but the model is real: tools, permissions, layers, board, governor, warm gate, accounting.\n\n")
+	fmt.Fprintf(out, "Sleipnir demo: an agent and its children write a handbook of %d topics, against a cache-faithful mock endpoint.\n", o.Topics)
+	fmt.Fprintf(out, "Everything but the model is real: tools, permissions, layers, the agent tree, accounting.\n\n")
 
 	rctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
@@ -153,13 +155,6 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 		return nil, fmt.Errorf("demo run: %w", err)
 	}
 	rep := &Report{Dir: sdir, Workspace: ws, Elapsed: time.Since(start)}
-	snap := s.Swarm.Board.Snapshot()
-	rep.Tasks = len(snap.Tasks)
-	for _, t := range snap.Tasks {
-		if t.Status == swarm.StatusDone {
-			rep.TasksDone++
-		}
-	}
 	if err := s.Close(); err != nil {
 		return nil, err
 	}
@@ -195,7 +190,7 @@ func freshDirs(dir string, names ...string) error {
 	return nil
 }
 
-// writeWorkspace creates the handbook the team works on.
+// writeWorkspace creates the handbook the agents work on.
 func writeWorkspace(root string, topics int) error {
 	files := map[string]string{
 		"README.md": "# Handbook\n\nOne document per topic under docs/. Summaries go to summaries/, one file per topic.\n",
@@ -229,12 +224,12 @@ func filler(i int) string {
 // ---- the script ----
 
 var (
-	whoRe      = regexp.MustCompile(`you: (\S+) \((\w+)\)`)
-	taskRe     = regexp.MustCompile(`task (T\d+)`)
-	docRe      = regexp.MustCompile(`docs/topic-(\d+)\.md`)
-	topicsRe   = regexp.MustCompile(`\[topics: ([0-9 ]+)\]`)
-	numbersRe  = regexp.MustCompile(`\d+`)
-	maxWriters = 4 // the harness allows four concurrent writers in a shared tree
+	childRe   = regexp.MustCompile(`You are ([a-z0-9][a-z0-9-]*), started by `)
+	docRe     = regexp.MustCompile(`docs/topic-(\d+)\.md`)
+	topicsRe  = regexp.MustCompile(`\[topics: ([0-9 ]+)\]`)
+	numbersRe = regexp.MustCompile(`\d+`)
+	// maxWriters bounds the children that write summaries; each takes a share of the topics.
+	maxWriters = 4
 )
 
 type script struct {
@@ -263,35 +258,100 @@ func assistantTurns(c *mock.Call) int {
 	return n
 }
 
-// respond plays whichever agent is asking. The agent's identity, role and task
-// are read from the prompt it sent, exactly as a model would.
+// childID is the id of the child agent that sent a request, as its assignment says ("" for the main agent), read the way a
+// model would read it.
+func childID(c *mock.Call) string {
+	if m := childRe.FindStringSubmatch(c.System); m != nil {
+		return m[1]
+	}
+	for _, msg := range c.Messages {
+		if msg.Role == "tool" {
+			continue
+		}
+		if m := childRe.FindStringSubmatch(msg.Content); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+// firstUser is the first user message of a request: a child's prompt from its parent.
+func firstUser(c *mock.Call) string {
+	for _, m := range c.Messages {
+		if m.Role == "user" {
+			return m.Content
+		}
+	}
+	return ""
+}
+
+// stoppedWaiting is what the agent tool says when a wait ran out before the children it waited for were done.
+const stoppedWaiting = "Stopped waiting after"
+
+// rewait is the reply of a scripted agent whose last wait ran out while children were still working: the same wait again,
+// with an id that rewaits counts. ok is false when the newest tool result is no such wait.
+func rewait(c *mock.Call) (r mock.Reply, ok bool) {
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		m := c.Messages[i]
+		if m.Role == "tool" {
+			if !strings.Contains(m.Content, stoppedWaiting) {
+				return mock.Reply{}, false
+			}
+			continue
+		}
+		if m.Role != "assistant" {
+			return mock.Reply{}, false
+		}
+		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
+			if tc := m.ToolCalls[j]; tc.Name == "agent" && strings.Contains(tc.Args, `"wait"`) {
+				return mock.Reply{Text: "Waiting for the rest.", ToolCalls: []mock.ToolCall{{ID: strings.TrimSuffix(tc.ID, againSuffix) + againSuffix, Name: "agent", Args: tc.Args}}}, true
+			}
+		}
+		return mock.Reply{}, false
+	}
+	return mock.Reply{}, false
+}
+
+// againSuffix marks the id of a repeated wait.
+const againSuffix = "-again"
+
+// rewaits counts the repeated waits of a scripted agent's thread, for a script that counts its steps by its turns.
+func rewaits(c *mock.Call) int {
+	n := 0
+	for _, m := range c.Messages {
+		if m.Role == "assistant" && len(m.ToolCalls) == 1 && strings.HasSuffix(m.ToolCalls[0].ID, againSuffix) {
+			n++
+		}
+	}
+	return n
+}
+
+// spawn is a call of the agent tool that starts a child.
+func spawn(id, name, work, prompt string) mock.ToolCall {
+	// A scripted child is told apart by its first message, so it starts fresh: a forked one would begin with its parent's.
+	return call(id, "agent", map[string]any{"action": "spawn", "name": name, "work": work, "prompt": prompt, "context": "fresh"})
+}
+
+// wait is a call of the agent tool that waits for every child of the caller.
+func wait(id string, sec int) mock.ToolCall {
+	return call(id, "agent", map[string]any{"action": "wait", "timeout_sec": sec})
+}
+
+// respond plays whichever agent is asking: the main agent, or a child known by the id its role text names.
 func (s *script) respond(c *mock.Call) mock.Reply {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	id, role, tid, text := "", "", "", ""
-	for i := len(c.Messages) - 1; i >= 0; i-- {
-		if c.Messages[i].Role != "user" {
-			continue
-		}
-		body := c.Messages[i].Content
-		if m := whoRe.FindStringSubmatch(body); m != nil && id == "" {
-			id, role = m[1], m[2]
-		}
-		if m := taskRe.FindStringSubmatch(body); m != nil && tid == "" {
-			tid = m[1]
-			text = body
-		}
-	}
+	id := childID(c)
 	n := assistantTurns(c)
-	switch role {
-	case "manager":
-		return s.manager(c, n)
-	case "scout":
-		return s.scout(n, id, tid, text)
-	case "docs":
-		return s.writer(n, id, tid, text)
-	case "reviewer":
-		return s.reviewer(n, id, tid)
+	switch {
+	case id == "":
+		return s.main(c, n)
+	case strings.HasPrefix(id, "scout-"):
+		return s.scout(n, id, firstUser(c))
+	case strings.HasPrefix(id, "writer-"):
+		return s.writer(n, id, firstUser(c))
+	case strings.HasPrefix(id, "reviewer-"):
+		return s.reviewer(n, id)
 	}
 	return mock.Reply{Text: "nothing to do"}
 }
@@ -306,90 +366,60 @@ func chunks(n, writers int) [][]int {
 	return out
 }
 
-// writers assigns one writer per two topics, bounded by the demo's writer limit.
+// writers assigns one writer per two topics, bounded by maxWriters.
 func (s *script) writers() int { return min(maxWriters, s.topics/2) }
 
-func (s *script) manager(c *mock.Call, n int) mock.Reply {
-	writers := s.writers()
-	if r, ok := mock.Rewait(c); ok {
+// main plays the main agent: it starts a read-only scout per topic, then writers that share the topics, then a reviewer,
+// waiting for each group's reports before it starts the next.
+func (s *script) main(c *mock.Call, n int) mock.Reply {
+	if r, ok := rewait(c); ok {
 		return r
 	}
-	n -= mock.Rewaits(c)
+	n -= rewaits(c)
 	switch n {
-	case 0: // survey every topic in parallel: scouts are read-only, so there is no writer cap to hit
-		var calls []mock.ToolCall
-		var ids []string
-		for i := 1; i <= s.topics; i++ {
-			calls = append(calls, call(fmt.Sprintf("t%d", i), "task", map[string]any{"action": "create", "title": fmt.Sprintf("Survey topic %d (docs/topic-%d.md)", i, i), "role": "scout"}))
-			ids = append(ids, "T"+strconv.Itoa(i))
-		}
-		for i := 1; i <= s.topics; i++ {
-			calls = append(calls, call(fmt.Sprintf("s%d", i), "spawn", map[string]any{"role": "scout", "task": "T" + strconv.Itoa(i)}))
-		}
-		calls = append(calls, call("w", "wait", map[string]any{"until": ids, "timeout_sec": 90}))
-		return mock.Reply{Text: fmt.Sprintf("Splitting the survey into %d scouting tasks.", s.topics), ToolCalls: calls}
-	case 1: // accept the surveys, then hand each writer its own topics and its own files
+	case 0: // survey every topic in parallel: scouts are read-only
 		var calls []mock.ToolCall
 		for i := 1; i <= s.topics; i++ {
-			calls = append(calls, call(fmt.Sprintf("a%d", i), "task", map[string]any{"action": "accept", "id": "T" + strconv.Itoa(i)}))
+			calls = append(calls, spawn(fmt.Sprintf("s%d", i), "scout", "research",
+				fmt.Sprintf("Survey docs/topic-%d.md: read it and report its rules in one line.", i)))
 		}
-		var ids []string
-		for j, topics := range chunks(s.topics, writers) {
-			var nums, files []string
+		return mock.Reply{Text: fmt.Sprintf("Splitting the survey among %d read-only children.", s.topics), ToolCalls: calls}
+	case 2: // hand each writer its own topics and its own files
+		var calls []mock.ToolCall
+		for j, topics := range chunks(s.topics, s.writers()) {
+			var nums []string
 			for _, t := range topics {
 				nums = append(nums, strconv.Itoa(t))
-				files = append(files, fmt.Sprintf("summaries/topic-%d.md", t))
 			}
-			calls = append(calls, call(fmt.Sprintf("c%d", j+1), "task", map[string]any{"action": "create",
-				"title": fmt.Sprintf("Write the summaries for topics %s [topics: %s]", strings.Join(nums, ", "), strings.Join(nums, " ")),
-				"role":  "docs", "files": files}))
-			ids = append(ids, "T"+strconv.Itoa(s.topics+j+1))
+			calls = append(calls, spawn(fmt.Sprintf("c%d", j+1), "writer", "docs",
+				fmt.Sprintf("Write the summaries for topics %s [topics: %s]: one file per topic under summaries/, as AGENTS.md says.", strings.Join(nums, ", "), strings.Join(nums, " "))))
 		}
-		return mock.Reply{Text: "Surveys accepted; assigning writers.", ToolCalls: append(calls, spawnAll(ids, "docs", 60)...)}
-	case 2:
-		var calls []mock.ToolCall
-		for j := 1; j <= writers; j++ {
-			calls = append(calls, call(fmt.Sprintf("b%d", j), "task", map[string]any{"action": "accept", "id": "T" + strconv.Itoa(s.topics+j)}))
-		}
-		rid := "T" + strconv.Itoa(s.topics+writers+1)
-		calls = append(calls, call("rv", "task", map[string]any{"action": "create", "title": "Review every summary against the conventions", "role": "reviewer"}))
-		return mock.Reply{Text: "Summaries accepted; asking for a review.", ToolCalls: append(calls, spawnAll([]string{rid}, "reviewer", 60)...)}
-	case 3:
-		rid := "T" + strconv.Itoa(s.topics+writers+1)
-		return mock.Reply{Text: "Reviewed.", ToolCalls: []mock.ToolCall{call("ar", "task", map[string]any{"action": "accept", "id": rid})}}
+		return mock.Reply{Text: "The surveys are in; starting the writers.", ToolCalls: calls}
+	case 4:
+		return mock.Reply{Text: "The summaries are written; asking for a review.", ToolCalls: []mock.ToolCall{
+			spawn("rv", "reviewer", "review", "Review every summary under summaries/ against the conventions in AGENTS.md.")}}
+	case 1, 3, 5:
+		return mock.Reply{Text: "Waiting for their reports.", ToolCalls: []mock.ToolCall{wait(fmt.Sprintf("w%d", n), 120)}}
 	}
 	return mock.Reply{Text: fmt.Sprintf("Done: %d topics surveyed and summarised, and the summaries were reviewed.", s.topics)}
 }
 
-// spawnAll builds one scripted spawn call per task followed by a wait for all task IDs.
-func spawnAll(ids []string, role string, waitSec int) []mock.ToolCall {
-	var calls []mock.ToolCall
-	for i, id := range ids {
-		calls = append(calls, call(fmt.Sprintf("sp-%s-%d", role, i), "spawn", map[string]any{"role": role, "task": id}))
-	}
-	return append(calls, call("wait-"+role, "wait", map[string]any{"until": ids, "timeout_sec": waitSec}))
-}
-
-// scout returns scripted demo reads and task completion for a topic inferred from the supplied
-// task text.
-func (s *script) scout(n int, id, tid, text string) mock.Reply {
+// scout reads the topic its prompt names and reports on it.
+func (s *script) scout(n int, id, prompt string) mock.Reply {
 	topic := "1"
-	if m := docRe.FindStringSubmatch(text); m != nil {
+	if m := docRe.FindStringSubmatch(prompt); m != nil {
 		topic = m[1]
 	}
-	switch n {
-	case 0:
+	if n == 0 {
 		return mock.Reply{Text: "reading", ToolCalls: []mock.ToolCall{call("r"+id, "read", map[string]any{"path": "docs/topic-" + topic + ".md"})}}
-	case 1:
-		return mock.Reply{Text: "reporting", ToolCalls: []mock.ToolCall{call("d"+id, "task", map[string]any{"action": "done", "id": tid,
-			"text": "topic " + topic + ": six rules, each about handling one case explicitly"})}}
 	}
-	return mock.Reply{Text: "done " + id}
+	return mock.Reply{Text: "topic " + topic + ": six rules, each about handling one case explicitly"}
 }
 
-func (s *script) writer(n int, id, tid, text string) mock.Reply {
+// writer reads the sources of its topics, writes a summary of each, checks them and reports.
+func (s *script) writer(n int, id, prompt string) mock.Reply {
 	var topics []string
-	if m := topicsRe.FindStringSubmatch(text); m != nil {
+	if m := topicsRe.FindStringSubmatch(prompt); m != nil {
 		topics = numbersRe.FindAllString(m[1], -1)
 	}
 	switch n {
@@ -408,34 +438,45 @@ func (s *script) writer(n int, id, tid, text string) mock.Reply {
 		return mock.Reply{Text: "writing", ToolCalls: calls}
 	case 2:
 		return mock.Reply{Text: "checking", ToolCalls: []mock.ToolCall{call("l"+id, "bash", map[string]any{"command": "wc -l summaries/*.md"})}}
-	case 3:
-		return mock.Reply{Text: "reporting", ToolCalls: []mock.ToolCall{call("d"+id, "task", map[string]any{"action": "done", "id": tid, "text": "wrote summaries for topics " + strings.Join(topics, ", ")})}}
 	}
-	return mock.Reply{Text: "done " + id}
+	return mock.Reply{Text: "wrote the summaries for topics " + strings.Join(topics, ", ")}
 }
 
-// reviewer returns the scripted demo review sequence: inspect summary line count, mark the task
-// done, then finish.
-func (s *script) reviewer(n int, id, tid string) mock.Reply {
-	switch n {
-	case 0:
-		return mock.Reply{Text: "looking", ToolCalls: []mock.ToolCall{call("l"+id, "bash", map[string]any{"command": "cat summaries/*.md | wc -l"})}}
-	case 1:
-		return mock.Reply{Text: "reporting", ToolCalls: []mock.ToolCall{call("d"+id, "task", map[string]any{"action": "done", "id": tid, "text": "every summary has three bullets"})}}
+// reviewer reads a summary against the conventions and reports.
+func (s *script) reviewer(n int, id string) mock.Reply {
+	if n == 0 {
+		return mock.Reply{Text: "looking", ToolCalls: []mock.ToolCall{call("l"+id, "read", map[string]any{"path": "summaries/topic-1.md"})}}
 	}
-	return mock.Reply{Text: "done " + id}
+	return mock.Reply{Text: "every summary has three bullets"}
 }
 
 // ---- measurement ----
 
 // analyse reads the recorded session and totals what the run cost, at the demo's
-// prices (the mock's own price table is irrelevant to the comparison).
+// prices (the mock's own price table is irrelevant to the comparison), and which
+// children were started and how their last turns ended.
 func analyse(dir string, rep *Report) error {
 	agents := map[string]bool{}
 	seenFirst := map[string]bool{}
+	children := map[string]string{} // child id: its last state
 	var firstReads float64
 	err := events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
-		if e.Type != events.TypeModelResponse {
+		switch e.Type {
+		case tree.EventSpawn:
+			children[e.Agent] = tree.StateQueued
+			return nil
+		case tree.EventState:
+			var st struct {
+				State string `json:"state"`
+			}
+			if json.Unmarshal(e.Data, &st) == nil {
+				if _, ok := children[e.Agent]; ok {
+					children[e.Agent] = st.State
+				}
+			}
+			return nil
+		case events.TypeModelResponse:
+		default:
 			return nil
 		}
 		var m struct {
@@ -458,7 +499,7 @@ func analyse(dir string, rep *Report) error {
 		agents[e.Agent] = true
 		if strings.HasSuffix(m.Req, ".1") && e.Agent != "" && !seenFirst[e.Agent] {
 			seenFirst[e.Agent] = true
-			if e.Agent != "mgr" {
+			if e.Agent != session.RootAgent {
 				rep.FirstRequests++
 				if m.Hit >= 0.5 {
 					rep.FirstReads++
@@ -473,6 +514,12 @@ func analyse(dir string, rep *Report) error {
 		return err
 	}
 	rep.Agents = len(agents)
+	rep.Children = len(children)
+	for _, st := range children {
+		if st == tree.StateIdle {
+			rep.ChildrenDone++
+		}
+	}
 	rep.NoShareUSD = rep.CostUSD + firstReads
 	if t := rep.Usage.Input + rep.Usage.CacheRead + rep.Usage.CacheWrite; t > 0 {
 		rep.HitRatio = float64(rep.Usage.CacheRead) / float64(t)
@@ -483,13 +530,13 @@ func analyse(dir string, rep *Report) error {
 // print renders demo outcomes, synthetic cache costs, stated pricing assumptions, and replay
 // locations.
 func (r *Report) print(w io.Writer, final string) {
-	fmt.Fprintf(w, "manager: %s\n\n", strings.TrimSpace(final))
-	fmt.Fprintf(w, "  agents             %d (1 manager, %d workers)\n", r.Agents, r.Agents-1)
-	fmt.Fprintf(w, "  tasks              %d of %d accepted by the harness after its own gate\n", r.TasksDone, r.Tasks)
+	fmt.Fprintf(w, "main agent: %s\n\n", strings.TrimSpace(final))
+	fmt.Fprintf(w, "  agents             %d (the main agent and %d children)\n", r.Agents, r.Agents-1)
+	fmt.Fprintf(w, "  children           %d of %d finished their work\n", r.ChildrenDone, r.Children)
 	fmt.Fprintf(w, "  summaries written  %d\n", len(r.Summaries))
 	fmt.Fprintf(w, "  model requests     %d in %s\n", r.Requests, r.Elapsed.Round(time.Millisecond))
 	fmt.Fprintf(w, "  input tokens       %d read from cache, %d written, %d uncached (hit ratio %.0f%%)\n", r.Usage.CacheRead, r.Usage.CacheWrite, r.Usage.Input, 100*r.HitRatio)
-	fmt.Fprintf(w, "  workers' first requests served from the shared prefix   %d of %d\n", r.FirstReads, r.FirstRequests)
+	fmt.Fprintf(w, "  children's first requests served from the shared prefix   %d of %d\n", r.FirstReads, r.FirstRequests)
 	fmt.Fprintf(w, "  cost               $%.4f\n", r.CostUSD)
 	fmt.Fprintf(w, "    if every agent kept a private cache   $%.4f (%.0f%% less with the shared prefix)\n", r.NoShareUSD, pctLess(r.CostUSD, r.NoShareUSD))
 	fmt.Fprintf(w, "    with no caching at all                $%.4f (%.0f%% less)\n", r.NoCacheUSD, pctLess(r.CostUSD, r.NoCacheUSD))

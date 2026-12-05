@@ -237,7 +237,7 @@ func checkClassifyEqualsCheck(t *testing.T, f fixture, c tc, roles map[string]Ro
 	}
 }
 
-// Under RefusalsOnly a routine question is let through, but one an ask rule of the user's puts is still asked.
+// Under RefusalsOnly a question the engine would ask is let through, but one an ask rule of the user's puts is still asked.
 func TestRefusalsOnlyKeepsAskRules(t *testing.T) {
 	f := newFixture(t)
 	e := f.engine(t, Config{Mode: ModeDefault, Ask: []string{"WebFetch(domain:example.com)"}})

@@ -1,7 +1,6 @@
 package translate
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -20,38 +19,51 @@ func lastState(evs []map[string]any, id string) map[string]any {
 	return out
 }
 
-// Each status of the State maps to the page's state and doing line; the single agent is mgr.
+// lastAgent is the last agent event of a child.
+func lastAgent(evs []map[string]any, id string) map[string]any {
+	var out map[string]any
+	for _, e := range ofKind(evs, "agent") {
+		if e["id"] == id {
+			out = e
+		}
+	}
+	return out
+}
+
+// spawn is the agent.spawn of a child of parent.
+func spawn(id, parent, work string, depth int) map[string]any {
+	return map[string]any{"id": id, "parent": parent, "name": id, "work": work, "model": "p/m2", "depth": depth, "isolation": "worktree",
+		"brief": "you write the catalogue", "prompt": "Write shop/catalogue and run its tests."}
+}
+
+// Each status of the State maps to the page's state and doing line; the agent the person talks to is main.
 func TestStateMapping(t *testing.T) {
 	type step struct {
 		agent, typ string
 		data       map[string]any
 	}
+	running := step{"c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1}}
 	for _, tc := range []struct {
 		name     string
 		steps    []step
 		id       string
 		s, doing string
 	}{
-		{"starting", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1"}}}, "be-1", "think", "thinking"},
-		{"thinking with a line", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1", "role": "backend"}},
-			{"be-1", "agent.state", map[string]any{"id": "be-1", "state": "running", "line": "reading files"}}, {"be-1", "model.request", request("r1")}}, "be-1", "think", "reading files"},
-		{"tool", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "tool.call", map[string]any{"id": "c", "name": "bash", "input": map[string]any{"command": "go test ./..."}}}}, "be-1", "tool", "Bash go test ./..."},
-		{"editing", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "tool.call", map[string]any{"id": "c", "name": "edit", "input": map[string]any{"path": "/work/api/x.go"}}}}, "be-1", "edit", "Edit api/x.go"},
-		{"waiting", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "tool.call", map[string]any{"id": "c", "name": "wait", "input": map[string]any{}}}}, "be-1", "wait", "waits"},
-		{"asking", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "tool.call", map[string]any{"id": "c", "name": "bash", "input": map[string]any{"command": "npm i"}}},
-			{"be-1", "perm.ask", map[string]any{"tool": "bash", "command": "npm i", "reason": "network"}}}, "be-1", "ask", "wants to run `npm i`"},
-		{"idle", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "agent.end", map[string]any{"id": "be-1", "state": "idle"}}}, "be-1", "idle", "waits for work"},
-		{"stuck", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "model.request", request("r1")}, {"be-1", "agent.stuck", map[string]any{"phase": "nudge", "note": "the same call failed 4 times"}}}, "be-1", "stuck", "the same call failed 4 times"},
-		{"done", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "agent.end", map[string]any{"id": "be-1", "state": "done", "evidence": "edited 2 files; go test passed"}}}, "be-1", "done", "edited 2 files; go test passed"},
-		{"error", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1"}}, {"be-1", "model.request", request("r1")}, {"be-1", "model.error", map[string]any{"req": "r1", "error": "provider: 500 internal"}}}, "be-1", "stuck", "failed: provider: 500 internal"},
-		{"a stop says why, not the last note", []step{{"ts-2", "agent.spawn", map[string]any{"id": "ts-2"}}, {"ts-2", "model.request", request("r1")},
-			{"ts-2", "agent.stuck", map[string]any{"phase": "nudge", "guard": "tests", "note": "[harness] The last test run failed and you changed only test files."}},
-			{"ts-2", "agent.state", map[string]any{"id": "ts-2", "state": "failed", "line": "step limit reached"}}}, "ts-2", "stuck", "failed: step limit reached"},
-		{"the single agent is mgr", []step{{"main", "user.input", map[string]any{"text": "hi"}}, {"main", "model.request", request("r1")}, {"main", "model.response", response("r1", 0)}}, "mgr", "idle", "waits at the prompt"},
-		{"the manager waits for its team", []step{{"", "session.start", map[string]any{"swarm": true}}, {"mgr", "board.op", boardOp("create", "T4", "todo", "", 0, map[string]any{"title": "a"})},
-			{"mgr", "board.op", boardOp("create", "T5", "todo", "", 0, map[string]any{"title": "b"})}, {"mgr", "model.request", request("r1")}, {"mgr", "model.response", response("r1", 0)}}, "mgr", "wait", "waits for the team (T4 T5)"},
-		{"blocked on a task", []step{{"be-1", "agent.spawn", map[string]any{"id": "be-1", "task": "T4"}}, {"be-1", "board.op", boardOp("block", "T4", "blocked", "be-1", 1, map[string]any{"blocked_on": "T2"})},
-			{"be-1", "agent.end", map[string]any{"id": "be-1", "state": "idle"}}}, "be-1", "wait", "blocked on T2"},
+		{"queued", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, {"c1", "agent.state", map[string]any{"id": "c1", "state": "queued"}}},
+			"c1", "think", "Write shop/catalogue and run its tests."},
+		{"thinking", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "model.request", request("r1")}}, "c1", "think", "Write shop/catalogue and run its tests."},
+		{"tool", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "tool.call", map[string]any{"id": "c", "name": "bash", "input": map[string]any{"command": "go test ./..."}}}}, "c1", "tool", "Bash go test ./..."},
+		{"editing", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "tool.call", map[string]any{"id": "c", "name": "edit", "input": map[string]any{"path": "/work/api/x.go"}}}}, "c1", "edit", "Edit api/x.go"},
+		{"asking", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "tool.call", map[string]any{"id": "c", "name": "bash", "input": map[string]any{"command": "npm i"}}},
+			{"c1", "perm.ask", map[string]any{"tool": "bash", "command": "npm i", "reason": "network"}}}, "c1", "ask", "wants to run `npm i`"},
+		{"finished with a report", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running,
+			{"c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "stop": "end_turn", "report": "catalogue done; go test passed"}}}, "c1", "idle", "catalogue done; go test passed"},
+		{"stuck", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "model.request", request("r1")}, {"c1", "agent.stuck", map[string]any{"phase": "nudge", "note": "the same call failed 4 times"}}}, "c1", "stuck", "the same call failed 4 times"},
+		{"failed", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "model.request", request("r1")},
+			{"c1", "agent.state", map[string]any{"id": "c1", "state": "failed", "turn": 1, "error": "provider: 500 internal"}}}, "c1", "stuck", "failed: provider: 500 internal"},
+		{"closed", []step{{"c1", "agent.spawn", spawn("c1", "main", "code", 1)}, running, {"c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1}},
+			{"c1", "agent.state", map[string]any{"id": "c1", "state": "closed"}}}, "c1", "done", "closed"},
+		{"the main agent is main", []step{{"main", "user.input", map[string]any{"text": "hi"}}, {"main", "model.request", request("r1")}, {"main", "model.response", response("r1", 0)}}, "main", "idle", "waits at the prompt"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t, Config{Root: "/work", StartedAt: t0})
@@ -68,134 +80,133 @@ func TestStateMapping(t *testing.T) {
 	}
 }
 
+// A child's life in the tree is an agent event sent whole at each change: queued at its start with what its parent told it, its
+// worktree, running with the turn's number, idle with its report, the merge of its worktree into its parent's directory, closed.
+// Nothing is sent when nothing changed, and the main agent has none.
+func TestAgentEvents(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	h.feed(
+		b.add(time.Second, "main", "user.input", map[string]any{"text": "build it"}),
+		b.add(time.Second, "c1", "agent.spawn", spawn("c1", "main", "code", 1)),
+		b.add(time.Second, "c1", "agent.worktree", map[string]any{"id": "c1", "dir": "/home/me/.sleipnir/worktrees/s1/c1", "base": "abc123"}),
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1}),
+		b.add(time.Second, "c1", "model.request", request("r1")),
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "stop": "end_turn",
+			"report": "catalogue done; go test passed", "cost_usd": 0.25}),
+		b.add(time.Second, "c1", "agent.merge", map[string]any{"id": "c1", "applied": []string{"shop/catalogue/items.go"}, "conflicts": []string{}, "into": "main"}),
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "closed"}),
+	)
+	evs := h.decoded()
+	var states []string
+	for _, e := range ofKind(evs, "agent") {
+		if e["id"] != "c1" {
+			t.Fatalf("an agent event of another agent: %v", e)
+		}
+		states = append(states, e["s"].(string))
+	}
+	if got := strings.Join(states, " "); got != "queued queued running idle idle closed" {
+		t.Fatalf("agent states: %s", got)
+	}
+	first := ofKind(evs, "agent")[0]
+	if first["brief"] != "you write the catalogue" || first["prompt"] != "Write shop/catalogue and run its tests." {
+		t.Fatalf("the first agent event: %v", first)
+	}
+	last := lastAgent(evs, "c1")
+	m, _ := last["merge"].(map[string]any)
+	if last["turns"] != 1.0 || last["report"] != "catalogue done; go test passed" || last["worktree"] != "/home/me/.sleipnir/worktrees/s1/c1" ||
+		last["commit"] != "abc123" || m == nil || m["into"] != "main" || m["files"] != 1.0 || m["applied"].([]any)[0] != "shop/catalogue/items.go" || m["at"] != 7.0 {
+		t.Fatalf("the last agent event: %v", last)
+	}
+	for _, e := range ofKind(evs, "use") {
+		if e["id"] == "c1" && e["cost"] != 0.25 {
+			t.Fatalf("the child's cost: %v", e)
+		}
+	}
+	var rows []string
+	for _, r := range ofKind(evs, "sys") {
+		rows = append(rows, r["text"].(string))
+	}
+	want := []string{"started c1 (code, p/m2)", "c1 finished · catalogue done; go test passed", "merged 1 file of c1 into main", "c1 was closed"}
+	for _, w := range want {
+		found := false
+		for _, r := range rows {
+			if strings.HasPrefix(r, w) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no row %q in %q", w, rows)
+		}
+	}
+}
+
+// An external agent (ACP) makes no model requests of the session's: its cost arrives with its state, and its card shows it then, as the
+// terminal's agent list does, not only when the page loads the session again.
+func TestAnExternalChildsCostReachesThePageWithItsState(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	h.feed(
+		b.add(time.Second, "x1", "agent.spawn", spawn("x1", "main", "code", 1)),
+		b.add(time.Second, "x1", "agent.state", map[string]any{"id": "x1", "state": "running", "turn": 1}),
+		b.add(time.Second, "x1", "agent.state", map[string]any{"id": "x1", "state": "idle", "turn": 1, "stop": "end_turn",
+			"report": "done", "cost_usd": 0.0125}),
+	)
+	var cost any
+	for _, e := range ofKind(h.decoded(), "use") {
+		if e["id"] == "x1" {
+			cost = e["cost"]
+		}
+	}
+	if cost != 0.0125 {
+		t.Fatalf("the external child's cost on the page: %v, want 0.0125", cost)
+	}
+}
+
+// A child's prose is a stream that names it and its tool calls are rows of its own: its card's transcript; the main agent's prose is
+// the conversation's say.
+func TestChildActivityIsAddressedToTheChild(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	h.feed(b.add(time.Second, "c1", "agent.spawn", spawn("c1", "main", "code", 1)))
+	s := h.tr.Sink()
+	s.Text("main", "I will split this. ")
+	s.Text("c1", "Reading the catalogue. ")
+	s.ToolStart("c1", call("t1", "read", map[string]any{"path": "/work/shop/catalogue/items.go"}))
+	s.ToolEnd("c1", call("t1", "read", map[string]any{"path": "/work/shop/catalogue/items.go"}), nil, time.Millisecond)
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	says, streams, tools := ofKind(evs, "say"), ofKind(evs, "stream"), ofKind(evs, "tool")
+	if len(says) != 1 || says[0]["who"] != "main" || says[0]["text"] != "I will split this. " {
+		t.Fatalf("says: %v", says)
+	}
+	if len(streams) != 1 || streams[0]["id"] != "c1" || streams[0]["text"] != "Reading the catalogue. " {
+		t.Fatalf("streams: %v", streams)
+	}
+	if len(tools) != 1 || tools[0]["id"] != "c1" || tools[0]["name"] != "Read" || tools[0]["arg"] != "shop/catalogue/items.go" {
+		t.Fatalf("tools: %v", tools)
+	}
+}
+
 // An open question of the bridge shows its agent asking with the command, and its answer gives the agent back to the log's view.
 func TestQuestionShowsTheAgentAsking(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	b := newLog(t0)
-	h.feed(b.add(time.Second, "fe-1", "agent.spawn", map[string]any{"id": "fe-1", "role": "frontend", "task": "T6"}))
-	h.set(t0.Add(2 * time.Second))
-	h.tr.Question(wire.Question{ID: "q_x", Agent: "fe-1", Cmd: "npm install --save-dev vitest", Kind: "command"})
-	if s := lastState(h.decoded(), "fe-1"); s["s"] != "ask" || s["doing"] != "wants to run `npm install --save-dev vitest`" || s["task"] != "T6" {
+	h.feed(b.add(time.Second, "c1", "agent.spawn", spawn("c1", "main", "code", 1)),
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1}))
+	h.set(t0.Add(3 * time.Second))
+	h.tr.Question(wire.Question{ID: "q_x", Agent: "c1", Cmd: "npm install --save-dev vitest", Kind: "command"})
+	if s := lastState(h.decoded(), "c1"); s["s"] != "ask" || s["doing"] != "wants to run `npm install --save-dev vitest`" {
 		t.Fatalf("while the question is open: %v", s)
 	}
-	h.set(t0.Add(3 * time.Second))
+	h.set(t0.Add(4 * time.Second))
 	h.tr.Answered(wire.Answer{QID: "q_x", Choice: 1})
-	if s := lastState(h.decoded(), "fe-1"); s["s"] != "think" {
+	if s := lastState(h.decoded(), "c1"); s["s"] != "think" {
 		t.Fatalf("after the answer: %v", s)
 	}
 	if a := ofKind(h.decoded(), "answer"); len(a) != 1 || a[0]["by"] != "you" {
 		t.Fatalf("answer: %v", a)
-	}
-}
-
-// The board's columns map to the page's four: a failed task is in todo with failed and its closure; one
-// superseded or canceled keeps its column; a blocked one is running with blocked_on(T) as closure; a handover moves its owner.
-func TestTaskMapping(t *testing.T) {
-	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
-	b := newLog(t0)
-	h.feed(
-		b.add(time.Second, "mgr", "board.op", boardOp("create", "T1", "todo", "", 0, map[string]any{"title": "one", "deps": []string{"T0"}})),
-		b.add(time.Second, "be-1", "board.op", boardOp("claim", "T1", "doing", "be-1", 1, nil)),
-		b.add(time.Second, "be-1", "board.op", boardOp("finish", "T1", "review", "be-1", 2, nil)),
-		b.add(time.Second, "mgr", "board.op", boardOp("finish", "T1", "failed", "be-1", 3, map[string]any{"closure": map[string]any{"kind": "denied"}})),
-		b.add(time.Second, "mgr", "board.op", boardOp("create", "T2", "todo", "", 0, map[string]any{"title": "two"})),
-		b.add(time.Second, "be-2", "board.op", boardOp("claim", "T2", "doing", "be-2", 1, nil)),
-		b.add(time.Second, "mgr", "board.op", boardOp("finish", "T2", "failed", "be-2", 2, map[string]any{"closure": map[string]any{"kind": "superseded", "target": "T3"}})),
-		b.add(time.Second, "mgr", "board.op", boardOp("create", "T3", "todo", "", 0, map[string]any{"title": "three"})),
-		b.add(time.Second, "be-3", "board.op", boardOp("block", "T3", "blocked", "be-3", 1, map[string]any{"blocked_on": "T1", "attempts": 2})),
-		b.add(time.Second, "mgr", "swarm.handover", map[string]any{"phase": "done", "task": "T3", "from": "be-3", "to": "be-4", "closure": map[string]any{"kind": "handed_off", "target": "be-4"}}),
-		b.add(time.Second, "mgr", "board.op", boardOp("assign", "T3", "doing", "be-4", 2, map[string]any{"attempts": 2})),
-	)
-	tasks := ofKind(h.decoded(), "task")
-	last := map[string]map[string]any{}
-	var cols []string
-	for _, e := range tasks {
-		last[e["id"].(string)] = e
-		if e["id"] == "T1" {
-			cols = append(cols, e["s"].(string))
-		}
-	}
-	if strings.Join(cols, " ") != "todo running verify todo" {
-		t.Fatalf("T1's columns: %v", cols)
-	}
-	if t1 := last["T1"]; t1["failed"] != true || t1["closure"] != "denied" || t1["owner"] != "be-1" {
-		t.Fatalf("T1: %v", t1)
-	}
-	if t2 := last["T2"]; t2["s"] != "running" || t2["failed"] != true || t2["closure"] != "superseded(T3)" {
-		t.Fatalf("T2 keeps its column: %v", t2)
-	}
-	if t3 := last["T3"]; t3["owner"] != "be-4" || t3["s"] != "running" || t3["attempts"] != 2.0 {
-		t.Fatalf("T3 after the handover: %v", t3)
-	}
-	var blocked bool
-	for _, e := range tasks {
-		if e["id"] == "T3" && e["closure"] == "blocked_on(T1)" && e["blocked"] == true && e["s"] == "running" {
-			blocked = true
-		}
-	}
-	if !blocked {
-		t.Fatalf("T3 was never shown blocked on T1: %v", tasks)
-	}
-	if sys := ofKind(h.decoded(), "sys"); len(sys) != 1 || sys[0]["text"] != "T3 handed from be-3 to be-4" {
-		t.Fatalf("handover row: %v", sys)
-	}
-	if n := ofKind(h.decoded(), "note"); len(n) != 1 || n[0]["text"] != "submitted T1" || n[0]["id"] != "be-1" {
-		t.Fatalf("submission note: %v", n)
-	}
-}
-
-// The queue's counters, as the terminal's merge line counts them (the State's merge counts): a conflict counts in conflicts and only
-// a conflict does; a submission sent back to its worker, whether for a conflict, a failed verification or a refusal of the queue,
-// counts in bounced (an empty submission in neither); a shared-tree team's failed verification gates count in bounced too.
-func TestQueueCounters(t *testing.T) {
-	h := newHarness(t, Config{Root: "/work", StartedAt: t0, Verify: func() (string, bool) { return "go test {dirs}", true }})
-	b := newLog(t0)
-	h.feed(
-		b.add(time.Second, "be-1", "merge.queued", map[string]any{"task": "T1: a", "position": 1}),
-		b.add(time.Second, "be-1", "merge.conflict", map[string]any{"task": "T1: a", "files": []string{"x.go"}, "hunks": 2}),
-		b.add(time.Second, "be-1", "merge.queued", map[string]any{"task": "T1: a", "position": 1}),
-		b.add(time.Second, "be-1", "merge.verify_failed", map[string]any{"task": "T1: a", "cmd": "go test ./a", "exit_code": 2}),
-		b.add(time.Second, "be-1", "merge.queued", map[string]any{"task": "T1: a", "position": 1}),
-		b.add(time.Second, "be-1", "merge.rejected", map[string]any{"task": "T1: a", "reason": "out of scope"}),
-		b.add(time.Second, "be-2", "merge.queued", map[string]any{"task": "T2: b", "position": 1}),
-		b.add(time.Second, "be-2", "merge.rejected", map[string]any{"task": "T2: b", "reason": "nothing to merge", "empty": true}),
-		b.add(time.Second, "be-2", "task.merge", map[string]any{"task": "T2", "outcome": "empty"}),
-	)
-	qs := ofKind(h.decoded(), "queue")
-	last := qs[len(qs)-1]
-	if last["conflicts"] != 1.0 || last["bounced"] != 3.0 || last["head"] != nil {
-		t.Fatalf("counters: %v, want 1 conflict among 3 submissions sent back (a conflict, a failed verification, a refusal)", last)
-	}
-	// after each outcome: the conflict, the failed verification, the refusal
-	var seen [][2]float64
-	for _, q := range qs {
-		if q["head"] == nil {
-			seen = append(seen, [2]float64{q["conflicts"].(float64), q["bounced"].(float64)})
-		}
-	}
-	if want := [][2]float64{{1, 1}, {1, 2}, {1, 3}, {1, 3}}; !reflect.DeepEqual(seen, want) {
-		t.Fatalf("conflicts and bounced after each outcome: %v, want %v", seen, want)
-	}
-	if qs[0]["cmd"] != "go test ./..." || qs[0]["step"] != "verifying" || qs[0]["head"] != "T1" {
-		t.Fatalf("the first queue: %v", qs[0])
-	}
-	if m := ofKind(h.decoded(), "merge"); len(m) != 1 || m[0]["id"] != "T2" {
-		t.Fatalf("merges: %v", m)
-	}
-	rows := ofKind(h.decoded(), "sys")
-	if len(rows) != 3 || rows[0]["text"] != "T1: merge conflict in x.go" || rows[1]["text"] != "T1: go test ./a failed (exit 2)" {
-		t.Fatalf("rows: %v", rows)
-	}
-
-	shared := newHarness(t, Config{Root: "/work", StartedAt: t0})
-	b = newLog(t0)
-	shared.feed(
-		b.add(time.Second, "mgr", "board.op", boardOp("create", "T1", "todo", "", 0, map[string]any{"title": "a"})),
-		b.add(time.Second, "be-1", "board.op", boardOp("update", "T1", "doing", "be-1", 1, map[string]any{"verification_failures": 1})),
-		b.add(time.Second, "be-1", "board.op", boardOp("update", "T1", "doing", "be-1", 2, map[string]any{"verification_failures": 2})),
-	)
-	if qs := ofKind(shared.decoded(), "queue"); len(qs) != 2 || qs[1]["bounced"] != 2.0 {
-		t.Fatalf("shared tree: %v", qs)
 	}
 }
 
@@ -209,7 +220,7 @@ func TestNoticesAreShownOnceAndLimited(t *testing.T) {
 	h.feed(b.add(time.Second, "", "notice", map[string]any{"level": "warn", "msg": "instruction files: AGENTS.md is too long"}))
 	h.feed(b.add(time.Second, "", "notice", map[string]any{"level": "info", "msg": "mcp: started"}))
 	rows := ofKind(h.decoded(), "sys")
-	if len(rows) != 2 || rows[0]["glyph"] != "⚠" || rows[1]["glyph"] != "◇" || rows[0]["ch"] != "mgr" {
+	if len(rows) != 2 || rows[0]["glyph"] != "⚠" || rows[1]["glyph"] != "◇" || rows[0]["ch"] != "main" {
 		t.Fatalf("rows: %v", rows)
 	}
 	for i := 0; i < 30; i++ {
@@ -219,6 +230,13 @@ func TestNoticesAreShownOnceAndLimited(t *testing.T) {
 	rows = ofKind(h.decoded(), "sys")
 	if len(rows) != 21 || rows[20]["text"] != "12 more notices" {
 		t.Fatalf("%d rows, the last %v", len(rows), rows[len(rows)-1])
+	}
+	more, _ := rows[20]["more"].([]any)
+	if len(more) != 12 {
+		t.Fatalf("the counting row lists %d notices: %v", len(more), rows[20])
+	}
+	if l := more[11].(map[string]any); l["text"] != "n29" || l["ag"] != "be-1" || l["glyph"] != "◇" {
+		t.Errorf("the last held notice is %v", l)
 	}
 }
 
@@ -246,55 +264,58 @@ func TestGoalFromHostAndLogIsSentOnce(t *testing.T) {
 	}
 }
 
-// The roster has the manager first and the workers in the order they started, a leg per role, read-only roles and the scope
-// of the task they hold; the harness's mailman is not in it; a roster frame precedes the first event of a new agent.
+// The roster is the agent tree in order: the main agent first with the session's model, then each agent's children in the order they
+// started, each followed by its own; an agent the sink names before its agent.spawn is folded is at the end until then. A roster
+// frame precedes the first event of a new agent.
 func TestRoster(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	b := newLog(t0)
 	h.feed(
-		b.add(time.Second, "", "session.start", map[string]any{"swarm": true, "model": "m1"}),
-		b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "sc-1", "role": "scout", "model": "m2"}),
-		b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "mm-1", "role": "mailman", "service": true}),
-		b.add(time.Second, "mgr", "board.op", boardOp("create", "T4", "todo", "", 0, map[string]any{"title": "a", "files": []string{"api/catalog/**", "api/server.go"}})),
-		b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T4", "model": "m2"}),
-		b.add(time.Second, "be-1", "board.op", boardOp("claim", "T4", "doing", "be-1", 1, map[string]any{"files": []string{"api/catalog/**", "api/server.go"}})),
+		b.add(time.Second, "", "session.start", map[string]any{"model": "p/m1"}),
+		b.add(time.Second, "a", "agent.spawn", spawn("a", "main", "research", 1)),
+		b.add(time.Second, "b", "agent.spawn", spawn("b", "main", "code", 1)),
+		b.add(time.Second, "a1", "agent.spawn", spawn("a1", "a", "review", 2)),
 	)
-	for i := 0; i < 9; i++ {
-		h.feed(b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "ts-" + jsNum(float64(i+1)), "role": "tester"}))
-	}
+	h.tr.Sink().Text("early", "hello")
+	h.drain()
 	r := h.tr.Roster()
-	if len(r) != 12 || r[0].ID != "mgr" || r[0].Scope != "**" || r[0].Model != "m1" || r[0].Leg != -1 {
-		t.Fatalf("roster: %+v", r)
+	var ids []string
+	for _, e := range r {
+		ids = append(ids, e.ID+"<"+e.Parent)
 	}
-	if sc := r[1]; sc.ID != "sc-1" || sc.RO || sc.Scope != "**" || sc.K != 1 || sc.Leg != 1 || sc.Code != "sc" || sc.Nth != 1 || sc.Model != "m2" || sc.Spawn != 2 {
-		t.Fatalf("scout: %+v", sc)
+	if got := strings.Join(ids, " "); got != "main< a<main a1<a b<main early<main" {
+		t.Fatalf("roster order: %s", got)
 	}
-	if be := r[2]; be.ID != "be-1" || be.Scope != "api/catalog/**, api/server.go" || be.K != 2 || be.Leg != 2 {
-		t.Fatalf("worker: %+v", be)
+	if m := r[0]; m.Depth != 0 || m.Model != "p/m1" || m.Parent != "" {
+		t.Fatalf("main: %+v", m)
 	}
-	if ninth := r[11]; ninth.K != 11 || ninth.Leg != 5 || r[3].Leg != 5 {
-		t.Fatalf("the testers share the tester leg: %+v %+v", r[3], ninth)
+	if a1 := r[2]; a1.Depth != 2 || a1.Work != "review" || a1.Model != "p/m2" || a1.Isolation != "worktree" || a1.Name != "a1" || a1.Spawn != 4 {
+		t.Fatalf("a1: %+v", a1)
 	}
-	// the roster frame that names be-1 comes before be-1's first event
+	h.feed(b.add(time.Second, "early", "agent.spawn", spawn("early", "b", "test", 2)))
+	r = h.tr.Roster()
+	ids = ids[:0]
+	for _, e := range r {
+		ids = append(ids, e.ID)
+	}
+	if got := strings.Join(ids, " "); got != "main a a1 b early" || r[4].Parent != "b" {
+		t.Fatalf("roster once early is known: %s %+v", got, r[4])
+	}
+	// the roster frame that names b comes before b's first event
 	sawRoster := false
 	for _, f := range h.frames {
 		if f.Type == "roster" {
+			if !f.Critical {
+				t.Fatal("a roster frame is not critical")
+			}
 			for _, e := range f.Data.(wire.RosterFrame).Roster {
-				if e.ID == "be-1" {
+				if e.ID == "b" {
 					sawRoster = true
 				}
 			}
 		}
-		if f.Type == "ev" && strings.Contains(string(f.Data.(wire.EvFrame).Ev), `"id":"be-1"`) && !sawRoster {
-			t.Fatal("an event of be-1 was published before a roster that names it")
-		}
-		if f.Type == "roster" && !f.Critical {
-			t.Fatal("a roster frame is not critical")
-		}
-	}
-	for _, e := range h.decoded() {
-		if e["id"] == "mm-1" {
-			t.Fatalf("an event of the mailman: %v", e)
+		if f.Type == "ev" && strings.Contains(string(f.Data.(wire.EvFrame).Ev), `"id":"b"`) && !sawRoster {
+			t.Fatal("an event of b was published before a roster that names it")
 		}
 	}
 }
@@ -319,7 +340,7 @@ func TestFrameClasses(t *testing.T) {
 			if !f.Coalescable || !strings.HasPrefix(f.Key, k+"/t1/") {
 				t.Errorf("%s: %+v", k, f)
 			}
-		case "gov", "warm", "plan", "verdict", "queue", "mailstat":
+		case "gov", "warm", "plan", "verdict":
 			if !f.Coalescable || f.Key != k+"/t1" {
 				t.Errorf("%s: %+v", k, f)
 			}
@@ -350,28 +371,4 @@ func TestFrameClasses(t *testing.T) {
 	if len(ckpts) != 2 || !ckpts[0].Critical || !ckpts[1].Coalescable || ckpts[1].Key != "ckpt/t1/c07" {
 		t.Fatalf("ckpt frames: %+v", ckpts)
 	}
-}
-
-func TestPoolTaskMapping(t *testing.T) {
-	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
-	b := newLog(t0)
-	h.feed(b.add(time.Second, "mgr", "board.op", boardOp("create", "T1", "doing", "rv-1", 1, map[string]any{"title": "review", "pool": map[string]any{"phase": "planning", "members": []string{"rv-1", "rv-2"}}})), b.add(2*time.Second, "rv-1", "board.op", boardOp("create", "T2", "todo", "", 2, map[string]any{"title": "review part", "parent": "T1"})))
-	tasks := ofKind(h.decoded(), "task")
-	if len(tasks) != 2 || tasks[0]["poolPhase"] != "planning" || tasks[1]["parent"] != "T1" {
-		t.Fatalf("pool metadata lost: %+v", tasks)
-	}
-	if len(tasks[0]["poolMembers"].([]any)) != 2 {
-		t.Fatal("pool members lost")
-	}
-	h.feed(b.add(3*time.Second, "rv-1", "board.op", boardOp("update", "T1", "doing", "rv-1", 3, map[string]any{"pool": map[string]any{"phase": "executing", "members": []string{"rv-1", "rv-2"}}})))
-	tasks = ofKind(h.decoded(), "task")
-	if tasks[len(tasks)-1]["poolPhase"] != "executing" {
-		t.Fatalf("phase-only change was deduplicated: %+v", tasks)
-	}
-	h.feed(b.add(4*time.Second, "mgr", "board.op", boardOp("update", "T1", "doing", "rv-1", 4, nil)))
-	tasks = ofKind(h.decoded(), "task")
-	if phase, ok := tasks[len(tasks)-1]["poolPhase"]; ok && phase != "" {
-		t.Fatalf("full op retained old pool: %+v", tasks)
-	}
-
 }

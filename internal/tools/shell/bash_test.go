@@ -542,6 +542,28 @@ func TestCwdPersistence(t *testing.T) {
 		}
 	}
 
+	t.Run("a project opened through a link keeps the link's spelling", func(t *testing.T) {
+		link := filepath.Join(t.TempDir(), "proj")
+		if err := os.Symlink(root, link); err != nil {
+			t.Fatal(err)
+		}
+		env := h.env("linked")
+		env.Cwd, env.Root = link, link
+		if res := h.bash(env, "cd sub/deep"); res.IsError {
+			t.Fatal(res.Text)
+		}
+		// pwd -P wrote the resolved path; the next command's directory, which its questions name, is spelled as the project is
+		if got, want := h.m.Dir(env), filepath.Join(link, "sub", "deep"); got != want {
+			t.Errorf("directory after cd = %q, want %q", got, want)
+		}
+		if res := h.bash(env, "cd ../../escape"); !strings.Contains(res.Text, "is outside the project root") {
+			t.Errorf("a link out of a linked project still resets: %q", res.Text)
+		}
+		if got := h.m.Dir(env); got != link {
+			t.Errorf("directory after the reset = %q, want %q", got, link)
+		}
+	})
+
 	t.Run("changing Env.Cwd invalidates the remembered directory", func(t *testing.T) {
 		env := h.env("mover")
 		h.bash(env, "cd sub")
@@ -714,7 +736,7 @@ func TestTimeoutSaysWhatToDoNext(t *testing.T) {
 			t.Errorf("below the cap, the text lacks %q:\n%s", want, res.Text)
 		}
 	}
-	if !strings.HasSuffix(res.Text, "[exit code 143]") {
+	if !strings.HasSuffix(res.Text, "[exit code 143]") && !strings.HasSuffix(res.Text, "[exit code 137]") { // 137: SIGKILL past the grace, on a loaded machine
 		t.Errorf("the exit code must stay last:\n%s", res.Text)
 	}
 
@@ -1334,7 +1356,7 @@ func TestACdToAnInventedDirectoryIsAnsweredWithoutAskingAnyone(t *testing.T) {
 
 // A timeout of 10000 or more is read as milliseconds, and the result says so: models used to shell tools that take milliseconds
 // send 120000 for two minutes, which as seconds was cut to the ten-minute cap, so a command that hung (a test that started a
-// server) held a manager, and with it a whole team, for ten minutes. One bash call in eight with a timeout in a long run did it.
+// server) held an agent, and with it its children, for ten minutes. One bash call in eight with a timeout in a long run did it.
 func TestALargeTimeoutIsMilliseconds(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, Options{KillGrace: 300 * time.Millisecond})
@@ -1344,7 +1366,8 @@ func TestALargeTimeoutIsMilliseconds(t *testing.T) {
 			t.Errorf("text = %q, want it to contain %q", res.Text, want)
 		}
 	}
-	if !strings.HasSuffix(res.Text, "[exit code 143]") {
+	// SIGTERM ends it (143), or, when a loaded machine keeps bash past the kill grace, SIGKILL (137): either is the last line
+	if !strings.HasSuffix(res.Text, "[exit code 143]") && !strings.HasSuffix(res.Text, "[exit code 137]") {
 		t.Errorf("the exit code is not the last line: %q", res.Text)
 	}
 	if res := h.bash(h.env("s"), "echo fine", map[string]any{"timeout": 9999}); res.Text != "fine\n[exit code 0]" {
@@ -1371,7 +1394,7 @@ func TestABackgroundJobTimesOutInMilliseconds(t *testing.T) {
 }
 
 // A background process that a command started with its output sent elsewhere holds none of the command's pipes, and nothing kept
-// it in view: it outlived the session. A manager's "nohup tessera serve >log 2>&1 </dev/null &" went on holding 17 GB after the
+// it in view: it outlived the session. An agent's "nohup tessera serve >log 2>&1 </dev/null &" went on holding 17 GB after the
 // web server it ran under was restarted. Its process group, still alive when the command ends, is ended at Shutdown.
 func TestADetachedBackgroundProcessEndsAtShutdown(t *testing.T) {
 	t.Parallel()
@@ -1400,8 +1423,8 @@ func TestADetachedBackgroundProcessEndsAtShutdown(t *testing.T) {
 	}
 }
 
-// A team worker that starts a server with "server &" inside an ordinary command leaves it holding a port long after its task is
-// done, and the next command that needs the port fails. EndAgent, called when the worker's run ends, ends what that worker's
+// A child agent that starts a server with "server &" inside an ordinary command leaves it holding a port long after its task is
+// done, and the next command that needs the port fails. EndAgent, called when an agent's run ends, ends what that agent's
 // commands left, held pipes or not, and leaves another agent's leftovers and every background job running.
 func TestEndAgentEndsWhatTheAgentsCommandsLeftRunning(t *testing.T) {
 	t.Parallel()
@@ -1474,6 +1497,49 @@ func TestEndAgentEndsAGroupThatHasNotJoinedLingeringYet(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("pid %d outlived the end of w1's run", pid)
 		}
+	}
+}
+
+// CloseAgent, called when an agent is closed for good, ends its background jobs and what they left as well as what its foreground
+// commands left; another agent's job keeps running, and the closed agent's job stays listed, killed.
+func TestCloseAgentEndsItsJobsAndWhatTheyLeft(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, Options{DrainGrace: 100 * time.Millisecond, KillGrace: 300 * time.Millisecond})
+	t.Cleanup(h.m.Shutdown)
+	res := h.bash(h.env("w1"), `nohup sleep 600 >/dev/null 2>&1 </dev/null & echo "pid=$!"`)
+	var stray int
+	if _, err := fmt.Sscanf(res.Text, "pid=%d", &stray); err != nil {
+		t.Fatalf("text = %q (%v)", res.Text, err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(stray, syscall.SIGKILL) })
+	mine := h.startJob(h.env("w1"), "sleep 600")
+	left := h.startJob(h.env("w1"), `nohup sleep 600 >/dev/null 2>&1 </dev/null & echo "pid=$!"`) // a job that ends at once, leaving a server
+	other := h.startJob(h.env("w2"), "sleep 600")
+	var leftPid int
+	waitFor(t, "the short job's output", 5*time.Second, func() bool {
+		out, _, _ := h.m.JobOutput(left, 1000)
+		_, err := fmt.Sscanf(strings.TrimSpace(out), "pid=%d", &leftPid)
+		return err == nil
+	})
+	t.Cleanup(func() { _ = syscall.Kill(leftPid, syscall.SIGKILL) })
+
+	h.m.CloseAgent("w1")
+	for _, pid := range []int{stray, leftPid} {
+		for deadline := time.Now().Add(5 * time.Second); pidAlive(pid); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("pid %d, left by w1, outlived w1's close", pid)
+			}
+		}
+	}
+	status := map[string]string{}
+	for _, j := range h.m.Jobs() {
+		status[j.ID] = j.Status
+	}
+	if status[mine] != "killed" {
+		t.Errorf("w1's job is %q after w1 was closed, want killed", status[mine])
+	}
+	if status[other] != "running" {
+		t.Errorf("w2's job is %q after w1 was closed, want running", status[other])
 	}
 }
 

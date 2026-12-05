@@ -143,7 +143,7 @@ type Server struct {
 
 // New builds a Server. A nil responder echoes the last user message.
 func New(cfg Config, r Responder) *Server {
-	if cfg.Engines == 0 {
+	if cfg.Engines <= 0 {
 		cfg.Engines = 1
 	}
 	if cfg.Now == nil {

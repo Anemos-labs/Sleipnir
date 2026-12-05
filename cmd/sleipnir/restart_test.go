@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"strings"
 	"testing"
 
@@ -16,14 +15,14 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/goal"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/tui/app"
-	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
 func TestSplitArgsHonoursQuotesAndNothingElse(t *testing.T) {
 	for in, want := range map[string][]string{
-		``:          nil,
-		`--swarm 8`: {"--swarm", "8"},
+		``:               nil,
+		`--agents-max 8`: {"--agents-max", "8"},
 		`--verify "go test {dirs}" --isolation worktree`: {"--verify", "go test {dirs}", "--isolation", "worktree"},
 		`--verify 'make test' x`:                         {"--verify", "make test", "x"},
 		`  a   b  `:                                      {"a", "b"},
@@ -50,7 +49,7 @@ func TestParseBudget(t *testing.T) {
 }
 
 func TestProgramCommandsAnswerWithoutASession(t *testing.T) {
-	h := &sessionHost{} // /verbose, /anim and the usage of /swarm never touch the session
+	h := &sessionHost{} // /verbose and /anim never touch the session
 	var out bytes.Buffer
 	res, ok := h.programCommand(context.Background(), "/verbose", &out)
 	if !ok || res.Verbose != "on" {
@@ -69,9 +68,6 @@ func TestProgramCommandsAnswerWithoutASession(t *testing.T) {
 		t.Errorf("/anim maybe: %+v %q", res, out.String())
 	}
 	out.Reset()
-	if res, _ = h.programCommand(context.Background(), "/swarm", &out); res.Restart != nil || !strings.Contains(out.String(), "usage: /swarm <workers>") {
-		t.Errorf("/swarm alone: %+v %q", res, out.String())
-	}
 	if _, ok := h.programCommand(context.Background(), "/cost", &out); ok {
 		t.Error("/cost is not a program command")
 	}
@@ -94,10 +90,18 @@ func TestRestartArgsKeepModelAndModeAndDecideWhatResumes(t *testing.T) {
 	if _, err := restartArgs(s, []string{"fix the bug"}, false); err == nil {
 		t.Error("a goal after /restart is refused: it is typed at the prompt")
 	}
+	for _, line := range [][]string{{"--git"}, {"--git", "upstream"}, {"--mode"}, {"--agents-max", "many"}, {"--git", "--no-mcp"}} {
+		if args, err := restartArgs(s, line, false); err == nil {
+			t.Errorf("/restart %v would start a chat that cannot start: %v", line, args)
+		}
+	}
+	if _, err := restartArgs(s, []string{"--git"}, false); err == nil || !strings.Contains(err.Error(), "--git needs a value") {
+		t.Errorf("/restart --git: %v", err)
+	}
 }
 
 // What the person allowed while the session ran (/allow, "don't ask again") goes with the restart: the session continues, and it asked
-// for the same go test again after /swarm, /model and /restart.
+// for the same go test again after /model and /restart.
 func TestRestartArgsCarryWhatTheSessionAllowed(t *testing.T) {
 	s := chatSession(t, false, nil)
 	s.Perm.AddRule(perm.ScopeSession, perm.Rule{Action: perm.Allow, Tool: "Bash", Pattern: "go test:*"})
@@ -127,18 +131,19 @@ func count(xs []string, x string) (n int) {
 	return
 }
 
-// /roles shows who runs on which model and where each choice came from; changing a role restarts with the flag, keeping the ones named before;
-// a single agent has one model, so only its compactor can be named.
+// /roles shows which model each service role runs on and where each choice came from; changing one restarts with the flag, keeping the
+// ones named before; a name that is not a service role, or a model that cannot be used, ends nothing.
 func TestRolesShowsTheTableAndRestartsToChangeOne(t *testing.T) {
 	t.Setenv("TOGETHER_API_KEY", "k") // a role's model is checked before the chat is ended: its provider needs a key
+	t.Setenv("GROQ_API_KEY", "")      // no key: a model of Groq cannot be used
 	solo := &sessionHost{s: chatSession(t, false, nil)}
 	var out strings.Builder
 	if _, ok := solo.programCommand(context.Background(), "/roles", &out); !ok || !strings.Contains(out.String(), "default") || !strings.Contains(out.String(), "compactor") || !strings.Contains(out.String(), "no compactor model is set") {
-		t.Errorf("solo table:\n%s", out.String())
+		t.Errorf("table:\n%s", out.String())
 	}
 	out.Reset()
-	if res, _ := solo.programCommand(context.Background(), "/roles worker=a/b", &out); res.Restart != nil || !strings.Contains(out.String(), "single agent") {
-		t.Errorf("a single agent has no workers: %+v %q", res, out.String())
+	if res, _ := solo.programCommand(context.Background(), "/roles worker=a/b", &out); res.Restart != nil || !strings.Contains(out.String(), "not a service role") {
+		t.Errorf("worker is not a service role: %+v %q", res, out.String())
 	}
 	out.Reset()
 	if res, _ := solo.programCommand(context.Background(), "/roles compactor=ollama/qwen3:8b", &out); !contains(res.Restart, "compactor=ollama/qwen3:8b") || !contains(res.Restart, "--role-model") {
@@ -148,105 +153,48 @@ func TestRolesShowsTheTableAndRestartsToChangeOne(t *testing.T) {
 	if res, _ := solo.programCommand(context.Background(), "/roles nonsense", &out); res.Restart != nil || !strings.Contains(out.String(), "usage: /roles") {
 		t.Errorf("usage: %+v %q", res, out.String())
 	}
-	swarm := &sessionHost{s: chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers = true, 3
-	}, nil)}
 	out.Reset()
-	swarm.programCommand(context.Background(), "/roles", &out)
-	if !strings.Contains(out.String(), "manager") || !strings.Contains(out.String(), "backend") || !strings.Contains(out.String(), "the session's model") {
-		t.Errorf("a team's table names its roles and where each came from:\n%s", out.String())
-	}
-	out.Reset()
-	res, _ := swarm.programCommand(context.Background(), "/roles backend=together/a", &out)
-	if !contains(res.Restart, "backend=together/a") || !contains(res.Restart, "--role-model") {
-		t.Errorf("changing a worker's model restarts with the flag: %v", res.Restart)
-	}
-	if !contains(res.Restart, "--swarm") || !contains(res.Restart, "3") {
-		t.Errorf("a team stays a team (--swarm 3, a manager and three workers) after a role change: %v", res.Restart)
+	if res, ok := solo.programCommand(context.Background(), "/roles judge=groq/zzz", &out); !ok || res.Restart != nil || !strings.Contains(out.String(), "roles: judge=groq/zzz") {
+		t.Errorf("a role's model that cannot be used ends nothing: %v %q", res.Restart, out.String())
 	}
 	// the role named on the line beats the one the session started with
 	named := chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers = true, 3
-		o.RoleModels = map[string]string{"backend": "together/a", "scout": "together/b"}
+		o.RoleModels = map[string]string{"judge": "together/a", "compactor": "together/b"}
 	}, nil)
-	args, _ := restartArgs(named, []string{"--role-model", "backend=together/c"}, false)
-	if contains(args, "backend=together/a") || !contains(args, "backend=together/c") || !contains(args, "scout=together/b") {
+	args, _ := restartArgs(named, []string{"--role-model", "judge=together/c"}, false)
+	if contains(args, "judge=together/a") || !contains(args, "judge=together/c") || !contains(args, "compactor=together/b") {
 		t.Errorf("roles merge, the typed one wins: %v", args)
 	}
 }
 
-// On a terminal the chat is a manager and eight workers unless --swarm says otherwise; the person's own ceiling (swarm.max_workers) is
-// kept, and a single agent that restarts stays a single agent.
-func TestDefaultTeamAndASoloRestartStaysSolo(t *testing.T) {
-	_, home := projectDir(t)
-	if n := defaultTeam(); n != 8 {
-		t.Errorf("default team = %d workers, want 8 (and the manager)", n)
-	}
-	if err := os.MkdirAll(filepath.Join(home, ".sleipnir"), 0o700); err != nil {
+// A restart keeps the delegation limits the session started with, and a line that names models replaces the models alone.
+func TestRestartKeepsTheDelegationLimits(t *testing.T) {
+	s := chatSessionWith(t, false, nil, func(o *session.Options) {
+		o.AgentLimits = session.AgentLimits{MaxConcurrent: 4, MaxDepth: 2, Models: []tree.ModelRule{{Ref: "a/b", Work: []string{"code"}}, {Ref: "c/d"}}}
+	}, nil)
+	args, err := restartArgs(s, nil, true)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(home, ".sleipnir", "config.json"), []byte(`{"swarm":{"max_workers":4}}`), 0o600); err != nil {
-		t.Fatal(err)
+	line := strings.Join(args, " ")
+	for _, want := range []string{"--agents-max 4", "--agents-depth 2", "--agent-model a/b=code", "--agent-model c/d"} {
+		if !strings.Contains(line, want) {
+			t.Errorf("%q is not kept: %s", want, line)
+		}
 	}
-	if n := defaultTeam(); n != 4 {
-		t.Errorf("under a ceiling of 4 workers the team is a manager and 4 workers, got %d workers", n)
+	args, _ = restartArgs(s, []string{"--agent-model", "e/f=review", "--agents-max", "9"}, true)
+	line = strings.Join(args, " ")
+	if strings.Contains(line, "a/b") || !strings.Contains(line, "e/f=review") || strings.Contains(line, "--agents-max 4") || !strings.Contains(line, "--agents-depth 2") {
+		t.Errorf("the line's models and cap replace the session's, the depth stays: %s", line)
 	}
-	args, _ := restartArgs(chatSession(t, false, nil), nil, true)
-	if !slices.Contains(args, "--swarm") || args[slices.Index(args, "--swarm")+1] != "0" {
-		t.Errorf("a single agent restarts as one: %v", args)
-	}
-}
-
-// A model of the ChatGPT plan cannot be used before there is a sign-in, and the chat says so before it ends anything.
-func TestModelOfThePlanNeedsASignInBeforeTheChatEnds(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("USERPROFILE", os.Getenv("HOME"))
-	t.Setenv("TOGETHER_API_KEY", "k")
-	team := &sessionHost{s: chatSessionWith(t, false, nil, func(o *session.Options) { o.Swarm, o.Workers = true, 3 }, nil)}
-	var out strings.Builder
-	res, ok := team.programCommand(context.Background(), "/model chatgpt/some-model", &out)
-	if !ok || res.Restart != nil || !strings.Contains(out.String(), "/login chatgpt") {
-		t.Errorf("not signed in: nothing restarts, and the way to sign in is named: %v %q", res.Restart, out.String())
-	}
-}
-
-// A team has no single model, but it has a default one, and the chat is a team by default: /model must work there. It starts the team
-// again on the new model (keeping the roles that name their own), and a reference that cannot be used is refused before anything is ended.
-func TestModelInATeamStartsItAgainOnTheNewModel(t *testing.T) {
-	t.Setenv("TOGETHER_API_KEY", "k")
-	t.Setenv("GROQ_API_KEY", "") // no key: a model of Groq cannot be used
-	team := &sessionHost{s: chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers = true, 3
-		o.RoleModels = map[string]string{"scout": "together/small"}
-	}, nil)}
-	var out strings.Builder
-	res, ok := team.programCommand(context.Background(), "/model together/big", &out)
-	if !ok || !contains(res.Restart, "--model") || !contains(res.Restart, "together/big") || !contains(res.Restart, "--swarm") || !contains(res.Restart, "scout=together/small") {
-		t.Fatalf("the team restarts on the new model, a team, with its roles: %v\n%s", res.Restart, out.String())
-	}
-	if count(res.Restart, "--model") != 1 {
-		t.Errorf("one --model, the new one: %v", res.Restart)
-	}
-	out.Reset()
-	if res, ok = team.programCommand(context.Background(), "/model groq/zzz", &out); !ok || res.Restart != nil || !strings.Contains(out.String(), "model:") {
-		t.Errorf("a reference that cannot be used ends nothing: %v %q", res.Restart, out.String())
-	}
-	out.Reset()
-	if res, ok = team.programCommand(context.Background(), "/roles scout=groq/zzz", &out); !ok || res.Restart != nil || !strings.Contains(out.String(), "roles: scout=groq/zzz") {
-		t.Errorf("a role's model that cannot be used ends nothing: %v %q", res.Restart, out.String())
-	}
-	// a single agent moves its own conversation, which is slashTo's, and without an argument /model only says which model it is
-	solo := &sessionHost{s: chatSession(t, false, nil)}
-	if _, ok := solo.programCommand(context.Background(), "/model together/big", &out); ok {
-		t.Error("a single agent's /model is not a restart")
-	}
-	if _, ok := team.programCommand(context.Background(), "/model", &out); ok {
-		t.Error("/model alone only shows the model")
+	f, err := parseChatFlags(args)
+	if err != nil || f.agents.MaxConcurrent != 9 || f.agents.MaxDepth != 2 || len(f.agents.Models) != 1 || f.agents.Models[0].Ref != "e/f" {
+		t.Errorf("parsed limits %+v %v", f.agents, err)
 	}
 }
 
 // /login cannot be hosted by the program (a key is typed hidden, a browser sign-in prints an address): it ends the chat as a restart that
-// signs in first and then comes back, a single agent or a team's manager with its conversation and its mode.
+// signs in first and then comes back, the main agent with its conversation and its mode.
 func TestLoginInTheChatLeavesItToSignInAndComesBack(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -254,7 +202,7 @@ func TestLoginInTheChatLeavesItToSignInAndComesBack(t *testing.T) {
 	solo := &sessionHost{s: chatSession(t, false, nil)}
 	var out strings.Builder
 	res, ok := solo.programCommand(context.Background(), "/login groq", &out)
-	if !ok || res.Restart == nil || !contains(res.Restart, "--mode") || count(res.Restart, "--swarm") != 1 || !reflect.DeepEqual(solo.first, []string{"login", "groq"}) ||
+	if !ok || res.Restart == nil || !contains(res.Restart, "--mode") || !reflect.DeepEqual(solo.first, []string{"login", "groq"}) ||
 		!strings.Contains(out.String(), "comes back where you were") {
 		t.Errorf("/login groq: restart %v, first %v\n%s", res.Restart, solo.first, out.String())
 	}
@@ -271,11 +219,6 @@ func TestLoginInTheChatLeavesItToSignInAndComesBack(t *testing.T) {
 			t.Errorf("%s: restart %v, first %v, said %q (want %q)", line, res.Restart, solo.first, out.String(), want)
 		}
 	}
-	team := &sessionHost{s: chatSessionWith(t, false, nil, func(o *session.Options) { o.Swarm, o.Workers = true, 3 }, nil)}
-	out = strings.Builder{}
-	if res, ok = team.programCommand(context.Background(), "/login", &out); !ok || !contains(res.Restart, "--swarm") || contains(res.Restart, "--resume") || !strings.Contains(out.String(), "comes back where you were") {
-		t.Errorf("a team comes back as a team (with nothing to resume yet: it has not finished a turn): %v\n%s", res.Restart, out.String())
-	}
 }
 
 // What runs on the terminal before the chat comes back is run first, whatever it comes to, and the process ends with the chat's status.
@@ -291,13 +234,13 @@ func TestTheCommandThatRunsFirstIsFollowedByTheChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("STUB_LOG", logFile)
-	code, err := runChildren(stub, []string{"--model", "x/y", "--mode", "default"}, []string{"login", "heimdallm"})
+	code, err := runChildren(stub, []string{"--model", "x/y", "--mode", "default"}, []string{"login", "heimdallm"}, "")
 	got, _ := os.ReadFile(logFile)
 	if err != nil || code != 5 || string(got) != "login heimdallm\nchat --model x/y --mode default\n" {
 		t.Errorf("status %d, error %v, ran:\n%s", code, err, got)
 	}
 	os.Remove(logFile)
-	if code, err = runChildren(stub, nil, nil); err != nil || code != 5 {
+	if code, err = runChildren(stub, nil, nil, ""); err != nil || code != 5 {
 		t.Errorf("nothing first: status %d, error %v", code, err)
 	}
 	if got, _ = os.ReadFile(logFile); string(got) != "chat\n" {
@@ -356,6 +299,11 @@ func TestGoalCommandSetsPausesResumesAndClears(t *testing.T) {
 	}
 	if res, out := run("/goal"); res.Send != "" || !strings.Contains(out, "no goal") {
 		t.Errorf("no goal yet: %+v %q", res, out)
+	}
+	for _, line := range []string{"/goal pause", "/goal resume", "/goal clear"} { // with no goal each says so, as resume did
+		if _, out := run(line); out != "no goal to "+strings.TrimPrefix(line, "/goal ")+"\n" {
+			t.Errorf("%s without a goal said %q", line, out)
+		}
 	}
 	res, out := run("/goal make the tests pass")
 	if !strings.Contains(res.Send, "make the tests pass") || !strings.Contains(out, "Esc pauses it") || h.goal == nil {
@@ -417,18 +365,15 @@ func TestCloneGoalCopiesTheMilestones(t *testing.T) {
 func TestChangedLineSaysWhatARunChanged(t *testing.T) {
 	cp := func(files ...string) checkpoint.Info { return checkpoint.Info{Files: files} }
 	for _, tc := range []struct {
-		list    []checkpoint.Info
-		applied []string // what an isolated team's integration brought into the checkout
-		want    string
+		list []checkpoint.Info
+		want string
 	}{
-		{nil, nil, "   no file was changed"},
-		{[]checkpoint.Info{cp()}, nil, "   no file was changed"},
-		{[]checkpoint.Info{cp("a.py"), cp("a.py", "b.py")}, nil, "   changed: a.py, b.py"},
-		{[]checkpoint.Info{cp("1", "2", "3", "4", "5", "6", "7")}, nil, "   changed: 1, 2, 3, 4, 5 and 2 more"},
-		{nil, []string{"go.mod", "cmd/x/main.go"}, "   changed: go.mod, cmd/x/main.go"},
-		{[]checkpoint.Info{cp("AGENTS.md")}, []string{"AGENTS.md", "go.mod"}, "   changed: AGENTS.md, go.mod"},
+		{nil, "   no file was changed"},
+		{[]checkpoint.Info{cp()}, "   no file was changed"},
+		{[]checkpoint.Info{cp("a.py"), cp("a.py", "b.py")}, "   changed: a.py, b.py"},
+		{[]checkpoint.Info{cp("1", "2", "3", "4", "5", "6", "7")}, "   changed: 1, 2, 3, 4, 5 and 2 more"},
 	} {
-		if got := changedLine(tc.list, tc.applied); got != tc.want {
+		if got := changedLine(tc.list); got != tc.want {
 			t.Errorf("%v: %q, want %q", tc.list, got, tc.want)
 		}
 	}
@@ -455,26 +400,6 @@ func TestRecapShowsTheGoalNotTheHarnessWords(t *testing.T) {
 	got := strings.Join(recapLines(turns), "\n")
 	if strings.Contains(got, "standing goal") || !strings.Contains(got, "you asked: make the tests pass") {
 		t.Errorf("the recap: %q", got)
-	}
-}
-
-// A swarm run that had a --verify command says that the gate ran, and what came of it.
-func TestVerifyLineSaysWhatTheGateDid(t *testing.T) {
-	runs := func(ran, failed int) func() (int, int) { return func() (int, int) { return ran, failed } }
-	for _, c := range []struct {
-		cmd         string
-		ran, failed int
-		want        string
-	}{
-		{"", 3, 0, ""},
-		{"go test ./...", 0, 0, "the gate never ran"},
-		{"go test ./...", 5, 0, "ran 5 times and passed every time"},
-		{"go test ./...", 5, 2, "2 failed and the work was sent back"},
-	} {
-		got := verifyLine(c.cmd, runs(c.ran, c.failed))
-		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
-			t.Errorf("verifyLine(%q, %d, %d) = %q, want it to hold %q", c.cmd, c.ran, c.failed, got, c.want)
-		}
 	}
 }
 
@@ -506,124 +431,23 @@ func TestNearCommandOffersTheRealOne(t *testing.T) {
 	}
 }
 
-// A custom team keeps its number of workers when a role's model changes: each slot of the role moves to the new model.
-func TestRoleChangeKeepsTheSlotsOfACustomTeam(t *testing.T) {
-	t.Setenv("TOGETHER_API_KEY", "test")
-	team := []session.TeamSlot{
-		{Role: "architect"}, {Role: "scout"}, {Role: "backend", Model: "together/a"}, {Role: "backend", Model: "together/b"},
-		{Role: "backend"}, {Role: "frontend"}, {Role: "devops"}, {Role: "tester"}, {Role: "docs"}, {Role: "reviewer"},
-	}
-	s := chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers, o.Team = true, len(team), team
-	}, nil)
-	for _, line := range [][]string{{"--role-model", "backend=together/c"}, {"--role-model=backend=together/c"}} {
-		args, err := restartArgs(s, line, false)
-		if err != nil {
-			t.Fatal(err)
+// A flag typed after /restart with one dash (-model x, -mode=plan), as the flag package takes it, replaces the session's own: the
+// session's value is not appended after it, where it would win.
+func TestRestartReadsAFlagTypedWithOneDash(t *testing.T) {
+	for _, typed := range [][]string{{"-mode", "plan"}, {"-mode=plan"}, {"--mode", "plan"}, {"--mode=plan"}} {
+		if !namesFlag(typed, "--mode") || typedFlag(typed, "--mode") != "plan" {
+			t.Errorf("%v: names %v, value %q", typed, namesFlag(typed, "--mode"), typedFlag(typed, "--mode"))
 		}
-		checkBackendSlots(t, args, len(team))
-	}
-}
-
-func checkBackendSlots(t *testing.T, args []string, want int) {
-	t.Helper()
-	f, err := parseChatFlags(args)
-	if err != nil {
-		t.Fatalf("the restart's own arguments do not parse: %v\n%v", err, args)
-	}
-	slots := f.team
-	if len(slots) != want {
-		t.Fatalf("the team has %d slots after the change, want %d: %v", len(slots), want, args)
-	}
-	backends := 0
-	for _, sl := range slots {
-		if sl.Role == "backend" {
-			backends++
-			if sl.Model != "together/c" {
-				t.Errorf("a backend slot kept %q, want together/c", sl.Model)
-			}
+		if rest := withoutFlag(append([]string{"--no-mcp"}, typed...), "--mode"); len(rest) != 1 || rest[0] != "--no-mcp" {
+			t.Errorf("%v: without the flag %v", typed, rest)
 		}
 	}
-	if backends != 3 {
-		t.Errorf("backends = %d, want 3: %v", backends, args)
+	if namesFlag([]string{"---mode", "plan"}, "--mode") || namesFlag([]string{"--model", "x"}, "--mode") {
+		t.Error("only the flag itself is named")
 	}
-}
-
-func TestATeamRequestReplacesTheTeamSlotBySlot(t *testing.T) {
-	t.Setenv("TOGETHER_API_KEY", "test")
-	team := []session.TeamSlot{
-		{Role: "architect"}, {Role: "scout"}, {Role: "backend", Model: "together/a"}, {Role: "backend", Model: "together/b"},
-		{Role: "backend"}, {Role: "frontend"}, {Role: "devops"}, {Role: "tester"}, {Role: "docs"}, {Role: "reviewer"},
-	}
-	s := chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers, o.Team = true, len(team), team
-	}, nil)
-	want := []wire.TeamSlot{
-		{Role: "architect"}, {Role: "scout"}, {Role: "backend", Model: "together/c"}, {Role: "frontend"}, {Role: "frontend", Model: "together/d"},
-		{Role: "devops"}, {Role: "tester"}, {Role: "tester"}, {Role: "docs"}, {Role: "reviewer"}, {Role: "reviewer", Model: "together/a"},
-	}
-	typed, fresh, err := restartTyped(wire.RestartRequest{Kind: "roles", Team: want, RoleModels: map[string]string{"backend": "together/x", "compactor": "together/c"}})
-	if err != nil || fresh {
-		t.Fatalf("restartTyped: %v (fresh %v)", err, fresh)
-	}
-	args, err := restartArgs(s, typed, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, err := parseChatFlags(args)
-	if err != nil {
-		t.Fatalf("the restart's own arguments do not parse: %v\n%v", err, args)
-	}
-	if len(f.team) != len(want) {
-		t.Fatalf("the team has %d slots, want %d: %v", len(f.team), len(want), args)
-	}
-	for i, sl := range f.team {
-		if sl.Role != want[i].Role || sl.Model != want[i].Model {
-			t.Errorf("slot %d = %s=%s, want %s=%s", i, sl.Role, sl.Model, want[i].Role, want[i].Model)
-		}
-	}
-}
-
-func TestNamesTeam(t *testing.T) {
-	for _, c := range []struct {
-		line []string
-		want bool
-	}{
-		{[]string{"--role-model", "backend=a/x"}, false},
-		{[]string{"--role-model", "backend"}, true},
-		{[]string{"--role-model", "backend=a/x", "--role-model", "backend=a/y"}, true},
-		{[]string{"--role-model", "compactor=a/x", "--role-model", "compactor=a/y"}, false},
-		{[]string{"--swarm", "2", "--role-model", "backend=a/x", "--role-model", "tester=a/y"}, true},
-		{[]string{"--swarm", "9", "--role-model", "backend=a/x", "--role-model", "tester=a/y"}, false},
-	} {
-		if got := namesTeam(c.line); got != c.want {
-			t.Errorf("namesTeam(%v) = %v, want %v", c.line, got, c.want)
-		}
-	}
-}
-
-func TestTeamSlotsChecksTheTeamAndKeepsTheRolesModels(t *testing.T) {
-	t.Setenv("TOGETHER_API_KEY", "test")
-	s := chatSessionWith(t, false, nil, func(o *session.Options) {
-		o.Swarm, o.Workers, o.DefaultTeam = true, 8, true
-		o.RoleModels = map[string]string{"tester": "together/t"}
-	}, nil)
-	slots := []wire.TeamSlot{{Role: "architect"}, {Role: "scout"}, {Role: "backend"}, {Role: "backend", Model: "together/b"},
-		{Role: "frontend"}, {Role: "devops"}, {Role: "tester"}, {Role: "docs"}, {Role: "reviewer"}}
-	roles := map[string]string{"backend": "together/a", "compactor": "together/c"}
-	got, err := teamSlots(s, slots, roles)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got[2].Model != "together/a" || got[3].Model != "together/b" || got[6].Model != "together/t" || got[0].Model != "" {
-		t.Errorf("slot models = %v: a slot without a model takes its role's from the request, else from the start", got)
-	}
-	if !reflect.DeepEqual(roles, map[string]string{"compactor": "together/c"}) {
-		t.Errorf("roles = %v, want only the service role left", roles)
-	}
-	for _, bad := range [][]wire.TeamSlot{slots[:7], append([]wire.TeamSlot{{Role: "manager"}}, slots...), append([]wire.TeamSlot{{Role: "a=b"}}, slots...), append([]wire.TeamSlot{{Role: "nosuchrole"}}, slots...)} {
-		if _, err := teamSlots(s, bad, map[string]string{}); err == nil {
-			t.Errorf("teamSlots(%v) took a team it should refuse", bad)
-		}
+	s := chatSession(t, false, nil)
+	args, err := restartArgs(s, []string{"-mode", "plan"}, false)
+	if err != nil || count(args, "--mode") != 0 || count(args, "-mode") != 1 {
+		t.Fatalf("the typed -mode is the only mode: %v %v", args, err)
 	}
 }

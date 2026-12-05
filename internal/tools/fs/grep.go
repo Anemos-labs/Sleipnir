@@ -207,6 +207,9 @@ func (g Grep) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 			// search was asked for inside it
 			files = slices.DeleteFunc(files, perm.InCredentialDir)
 		}
+		// an .env file below the root is not searched either: reading one is guarded (a search naming it is judged as that read),
+		// and a search of the project would otherwise print its secrets line by line
+		files = slices.DeleteFunc(files, func(p string) bool { return perm.IsEnvFile(filepath.Base(p)) })
 		sort.Strings(files)
 	} else {
 		files = []string{base}
@@ -520,6 +523,8 @@ func searchFile(path string, o searchOpts) fileResult {
 	if err != nil || len(data) > maxGrepFileBytes || bytes.IndexByte(data, 0) >= 0 {
 		return res
 	}
+	// read and edit hide a byte-order mark, so the first line the model sees starts after it; a pattern anchored there matches
+	_, data = splitBOM(data)
 	if o.multiline && bytes.Contains(data, []byte("\r\n")) {
 		// Multiline patterns are written against LF; fold CRLF so they match.
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))

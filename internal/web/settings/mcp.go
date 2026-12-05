@@ -15,10 +15,10 @@ import (
 )
 
 // Outcome lines of the MCP actions (a session's tool list is fixed when it starts, so an approval or a revocation
-// takes effect when the team starts again).
+// takes effect when the session starts again).
 const (
-	mcpApproved = "approved: it starts when the team starts again (the tool list of a running session is fixed)"
-	mcpRevoked  = "revoked: it is not started when the team starts again (the tool list of a running session is fixed)"
+	mcpApproved = "approved: it starts when the session starts again (the tool list of a running session is fixed)"
+	mcpRevoked  = "revoked: it is not started when the session starts again (the tool list of a running session is fixed)"
 )
 
 // mcpPrompt is a prompt an MCP server offers, as a slash command.
@@ -161,7 +161,7 @@ func (s *service) mcpServerOf(tc *tabCtx, e session.MCPEntry, rep *config.Report
 	case !running || st.State == mcp.StateRefused:
 		// not in this session, or refused when it started and approved since: the tool list is fixed
 		srv.State = "not started"
-		srv.Note = "it starts when the team starts again"
+		srv.Note = "it starts when the session starts again"
 		if !e.Trusted && !tc.trusted {
 			srv.Note = "this session does not use the project's files"
 		}
@@ -202,9 +202,9 @@ func sessionNote(tc *tabCtx, started []string, tools int) string {
 	case tc.info.NoMCP:
 		return "this session was started without tool servers"
 	case len(started) == 0:
-		return "this session started no tool server; its tool list is fixed until the team starts again"
+		return "this session started no tool server; its tool list is fixed until the session starts again"
 	}
-	return fmt.Sprintf("this session started %d %s (%s) with %d tools; its tool list is fixed until the team starts again, and Reconnect restarts a server that gave up",
+	return fmt.Sprintf("this session started %d %s (%s) with %d tools; its tool list is fixed until the session starts again, and Reconnect restarts a server that gave up",
 		len(started), plural(len(started), "server", "servers"), strings.Join(started, ", "), tools)
 }
 
@@ -239,7 +239,7 @@ func (s *service) mcpEntry(r *http.Request) (*tabCtx, session.MCPEntry, error) {
 }
 
 // handleMCPApprove is POST /api/sessions/{id}/mcp/{name}/approve: remember a project entry for the project, with the confirmation
-// mcp.approve:<d16 of {root, name, fingerprint}> (the entry as it is now). It applies when the team starts again.
+// mcp.approve:<d16 of {root, name, fingerprint}> (the entry as it is now). It applies when the session starts again.
 func (s *service) handleMCPApprove(w http.ResponseWriter, r *http.Request) {
 	tc, e, err := s.mcpEntry(r)
 	if err != nil {

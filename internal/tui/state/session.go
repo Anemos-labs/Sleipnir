@@ -39,14 +39,11 @@ type startWire struct {
 	Model       string               `json:"model"`
 	Provider    string               `json:"provider"`
 	Dialect     string               `json:"dialect"`
-	Swarm       bool                 `json:"swarm"`
 	Root        string               `json:"root"`
 	Cwd         string               `json:"cwd"`
 	Renderer    string               `json:"renderer"`
 	Mode        string               `json:"mode"`
 	PermMode    string               `json:"permission_mode"`
-	Isolation   string               `json:"isolation"`
-	Mailman     bool                 `json:"mailman"`
 	Resumed     bool                 `json:"resumed"`
 	ReconTokens int64                `json:"recon_tokens"`
 	SharedHash  string               `json:"shared_hash"`
@@ -63,8 +60,7 @@ func (s *State) onSessionStart(e events.Event, t time.Time) {
 	ss.Version, ss.Model, ss.Provider, ss.Dialect = clip(p.Version, textID), clip(p.Model, textID), clip(p.Provider, textID), clip(p.Dialect, textID)
 	ss.Root, ss.Cwd = clip(p.Root, textPath), clip(p.Cwd, textPath)
 	ss.Renderer, ss.Mode = clip(p.Renderer, textID), clip(firstOf(p.Mode, p.PermMode), textID)
-	ss.Swarm = ss.Swarm || p.Swarm
-	ss.Isolation, ss.Mailman, ss.Resumed = clip(p.Isolation, textID), p.Mailman, p.Resumed
+	ss.Resumed = p.Resumed
 	ss.Ended, ss.EndedAt, ss.EndReason, ss.EndCostUSD, ss.EndListUSD = false, time.Time{}, "", 0, 0 // a resumed session goes on after the end of the run before
 	ss.ReconTokens, ss.SharedHash = clampTokens(p.ReconTokens), short(p.SharedHash)
 	s.recordModels(p.Models)
@@ -92,31 +88,38 @@ func (s *State) onSessionEnd(e events.Event, t time.Time) {
 }
 
 // idleAgents ends the run of every agent that is still working but keep: whatever it was doing has no more to do, because the session is
-// over, or was picked up again by another process. A worker whose task the manager had accepted, and that was still in the last turn of its
-// run when the session ended (the manager is quicker than the worker's closing message), is done.
+// over, or was picked up again by another process.
 func (s *State) idleAgents(keep string, t time.Time) {
 	for _, a := range s.agents {
 		if a.ID != keep && a.Status.Active() {
 			s.endRun(a, runIdle, t)
-			s.settleDone(a)
+			if a.State.Working() {
+				a.State = TreeIdle
+			}
 		}
 	}
 	s.dropAllAsks() // nobody is left to answer: a question of an agent that is not tracked, or of none, ends with the session
 }
 
 // onRestore is an agent brought back from a snapshot: the session is resumed. Its log may hold a run that was cut short (a killed process
-// ends nothing). Recovered workers stay idle until their tasks restart.
+// ends nothing). Its child agents stay idle until they are sent another turn; so does the agent itself, which a restore brings back
+// between turns (one with no turn before it, a rewind to before the first message, would otherwise stay "starting").
 func (s *State) onRestore(e events.Event, t time.Time) {
 	ss := &s.sess
 	ss.Ended, ss.EndedAt, ss.EndReason, ss.EndCostUSD, ss.EndListUSD = false, time.Time{}, "", 0, 0 // its session.start waits for a goal
 	s.idleAgents(e.Agent, t)
+	a := s.agent(e.Agent, t)
+	if a == nil {
+		return
+	}
+	if a.Status.Active() {
+		s.endRun(a, runIdle, t)
+	}
 	var p struct {
 		Model string `json:"model"`
 	}
 	if s.decode(e.Data, maxPayload, &p) && p.Model != "" {
-		if a := s.agent(e.Agent, t); a != nil {
-			a.Model = clip(p.Model, textID) // a restart may have put it on another model
-		}
+		a.Model = clip(p.Model, textID) // a restart may have put it on another model
 	}
 }
 
@@ -132,7 +135,7 @@ func (s *State) onUserInput(e events.Event, t time.Time) {
 		a.active(t)
 		a.failed = failure{}
 		if a.Stuck.Active {
-			// user.input opens a run (a person's message, or a task the harness hands a worker) and a run starts with a repetition
+			// user.input opens a run (a person's message, or a turn a parent gives its child) and a run starts with a repetition
 			// guard that has seen nothing: what an earlier run was told about repeating a call is over with it.
 			a.Stuck.Active = false
 			a.refresh()
@@ -175,18 +178,7 @@ func (s *State) onNotice(e events.Event, t time.Time) {
 	s.line(e.Seq, t, e.Agent, FeedNote, glyph, firstOf(clean(p.Msg, textLine), clean(p.Message, textLine), "notice"), "")
 }
 
-// ---- leases, the governor, the budget, permissions, supervision -------------------------------------------------------
-
-// leaseState is the lease table.
-type leaseState struct {
-	held      map[string]Lease
-	conflicts int
-	scope     int
-	overlaps  int
-}
-
-// newLeaseState initializes the index of currently held leases.
-func newLeaseState() leaseState { return leaseState{held: map[string]Lease{}} }
+// ---- the governor, the budget, permissions -------------------------------------------------------
 
 // relPath shows a path relative to the project root when it lies under it.
 func relPath(root, p string) string {
@@ -201,105 +193,6 @@ func relPath(root, p string) string {
 
 // root prefers the session repository root and falls back to its working directory.
 func (s *State) root() string { return firstOf(s.sess.Root, s.sess.Cwd) }
-
-func (s *State) onLease(e events.Event, t time.Time) {
-	var p struct {
-		Action string `json:"action"`
-		Agent  string `json:"agent"`
-		Path   string `json:"path"`
-		Holder string `json:"holder"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	id := clip(firstOf(p.Agent, e.Agent), textID)
-	path := relPath(s.root(), clip(p.Path, textPath))
-	a := s.agent(id, t)
-	switch p.Action {
-	case "acquire":
-		if path == "" || a == nil {
-			return // a lease is shown against an agent: one that is not tracked has none to show it on
-		}
-		if old, ok := s.leases.held[path]; ok && old.Agent != id {
-			if o := s.agents[old.Agent]; o != nil {
-				o.dropLease(path)
-			}
-		}
-		if _, ok := s.leases.held[path]; !ok && len(s.leases.held) >= MaxLeases {
-			s.evictLease()
-		}
-		s.leases.held[path] = Lease{Agent: id, Path: path, Seq: e.Seq, Since: t}
-		if a != nil {
-			a.addLease(path, s)
-		}
-	case "release":
-		if a != nil {
-			for _, lp := range a.leaseOrder {
-				if l, ok := s.leases.held[lp]; ok && l.Agent == id {
-					delete(s.leases.held, lp)
-				}
-			}
-			a.leaseOrder = nil
-		}
-	case "conflict":
-		s.leases.conflicts++
-		s.line(e.Seq, t, id, FeedLease, GlyphWarn, id+" wanted "+firstOf(path, "a file")+", which is leased to "+clip(p.Holder, textID), "")
-	case "scope":
-		s.leases.scope++
-		s.line(e.Seq, t, id, FeedLease, GlyphWarn, id+" tried to write outside its task's scope", path)
-	case "overlap":
-		s.leases.overlaps++
-		s.line(e.Seq, t, id, FeedLease, GlyphWarn, id+" and "+clip(p.Holder, textID)+" edit the same file in separate trees: expect a merge conflict", path)
-	}
-	if a != nil {
-		a.active(t)
-	}
-}
-
-// addLease remembers that the agent holds the path, keeping at most MaxLeasesPerAgent (the oldest is let go of).
-func (a *agentState) addLease(path string, s *State) {
-	for _, p := range a.leaseOrder {
-		if p == path {
-			return
-		}
-	}
-	if len(a.leaseOrder) >= MaxLeasesPerAgent {
-		oldest := a.leaseOrder[0]
-		a.leaseOrder = append(a.leaseOrder[:0], a.leaseOrder[1:]...)
-		if l, ok := s.leases.held[oldest]; ok && l.Agent == a.ID {
-			delete(s.leases.held, oldest)
-		}
-	}
-	a.leaseOrder = append(a.leaseOrder, path)
-}
-
-// dropLease removes the first matching path from an agent's lease display order.
-func (a *agentState) dropLease(path string) {
-	for i, p := range a.leaseOrder {
-		if p == path {
-			a.leaseOrder = append(a.leaseOrder[:i], a.leaseOrder[i+1:]...)
-			return
-		}
-	}
-}
-
-// evictLease drops the oldest lease of the table (the lowest seq, ties by path).
-func (s *State) evictLease() {
-	var victim *Lease
-	for _, l := range s.leases.held {
-		l := l
-		if victim == nil || l.Seq < victim.Seq || (l.Seq == victim.Seq && l.Path < victim.Path) {
-			victim = &l
-		}
-	}
-	if victim == nil {
-		return
-	}
-	if a := s.agents[victim.Agent]; a != nil {
-		a.dropLease(victim.Path)
-	}
-	delete(s.leases.held, victim.Path)
-}
 
 // govState is the governor's and the endpoint's side.
 type govState struct {
@@ -363,9 +256,12 @@ func (s *State) onGovernor(e events.Event, t time.Time) {
 		g.pauseUntil = t.Add(time.Duration(min(p.PauseMs, 3_600_000)) * time.Millisecond)
 	}
 	g.inflight, g.queued = clampInt(p.Inflight), clampInt(p.Queued)
-	s.line(e.Seq, t, "", FeedRetry, GlyphWarn, "the endpoint is rate limiting: the swarm slowed to "+fmtRate(g.rate)+" requests a minute", "paused "+fmtDur(p.PauseMs))
+	s.line(e.Seq, t, "", FeedRetry, GlyphWarn, "the endpoint is rate limiting: requests slowed to "+fmtRate(g.rate)+" requests a minute", "paused "+fmtDur(p.PauseMs))
 }
 
+// onBudget shows, in the log of an older release, that the session's budget was spent (swarm.budget, which its fixed team's host
+// emitted once, then). A session now shows its budget from the session itself (the terminal's banner and /budget, the page's
+// budget gauge), and a run the budget stopped says so where it ends.
 func (s *State) onBudget(e events.Event, t time.Time) {
 	var p struct {
 		BudgetUSD float64 `json:"budget_usd"`
@@ -374,11 +270,11 @@ func (s *State) onBudget(e events.Event, t time.Time) {
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
 	}
-	s.totals.BudgetUSD, s.totals.BudgetSpentUSD, s.totals.BudgetSpent = usd(p.BudgetUSD), usd(p.SpentUSD), true
-	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the swarm budget of "+fmtUSD(s.totals.BudgetUSD)+" is spent: running workers were stopped", fmtUSD(s.totals.BudgetSpentUSD)+" spent")
+	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the budget of "+fmtUSD(usd(p.BudgetUSD))+" is spent: running agents were stopped", fmtUSD(usd(p.SpentUSD))+" spent")
 }
 
-// onBudgetLow shows that the swarm reached its budget's reserve: nothing new starts and the running workers were asked to hand in.
+// onBudgetLow shows, in the log of an older release, that the session reached its budget's reserve (swarm.budget_low): nothing new
+// started and the running agents were asked to finish.
 func (s *State) onBudgetLow(e events.Event, t time.Time) {
 	var p struct {
 		BudgetUSD float64 `json:"budget_usd"`
@@ -388,8 +284,8 @@ func (s *State) onBudgetLow(e events.Event, t time.Time) {
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
 	}
-	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the swarm budget of "+fmtUSD(usd(p.BudgetUSD))+" is nearly spent: nothing new starts and "+
-		strconv.Itoa(clampInt(p.Workers))+" running worker(s) were asked to hand in", fmtUSD(usd(p.SpentUSD))+" spent")
+	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the budget of "+fmtUSD(usd(p.BudgetUSD))+" is nearly spent: nothing new starts and "+
+		strconv.Itoa(clampInt(p.Workers))+" running agent(s) were asked to finish", fmtUSD(usd(p.SpentUSD))+" spent")
 }
 
 // permState is the permission dialog's state.
@@ -404,8 +300,6 @@ type permState struct {
 	byPolicy  int
 	canceled  int
 	abandoned int
-	// byManager and managerApproved count the decisions of the manager, and its yeses.
-	byManager, managerApproved int
 }
 
 // permWire is the payload of perm.ask and perm.decide (internal/session permaudit.go, from perm.Audit): the request the permission
@@ -521,11 +415,6 @@ func (s *State) onPermDecide(e events.Event, t time.Time) {
 		ps.byPolicy++
 	case PermByCanceled:
 		ps.canceled++
-	case PermByManager:
-		ps.byManager++
-		if d.Allow {
-			ps.managerApproved++
-		}
 	}
 	ps.recent.push(d)
 	glyph, word := GlyphOK, "allowed"
@@ -547,8 +436,6 @@ func decisionDetail(d *PermDecision) string {
 		by = "by policy"
 	case PermByCanceled:
 		by = "cancelled while it waited"
-	case PermByManager:
-		by = "by the manager"
 	case "":
 		by = "by unknown"
 	default:
@@ -601,62 +488,8 @@ func (s *State) dropAllAsks() {
 	}
 }
 
-// onSupervision folds the manager's supervision events (internal/swarm hold.go, swarm.go, wake.go, lifecycle.go): a hold (reason),
-// the end of a run with work left (unfinished, the list the producer writes; reason is read as well, for a log that names it so), a
-// wake (n, note), the bound on wakes, a worker whose mail no longer wakes the manager, and a shutdown with agents still running.
-func (s *State) onSupervision(e events.Event, t time.Time) {
-	var p struct {
-		Reason     string   `json:"reason"`
-		Unfinished string   `json:"unfinished"`
-		Note       string   `json:"note"`
-		N          int      `json:"n"`
-		Phase      string   `json:"phase"`
-		Workers    []string `json:"workers"`
-		Canceled   []string `json:"canceled"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	sup := &s.sup
-	switch e.Type {
-	case events.TypeSwarmHold:
-		sup.Holds++
-		sup.LastHold = clean(p.Reason, textLine)
-		s.line(e.Seq, t, e.Agent, FeedNote, GlyphWarn, "the manager answered while work was unfinished and was sent back to it", sup.LastHold)
-	case events.TypeSwarmUnfinished:
-		sup.Unfinished++
-		s.line(e.Seq, t, e.Agent, FeedNote, GlyphWarn, "the run ended with work unfinished", clean(firstOf(p.Unfinished, p.Reason), textShort))
-	case events.TypeSwarmWake:
-		sup.Wakes++
-		sup.LastWake = clean(p.Note, textLine)
-		s.line(e.Seq, t, e.Agent, FeedNote, GlyphInfo, "the idle manager was woken", sup.LastWake)
-	case events.TypeSwarmWakePaused:
-		sup.WakePaused++
-		s.line(e.Seq, t, e.Agent, FeedNote, GlyphWarn, "the manager will not be woken again until you write to it", "")
-	case events.TypeSwarmWakeLimit:
-		sup.WakeLimits++
-		s.line(e.Seq, t, e.Agent, FeedNote, GlyphWarn, "peer mail no longer wakes "+clip(e.Agent, textID), "")
-	case events.TypeSwarmStop:
-		if p.Phase == "lifted" {
-			s.line(e.Seq, t, "", FeedNote, GlyphInfo, "the stop is lifted: you wrote again", "")
-			return
-		}
-		sup.Stops++
-		detail := strconv.Itoa(len(p.Workers)) + " " + stopNoun(len(p.Workers), "worker") + " stopped, " +
-			strconv.Itoa(len(p.Canceled)) + " open " + stopNoun(len(p.Canceled), "task") + " canceled"
-		s.line(e.Seq, t, "", FeedNote, GlyphWarn, "you stopped the team: nothing starts until you write again", detail)
-	default:
-		s.line(e.Seq, t, "", FeedNote, GlyphWarn, "the swarm shut down with agents still running", "")
-	}
-}
-
 // fmtRate writes a request rate as a whole number.
 func fmtRate(r float64) string { return strconv.FormatFloat(math.Round(r), 'f', 0, 64) }
 
-// stopNoun is noun, with an s unless n is 1.
-func stopNoun(n int, noun string) string {
-	if n == 1 {
-		return noun
-	}
-	return noun + "s"
-}
+// agentIfAny returns the agent with the id when it is tracked, without creating it or marking it as changed.
+func (s *State) agentIfAny(id string) *agentState { return s.agents[clip(id, textID)] }

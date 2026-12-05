@@ -17,7 +17,7 @@
 //
 // Go code cannot be unloaded from a running process, so a built-in plugin
 // that is off is one that was never activated. Changes take effect when a
-// session's team starts again (the same restart that applies a model change),
+// session starts again (the same restart that applies a model change),
 // except for plugins that declare Live.
 //
 // A few pieces have nothing below them and are core: they are listed in the
@@ -36,14 +36,14 @@ import (
 const (
 	CatTools      = "tools"      // tools the agents call
 	CatExtensions = "extensions" // skills, commands, agents, hooks, instruction files
-	CatTeam       = "team"       // the swarm and what runs around it
+	CatAgents     = "agents"     // child agents, goals and what runs around them
 	CatInterface  = "interface"  // views of the web page and panels of the terminal
 	CatCore       = "core"       // always on
 	CatExternal   = "external"   // installed from a directory
 )
 
 // CategoryOrder is the order categories are shown in.
-var CategoryOrder = []string{CatTools, CatExtensions, CatTeam, CatInterface, CatExternal, CatCore}
+var CategoryOrder = []string{CatTools, CatExtensions, CatAgents, CatInterface, CatExternal, CatCore}
 
 // Contribution kinds: what a plugin adds to the harness.
 const (
@@ -111,7 +111,7 @@ type Manifest struct {
 	Config      *Schema        `json:"config_schema,omitempty"`
 	// Needs are the programs and tool servers outside Sleipnir the plugin uses (needs.go).
 	Needs []Need `json:"needs,omitempty"`
-	// Live plugins take a change at once, without the team starting again.
+	// Live plugins take a change at once, without the session starting again.
 	Live bool `json:"live,omitempty"`
 	// External is set for a plugin loaded from a directory; Dir is that directory.
 	External bool   `json:"external,omitempty"`

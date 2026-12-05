@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
@@ -27,6 +28,13 @@ func Truncate(s string, max int) (string, bool) {
 	}
 	if i := strings.IndexByte(s[len(s)-tail:], '\n'); i >= 0 && i < tail/5 {
 		tail -= i + 1
+	}
+	// a cut inside a character would put a broken byte sequence into the prompt: both ends move to a character start
+	for head > 0 && !utf8.RuneStart(s[head]) {
+		head--
+	}
+	for tail > 0 && !utf8.RuneStart(s[len(s)-tail]) {
+		tail--
 	}
 	cut := len(s) - head - tail
 	return s[:head] + fmt.Sprintf("\n… [%d chars elided] …\n", cut) + s[len(s)-tail:], true

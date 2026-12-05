@@ -163,3 +163,23 @@ func TestErrorsFromTheWireAreSanitisedEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+// An error inside the stream is classified like the same answer as an HTTP status: its number alone does not say that the prompt is
+// over the window, and a string code is no number at all.
+func TestAnInBandErrorIsClassifiedByWhatItSays(t *testing.T) {
+	for _, c := range []struct {
+		code, msg string
+		want      provider.ErrKind
+	}{
+		{`400`, "This model's maximum context length is 128000 tokens. However, you requested 130000 tokens.", provider.ErrContextLength},
+		{`"context_length_exceeded"`, "prompt too long", provider.ErrContextLength},
+		{`"insufficient_quota"`, "You exceeded your current quota", provider.ErrPayment},
+		{`400`, "unknown parameter", provider.ErrBadRequest},
+		{`502`, "gateway down", provider.ErrServer},
+	} {
+		pe := mapInBandError(&apiError{Code: json.RawMessage(c.code), Message: c.msg})
+		if pe.Kind != c.want {
+			t.Errorf("code %s %q: kind %v, want %v", c.code, c.msg, pe.Kind, c.want)
+		}
+	}
+}

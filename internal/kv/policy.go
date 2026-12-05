@@ -2,6 +2,7 @@ package kv
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/cost"
@@ -16,6 +17,10 @@ type Planner struct {
 	// [MinCompactAt, MaxCompactAt]. A model whose window is not known, and a
 	// negative CompactAt, use SoftThreadTokens and HardThreadTokens instead.
 	CompactAt float64
+	// MaxSoftTokens caps the soft limit CompactAt makes, in tokens: a quarter of a 1M-token window is a thread of 250k tokens,
+	// most of it old, re-read on every request. The hard limit is then at most three times the soft one. Zero is
+	// DefaultMaxSoftTokens; negative is no cap (a share the person chose: cache.compact_at_percent, --compact-at).
+	MaxSoftTokens int
 	// SoftThreadTokens: start compacting once the verbatim thread exceeds this
 	// (and the economics allow it), where CompactAt does not apply.
 	SoftThreadTokens int
@@ -61,6 +66,9 @@ const (
 	MinCompactAt     = 0.10
 	MaxCompactAt     = 0.90
 	DefaultCompactAt = 0.25
+	// DefaultMaxSoftTokens is the default cap of the soft limit (Planner.MaxSoftTokens): where a quarter of the window is less,
+	// the share decides, as for every window up to 384k tokens.
+	DefaultMaxSoftTokens = 96_000
 	// hardCeiling is the share of the window the hard limit approaches: the hard
 	// limit sits halfway from CompactAt to it, leaving room for the answer.
 	hardCeiling = 0.95
@@ -175,6 +183,10 @@ type State struct {
 	// one block, so appending to it re-writes all of it; on automatic providers the
 	// old spine survives byte for byte and only the added lines are new.
 	Explicit bool
+	// ForkIn and ForkOut price the compaction call's prompt and answer tokens, in the agent's input-token equivalents, when
+	// another model writes the patch: it shares no cache with the agent, so its whole prompt is uncached input at its own price.
+	// Zero is the agent's own fork: its prompt read from the agent's cache (W.Read), its answer at W.Output.
+	ForkIn, ForkOut float64
 	// MaskableTokens is what deterministic masking would save right now.
 	MaskableTokens int
 	// SinceMask is the number of requests since the last mask-only commit.
@@ -252,11 +264,21 @@ type Limits struct {
 	Prompt     float64
 }
 
+// softCap is the default cap of the soft limit for a model whose cached tokens cost read times a fresh one. Every request pays for
+// the thread again at that price, so the best size of the thread falls with its square root: DefaultMaxSoftTokens up to a fifth, less
+// where cached tokens cost more, and never under half, which keeps the work in progress in view.
+func softCap(read float64) int {
+	if !(read > 0.2) { // not known counts as cheap
+		return DefaultMaxSoftTokens
+	}
+	return int(DefaultMaxSoftTokens * max(0.5, math.Sqrt(0.2/read)))
+}
+
 // LimitsFor resolves the thresholds for a model with the given context window: from CompactAt when the window is known
 // and CompactAt is not negative (the soft limit at that share of the window, at least MinThreadTokens; the hard limit
 // halfway from it to 95%; the prompt pressure at least as high as the hard limit, so it never forces a compaction the
-// chosen share has not reached), else the token limits.
-func (p Planner) LimitsFor(window int) Limits {
+// chosen share has not reached), else the token limits. read is the price of a cached token relative to a fresh one (0: not known).
+func (p Planner) LimitsFor(window int, read float64) Limits {
 	p.fill()
 	l := Limits{Soft: p.SoftThreadTokens, Hard: p.HardThreadTokens, Prompt: p.ContextFraction}
 	if p.CompactAt < 0 || window <= 0 {
@@ -267,6 +289,15 @@ func (p Planner) LimitsFor(window int) Limits {
 	l.Soft = max(int(f*float64(window)), p.MinThreadTokens)
 	l.Hard = max(int(h*float64(window)), l.Soft)
 	l.Prompt = max(l.Prompt, h)
+	if c := p.MaxSoftTokens; c >= 0 {
+		if c == 0 {
+			c = softCap(read)
+		}
+		if l.Soft > c {
+			l.Soft = max(c, p.MinThreadTokens)
+			l.Hard = max(min(l.Hard, 3*l.Soft), l.Soft)
+		}
+	}
 	return l
 }
 
@@ -282,7 +313,7 @@ func (s State) shareWindow() int {
 // pressure reports hard thread-size or context-window pressure, prioritizing the thread limit when
 // both apply.
 func (s State) pressure(p Planner) (string, bool) {
-	l := p.LimitsFor(s.shareWindow())
+	l := p.LimitsFor(s.shareWindow(), s.W.Read)
 	switch {
 	case s.ThreadTokens >= l.Hard:
 		return fmt.Sprintf("thread %dk over hard limit %dk", s.ThreadTokens/1000, l.Hard/1000), true
@@ -304,7 +335,7 @@ func (s State) pressure(p Planner) (string, bool) {
 //     pay for its own compactor call within the remaining turns.
 func (p Planner) ShouldStart(s State) Decision {
 	p.fill()
-	soft := p.LimitsFor(s.shareWindow()).Soft
+	soft := p.LimitsFor(s.shareWindow(), s.W.Read).Soft
 	maskOK := s.MaskableTokens >= p.MaskMinTokens && s.SinceMask >= p.MaskMinInterval
 	if why, forced := s.pressure(p); forced {
 		if !s.Warm && maskOK {
@@ -353,7 +384,14 @@ func (p Planner) estimatedNet(s State) float64 {
 	if out == 0 {
 		out = 5
 	}
-	fork := s.W.Read*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
+	in := s.W.Read
+	if s.ForkIn > 0 {
+		in = s.ForkIn
+	}
+	if s.ForkOut > 0 {
+		out = s.ForkOut
+	}
+	fork := in*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
 	return n*s.W.Read*shrink - penalty - fork
 }
 

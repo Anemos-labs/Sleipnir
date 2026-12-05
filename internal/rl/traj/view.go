@@ -11,14 +11,14 @@ import (
 )
 
 // view is the non-model part of the log, parsed once per Episode call: who was
-// spawned by whom, what was committed, sent, decided and concluded. Every field
+// spawned by whom, what was committed, decided and concluded. Every field
 // is read tolerantly (missing keys, wrong types and unknown payloads are
 // ignored) because these payloads are owned by other packages and have grown over
 // time; the model traffic, which training data rests on, is parsed strictly in
 // run.go.
 type view struct {
 	spawns  []spawnEv
-	ends    []endEv
+	states  []stateEv  // agent.state
 	commits []commitEv // compact.commit
 	layers  []layerEv  // layer.commit
 	// restores are the agent.restore events: agent -> their seqs (a resumed session restored the agent from a snapshot).
@@ -26,17 +26,10 @@ type view struct {
 	// fork is the branch's rl.fork event (rl branch), the last of them in a branch of a branch, or nil.
 	fork      *rl.Fork
 	rejects   int // compact.reject
-	mails     []mailEv
-	delivers  []deliverEv
 	outcomes  []outcomeEv
 	denials   int // perm.decide that refused
 	steers    int // user.steer
 	anomalies int // cache.anomaly
-	budgetHit bool
-	// closures is each task's latest closure ("status:kind"; "" once reopened) and
-	// handoffs the assignments that were handed over, from board.op events.
-	closures map[string]string
-	handoffs int
 	// stuckWarnings and stuckStops count agent.stuck events of the repetition guard: its
 	// warnings (phase nudge, guard repeat or not named) and the runs it ended (phase stop).
 	stuckWarnings, stuckStops int
@@ -47,15 +40,18 @@ type view struct {
 	toolResults              map[string][]toolResultEv
 }
 
+// spawnEv is one agent.spawn: a child agent, the agent that started it, its model and its name.
 type spawnEv struct {
 	seq                     uint64
 	idx                     int
 	ts                      time.Time
 	id, role, parent, model string
-	task                    string
+	name                    string
 }
 
-type endEv struct {
+// stateEv is an agent.state event of a child agent; state is the tree's state (queued, running, idle, failed,
+// cancelled, closed).
+type stateEv struct {
 	seq   uint64
 	idx   int
 	ts    time.Time
@@ -84,22 +80,6 @@ type layerEv struct {
 	agent string
 	scope string
 	hash  string
-}
-
-type mailEv struct {
-	seq          uint64
-	idx          int
-	id, from, to string
-	kind, text   string
-}
-
-type deliverEv struct {
-	seq  uint64
-	idx  int
-	id   string
-	to   string // the agent the event is attributed to
-	from string
-	ts   time.Time
 }
 
 type outcomeEv struct {
@@ -174,23 +154,24 @@ func (r *Run) buildView() *view {
 			v.restores[e.Agent] = append(v.restores[e.Agent], e.Seq)
 		case events.TypeAgentSpawn:
 			var p struct {
-				ID, Role, Parent, By, Model, Task string
+				ID, Role, Parent, Model, Name string
 			}
-			if json.Unmarshal(e.Data, &p) == nil && p.ID != "" {
-				parent := p.Parent
-				if parent == "" {
-					parent = p.By
-				}
-				v.spawns = append(v.spawns, spawnEv{seq: e.Seq, idx: i, ts: e.TS, id: p.ID, role: p.Role, parent: parent, model: p.Model, task: p.Task})
-			}
-		case events.TypeAgentEnd:
-			var p struct{ ID, State string }
 			if json.Unmarshal(e.Data, &p) == nil {
 				if p.ID == "" {
 					p.ID = e.Agent
 				}
 				if p.ID != "" {
-					v.ends = append(v.ends, endEv{seq: e.Seq, idx: i, ts: e.TS, id: p.ID, state: p.State})
+					v.spawns = append(v.spawns, spawnEv{seq: e.Seq, idx: i, ts: e.TS, id: p.ID, role: p.Role, parent: p.Parent, model: p.Model, name: p.Name})
+				}
+			}
+		case events.TypeAgentState:
+			var p struct{ ID, State string }
+			if json.Unmarshal(e.Data, &p) == nil {
+				if p.ID == "" {
+					p.ID = e.Agent
+				}
+				if p.ID != "" && p.State != "" {
+					v.states = append(v.states, stateEv{seq: e.Seq, idx: i, ts: e.TS, id: p.ID, state: p.State})
 				}
 			}
 		case events.TypeCompactCommit:
@@ -212,23 +193,8 @@ func (r *Run) buildView() *view {
 			v.layers = append(v.layers, layerEv{seq: e.Seq, idx: i, agent: e.Agent, scope: p.Scope, hash: p.Hash})
 		case events.TypeCompactReject:
 			v.rejects++
-		case events.TypeMailSend:
-			var p struct{ ID, From, To, Kind, Text string }
-			if json.Unmarshal(e.Data, &p) == nil {
-				if p.From == "" {
-					p.From = e.Agent
-				}
-				v.mails = append(v.mails, mailEv{seq: e.Seq, idx: i, id: p.ID, from: p.From, to: p.To, kind: p.Kind, text: p.Text})
-			}
-		case events.TypeMailDeliver:
-			var p struct{ ID, From string }
-			if json.Unmarshal(e.Data, &p) == nil {
-				v.delivers = append(v.delivers, deliverEv{seq: e.Seq, idx: i, id: p.ID, to: e.Agent, from: p.From, ts: e.TS})
-			}
 		case events.TypeOutcome:
 			v.outcomes = append(v.outcomes, parseOutcome(e))
-		case events.TypeBoardOp:
-			v.boardClosure(e)
 		case events.TypePermDecide:
 			if denied(e.Data) {
 				v.denials++
@@ -246,10 +212,6 @@ func (r *Run) buildView() *view {
 				case p.Phase == "nudge" && repeatNudge(p.Guard, p.Note):
 					v.stuckWarnings++
 				}
-			}
-		case events.TypeGovernor:
-			if strings.Contains(strings.ToLower(string(e.Data)), "budget") {
-				v.budgetHit = true
 			}
 		case events.TypeTurnAppend:
 			var t core.Turn
@@ -287,35 +249,6 @@ func (r *Run) buildView() *view {
 		}
 	}
 	return v
-}
-
-// boardClosure records the closure reasons a board.op carries: the task's own
-// closure (set on done and failed, absent otherwise, so a reopened task loses it)
-// and an assignment closure (a handover). Events without task state are ignored.
-func (v *view) boardClosure(e events.Event) {
-	var p struct {
-		Task    string `json:"task"`
-		Status  string `json:"status"`
-		Closure *struct {
-			Kind string `json:"kind"`
-		} `json:"closure"`
-		Assignment *struct {
-			Kind string `json:"kind"`
-		} `json:"assignment_closure"`
-	}
-	if json.Unmarshal(e.Data, &p) != nil || p.Task == "" || p.Status == "" {
-		return
-	}
-	if v.closures == nil {
-		v.closures = map[string]string{}
-	}
-	v.closures[p.Task] = ""
-	if p.Closure != nil && p.Closure.Kind != "" {
-		v.closures[p.Task] = p.Status + ":" + p.Closure.Kind
-	}
-	if p.Assignment != nil && p.Assignment.Kind != "" {
-		v.handoffs++
-	}
 }
 
 // repeatNudge reports whether an agent.stuck nudge came from the repetition guard. A log

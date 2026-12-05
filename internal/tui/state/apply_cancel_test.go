@@ -28,7 +28,7 @@ func TestACancelledRunIsRecordedWithItsPhaseAndEndsTheRun(t *testing.T) {
 		t.Run(fmt.Sprintf("%s/%s/%d", c.phase, c.cause, c.steps), func(t *testing.T) {
 			b := newB()
 			st := New()
-			apply(t, st, b.Spawn("sc-1", "scout", "T1", "mgr"))
+			apply(t, st, b.Spawn("sc-1", "main", "code"))
 			apply(t, st, b.Request("sc-1", "sc-1.1", "m", "pk", secShared()))
 			apply(t, st, b.Call("sc-1", "c1", "bash", map[string]any{"command": "sleep 99"}))
 			if a := agentOf(t, st.Snapshot(), "sc-1"); a.Status != StatusTool || a.InFlight != 1 || a.OpenTools != 1 {
@@ -89,7 +89,7 @@ func TestACancelledRequestAndItsRunAreOneCancellationNotAFailure(t *testing.T) {
 	}
 }
 
-// A cancel that arrives after the agent had ended for good (the manager answered, the worker failed) does not bring it back to idle.
+// A cancel that arrives after the agent had ended for good (the main agent answered, a child failed) does not bring it back to idle.
 func TestACancelDoesNotBringAnEndedAgentBack(t *testing.T) {
 	for _, c := range []struct {
 		state string
@@ -98,7 +98,7 @@ func TestACancelDoesNotBringAnEndedAgentBack(t *testing.T) {
 		t.Run(c.state, func(t *testing.T) {
 			b := newB()
 			st := New()
-			apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+			apply(t, st, b.Spawn("w-1", "main", "code"))
 			apply(t, st, b.Request("w-1", "w-1.1", "m", "pk", secShared()))
 			apply(t, st, b.Emit("w-1", events.TypeAgentState, map[string]any{"id": "w-1", "state": c.state, "line": "", "task": ""}))
 			apply(t, st, b.Cancel("w-1", CancelModel, CauseCanceled, 1))
@@ -134,7 +134,7 @@ func TestEveryCancelledRunIsCountedAndTheLatestIsDescribed(t *testing.T) {
 func TestTheStuckGuardsNudgeAndStopAreCountedSeparately(t *testing.T) {
 	b := newB()
 	st := New()
-	apply(t, st, b.Spawn("w-1", "backend", "T1", "mgr"))
+	apply(t, st, b.Spawn("w-1", "main", "code"))
 	apply(t, st, b.Emit("w-1", events.TypeAgentStuck, map[string]any{"phase": "nudge", "note": "[harness] bash has now failed the same way 4 times"}))
 	n := agentOf(t, st.Snapshot(), "w-1").Stuck
 	if n.Phase != "nudge" || n.Nudges != 1 || n.Stops != 0 || !n.Active || n.Note != "[harness] bash has now failed the same way 4 times" {

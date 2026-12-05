@@ -1,5 +1,5 @@
-// Package showtest holds the test helpers of the signature widgets in internal/tui/widget (the prompt stack, the sparkline,
-// the horse, the swarm cockpit): turning lines into plain text or into text that shows their styles, building a golden file
+// Package showtest holds the test helpers of the signature widgets in internal/tui/widget (the prompt stack, the sparkline, the
+// TTL clock, the fold): turning lines into plain text or into text that shows their styles, building a golden file
 // that reads as a sequence of pictures, and the repo's -update convention for rewriting golden files.
 //
 // It knows only internal/tui/cell, so the widget package's own tests can import it without an import cycle.

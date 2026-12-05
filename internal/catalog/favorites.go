@@ -32,10 +32,10 @@ func checkRef(ref string) error {
 	return nil
 }
 
-// loadFavorites reads the favourites as the commands see them: the configuration under home, with the project of the working
-// directory read as untrusted.
+// loadFavorites reads the favourites the user's own configuration under home keeps: a change is made to them and written back there,
+// so a project's list (which replaces the user's in the merged configuration) must not be read, or it would be saved as the user's.
 func loadFavorites(home string) ([]string, error) {
-	cfg, _, err := config.Load(config.LoadOpts{Home: home, UntrustedProject: true})
+	cfg, _, err := config.Load(config.LoadOpts{Home: home, NoProject: true})
 	if err != nil {
 		return nil, err
 	}

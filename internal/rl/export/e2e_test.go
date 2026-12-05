@@ -134,18 +134,18 @@ func run2(t *testing.T, srcs []export.Source, o export.Options) (string, export.
 }
 
 func TestStepsRecordFields(t *testing.T) {
-	src := swarmSource(t, false)
+	src := treeSource(t, false)
 	out, st := run(t, []export.Source{src}, export.Options{Format: export.FormatSteps, KeepFlat: true, DropFlagged: true, Roles: []string{"backend", "compactor"}})
 	recs := decode(t, out)
 	if st.ByRole["backend"] != 8 || st.ByRole["compactor"] != 1 || len(recs) != 9 {
 		t.Fatalf("roles: %+v (%d records)", st.ByRole, len(recs))
 	}
-	if st.Drops["step:role_filtered"] != 6 { // mgr.1-4 and rv-1.1-2
+	if st.Drops["step:role_filtered"] != 6 { // main.1-4 and rv-1.1-2
 		t.Fatalf("drops: %v", st.Drops)
 	}
 	// Without the role filter the reviewer's teacher-model steps are not trainable.
 	_, all := run(t, []export.Source{src}, export.Options{Format: export.FormatSteps, KeepFlat: true, DropFlagged: true})
-	if all.Drops["step:not_trainable"] != 2 || all.Records != 13 || all.ByRole["manager"] != 4 {
+	if all.Drops["step:not_trainable"] != 2 || all.Records != 13 || all.ByRole["worker"] != 4 {
 		t.Fatalf("stats without a role filter: %+v", all)
 	}
 	r := recs[0]
@@ -174,7 +174,7 @@ func TestStepsRecordFields(t *testing.T) {
 			fork = rec
 		}
 	}
-	if fork == nil || fork["id"] != "swarm-1/0#be-1.c1" || fork["segment"].(float64) != 0 {
+	if fork == nil || fork["id"] != "tree-1/0#be-1.c1" || fork["segment"].(float64) != 0 {
 		t.Fatalf("compactor record: %v", fork)
 	}
 	// The fork's prompt ends with the compactor instruction the model saw.
@@ -276,7 +276,7 @@ func TestDeterministicAcrossRunsAndSourceOrder(t *testing.T) {
 }
 
 func TestStatsAreSortedJSON(t *testing.T) {
-	src := swarmSource(t, false)
+	src := treeSource(t, false)
 	_, st := run(t, []export.Source{src}, export.Options{Format: export.FormatSteps, KeepFlat: true, DropFlagged: true, Roles: []string{"worker"}})
 	b1, _ := json.Marshal(st)
 	_, st2 := run(t, []export.Source{src}, export.Options{Format: export.FormatSteps, KeepFlat: true, DropFlagged: true, Roles: []string{"worker"}})
@@ -284,8 +284,8 @@ func TestStatsAreSortedJSON(t *testing.T) {
 	if string(b1) != string(b2) || !strings.Contains(string(b1), `"format":"steps"`) {
 		t.Fatalf("stats must be deterministic:\n%s\n%s", b1, b2)
 	}
-	if st.ByRole["backend"] == 0 || st.ByRole["manager"] != 0 || st.ByRole["compactor"] != 0 || st.ByRole["reviewer"] != 0 {
-		t.Fatalf("\"worker\" aliases every role that is not manager, reviewer, compactor or mailman: %v", st.ByRole)
+	if st.ByRole["backend"] == 0 || st.ByRole["worker"] == 0 || st.ByRole["compactor"] != 0 || st.ByRole["reviewer"] != 0 {
+		t.Fatalf("\"worker\" aliases every role that is not reviewer or compactor: %v", st.ByRole)
 	}
 	_ = fmt.Sprint()
 }

@@ -17,7 +17,7 @@ func (a *Agent) ttl(prof provider.Profile) time.Duration {
 }
 
 // isWarmLocked estimates whether the agent's cached prefix is still resident.
-// Callers hold a.mu.
+// Callers hold a.mu. An agent forked on its parent's model starts warm, with the parent's cache.
 //
 // Warmth is a question about time and about evidence, never about how big the
 // last tool result was:
@@ -32,7 +32,7 @@ func (a *Agent) ttl(prof provider.Profile) time.Duration {
 //     either way and counts as warm: treating silence as a cold cache would take
 //     the deterministic-masking path on every boundary, forever.
 func (a *Agent) isWarmLocked(now time.Time) bool {
-	if a.mainReqs == 0 || a.lastStart.IsZero() {
+	if a.lastStart.IsZero() || a.mainReqs == 0 && !a.forked {
 		return false
 	}
 	if ttl := a.ttl(a.cfg.Provider.Profile()); ttl > 0 {

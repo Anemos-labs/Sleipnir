@@ -26,6 +26,12 @@ test('Markdown keeps no markup of its own and no address but http, https, mailto
   assert.doesNotMatch(h, /ws\/raw[^"]*etc/, 'a picture outside the project is not asked for');
 });
 
+test('underscores inside a word are the word: a tool name keeps its double underscores, as the terminal shows it', () => {
+  const h = md('Calling mcp__demo__add_note and snake_case_name; __bold__ and _it_ still work.');
+  assert.match(h, /Calling mcp__demo__add_note and snake_case_name;/);
+  assert.match(h, /<strong>bold<\/strong> and <em>it<\/em> still work/);
+});
+
 test('Markdown blocks: headings, lists, tasks, quotes, tables, code and mermaid', () => {
   const h = md('# T\n\npara **b** *i* `c<d>` ~~s~~\n\n- one\n- two\n  - nested\n- [x] done\n\n1. a\n2. b\n\n> q\n\n| a | b |\n|:-|-:|\n| 1 | 2 |\n\n```go\nfunc f() {}\n```\n\n```mermaid\ngraph TD; A-->B\n```\n\n---\n');
   assert.match(h, /<h1>T<\/h1>/);
@@ -121,4 +127,12 @@ test('an ATX heading loses its closing #s, and a long line of blanks is read in 
   const t0 = Date.now();
   md('# a' + ' \t'.repeat(40000) + 'x#');
   assert.ok(Date.now() - t0 < 1000, 'a heading with a long run of blanks took ' + (Date.now() - t0) + 'ms');
+});
+
+test('invisible and reordering characters are marked in every part of Markdown, indented code and front matter included', () => {
+  const rlo = String.fromCodePoint(0x202e);
+  for (const src of ['para a' + rlo + 'b', '```\nfence a' + rlo + 'b\n```', '    indented a' + rlo + 'b', '---\ntitle: a' + rlo + 'b\n---\nbody']) {
+    const h = md(src);
+    assert.ok(!h.includes(rlo), 'an unmarked U+202E in ' + JSON.stringify(src) + ': ' + h);
+  }
 });

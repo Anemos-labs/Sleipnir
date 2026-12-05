@@ -19,7 +19,7 @@ import (
 // Tool is one capability offered to models.
 //
 // Every agent in a session is offered the same tool list (identical bytes are
-// what lets the provider cache the tool schemas once for the whole swarm), so
+// what lets the provider cache the tool schemas once for the whole agent tree), so
 // role restrictions are enforced at run time through permissions and Guard,
 // never by hiding tools.
 type Tool interface {
@@ -74,7 +74,7 @@ func Errorf(format string, args ...any) *Result {
 	return &Result{Text: fmt.Sprintf(format, args...), IsError: true}
 }
 
-// Guard lets the swarm layer veto or observe writes (file leases, ownership).
+// Guard lets the session veto or observe writes (the session records each one for checkpoints).
 type Guard interface {
 	// BeforeWrite is called before an agent modifies path. A non-nil error is
 	// shown to the model verbatim and the write does not happen.
@@ -95,6 +95,12 @@ func (NoGuard) AfterWrite(string, string) {}
 // be rewound (checkpoints).
 type Snapshotter interface {
 	Before(agent, path string) error
+}
+
+// CommandWatcher is a Snapshotter that can also tell what a shell command did to the project's files: WatchCommand is called just
+// before the command runs, and the function it returns once it has ended.
+type CommandWatcher interface {
+	WatchCommand(agent string) (done func())
 }
 
 // Limits bound tool output and work.
@@ -137,6 +143,10 @@ type Env struct {
 	Blobs   events.Blobs
 	Emit    events.Emitter
 	Handles *Handles
+
+	// Blind says the agent's model takes text only and no other model describes pictures for it: an image a tool returns is
+	// replaced by a note, so a tool that can answer in words (the browser's page view) does so instead.
+	Blind bool
 
 	// Out streams live output to the UI as a tool runs (stream is "stdout",
 	// "stderr" or "info").

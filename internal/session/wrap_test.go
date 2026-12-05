@@ -25,7 +25,7 @@ func TestEveryProviderTheSessionBuildsIsWrapped(t *testing.T) {
 	o := session.Options{
 		Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(), Config: cfg, Offline: true,
 		Model: "gw/acme/main", Mode: perm.ModeBypass, NoWeb: true, TrustProject: true,
-		Swarm: true, Workers: 2, RoleModels: map[string]string{"reviewer": "gw/acme/small"},
+		RoleModels: map[string]string{session.JudgeRole: "gw/acme/small"},
 		WrapProvider: func(p provider.Provider) provider.Provider {
 			mu.Lock()
 			wrapped = append(wrapped, p.Profile().BaseURL)
@@ -42,12 +42,12 @@ func TestEveryProviderTheSessionBuildsIsWrapped(t *testing.T) {
 		t.Errorf("the main model's provider is %T, not the wrapper", s.Provider)
 	}
 	if len(wrapped) != 2 {
-		t.Errorf("wrapped %d providers (%v), want the main model's and the reviewer's", len(wrapped), wrapped)
+		t.Errorf("wrapped %d providers (%v), want the main model's and the judge's", len(wrapped), wrapped)
 	}
 
 	// A provider the caller hands over is the caller's: used as given.
 	given := tagged{s.Provider}
-	o.Provider, o.Model, o.RoleModels, o.Swarm, o.Dir = given, "acme/main", nil, false, t.TempDir()
+	o.Provider, o.Model, o.RoleModels, o.Dir = given, "acme/main", nil, t.TempDir()
 	wrapped = nil
 	s2, err := session.New(context.Background(), o)
 	if err != nil {

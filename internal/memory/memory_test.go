@@ -830,3 +830,41 @@ func TestProjectNotesAreLoadedAtTheRootUnlessNoNotes(t *testing.T) {
 		}
 	}
 }
+
+// An untrusted project's files are dropped by the caller; however large they are, they do not push the person's own instructions
+// out of the total. A trusted project's files still share it.
+func TestUntrustedProjectFilesDoNotCrowdOutTheUsers(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(home, ".sleipnir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".sleipnir", "SLEIPNIR.md"), []byte("USER RULE: never push to main"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat(strings.Repeat("x", 99)+"\n", MaxFileBytes/100+10)
+	if err := os.MkdirAll(filepath.Join(root, ".sleipnir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"AGENTS.md", "CLAUDE.md", "SLEIPNIR.md", filepath.Join(".sleipnir", "SLEIPNIR.md")} {
+		if err := os.WriteFile(filepath.Join(root, n), []byte(big), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	user := func(srcs []Source) string {
+		for _, s := range srcs {
+			if s.Scope == ScopeUser {
+				return s.Text
+			}
+		}
+		return ""
+	}
+	srcs, _ := Load(Opts{Root: root, Home: home, NoNotes: true, Untrusted: true})
+	if got := user(srcs); got != "USER RULE: never push to main" {
+		t.Errorf("the person's instructions next to an untrusted project: %.80q", got)
+	}
+	// trusted, the same files share the total with the person's, which is what shows that they are over it
+	srcs, _ = Load(Opts{Root: root, Home: home, NoNotes: true})
+	if got := user(srcs); got == "USER RULE: never push to main" {
+		t.Fatal("the project's files fit beside the person's: the test does not reach the total")
+	}
+}

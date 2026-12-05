@@ -1,7 +1,6 @@
-// The frame of the other full-screen views (cache, mail, board): the box, the title bar, the bands and the row of keys of the
-// cockpit, for content that somebody else lays out. The cockpit chooses its own layout (dashboard.go); a view lists its bands,
-// says which it would give up first, and gets them back in the same box, so that every screen of the program looks like the
-// same program.
+// The frame of the full-screen views (agents, cache): the box, the title bar, the bands and the row of keys, for content that
+// somebody else lays out. A view lists its bands, says which it would give up first, and gets them back in the same box, so that
+// every screen of the program looks like the same program.
 
 package widget
 
@@ -29,7 +28,7 @@ type ViewBand struct {
 	MinRows int
 }
 
-// ViewFrame draws a view in the box of the cockpit: the title bar (SLEIPNIR, the task, the stats), the bands with their rules and
+// ViewFrame draws a view in its box: the title bar (SLEIPNIR, the task, the stats), the bands with their rules and
 // the row of keys, in exactly height lines of width cells. When the bands do not fit the height the ones with the highest Prio
 // are dropped until they do; spare rows are blank, above the keys. A screen too small for a box (under 24 by 6) is a plain list of
 // what the bands hold, cut to the size.

@@ -1,6 +1,6 @@
 package main
 
-// `sleipnir demo` on a terminal: the team is watched in the live cockpit, the last screen stays until the person leaves it, and the
+// `sleipnir demo` on a terminal: the agents are watched live, the last screen stays until the person leaves it, and the
 // report follows. As with replay and watch the screen, the keys and the way out are the terminal's business, so these tests run the
 // real command on a pseudo-terminal and look at what an emulator makes of what it wrote.
 
@@ -22,13 +22,13 @@ func startDemo(t *testing.T, args ...string) (demoDir string, s *ptytest.Session
 	return demoDir, ptytest.Start(t, cmd, ptytest.Size(36, 100))
 }
 
-// The handbook is over in a second, so the screen that is left is the last one of a finished team: the keys say what q does now, the
+// The handbook is over in a second, so the screen that is left is the last one of finished agents: the keys say what q does now, the
 // other screens can be looked at, and the report is printed on the normal screen after the program has left the alternate one.
-func TestE2EDemoShowsTheTeamAndKeepsTheLastScreenUntilQ(t *testing.T) {
+func TestE2EDemoShowsTheAgentsAndKeepsTheLastScreenUntilQ(t *testing.T) {
 	dir, s := startDemo(t, "--scenario", "handbook", "--topics", "2")
-	scr := waitScreen(t, s, 100, 36, "the team done, its screen kept", shows("SLEIPNIR", "■ ended", "q leave, then the report"))
+	scr := waitScreen(t, s, 100, 36, "the agents done, the screen kept", shows("SLEIPNIR", "■ ended", "q leave, then the report"))
 	if !scr.AltScreen() {
-		t.Error("the cockpit must be on the alternate screen, so that the report is not written over it")
+		t.Error("the live view must be on the alternate screen, so that the report is not written over it")
 	}
 	if strings.Contains(scr.String(), "Sleipnir demo:") || strings.Contains(scr.String(), "hit ratio") {
 		t.Errorf("the report belongs after the screen, not on it:\n%s", scr.String())
@@ -36,10 +36,8 @@ func TestE2EDemoShowsTheTeamAndKeepsTheLastScreenUntilQ(t *testing.T) {
 
 	s.WriteString("c")
 	waitScreen(t, s, 100, 36, "the cache view of the finished session", shows("cache ·", "its latest prompt", "■ ended"))
-	s.WriteString("m")
-	waitScreen(t, s, 100, 36, "the mail view", shows("mail ·"))
-	s.WriteString("o")
-	waitScreen(t, s, 100, 36, "the cockpit again", shows("one prefix"))
+	s.WriteString("g")
+	waitScreen(t, s, 100, 36, "the agents view again", shows("the tree of agents"))
 
 	s.WriteString("q")
 	exitStatus(t, s, 0)
@@ -59,19 +57,19 @@ func TestE2EDemoShowsTheTeamAndKeepsTheLastScreenUntilQ(t *testing.T) {
 		t.Errorf("the program wrote sequences it must never write: %v", after.Rejected)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "session", "events.jsonl")); err != nil {
-		t.Errorf("the session the cockpit showed was not kept: %v", err)
+		t.Errorf("the session the live view showed was not kept: %v", err)
 	}
 }
 
-// Leaving before the team is done stops it: the screen goes, the terminal is as it was, and the run says where what it did is.
+// Leaving before the agents are done stops them: the screen goes, the terminal is as it was, and the run says where what it did is.
 func TestE2EDemoStopsTheTeamWhenThePersonLeavesEarly(t *testing.T) {
 	if !haveCommands("git", "sh") {
 		t.Skip("the shop needs git and sh")
 	}
 	dir, s := startDemo(t, "--scenario", "shop", "--scale", "20")
-	scr := waitScreen(t, s, 100, 36, "the team at work", shows("SLEIPNIR", "● live", "q stop the demo"))
+	scr := waitScreen(t, s, 100, 36, "the agents at work", shows("SLEIPNIR", "● live", "q stop the demo"))
 	if !scr.AltScreen() {
-		t.Error("the cockpit must be on the alternate screen")
+		t.Error("the live view must be on the alternate screen")
 	}
 	s.WriteString("q")
 	exitStatus(t, s, 0)
@@ -79,14 +77,14 @@ func TestE2EDemoStopsTheTeamWhenThePersonLeavesEarly(t *testing.T) {
 	if after.AltScreen() {
 		t.Error("the alternate screen must be left")
 	}
-	if !strings.Contains(after.String(), "stopped before the team was done") {
-		t.Errorf("a team that was stopped says so:\n%s", after.String())
+	if !strings.Contains(after.String(), "stopped before the agents were done") {
+		t.Errorf("a demo that was stopped says so:\n%s", after.String())
 	}
 	if strings.Contains(after.String(), "hit ratio") {
-		t.Errorf("a team that did not finish has no report:\n%s", after.String())
+		t.Errorf("a demo that did not finish has no report:\n%s", after.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "session", "events.jsonl")); err != nil {
-		t.Errorf("what the team did so far must be kept: %v", err)
+		t.Errorf("what the agents did so far must be kept: %v", err)
 	}
 }
 

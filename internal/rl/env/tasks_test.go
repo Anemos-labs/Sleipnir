@@ -56,8 +56,9 @@ func TestValidateTask(t *testing.T) {
 		{"empty setup cmd", func(t *rl.Task) { t.Setup = []string{"go mod download", "  "} }, "setup[1]: is empty"},
 		{"team mode", func(t *rl.Task) { t.Team.Mode = "herd" }, "team.mode"},
 		{"single with agents", func(t *rl.Task) { t.Team.Agents = 3 }, "team.agents"},
-		{"swarm ok", func(t *rl.Task) { t.Team = rl.Team{Mode: "swarm", Agents: 4, Roles: []string{"a", "b"}} }, ""},
-		{"dup roles", func(t *rl.Task) { t.Team = rl.Team{Mode: "swarm", Roles: []string{"a", "a"}} }, "team.roles[1]"},
+		{"tree ok", func(t *rl.Task) { t.Team = rl.Team{Mode: rl.ModeTree, Agents: 4, Roles: []string{"a", "b"}} }, ""},
+		{"the earlier spelling of tree", func(t *rl.Task) { t.Kind, t.Team = rl.EarlierTree, rl.Team{Mode: rl.EarlierTree, Agents: 4} }, ""},
+		{"dup roles", func(t *rl.Task) { t.Team = rl.Team{Mode: rl.ModeTree, Roles: []string{"a", "a"}} }, "team.roles[1]"},
 		{"container ok", func(t *rl.Task) {
 			t.Container = &rl.Container{Image: "docker.io/swerebenchv2/a-b:12-abc", Workdir: "/repo", CPUs: 2, Memory: "4g"}
 		}, ""},
@@ -72,27 +73,9 @@ func TestValidateTask(t *testing.T) {
 		{"container path newline", func(t *rl.Task) { t.Container = &rl.Container{Image: "a", Path: "/a\n/b"} }, "container.path"},
 		{"container negative cpus", func(t *rl.Task) { t.Container = &rl.Container{Image: "a", CPUs: -1} }, "container.cpus"},
 		{"container bad memory", func(t *rl.Task) { t.Container = &rl.Container{Image: "a", Memory: "8 gb"} }, "container.memory"},
-		{"owns ok", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Roles: []string{"backend", "frontend"}, Owns: map[string][]string{"frontend": {"*.css", "/web/"}}}
+		{"roles and owns are accepted", func(t *rl.Task) {
+			t.Team = rl.Team{Mode: rl.ModeTree, Roles: []string{"backend", "frontend"}, Owns: map[string][]string{"frontend": {"*.css", "/web/"}}}
 		}, ""},
-		{"owns without listed roles", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{"frontend": {"*.css"}}}
-		}, ""},
-		{"owns in a single team", func(t *rl.Task) { t.Team.Owns = map[string][]string{"frontend": {"*.css"}} }, `team.owns: applies to a swarm team only (team.mode is "single")`},
-		{"owns a role not in the team", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Roles: []string{"backend"}, Owns: map[string][]string{"frontend": {"*.css"}}}
-		}, `team.owns["frontend"]: role "frontend" is not in team.roles`},
-		{"owns by the manager", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{"manager": {"*.css"}}}
-		}, `team.owns["manager"]: the manager does not write files`},
-		{"owns by an empty role", func(t *rl.Task) { t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{" ": {"*.css"}}} }, `team.owns[" "]: the role name is empty`},
-		{"owns nothing", func(t *rl.Task) { t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{"frontend": nil}} }, `team.owns["frontend"]: lists no paths`},
-		{"owns a bad glob", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{"frontend": {"*.css", "web/[a"}}}
-		}, `team.owns["frontend"][1]: invalid glob "web/[a"`},
-		{"owns a negation", func(t *rl.Task) {
-			t.Team = rl.Team{Mode: "swarm", Owns: map[string][]string{"frontend": {"!*.css"}}}
-		}, `team.owns["frontend"][0]`},
 		{"negative steps", func(t *rl.Task) { t.Budget.Steps = -1 }, "budget.steps"},
 		{"negative requests", func(t *rl.Task) { t.Budget.Requests = -1 }, "budget.requests"},
 		{"negative wall", func(t *rl.Task) { t.Budget.WallS = -5 }, "budget.wall_s"},
@@ -182,8 +165,8 @@ func TestLoadWriteTasksRoundTrip(t *testing.T) {
 	a.Verifier.Protected = []string{"*_test.go"}
 	a.Meta = json.RawMessage(`{"commit":"abc"}`)
 	b := goodTask("b")
-	b.Kind = rl.TaskSwarm
-	b.Team = rl.Team{Mode: "swarm", Agents: 2}
+	b.Kind = rl.TaskTree
+	b.Team = rl.Team{Mode: rl.ModeTree, Agents: 2}
 	want := []rl.Task{a, b}
 	if err := WriteTasks(p, want); err != nil {
 		t.Fatal(err)

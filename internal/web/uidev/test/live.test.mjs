@@ -9,7 +9,7 @@ const MODS = ['00-namespace.js', '00-util.js', 'api.js', '11-data-live.js', '20-
 const ev = (seq, t, k, f) => Object.assign({ seq, t, k }, f || {});
 function snapshot(id, seq, events, extra) {
   return Object.assign({ tab: { id, sid: 's-' + id, name: id, cwd: '/p/' + id, gen: 1, order: id === 'a' ? 0 : 1 }, gen: 1, seq, now: 10, meta: { model: 'm', mode: 'default', startedAt: 1760000000000 },
-    roster: [{ id: 'mgr', role: 'manager', code: 'mgr', nth: 0, k: 0, leg: -1, scope: '-', ro: false, model: 'm', spawn: 0 }, { id: 'be-1', role: 'backend', code: 'be', nth: 1, k: 1, leg: 0, scope: 'api/**', ro: false, model: 'm', spawn: 1 }],
+    roster: [{ id: 'main', depth: 0, model: 'm', spawn: 0 }, { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'm', spawn: 1 }],
     keyframe: [ev(0, 1, 'use', { id: 'be-1', rd: 10, un: 5, out: 1 })], events, hist: ['earlier line'], questions: [] }, extra || {});
 }
 function setup(o) {
@@ -141,18 +141,23 @@ test('actions: synchronous refusals keep the reference page\'s whys; requests ca
   assert.deepEqual(state.posts.find(x => x[1] === '/api/questions/q_1/answer')[2], { choice: 2 });
   await SL.act.send('[pasted text #1 +5 lines]', undefined, { text: 'a\nb\nc\nd\ne' }).done;
   const msg = state.posts.find(x => x[1] === '/api/sessions/a/messages')[2]; assert.equal(msg.text, 'a\nb\nc\nd\ne'); assert.equal(msg.display, '[pasted text #1 +5 lines]'); assert.match(msg.clientId, /^c[0-9a-f-]{32,36}$/);
-  await SL.act.restartTeam({ swarm: 8 }).done;
-  assert.deepEqual(state.posts.find(x => x[1] === '/api/sessions/a/restart')[2], { kind: 'swarm', swarm: 8, fresh: false }, '/swarm carries the conversation');
+  await SL.act.restart([]).done;
+  assert.deepEqual(state.posts.find(x => x[1] === '/api/sessions/a/restart')[2], { kind: 'restart', fresh: false, flags: [] }, 'a restart carries the conversation');
+  await SL.act.setAgents({ models: [], maxDepth: 2 }).done;
+  assert.deepEqual(state.posts.find(x => x[0] === 'PATCH' && x[1] === '/api/sessions/a/launch')[2], { agents: { models: [], maxDepth: 2 } }, 'a delegation policy is staged for the next start');
   await SL.act.newChat().done;
   assert.deepEqual(state.posts.filter(x => x[1] === '/api/sessions/a/restart')[1][2], { kind: 'new', fresh: true });
 });
 
-test('a too-early answer re-arms the quiet period and says why; an answer another page gave first is silent', async () => {
-  let code = 'too_soon';
-  const { SL, toasts } = setup({ post: () => ({ status: 409, body: { error: 'too soon', code, detail: { retryAfterMs: 200 } } }) });
-  await SL.live.start(); SL.sessions.init(); SL.time.T.wall = 1234;
+test('a too-early answer is sent again once the server\'s floor has passed; refused again it says why; an answer another page gave first is silent', async () => {
+  let code = 'too_soon', n0 = 0;
+  const { SL, toasts } = setup({ post: () => { n0++; return n0 <= 1 ? { status: 409, body: { error: 'too soon', code, detail: { retryAfterMs: 60 } } } : { status: 200, body: {} }; } });
+  await SL.live.start(); SL.sessions.init();
+  const r = await SL.act.answerQuestion('q_1', 1).done;
+  assert.equal(r.ok, true, 'the second try is taken'); assert.equal(n0, 2);
+  n0 = -100; delete SL.ui.approvals.shown.q_1;
   await SL.act.answerQuestion('q_1', 1).done;
-  assert.equal(SL.ui.approvals.shown.q_1, 1234); assert.deepEqual(toasts.pop(), ['the buttons wake up when the keyboard has been quiet for a moment', 'warm']);
+  assert.equal(n0, -98, 'sent twice'); assert.equal(typeof SL.ui.approvals.shown.q_1, 'number', 'the quiet period starts again'); assert.deepEqual(toasts.pop(), ['the answer was not taken yet: the question had only just appeared. Answer again', 'warm']);
   code = 'answered'; const n = toasts.length; await SL.act.answerQuestion('q_1', 1).done; assert.equal(toasts.length, n);
 });
 
@@ -167,9 +172,28 @@ test('a recorded session opens read-only from its events', async () => {
   assert.equal(r.ok, true);
   const S = SL.sessions.get('rec-20261001-090000-0a7d55');
   assert.ok(S.recorded && S.readOnly); assert.equal(SL.sessions.active, S);
-  assert.deepEqual(plain(S.roster.map(x => x.id)), ['mgr', 'be-1', 'te-2']); assert.equal(S.log.length, 3);
+  assert.deepEqual(plain(S.roster.map(x => [x.id, x.parent, x.depth])), [['main', '', 0], ['be-1', 'main', 1], ['te-2', 'main', 1]], 'a log carries no tree: every agent it names is a child of the main agent'); assert.equal(S.log.length, 3);
   assert.equal(SL.act.send('x', S.id).ok, false); assert.equal(SL.act.setMode('plan', null, S.id).ok, false);
   assert.equal(SL.act.closeSession(S.id).ok, true); assert.equal(SL.sessions.get(S.id), undefined);
+});
+
+test('a recording whose events all sit at 0 plays on their wall-clock times; one with no time is shown whole, with why', async () => {
+  const { SL, toasts } = setup();
+  await SL.live.start(); SL.sessions.init();
+  SL.views = { show() {} };
+  const evs = [ev(1, 0, 'say', { who: 'you', text: 'old', at: 1000 }), ev(2, 0, 'state', { id: 'main', s: 'think' }), ev(3, 0, 'say', { who: 'main', text: 'ok', at: 31000 })];
+  const get = SL.api.get; SL.api.get = (p, o) => /\/api\/recorded\/[^/]+\/events/.test(p) ? Promise.resolve({ ok: true, status: 200, data: { events: evs, next: null } }) : get(p, o);
+  await SL.act.openRecorded('20261001-090000-0a7d55').done;
+  const S = SL.sessions.get('rec-20261001-090000-0a7d55');
+  assert.deepEqual(plain(S.log.map(e => e.t)), [0, 0, 30]);
+  assert.equal(S.wt, 30, 'the replay is 30 s long');
+  const flat = [ev(1, 0, 'sys', { ch: 'main', glyph: '◇', text: 'start' })];
+  SL.api.get = (p, o) => /\/api\/recorded\/[^/]+\/events/.test(p) ? Promise.resolve({ ok: true, status: 200, data: { events: flat, next: null } }) : get(p, o);
+  await SL.act.openRecorded('20261001-090000-0b7d55').done;
+  SL.api.get = get;
+  const F = SL.sessions.get('rec-20261001-090000-0b7d55');
+  assert.equal(F.replay, null, 'no replay of 00:00');
+  assert.match(toasts.map(t => t[0]).join(' | '), /no time to play/);
 });
 
 test('a watch tab (w-<sid>) is built from the recorded events, never from a snapshot; its frames continue it; closing stops the watch', async () => {
@@ -186,4 +210,23 @@ test('a watch tab (w-<sid>) is built from the recorded events, never from a snap
   SL.api.get = get;
   await SL.act.closeSession(S.id).done;
   assert.ok(state.posts.some(x => x[0] === 'DELETE' && x[1] === '/api/recorded/' + sid + '/watch'));
+});
+
+test('a reset while a failed snapshot waits to be fetched again drops the old generation\'s buffered frames', async () => {
+  const { SL, es, state } = setup();
+  await SL.live.start(); SL.sessions.init();
+  SL.live.RETRY.steps = [60000]; SL.live.RETRY.later = 60000;
+  const good = state.snaps.a;
+  const get = SL.api.get; let fail = true;
+  SL.api.get = (p, o) => fail && /\/a\/snapshot$/.test(p) ? Promise.resolve({ ok: false, status: 500, message: 'x' }) : get(p, o);
+  SL.live.loadTab('a', { fresh: true }); await tick(10);
+  for (let s = 900; s <= 905; s++) es().emit('ev', { tab: 'a', ev: ev(s, 20, 'say', { who: 'you', text: 'OLD #' + s }) }, s);
+  fail = false;
+  state.snaps.a = Object.assign({}, good, { gen: 2, seq: 2, tab: Object.assign({}, good.tab, { gen: 2 }), events: [ev(1, 1, 'say', { who: 'you', text: 'new one' }), ev(2, 2, 'say', { who: 'you', text: 'new two' })] });
+  es().emit('reset', { tab: 'a', gen: 2 }, 1000); await tick(20);
+  es().emit('ev', { tab: 'a', ev: ev(3, 30, 'say', { who: 'you', text: 'new three' }) }, 1001);
+  SL.api.get = get;
+  const S = SL.sessions.get('a'), says = S.log.filter(e => e.k === 'say').map(e => e.text);
+  assert.deepEqual(says, ['new one', 'new two', 'new three'], 'the old generation\'s frames are not applied over the new snapshot');
+  assert.equal(S.lastSeq, 3);
 });

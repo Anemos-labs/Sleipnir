@@ -447,14 +447,14 @@ func boolInt(b bool) int {
 	return 0
 }
 
-// minShards is how many shards a small repository is still split into, so a team has something to share from the start.
+// minShards is how many shards a small repository is still split into, so the agents have something to share from the start.
 const minShards = 8
 
 // MakeShards splits the inventory into shards of at most d's size, keeping files of one directory together where they fit:
 // the files are taken in path order, and a shard is closed when the next file would make it too big, or when the next file is
 // in another directory and the shard is already a third full. A config file, and one no person wrote (vendored, generated,
 // data, other), weighs a quarter of its lines; a binary, a submodule or a file too big to count a quarter of a shard. A repository too
-// small to fill minShards shards of d's size gets smaller ones (down to a file each), so the whole team can map it at once.
+// small to fill minShards shards of d's size gets smaller ones (down to a file each), so all the agents can map it at once.
 func MakeShards(inv Inventory, d Depth) []Shard {
 	files := append([]File(nil), inv.Files...)
 	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })

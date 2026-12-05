@@ -1,7 +1,6 @@
 package state
 
 import (
-	"sort"
 	"time"
 )
 
@@ -10,39 +9,32 @@ import (
 // are not to be modified by the caller (several renderers may hold the same Snapshot).
 type Snapshot struct {
 	// Seq is the highest event seq applied; Clock the latest event time; First the earliest; Now the moment the snapshot was
-	// made for (SnapshotAt), which is Clock for Snapshot. Figures that depend on time (the activity matrix's right edge, the
-	// requests per minute, the TTL clocks) are as of Now.
+	// made for (SnapshotAt), which is Clock for Snapshot. Figures that depend on time (the requests per minute, the TTL clocks)
+	// are as of Now.
 	Seq   uint64    `json:"seq"`
 	Clock time.Time `json:"clock,omitzero"`
 	First time.Time `json:"first,omitzero"`
 	Now   time.Time `json:"now,omitzero"`
 
-	Session Session     `json:"session"`
-	Agents  []Agent     `json:"agents,omitempty"` // the manager first, then by id (be-2 before be-10), the harness's service agents last
-	Totals  Totals      `json:"totals"`
-	Models  []ModelInfo `json:"models,omitempty"`
+	Session Session `json:"session"`
+	// Agents is the agent tree in display order: the main agent first, each agent followed by its children (depth-first, siblings in
+	// the order they were started). Agent.Depth is the depth in this order, which is what a tree view indents by.
+	Agents []Agent     `json:"agents,omitempty"`
+	Totals Totals      `json:"totals"`
+	Models []ModelInfo `json:"models,omitempty"`
 
-	Board       Board       `json:"board"`
-	Merge       MergeQueue  `json:"merge"`
-	Mail        Mail        `json:"mail"`
-	Leases      Leases      `json:"leases"`
-	Governor    Governor    `json:"governor"`
-	Perms       Perms       `json:"perms"`
-	Supervision Supervision `json:"supervision,omitzero"`
+	Governor Governor `json:"governor"`
+	Perms    Perms    `json:"perms"`
 
-	Feed     []FeedLine `json:"feed,omitempty"`
-	Activity Activity   `json:"activity"`
+	Feed []FeedLine `json:"feed,omitempty"`
 	// TTL has one entry per prefix and per agent that has been read or written; Prefixes groups the agents that share one
 	// prefix_key, the most ridden first.
 	TTL      []TTLEntry `json:"ttl,omitempty"`
 	Prefixes []Prefix   `json:"prefixes,omitempty"`
 	// Anomalies is the session-wide ring of cache anomalies, oldest first.
 	Anomalies []Anomaly `json:"anomalies,omitempty"`
-	// Stalls are the supervision findings raised and not cleared, oldest first; Handovers the last HandoverLog phases of tasks
-	// changing hands; Goal the standing goal as the log last described it (nil: none was recorded); Checkpoints the last
-	// CheckpointLog checkpoints of the project's files.
-	Stalls      []Stall      `json:"stalls,omitempty"`
-	Handovers   []Handover   `json:"handovers,omitempty"`
+	// Goal is the standing goal as the log last described it (nil: none was recorded); Checkpoints the last CheckpointLog
+	// checkpoints of the project's files.
 	Goal        *Goal        `json:"goal,omitempty"`
 	Checkpoints []Checkpoint `json:"checkpoints,omitempty"`
 	Stats       Stats        `json:"stats"`
@@ -51,8 +43,7 @@ type Snapshot struct {
 // Snapshot copies the State as of its own clock, the time of the latest event.
 func (s *State) Snapshot() *Snapshot { return s.SnapshotAt(time.Time{}) }
 
-// SnapshotAt copies the State as of now. now matters only for what depends on time: the right edge of the activity matrix (and
-// the open busy intervals of agents that are working), the requests per minute. It is never taken to be earlier than the State's
+// SnapshotAt copies the State as of now. now matters only for what depends on time: the requests per minute. It is never taken to be earlier than the State's
 // clock: an event that has been applied is not hidden. The zero time means the clock.
 func (s *State) SnapshotAt(now time.Time) *Snapshot {
 	s.mu.RLock()
@@ -64,19 +55,16 @@ func (s *State) SnapshotAt(now time.Time) *Snapshot {
 	snap := &Snapshot{
 		Seq: s.lastSeq, Clock: s.clock, First: s.first, Now: now,
 		Session: s.sess, Totals: s.totals, Models: s.sortedModels(),
-		Board: s.boardSnapshot(), Merge: s.mergeSnapshot(), Mail: s.mailSnapshot(),
-		Governor: s.govSnapshot(now), Perms: s.permSnapshot(), Supervision: s.sup,
-		Feed: s.feed.slice(), Activity: s.activitySnapshot(ags, now),
+		Governor: s.govSnapshot(now), Perms: s.permSnapshot(), Feed: s.feed.slice(),
 		TTL: s.ttlEntries(), Prefixes: s.sortedPrefixes(), Anomalies: s.anoms.slice(), Stats: s.stats,
-		Stalls: s.stallsSnapshot(), Handovers: s.sup2.handovers.slice(), Goal: s.goalSnapshot(), Checkpoints: s.checkpointsSnapshot(),
+		Goal: s.goalSnapshot(), Checkpoints: s.checkpointsSnapshot(),
 	}
 	snap.Stats.LastSeq = s.lastSeq
 	snap.Stats.UnknownTypes = cloneCounts(s.stats.UnknownTypes)
-	snap.Leases = s.leaseSnapshot()
-	scopes := s.scopes()
+	depths := treeDepths(ags)
 	snap.Agents = make([]Agent, 0, len(ags))
 	for _, a := range ags {
-		snap.Agents = append(snap.Agents, a.view(scopes[a.ID]))
+		snap.Agents = append(snap.Agents, a.view(depths[a.ID]))
 	}
 	return snap
 }
@@ -93,15 +81,23 @@ func cloneCounts(m map[string]int) map[string]int {
 	return out
 }
 
-// view copies an agent out: every slice is its own.
-func (a *agentState) view(scope []string) Agent {
+// lite copies an agent out at a depth, without its histories: the prompt stack's slices and the Hits, Compacts and Anomalies
+// are the State's own, to be replaced or emptied by the caller.
+func (a *agentState) lite(depth int) Agent {
 	v := a.Agent
-	v.Scope = scope
-	v.Leases = nil
-	if len(a.leaseOrder) > 0 {
-		v.Leases = append([]string(nil), a.leaseOrder...)
-		sort.Strings(v.Leases)
+	v.Depth = depth
+	v.CostUSD = max(v.CostUSD, a.reported)
+	if a.Merge != nil {
+		m := *a.Merge
+		m.Applied, m.Conflicts = copyOf(m.Applied), copyOf(m.Conflicts)
+		v.Merge = &m
 	}
+	return v
+}
+
+// view copies an agent out at its depth in the tree: every slice is its own.
+func (a *agentState) view(depth int) Agent {
+	v := a.lite(depth)
 	st := &v.Stack
 	st.Sections = copyOf(a.Stack.Sections)
 	st.Breakpoints = copyOf(a.Stack.Breakpoints)
@@ -121,39 +117,6 @@ func copyOf[T any](in []T) []T {
 	return append([]T(nil), in...)
 }
 
-// scopes gives each agent the paths its tasks in progress may touch: the union of the scope of the tasks it owns that are doing or
-// blocked, sorted, at most MaxFiles.
-func (s *State) scopes() map[string][]string {
-	out := map[string][]string{}
-	for _, ts := range s.tasks {
-		if ts.Owner == "" || (ts.Status != "doing" && ts.Status != "blocked") {
-			continue
-		}
-		out[ts.Owner] = append(out[ts.Owner], ts.Files...)
-	}
-	for id, files := range out {
-		sort.Strings(files)
-		uniq := files[:0]
-		for i, f := range files {
-			if i == 0 || f != files[i-1] {
-				uniq = append(uniq, f)
-			}
-		}
-		out[id] = uniq[:min(len(uniq), MaxFiles)]
-	}
-	return out
-}
-
-// leaseSnapshot copies lease counters and returns held leases sorted by path.
-func (s *State) leaseSnapshot() Leases {
-	out := Leases{Conflicts: s.leases.conflicts, ScopeViolations: s.leases.scope, Overlaps: s.leases.overlaps}
-	for _, l := range s.leases.held {
-		out.Held = append(out.Held, l)
-	}
-	sort.Slice(out.Held, func(i, j int) bool { return out.Held[i].Path < out.Held[j].Path })
-	return out
-}
-
 // govSnapshot copies governor counters and computes the request rate at now.
 func (s *State) govSnapshot(now time.Time) Governor {
 	g := &s.gov
@@ -164,7 +127,7 @@ func (s *State) govSnapshot(now time.Time) Governor {
 func (s *State) permSnapshot() Perms {
 	p := &s.perms
 	out := Perms{Recent: p.recent.slice(), Asked: p.asked, Allowed: p.allowed, Denied: p.denied, ByUser: p.byUser, ByNoOne: p.byNoOne,
-		ByPolicy: p.byPolicy, Canceled: p.canceled, Abandoned: p.abandoned, ByManager: p.byManager, ManagerApproved: p.managerApproved}
+		ByPolicy: p.byPolicy, Canceled: p.canceled, Abandoned: p.abandoned}
 	for _, q := range p.pending {
 		out.Pending = append(out.Pending, q.detach())
 	}
@@ -176,18 +139,15 @@ func (s *State) permSnapshot() Perms {
 
 // ---- accessors on the State --------------------------------------------------------------------------------------------
 
-// Agents returns a copy of the agents in display order: the manager first, then by id, digits compared as numbers (be-2 before
-// be-10), the harness's service agents last.
+// Agents returns a copy of the agents in tree order (see Snapshot.Agents).
 func (s *State) Agents() []Agent { return s.Snapshot().Agents }
 
 // Main is the id of the agent the stack bar shows by default: see Snapshot.Main.
 func (s *State) Main() string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	for _, a := range s.sortedAgents() {
-		if !a.Service {
-			return a.ID
-		}
+	if ags := s.sortedAgents(); len(ags) > 0 {
+		return ags[0].ID
 	}
 	return ""
 }
@@ -253,15 +213,57 @@ func (sn *Snapshot) Agent(id string) (Agent, bool) {
 	return Agent{}, false
 }
 
-// Main is the id of the agent the stack bar shows by default: the manager of a swarm, else the lone agent, else the first agent
-// by id; the harness's own service agents (the mailman) are never main. It is "" when there are no agents.
+// Main is the id of the agent the stack bar shows by default: the first of the tree, which is the main agent (the one that was
+// never spawned), else the earliest spawned root. It is "" when there are no agents.
 func (sn *Snapshot) Main() string {
-	for _, a := range sn.Agents {
-		if !a.Service {
-			return a.ID
-		}
+	if len(sn.Agents) > 0 {
+		return sn.Agents[0].ID
 	}
 	return ""
+}
+
+// Children returns the agents id started, in the order they were started.
+func (sn *Snapshot) Children(id string) []Agent {
+	var out []Agent
+	for _, a := range sn.Agents {
+		if a.Parent == id && a.ID != id {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// TreeCounts counts the child agents of the session (every agent that was spawned) by what they are doing: Working are queued or
+// running, Failed's last turn failed, and Total is all of them, closed ones included.
+type TreeCounts struct {
+	Total, Working, Queued, Running, Idle, Failed, Cancelled, Closed int
+}
+
+// Tree counts the child agents of the snapshot (see TreeCounts).
+func (sn *Snapshot) Tree() TreeCounts {
+	var c TreeCounts
+	for _, a := range sn.Agents {
+		if a.SpawnSeq == 0 && a.State == "" {
+			continue // the main agent, or an agent the tree does not manage
+		}
+		c.Total++
+		switch a.State {
+		case TreeQueued:
+			c.Queued++
+		case TreeRunning:
+			c.Running++
+		case TreeIdle:
+			c.Idle++
+		case TreeFailed:
+			c.Failed++
+		case TreeCancelled:
+			c.Cancelled++
+		case TreeClosed:
+			c.Closed++
+		}
+	}
+	c.Working = c.Queued + c.Running
+	return c
 }
 
 // Resolve is the agent the UI focuses: focus when it names an agent of the snapshot, else Main. A focus on an agent that has
@@ -276,16 +278,12 @@ func (sn *Snapshot) Resolve(focus string) string {
 // Focused returns the focused agent: Resolve(focus), as an Agent.
 func (sn *Snapshot) Focused(focus string) (Agent, bool) { return sn.Agent(sn.Resolve(focus)) }
 
-// Cycle returns the agent delta places after focus in display order (before it for a negative delta), wrapping round, and skipping
-// the harness's service agents. A focus that is not an agent starts from the main agent. It is "" when there are no agents.
+// Cycle returns the agent delta places after focus in tree order (before it for a negative delta), wrapping round. A focus that is not an agent starts from the main agent. It is "" when there are no agents.
 func (sn *Snapshot) Cycle(focus string, delta int) string {
 	var ids []string
 	at := -1
 	cur := sn.Resolve(focus)
 	for _, a := range sn.Agents {
-		if a.Service {
-			continue
-		}
 		if a.ID == cur {
 			at = len(ids)
 		}

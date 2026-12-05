@@ -16,8 +16,8 @@ func TestReadsOnly(t *testing.T) {
 		`ls web/src 2>/dev/null && ls web/src/* 2>/dev/null | head -60`,
 		`for f in Badge Button Banner; do echo "== $f =="; grep -n "export" src/components/ui/$f.tsx; done`,
 		`cat -n src/data/queries.ts | sed -n '60,170p'`,
-		`git status --short && git log --oneline -5 && git diff HEAD~1 -- internal/swarm`,
-		`wc -l internal/swarm/*.go 2>&1 | tail -3`,
+		`git status --short && git log --oneline -5 && git diff HEAD~1 -- internal/tree`,
+		`wc -l internal/tree/*.go 2>&1 | tail -3`,
 		`pwd && ls -la`,
 		`cat <<'EOF'
 notes

@@ -8,18 +8,18 @@ import (
 	"strings"
 )
 
-// The shop is the project of the showcase scenario: a small Go service that a team is asked to extend. Nothing in it is compiled (the
+// The shop is the project of the showcase scenario: a small Go service that an agent and its children are asked to extend. Nothing in it is compiled (the
 // model is a script, and the demo must run where Go is not installed); what matters is that it is a real git repository with real files
-// of a realistic size, and a check (verify.sh) that the harness runs for real, in every worker's tree and on every merge.
+// of a realistic size, and a check (verify.sh) that the agents run for real, each writer in its own worktree and the main agent on the merged result.
 
 // shopGoal is what the person asked for.
-const shopGoal = "Build the shop: a catalogue with paging, a cart that totals in cents, the web handlers for both, smoke tests and a page of documentation. Keep to the conventions in AGENTS.md."
+const shopGoal = "Build the shop: a catalogue with paging, a cart that totals in cents, the web handlers for both and smoke tests. Keep to the conventions in AGENTS.md."
 
-// verifyScript is the project's check, the command the swarm is started with (--verify "sh verify.sh"). It is POSIX sh and looks
-// only at the project's own files: every Go file starts with its package clause, nothing says FIXME, and the shop has one default
-// port, which is a rule that two workers can each keep in their own tree and break together, the case the merge queue is for.
+// verifyScript is the project's check (sh verify.sh). It is POSIX sh and looks only at the project's own files: every Go file starts
+// with its package clause, nothing says FIXME, and the shop has one default port, which is a rule that two writers can each keep in
+// their own worktree and break together, the case a check of the merged result is for.
 const verifyScript = `#!/bin/sh
-# The shop's check. The harness runs it in a worker's tree before its task may leave "doing", and again on the result of every merge.
+# The shop's check: run it before you report, and again on the merged result.
 fail=0
 for f in $(find shop -name '*.go' 2>/dev/null | sort); do
   head -n 1 "$f" | grep -q '^package ' || { echo "FAIL: $f does not start with a package clause"; fail=1; }
@@ -35,7 +35,7 @@ fi
 exit "$fail"
 `
 
-// checksScript is the cart's own check, used by one worker to loop on a failing command until the repetition guard speaks.
+// checksScript is the cart's own check, used by one writer to loop on a failing command until the repetition guard speaks.
 const checksScript = `#!/bin/sh
 # Cart checks: totals are whole cents.
 if grep -q 'TODO(rounding)' shop/cart/cart.go 2>/dev/null; then
@@ -75,8 +75,7 @@ func shopFiles() map[string]string {
 	return files
 }
 
-// writeShop creates the project in root, makes it a git repository with one commit (worktree isolation starts every worker's tree from a
-// commit) and leaves it clean.
+// writeShop creates the project in root, makes it a git repository with one commit (a child's worktree starts from a commit) and leaves it clean.
 func writeShop(root string) error {
 	for name, body := range shopFiles() {
 		p := filepath.Join(root, filepath.FromSlash(name))
@@ -90,7 +89,7 @@ func writeShop(root string) error {
 	for _, args := range [][]string{
 		{"init", "-q", "-b", "main"},
 		{"add", "-A"},
-		{"commit", "-q", "-m", "the shop before the team: a catalogue, a cart and web, empty", "--no-gpg-sign"},
+		{"commit", "-q", "-m", "the shop before the work: a catalogue, a cart and web, empty", "--no-gpg-sign"},
 	} {
 		cmd := exec.Command("git", append([]string{"-c", "user.name=Sleipnir demo", "-c", "user.email=demo@sleipnir.invalid", "-c", "init.defaultBranch=main",
 			"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
@@ -145,7 +144,7 @@ func shopDesignDoc() string {
 	var b strings.Builder
 	b.WriteString("# Shop design\n\n")
 	for i, p := range paras {
-		fmt.Fprintf(&b, "## %d. %s\n\n%s\n\n%s\n\n", i+1, strings.SplitN(p, ",", 2)[0], p, "Why it matters here: the team works on this at the same time, so each of these rules is also a boundary between two workers' files, and a change that crosses it should be said in mail before it is written.")
+		fmt.Fprintf(&b, "## %d. %s\n\n%s\n\n%s\n\n", i+1, strings.SplitN(p, ",", 2)[0], p, "Why it matters here: several people work on this at the same time, so each of these rules is also a boundary between two people's files, and a change that crosses it should be agreed before it is written.")
 	}
 	return b.String()
 }

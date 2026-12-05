@@ -15,23 +15,16 @@ type edge struct {
 	seq uint64
 }
 
-// buildEdges derives the swarm DAG.
+// buildEdges derives the episode's DAG.
 //
-//	spawn    the parent's last main step before the agent.spawn event -> the new agent (Ref: task id)
-//	mail     the sender's last main step before mail.send -> the recipient's first main step after
-//	         mail.deliver (Ref: mail id); undelivered-in-time mail (no later step) has no edge
+//	spawn    the parent's last main step before the agent.spawn event -> the new agent (Ref: the child's name)
 //	compact  the compactor call whose patch a compact.commit applied -> the first main step after
 //	         it (Ref: "<agent>#<n>", n counting the agent's commits; Fallback: a mechanical patch
 //	         replaced the call's); mask-only and emergency commits have no compactor call and no
 //	         edge (see compactEdges for how the call is found)
-//	promote  each `note` tool call between two shared-epoch commits -> "epoch:<n>" (Ref: the
-//	         epoch's layer hash); facts promoted by compactors are not attributable from the
-//	         log and have no edge
 func (b *builder) buildEdges() {
 	b.spawnEdges()
-	b.mailEdges()
 	b.compactEdges()
-	b.promoteEdges()
 	sort.SliceStable(b.edges, func(i, j int) bool { return b.edges[i].seq < b.edges[j].seq })
 }
 
@@ -70,31 +63,7 @@ func (b *builder) spawnEdges() {
 		if st := lastMainBefore(b.agents[sp.parent], sp.seq); st != nil {
 			from = st.q.id
 		}
-		b.edges = append(b.edges, edge{Edge: rl.Edge{Kind: rl.EdgeSpawn, From: from, To: sp.id, Ref: sp.task}, seq: sp.seq})
-	}
-}
-
-func (b *builder) mailEdges() {
-	deliveredAt := map[string]uint64{}
-	for _, d := range b.v.delivers {
-		if _, ok := deliveredAt[d.id]; !ok {
-			deliveredAt[d.id] = d.seq
-		}
-	}
-	for _, m := range b.v.mails {
-		at, ok := deliveredAt[m.id]
-		if !ok {
-			at = m.seq
-		}
-		to := firstMainAfter(b.agents[m.to], at)
-		if to == nil {
-			continue
-		}
-		from := m.from
-		if st := lastMainBefore(b.agents[m.from], m.seq); st != nil {
-			from = st.q.id
-		}
-		b.edges = append(b.edges, edge{Edge: rl.Edge{Kind: rl.EdgeMail, From: from, To: to.q.id, Ref: m.id}, seq: m.seq})
+		b.edges = append(b.edges, edge{Edge: rl.Edge{Kind: rl.EdgeSpawn, From: from, To: sp.id, Ref: sp.name}, seq: sp.seq})
 	}
 }
 
@@ -157,26 +126,4 @@ func (b *builder) compactEdges() {
 // prefixes the reason of a mask-only commit with "mask: " and that of an emergency one with "emergency: ".
 func noCompactor(reason string) bool {
 	return strings.HasPrefix(reason, "mask: ") || strings.HasPrefix(reason, "emergency: ")
-}
-
-// promoteEdges links note-producing requests between shared-epoch boundaries to the new epoch,
-// emitting one edge per request per epoch.
-func (b *builder) promoteEdges() {
-	prev := uint64(0)
-	n := 0
-	for _, l := range b.v.layers {
-		if l.scope != "shared-epoch" {
-			continue
-		}
-		n++
-		seen := map[string]bool{}
-		for _, run := range b.runs {
-			if run.name != "note" || run.seq <= prev || run.seq >= l.seq || seen[run.step.q.id] {
-				continue
-			}
-			seen[run.step.q.id] = true
-			b.edges = append(b.edges, edge{Edge: rl.Edge{Kind: rl.EdgePromote, From: run.step.q.id, To: fmt.Sprintf("epoch:%d", n), Ref: l.hash}, seq: l.seq})
-		}
-		prev = l.seq
-	}
 }

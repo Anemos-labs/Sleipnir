@@ -7,15 +7,12 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"os"
@@ -27,7 +24,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -35,12 +31,11 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 	"github.com/anemos-labs/sleipnir/internal/update"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
-	"github.com/anemos-labs/sleipnir/internal/web/dirs"
 	"github.com/anemos-labs/sleipnir/internal/web/seam"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -177,7 +172,6 @@ func newWebHost(ctx context.Context, d webDefaults, logf func(string, ...any)) (
 			b.TrustProject = false // trust in a session started from the page comes from its own request and gate, never from the fixture
 			h.base = b
 		}
-		h.base.NoBudget = h.unlimitedByDefault()
 		return h, nil
 	}
 	if d.Model == "" && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd())) {
@@ -187,37 +181,7 @@ func newWebHost(ctx context.Context, d webDefaults, logf func(string, ...any)) (
 			return nil, err
 		}
 	}
-	h.base.NoBudget = h.unlimitedByDefault()
 	return h, nil
-}
-
-// unlimitedByDefault says whether the sessions of the page start with no spending cap, as the New session dialog shows them (budget
-// off): they do unless sleipnir web was given --budget-usd or the configuration sets swarm.budget_usd (to the built-in amount too: a
-// setting is the person's choice whatever it says); the cap that stands for a team where nobody chose a budget is the built-in one,
-// which the terminal applies and the page does not.
-func (h *webHostImpl) unlimitedByDefault() bool {
-	if h.d.BudgetUSD > 0 {
-		return false
-	}
-	cfg := h.base.Config // the configuration the sessions run with, when the base brings one
-	var rep *config.Report
-	if cfg == nil {
-		cfg, rep, _ = config.Load(config.LoadOpts{Cwd: h.d.Cwd, UntrustedProject: true})
-	}
-	switch {
-	case cfg == nil || cfg.Swarm.BudgetUSD == 0:
-		return true
-	case cfg.Swarm.BudgetUSD != config.DefaultSwarmBudgetUSD:
-		return false
-	}
-	// the built-in amount: a cap nobody chose, unless a layer of the configuration (the person's file, the environment) set it; the
-	// report names the origin of a setting a layer made, and none of one the built-in defaults supply
-	if rep != nil {
-		if _, set := rep.Origins["swarm.budget_usd"]; set {
-			return false
-		}
-	}
-	return true
 }
 
 // newBridge makes the approvals bridge of the host: floor is the least time before an answer (0: the default 350 ms), grace how long
@@ -334,7 +298,7 @@ func (h *webHostImpl) close() {
 		cancel()
 	}
 	// Every tab, and every tab whose close a request started (DELETE, a first start that failed), is closed before the process may end:
-	// an isolated team's verified work is being applied to the checkout. The wait is bounded as finishing a run is.
+	// a session's close stops its child agents and its tool servers. The wait is bounded.
 	reason := session.EndExit
 	if h.cmdCtx != nil && h.cmdCtx.Err() != nil {
 		reason = session.EndInterrupted // Ctrl-C or SIGTERM, as the terminal chat records it
@@ -347,13 +311,10 @@ func (h *webHostImpl) close() {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			done := make(chan *swarm.IntegrationReport, 1)
-			go func() { done <- t.shutdown(approvals.ByClosed, reason) }()
+			done := make(chan struct{})
+			go func() { t.shutdown(approvals.ByClosed, reason); close(done) }()
 			select {
-			case rep := <-done:
-				if rep != nil {
-					h.logf("%s: %s", t.id, integrationText(rep))
-				}
+			case <-done:
 			case <-time.After(closeLimit + time.Minute):
 				h.logf("%s: the session did not close within %v", t.id, closeLimit+time.Minute)
 			}
@@ -467,12 +428,13 @@ func (h *webHostImpl) tab(id string) *webTab {
 	return nil
 }
 
-// Tabs lists the live tabs in strip order.
+// Tabs lists the live tabs in strip order (their Order: the pinned sessions a restart reopened come before the tab it started with).
 func (h *webHostImpl) Tabs() []wire.TabSummary {
 	out := []wire.TabSummary{}
 	for _, t := range h.tabList() {
 		out = append(out, t.Summary())
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Order < out[j].Order })
 	return out
 }
 
@@ -497,7 +459,8 @@ func (h *webHostImpl) Tab(id string) (seam.Tab, bool) {
 	return t, true
 }
 
-// Active is the tab the page should show first.
+// Active is the tab the page should show first: the one chosen, else the first the server made (the one it was started for, in its
+// folder), which a restart's reopened pinned sessions are listed before but do not replace.
 func (h *webHostImpl) Active() string {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -537,96 +500,16 @@ func (h *webHostImpl) pendingChange(tab string, r perm.Request) (path, change st
 }
 
 // proposedChange is the change a file tool's request (r, with the call's input) asks to make, drawn against what the files it
-// names hold now: its path (absolute when the request names one file) and a unified diff (checkpoint.ProposeFrom; a patch is read
-// as the apply_patch tool reads it). cwd resolves a relative path that the request does not name. ok is false for another tool or
-// an input that cannot be read.
+// names hold now (checkpoint.ProposeOnDisk): its path (absolute when the request names one file) and a unified diff. ok is false
+// for another tool or an input that cannot be read.
 func proposedChange(r perm.Request, input []byte, cwd string) (path, change string, ok bool) {
-	pc, ok := checkpoint.ProposeFrom(r.Tool, input, func(p string) checkpoint.Current { return currentOf(p, r.Paths, cwd) })
-	if !ok {
-		return "", "", false
-	}
-	path = pc.Path
-	if len(r.Paths) == 1 {
-		path = r.Paths[0]
-	}
-	return path, pc.Unified, true
+	pc, ok := checkpoint.ProposeOnDisk(r.Tool, input, r.Paths, cwd)
+	return pc.Path, pc.Unified, ok
 }
 
-// currentOf is what the file p of a call holds now. paths are the files the tool resolved and asks about: the only one when there is
-// one, else the one that p names (a patch names several, relative to the agent's directory); cwd resolves p when the request names
-// none. A file that cannot be told apart among them is said to be unshown.
-func currentOf(p string, paths []string, cwd string) checkpoint.Current {
-	switch {
-	case len(paths) == 1:
-		return currentContent(paths[0])
-	case len(paths) == 0 && filepath.IsAbs(p):
-		return currentContent(filepath.Clean(p))
-	case len(paths) == 0:
-		return currentContent(filepath.Join(cwd, p))
-	}
-	clean := filepath.Clean(p)
-	var match []string
-	for _, abs := range paths {
-		if abs == clean || (!filepath.IsAbs(clean) && strings.HasSuffix(abs, string(filepath.Separator)+clean)) {
-			match = append(match, abs)
-		}
-	}
-	if len(match) != 1 {
-		return checkpoint.Current{Exists: true, Unshown: "it cannot be told apart among the files the request names"}
-	}
-	return currentContent(match[0])
-}
-
-// maxCurrentContent is the largest current file a pending change is drawn against.
-const maxCurrentContent = 1 << 20
-
-// readCurrent reads target once, from the descriptor it checks, and no further than one byte past maxCurrentContent: the name may lead
-// to another file (a device that never ends) than the one checked.
-func readCurrent(target string) ([]byte, error) {
-	f, err := os.Open(target)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil, errors.New("not a regular file")
-	}
-	return io.ReadAll(io.LimitReader(f, maxCurrentContent+1))
-}
-
-// currentContent is what the file at abs holds now, following a link as a write through it does: its text, or why it cannot be
-// shown (not a regular file, larger than 1 MiB, not text).
-func currentContent(abs string) checkpoint.Current {
-	target, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		if _, lerr := os.Lstat(abs); lerr == nil {
-			return checkpoint.Current{Exists: true, Unshown: "a link whose target cannot be read"}
-		}
-		return checkpoint.Current{}
-	}
-	fi, err := os.Stat(target)
-	switch {
-	case err != nil:
-		return checkpoint.Current{Exists: true, Unshown: "it cannot be read"}
-	case !fi.Mode().IsRegular():
-		return checkpoint.Current{Exists: true, Unshown: "it is not a regular file"}
-	case fi.Size() > maxCurrentContent:
-		return checkpoint.Current{Exists: true, Unshown: fmt.Sprintf("it is %d bytes, larger than a change is drawn against (%d)", fi.Size(), maxCurrentContent)}
-	}
-	b, err := readCurrent(target)
-	switch {
-	case err != nil:
-		return checkpoint.Current{Exists: true, Unshown: "it cannot be read"}
-	case len(b) > maxCurrentContent:
-		return checkpoint.Current{Exists: true, Unshown: "it grew past the size a change is drawn against"}
-	case !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0:
-		return checkpoint.Current{Exists: true, Unshown: "it is not text"}
-	}
-	return checkpoint.Current{Text: string(b), Exists: true}
-}
-
-// where renders a directory of a tab for a question: relative to the project root ("." for the root, "web/" below it); inside an
-// isolated worker's tree, "worktree <tree>/<path>"; elsewhere as it is.
+// where renders a directory of a tab for a question: relative to the project root ("." for the root, "web/" below it); inside a
+// child's worktree, relative to that worktree's top, as the same place in the child's copy of the project (the question's scope
+// says whose copy it is); elsewhere as it is.
 func (h *webHostImpl) where(tab, dir string) string {
 	if dir == "" {
 		return "."
@@ -639,19 +522,39 @@ func (h *webHostImpl) where(tab, dir string) string {
 	if s == nil {
 		return filepath.ToSlash(dir)
 	}
-	if m := s.Worktrees(); m != nil && m.TreesDir() != "" {
-		if rel, err := filepath.Rel(m.TreesDir(), dir); err == nil && filepath.IsLocal(rel) {
-			return "worktree " + filepath.ToSlash(rel) + "/"
+	if rel, ok := relWithin(filepath.Join(session.WorktreesDir(s.Home()), s.ID), dir); ok {
+		_, in, _ := strings.Cut(filepath.ToSlash(rel), "/") // <the child's tree>/<the path in it>
+		if in == "" {
+			return "."
 		}
+		return in + "/"
 	}
-	rel, err := filepath.Rel(s.Root(), dir)
+	rel, ok := relWithin(s.Root(), dir)
 	switch {
-	case err != nil || !filepath.IsLocal(rel) && rel != ".":
+	case !ok:
 		return filepath.ToSlash(dir)
 	case rel == ".":
 		return "."
 	}
 	return filepath.ToSlash(rel) + "/"
+}
+
+// relWithin reports dir relative to base when dir is base or below it, comparing the paths as written and, failing that, with their
+// symbolic links resolved: a worktree's path can arrive resolved (/private/var/... on macOS) while the base was written through a
+// link (/var/...).
+func relWithin(base, dir string) (string, bool) {
+	if rel, err := filepath.Rel(base, dir); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return rel, true
+	}
+	rb, err1 := filepath.EvalSymlinks(base)
+	rd, err2 := filepath.EvalSymlinks(dir)
+	if err1 != nil || err2 != nil {
+		return "", false
+	}
+	if rel, err := filepath.Rel(rb, rd); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+		return rel, true
+	}
+	return "", false
 }
 
 // refused reports, in the session's log (and so as a row of the tab), a request that was refused without being asked because its
@@ -692,7 +595,7 @@ func (h *webHostImpl) onAnswer(tab string, a wire.Answer) {
 	if tr := t.translator(); tr != nil {
 		tr.Answered(a)
 		if a.By == approvals.ByYou && a.Choice == 3 && a.Note != "" {
-			tr.Emit(&wire.Say{Who: "you", Text: clip(a.Note, approvals.MaxNote)}, &wire.Steer{To: firstNonEmpty(agentID, "mgr"), Text: clip(a.Note, approvals.MaxNote), Quiet: true})
+			tr.Emit(&wire.Say{Who: "you", Text: clip(a.Note, approvals.MaxNote)}, &wire.Steer{To: firstNonEmpty(agentID, session.RootAgent), Text: clip(a.Note, approvals.MaxNote), Quiet: true})
 		}
 	}
 	if a.By == approvals.ByYou && (a.Choice == 2 || a.Choice == 4) {
@@ -746,8 +649,13 @@ func (h *webHostImpl) newTabIDLocked(from string) string {
 	return id
 }
 
-// addTab makes a tab (its first generation is started by the caller) and announces it.
+// addTab makes a tab (its first generation is started by the caller) and announces it, after the tabs there are.
 func (h *webHostImpl) addTab(name, cwd string, base session.Options) (*webTab, error) {
+	return h.addTabAt(name, cwd, base, nil)
+}
+
+// addTabAt is addTab with the tab's place in the strip given (nil: after the tabs there are).
+func (h *webHostImpl) addTabAt(name, cwd string, base session.Options, order *int) (*webTab, error) {
 	h.mu.Lock()
 	if len(h.tabs) >= maxTabs {
 		h.mu.Unlock()
@@ -762,17 +670,48 @@ func (h *webHostImpl) addTab(name, cwd string, base session.Options) (*webTab, e
 		name = id
 	}
 	t := newTab(h, id, name, base)
+	t.startCwd = cwd
 	t.order = h.nextOrd
+	if order != nil {
+		t.order = *order
+	} else {
+		h.nextOrd++
+	}
 	t.gen = 1
-	h.nextOrd++
 	h.tabs = append(h.tabs, t)
 	h.mu.Unlock()
 	h.Publish(wire.Frame{Type: "tab", Data: wire.TabFrame{Op: "add", Tab: t.Summary()}, Critical: true})
 	return t, nil
 }
 
-// removeTab ends a tab and takes it off the strip; it returns how an isolated run ended (nil when it was not one).
-func (h *webHostImpl) removeTab(t *webTab, by string) (rep *swarm.IntegrationReport) {
+// detachTab takes t off the strip unless it is the last tab there, in one step: two closes at once cannot both find two tabs and
+// leave none. It returns where t was, -1 when it was not on the strip (a close of it is under way), and false for the last tab. A
+// detached tab counts as closing, so the host's close still waits for it; removeTab ends it, or reattachTab puts it back.
+func (h *webHostImpl) detachTab(t *webTab) (int, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	i := slices.Index(h.tabs, t)
+	switch {
+	case i < 0:
+		return -1, true
+	case len(h.tabs) <= 1:
+		return i, false
+	}
+	h.tabs = slices.Delete(h.tabs, i, i+1)
+	h.closing[t] = true
+	return i, true
+}
+
+// reattachTab puts a tab that detachTab took off back where it was.
+func (h *webHostImpl) reattachTab(t *webTab, i int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.closing, t)
+	h.tabs = slices.Insert(h.tabs, min(i, len(h.tabs)), t)
+}
+
+// removeTab ends a tab and takes it off the strip.
+func (h *webHostImpl) removeTab(t *webTab, by string) {
 	h.mu.Lock()
 	i := slices.Index(h.tabs, t)
 	if i >= 0 {
@@ -790,9 +729,8 @@ func (h *webHostImpl) removeTab(t *webTab, by string) (rep *swarm.IntegrationRep
 	}()
 	sum := t.Summary()
 	h.Publish(wire.Frame{Type: "tab", Data: wire.TabFrame{Op: "remove", Tab: sum}, Critical: true})
-	r := t.shutdown(by, session.EndExit)
+	t.shutdown(by, session.EndExit)
 	h.Publish(wire.Frame{Type: "recorded", Data: map[string]any{}})
-	return r
 }
 
 // ---- projects ------------------------------------------------------------------------------------------------------------------
@@ -906,119 +844,58 @@ func (h *webHostImpl) isProject(ctx context.Context, dir string) (wire.Project, 
 
 // ---- defaults of a new session ---------------------------------------------------------------------------------
 
-// swarmWorkerCeiling is the most workers the page offers when swarm.max_workers sets no ceiling: the session's own default ceiling.
-const swarmWorkerCeiling = session.DefaultMaxTeamWorkers
-
 // newSessionDefaults are the server's defaults as the New session dialog seeds its fields from them.
 type newSessionDefaults struct {
 	wire.NewSessionRequest
-	MaxWorkers int `json:"maxWorkers"`
-	// MinWorkers is the smallest team (session.MinTeamWorkers); 0 workers is a single agent.
-	MinWorkers int `json:"minWorkers"`
 	// TestsPreset says in a line what the allow rule "tests" lets through (config.TestsPresetSummary), for the dialog to show.
 	TestsPreset string `json:"testsPreset"`
-	// UnlimitedEnv is the environment setting that gives a terminal session the budget the dialog calls off: the command line under
-	// the dialog starts with it for a team with no budget.
-	UnlimitedEnv string `json:"unlimitedEnv"`
-	// IsolationSet says that --isolation or swarm.isolation named the isolation; without it the isolation is the built-in default,
-	// and the dialog picks worktree for a team in a folder that can have it.
-	IsolationSet bool `json:"isolationSet,omitempty"`
 	// CompactAtDefault is the compaction share a session takes when the request names none, in percent of each model's context
 	// window: cache.compact_at_percent of the configuration, else 25; 0 when the configuration's token limits apply instead. The
 	// dialog sends its compactAt only when it differs (CompactAt, above, is sleipnir web's --compact-at, which it starts from).
 	CompactAtDefault int `json:"compactAtDefault"`
 }
 
-// unlimitedEnv is what the terminal needs to run a team with no spending cap, as a new session of the page does when its budget is
-// off: swarm.budget_usd of the configuration is 0 (config reads the setting from the environment).
-const unlimitedEnv = "SLEIPNIR_SWARM_BUDGET_USD=0"
-
-// defaults reads the server's flags over the configuration, as the chat's options would have them.
+// defaults reads the server's flags over the configuration, as the chat's options would have them. Agents is the delegation policy a
+// new session of the server's folder starts with: the configuration's agents section with sleipnir web's --agents-* flags over it.
 func (h *webHostImpl) defaults() newSessionDefaults {
-	cfg, rep, _ := config.Load(config.LoadOpts{Cwd: h.d.Cwd, UntrustedProject: true})
+	cfg, _, _ := config.Load(config.LoadOpts{Cwd: h.d.Cwd, UntrustedProject: true})
 	d := newSessionDefaults{NewSessionRequest: wire.NewSessionRequest{
-		Cwd: h.d.Cwd, Model: h.d.Model, Mode: h.d.Mode, Isolation: h.d.Isolation, Verify: h.d.Verify, Commit: h.d.Commit,
+		Cwd: h.d.Cwd, Model: h.d.Model, Mode: h.d.Mode,
 		TrustProject: h.d.TrustProject, NoMcp: h.d.NoMCP, NoMemory: h.d.NoMemory, Effort: "default", Rules: append([]string{}, h.d.Allow...),
 		RoleModels: map[string]string{},
-	}, MaxWorkers: swarmWorkerCeiling, TestsPreset: config.TestsPresetSummary, UnlimitedEnv: unlimitedEnv}
-	workers := h.d.Workers
-	d.Swarm = &workers
+	}, TestsPreset: config.TestsPresetSummary}
 	for k, v := range h.d.RoleModels {
 		d.RoleModels[k] = v
 	}
-	if d.Model == "" {
-		// a team that names its manager's model (--team, --role-model manager=…) starts on it, as the session does
-		d.Model = d.RoleModels["manager"]
-	}
-	for _, t := range h.d.Team {
-		d.Team = append(d.Team, wire.TeamSlot{Role: t.Role, Model: t.Model})
-	}
-	d.AutoDocs = h.d.AutoDocs
-	d.ManagerApproves = h.d.ManagerApproves
 	if h.d.CompactAtPercent > 0 {
 		c := h.d.CompactAtPercent
 		d.CompactAt = &c
 	}
 	d.CompactAtDefault = session.CompactAtPercent(config.Cache{})
-	d.IsolationSet = d.Isolation != ""
-	d.MinWorkers = session.MinTeamWorkers
+	if g, err := perm.NormalGitMode(cfg.Permissions.Git); err == nil {
+		d.Git = g // the git mode a new session takes: the configuration's permissions.git, else local
+	}
 	if h.d.BudgetUSD > 0 {
 		b := h.d.BudgetUSD
 		d.Budget = &b
 	}
+	var pol tree.Policy
 	if cfg != nil {
 		if d.Model == "" {
 			d.Model = cfg.Models.Default
 		}
-		if d.Isolation == "" {
-			d.Isolation = cfg.Swarm.Isolation
-			// the built-in "none" is no one's choice: only a layer of the configuration that names it is (the report says which did)
-			if rep != nil {
-				_, d.IsolationSet = rep.Origins["swarm.isolation"]
-			}
-		}
-		if cfg.Swarm.MaxWorkers > 0 {
-			d.MaxWorkers = cfg.Swarm.MaxWorkers
-		}
-		if d.Budget == nil && cfg.Swarm.BudgetUSD > 0 && !h.base.NoBudget {
-			b := cfg.Swarm.BudgetUSD
-			d.Budget = &b
-		}
 		d.CompactAtDefault = session.CompactAtPercent(cfg.Cache)
-		d.Mailman = cfg.Swarm.Mailman
+		pol = session.AgentPolicy(cfg.Agents)
 	}
-	if d.Isolation == "" && h.d.Workers > 0 {
-		d.Isolation = defaultIsolation(context.Background(), h.d.Cwd, false)
-	}
-	if d.Isolation == "" {
-		d.Isolation = config.IsolationNone
-	}
-	if h.d.Mailman != nil {
-		d.Mailman = *h.d.Mailman
+	ap := wirePolicyOf(h.d.Agents.Apply(pol))
+	d.Agents = &ap
+	if d.Mode == "" && cfg != nil {
+		d.Mode = cfg.Permissions.Mode // the default of Settings › Defaults (permissions.mode)
 	}
 	if d.Mode == "" {
 		d.Mode = "default"
 	}
 	return d
-}
-
-// defaultIsolation is the isolation a team gets in dir when nobody chose one (not the request, the server's --isolation or the
-// configuration): worktree when dir is the root of a git repository with a commit, or a folder that the request makes one (newRepo,
-// which starts it with a commit); "" otherwise, which leaves the session's own default (none). Each writer of a team then works in a
-// tree of its own and its work reaches the checkout through the verifying merge queue, which a team sharing one tree does not have.
-func defaultIsolation(ctx context.Context, dir string, newRepo bool) string {
-	if newRepo {
-		return config.IsolationWorktree
-	}
-	if dirs.Inspect(dir).Git != "repo" {
-		return ""
-	}
-	ctx, cancel := context.WithTimeout(ctx, repoProbeTimeout)
-	defer cancel()
-	if p := session.ProbeRepo(ctx, dir); p.Probed && !p.Bare && p.HasCommits {
-		return config.IsolationWorktree
-	}
-	return ""
 }
 
 // ---- trust step of a new session ---------------------------------------------------------------------------------------------

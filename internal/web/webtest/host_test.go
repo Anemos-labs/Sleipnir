@@ -82,7 +82,7 @@ func TestTheShopHostIsASeamHost(t *testing.T) {
 	if qs := h.Questions(); len(qs) != 1 || qs[0].Tab != TabID || qs[0].Q.ID != ShopQuestion().ID || qs[0].T0 != 33 {
 		t.Errorf("host questions = %+v", qs)
 	}
-	if m := snap.Meta; m.Mode == nil || *m.Mode != "default" || m.Swarm == nil || *m.Swarm != 8 || m.Queued == nil || m.Rules == nil || len(*m.Rules) != 2 || m.Running == nil || !*m.Running {
+	if m := snap.Meta; m.Mode == nil || *m.Mode != "default" || m.Agents == nil || len(m.Agents.Models) != 2 || m.Queued == nil || m.Rules == nil || len(*m.Rules) != 2 || m.Running == nil || !*m.Running {
 		t.Errorf("meta = %+v", m)
 	}
 	if ps := h.Projects(ctx); len(ps) != 3 || !ps[0].Default || ps[0].Dir != Cwd {
@@ -214,11 +214,14 @@ func TestSettingsAreAcknowledgedAndRefusedWithTheErrorCodes(t *testing.T) {
 	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "heimdallm/x"}); err != nil || *meta().Model != "heimdallm/x" || !strings.Contains(lastSys(), "the prompt cache starts over") {
 		t.Errorf("model: %v %q", err, lastSys())
 	}
-	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "backend", Role: "scout"}); code(err) != "model" || status(err) != 422 {
+	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "backend", Role: "judge"}); code(err) != "model" || status(err) != 422 {
 		t.Errorf("bad model: %v", err)
 	}
-	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "heimdallm/small", Role: "scout"}); err != nil || (*meta().RoleModels)["scout"] != "heimdallm/small" {
+	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "heimdallm/small", Role: "judge"}); err != nil || (*meta().RoleModels)["judge"] != "heimdallm/small" {
 		t.Errorf("role model: %v %+v", err, meta().RoleModels)
+	}
+	if err := tab.SetModel(ctx, wire.ModelRequest{Ref: "heimdallm/small", Role: "scout"}); code(err) != "role" || status(err) != 422 {
+		t.Errorf("a role of no session: %v", err)
 	}
 	if res, err := tab.SetEffort(ctx, wire.EffortRequest{Level: "high"}); err != nil || res.Applied != "high" || *meta().Effort != "high" {
 		t.Errorf("effort: %+v %v", res, err)
@@ -235,12 +238,14 @@ func TestSettingsAreAcknowledgedAndRefusedWithTheErrorCodes(t *testing.T) {
 	if err := tab.SetBudget(ctx, wire.BudgetRequest{USD: -1}); code(err) != "bad_budget" {
 		t.Errorf("bad budget: %v", err)
 	}
-	iso, bad := "worktree", "docker"
-	if err := tab.StageLaunch(ctx, wire.LaunchPatch{Isolation: &iso}); err != nil || *meta().Isolation != "worktree" || !strings.Contains(lastSys(), "applies when the team starts again") {
+	policy := wire.AgentPolicy{Models: []wire.AgentModel{{Model: "acme/small", Work: []string{"research"}}}, MaxDepth: 1}
+	if err := tab.StageLaunch(ctx, wire.LaunchPatch{Agents: &policy}); err != nil || meta().Agents == nil || meta().Agents.MaxDepth != 1 ||
+		!strings.Contains(lastSys(), "applies when the session starts again") {
 		t.Errorf("launch: %v %q", err, lastSys())
 	}
-	if err := tab.StageLaunch(ctx, wire.LaunchPatch{Isolation: &bad}); code(err) != "bad_isolation" {
-		t.Errorf("bad isolation: %v", err)
+	bad := wire.AgentPolicy{Models: []wire.AgentModel{{Model: "nonsense"}}}
+	if err := tab.StageLaunch(ctx, wire.LaunchPatch{Agents: &bad}); code(err) != "bad_flags" {
+		t.Errorf("a bad policy: %v", err)
 	}
 	if err := tab.Compact(ctx, wire.CompactRequest{}); err != nil || !strings.Contains(strings.Join(kindsOf(t, tab, 0), " "), "compact") {
 		t.Errorf("compact: %v", err)
@@ -391,8 +396,7 @@ func TestQuestionsHaveAQuietPeriodAndSingleUseAnswers(t *testing.T) {
 func TestRestartsStartAGenerationAndPublishIt(t *testing.T) {
 	h := NewShopHost()
 	tab := h.FakeTab(TabID)
-	two := 2
-	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "swarm", Swarm: &two}); err != nil {
+	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	s := tab.Summary()
@@ -400,8 +404,8 @@ func TestRestartsStartAGenerationAndPublishIt(t *testing.T) {
 		t.Errorf("summary after a fresh restart: %+v", s)
 	}
 	snap, _ := tab.Snapshot(ctx)
-	if len(snap.Roster) != 3 || *snap.Meta.Swarm != 2 || len(snap.Questions) != 0 {
-		t.Errorf("snapshot after: roster %d swarm %v questions %d", len(snap.Roster), snap.Meta.Swarm, len(snap.Questions))
+	if len(snap.Roster) != 1 || snap.Roster[0].ID != "main" || len(snap.Questions) != 0 {
+		t.Errorf("snapshot after: roster %+v questions %d", snap.Roster, len(snap.Questions))
 	}
 	if snap.Seq != 1 || len(snap.Events) != 1 {
 		t.Errorf("a fresh generation starts its journal again: seq %d events %d", snap.Seq, len(snap.Events))
@@ -421,7 +425,7 @@ func TestRestartsStartAGenerationAndPublishIt(t *testing.T) {
 		t.Errorf("carried restart: seq %d gen %d", snap2.Seq, snap2.Gen)
 	}
 	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "swarm"}); code(err) != "bad_flags" {
-		t.Errorf("swarm without a count: %v", err)
+		t.Errorf("the removed team kind: %v", err)
 	}
 	if err := tab.Restart(ctx, wire.RestartRequest{Kind: "explode"}); code(err) != "bad_flags" {
 		t.Errorf("unknown kind: %v", err)
@@ -502,7 +506,7 @@ func TestSessionAccessOfAFakeTab(t *testing.T) {
 		t.Errorf("Exclusive while idle: %v ran %v", err, ran)
 	}
 	n := len(it.Access().(*Tab).journal)
-	it.Access().Emit(&wire.Sys{Ch: "mgr", Glyph: "◇", Text: "checkpoint c02"})
+	it.Access().Emit(&wire.Sys{Ch: "main", Glyph: "◇", Text: "checkpoint c02"})
 	it.Access().Notify("rewound")
 	run := false
 	it.Access().Meta(wire.MetaPatch{Running: &run})

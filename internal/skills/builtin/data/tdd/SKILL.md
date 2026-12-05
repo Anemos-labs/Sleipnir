@@ -9,7 +9,7 @@ author: Adapted from Matt Pocock's tdd skill (github.com/mattpocock/skills) and 
 
 ## Seams first
 
-A seam is the public interface where a test observes behaviour without reaching inside: an exported function, a command line, an HTTP endpoint, a page. Before the first test, write down the seams you will test, with one line each on what a test there catches and what it misses. Prefer existing seams and the highest one that works; the fewer seams, the better. In a team, the seams come from the accepted agreement; when it names none, put yours in your task result. Test only at those seams.
+A seam is the public interface where a test observes behaviour without reaching inside: an exported function, a command line, an HTTP endpoint, a page. Before the first test, write down the seams you will test, with one line each on what a test there catches and what it misses. Prefer existing seams and the highest one that works; the fewer seams, the better. As a child agent, the seams come from your brief; when it names none, put yours in your report. Test only at those seams.
 
 ## The loop
 

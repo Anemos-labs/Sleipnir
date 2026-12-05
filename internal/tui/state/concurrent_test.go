@@ -40,7 +40,7 @@ func (r *reader) run(t *testing.T, st *State, id int, start <-chan struct{}, sto
 			sn = &Snapshot{Agents: st.Agents(), Stats: st.Stats(), Seq: st.LastSeq(), Now: st.Clock()}
 			_ = st.Main()
 			_ = st.TTLRemaining(st.Clock())
-			sn.Board = st.Snapshot().Board
+			sn.Goal = st.Snapshot().Goal
 		}
 		if sn.Seq < lastSeq || sn.Stats.Events < lastEvents {
 			t.Errorf("reader %d: time went backwards: seq %d after %d, %d events after %d", id, sn.Seq, lastSeq, sn.Stats.Events, lastEvents)
@@ -61,10 +61,6 @@ func (r *reader) run(t *testing.T, st *State, id int, start <-chan struct{}, sto
 		}
 		if exactTokens && id%3 != 2 && sum != sn.Totals.Tokens {
 			t.Errorf("reader %d: the agents' tokens %+v are not the total %+v", id, sum, sn.Totals.Tokens)
-			return
-		}
-		if c := sn.Board.Counts; len(sn.Board.Tasks) != c.Todo+c.Running+c.Verifying+c.Merged+c.Failed {
-			t.Errorf("reader %d: %d tasks in the columns %+v", id, len(sn.Board.Tasks), c)
 			return
 		}
 		scribble(sn)
@@ -91,46 +87,16 @@ func scribble(sn *Snapshot) {
 		for j := range a.Anomalies {
 			a.Anomalies[j].Kind = "scribble"
 		}
-		for j := range a.Leases {
-			a.Leases[j] = "scribble"
-		}
-		for j := range a.Scope {
-			a.Scope[j] = "scribble"
+		if a.Merge != nil {
+			for j := range a.Merge.Applied {
+				a.Merge.Applied[j] = "scribble"
+			}
+			a.Merge.Into = "scribble"
 		}
 		a.Stack.SystemHashes = append(a.Stack.SystemHashes[:0], "scribble")
 	}
 	for i := range sn.Feed {
 		sn.Feed[i].Text = "scribble"
-	}
-	for i := range sn.Board.Tasks {
-		sn.Board.Tasks[i].Title = "scribble"
-		for j := range sn.Board.Tasks[i].Files {
-			sn.Board.Tasks[i].Files[j] = "scribble"
-		}
-		for j := range sn.Board.Tasks[i].Deps {
-			sn.Board.Tasks[i].Deps[j] = "scribble"
-		}
-	}
-	for i := range sn.Board.Alerts {
-		sn.Board.Alerts[i].Text = "scribble"
-	}
-	for i := range sn.Mail.Recent {
-		sn.Mail.Recent[i].Summary = "scribble"
-		for j := range sn.Mail.Recent[i].Origins {
-			sn.Mail.Recent[i].Origins[j] = "scribble"
-		}
-	}
-	for i := range sn.Merge.Recent {
-		sn.Merge.Recent[i].Reason = "scribble"
-		for j := range sn.Merge.Recent[i].Files {
-			sn.Merge.Recent[i].Files[j] = "scribble"
-		}
-	}
-	for i := range sn.Merge.Waiting {
-		sn.Merge.Waiting[i].Reason = "scribble"
-	}
-	for i := range sn.Leases.Held {
-		sn.Leases.Held[i].Path = "scribble"
 	}
 	for i := range sn.Perms.Pending {
 		sn.Perms.Pending[i].Summary = "scribble"
@@ -161,14 +127,6 @@ func scribble(sn *Snapshot) {
 	}
 	for i := range sn.Models {
 		sn.Models[i].ID = "scribble"
-	}
-	for i := range sn.Activity.Rows {
-		for j := range sn.Activity.Rows[i].Levels {
-			sn.Activity.Rows[i].Levels[j] = 8
-		}
-		for j := range sn.Activity.Rows[i].Marks {
-			sn.Activity.Rows[i].Marks[j] = 15
-		}
 	}
 	for k := range sn.Stats.UnknownTypes {
 		sn.Stats.UnknownTypes[k] = -1
@@ -247,7 +205,7 @@ func TestSnapshotsAreSafeWhileTheStateFolds(t *testing.T) {
 	t.Run("the recorded demo", func(t *testing.T) {
 		foldWhileRead(t, statetest.DemoEvents(), 4, 40, true)
 	})
-	t.Run("the hand built swarm", func(t *testing.T) {
+	t.Run("the hand built tree", func(t *testing.T) {
 		foldWhileRead(t, handBuiltSession(), 3, 40, false)
 	})
 	t.Run("a long generated log that fills every ring", func(t *testing.T) {

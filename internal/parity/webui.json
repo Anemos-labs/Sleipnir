@@ -3,28 +3,18 @@
  "specGeneratedFrom": "docs/CLI.md",
  "views": [
   {
-   "name": "board",
-   "title": "Board",
-   "nav": true
-  },
-  {
    "name": "cache",
    "title": "Cache",
    "nav": true
   },
   {
-   "name": "cockpit",
-   "title": "Cockpit",
-   "nav": true
+   "name": "chat",
+   "title": "Conversation",
+   "nav": false
   },
   {
    "name": "doctor",
    "title": "Doctor",
-   "nav": true
-  },
-  {
-   "name": "mail",
-   "title": "Mail",
    "nav": true
   },
   {
@@ -40,11 +30,6 @@
   {
    "name": "plugins",
    "title": "Plugins",
-   "nav": true
-  },
-  {
-   "name": "replay",
-   "title": "Replay",
    "nav": true
   },
   {
@@ -79,7 +64,7 @@
   },
   {
    "name": "tools",
-   "title": "Tools",
+   "title": "Commands",
    "nav": true
   },
   {
@@ -90,139 +75,11 @@
  ],
  "nav": [
   {
-   "id": "radio",
-   "view": null,
+   "id": "chat",
+   "view": "chat",
    "tab": null,
-   "label": "Talk to manager",
-   "key": "r",
-   "radio": true
-  },
-  {
-   "id": "cockpit",
-   "view": "cockpit",
-   "tab": null,
-   "label": "Cockpit",
-   "key": "c",
-   "radio": false
-  },
-  {
-   "id": "board",
-   "view": "board",
-   "tab": null,
-   "label": "Board",
-   "key": "b",
-   "radio": false
-  },
-  {
-   "id": "changes",
-   "view": "workspace",
-   "tab": "changes",
-   "label": "Changes",
-   "key": "h",
-   "radio": false
-  },
-  {
-   "id": "files",
-   "view": "workspace",
-   "tab": "files",
-   "label": "Files",
-   "key": "f",
-   "radio": false
-  },
-  {
-   "id": "research",
-   "view": "research",
-   "tab": null,
-   "label": "Research",
-   "key": "w",
-   "radio": false
-  },
-  {
-   "id": "scan",
-   "view": "scan",
-   "tab": null,
-   "label": "Deep scan",
-   "key": "d",
-   "radio": false
-  },
-  {
-   "id": "pentest",
-   "view": "pentest",
-   "tab": null,
-   "label": "Pentest",
-   "key": "n",
-   "radio": false
-  },
-  {
-   "id": "checkpoints",
-   "view": "workspace",
-   "tab": "checkpoints",
-   "label": "Checkpoints",
-   "key": "k",
-   "radio": false
-  },
-  {
-   "id": "merge",
-   "view": "workspace",
-   "tab": "merge",
-   "label": "Merge",
-   "key": "q",
-   "radio": false
-  },
-  {
-   "id": "mail",
-   "view": "mail",
-   "tab": null,
-   "label": "Mail",
-   "key": "m",
-   "radio": false
-  },
-  {
-   "id": "cache",
-   "view": "cache",
-   "tab": null,
-   "label": "Cache",
-   "key": "a",
-   "radio": false
-  },
-  {
-   "id": "replay",
-   "view": "replay",
-   "tab": null,
-   "label": "Replay",
-   "key": "p",
-   "radio": false
-  },
-  {
-   "id": "sessions",
-   "view": "sessions",
-   "tab": null,
-   "label": "Sessions",
-   "key": "s",
-   "radio": false
-  },
-  {
-   "id": "schedule",
-   "view": "schedule",
-   "tab": null,
-   "label": "Schedule",
-   "key": "j",
-   "radio": false
-  },
-  {
-   "id": "memory",
-   "view": "memory",
-   "tab": null,
-   "label": "Memory",
-   "key": "y",
-   "radio": false
-  },
-  {
-   "id": "plugins",
-   "view": "plugins",
-   "tab": null,
-   "label": "Plugins",
-   "key": "u",
+   "label": "Conversation",
+   "key": "",
    "radio": false
   },
   {
@@ -230,15 +87,111 @@
    "view": "settings",
    "tab": null,
    "label": "Settings",
-   "key": "e",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "plugins",
+   "view": "plugins",
+   "tab": null,
+   "label": "Plugins",
+   "key": "",
    "radio": false
   },
   {
    "id": "tools",
    "view": "tools",
    "tab": null,
-   "label": "Tools",
-   "key": "t",
+   "label": "Commands",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "memory",
+   "view": "memory",
+   "tab": null,
+   "label": "Memory",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "research",
+   "view": "research",
+   "tab": null,
+   "label": "Research",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "scan",
+   "view": "scan",
+   "tab": null,
+   "label": "Deep scan",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "pentest",
+   "view": "pentest",
+   "tab": null,
+   "label": "Pentest",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "schedule",
+   "view": "schedule",
+   "tab": null,
+   "label": "Schedule",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "cache",
+   "view": "cache",
+   "tab": null,
+   "label": "Cache",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "agents",
+   "view": null,
+   "tab": null,
+   "label": "Agents",
+   "key": "ctrl+g",
+   "radio": true
+  },
+  {
+   "id": "changes",
+   "view": "workspace",
+   "tab": "changes",
+   "label": "Changes",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "files",
+   "view": "workspace",
+   "tab": "files",
+   "label": "Files",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "checkpoints",
+   "view": "workspace",
+   "tab": "checkpoints",
+   "label": "Checkpoints",
+   "key": "",
+   "radio": false
+  },
+  {
+   "id": "browser",
+   "view": "workspace",
+   "tab": "browser",
+   "label": "Browser",
+   "key": "",
    "radio": false
   }
  ],
@@ -384,7 +337,7 @@
    "kind": "slash",
    "live": true,
    "effects": [
-    "settings:models"
+    "act:favModel"
    ]
   },
   {
@@ -487,7 +440,16 @@
    ]
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
+   "name": "/agents",
+   "kind": "slash",
+   "live": true,
+   "effects": [
+    "panel:agents"
+   ]
+  },
+  {
+   "group": "agents, and the program",
    "name": "/roles",
    "kind": "slash",
    "live": true,
@@ -496,32 +458,16 @@
    ]
   },
   {
-   "group": "a team, and the program",
-   "name": "/swarm",
-   "kind": "slash",
-   "live": true,
-   "effects": [
-    "settings:run"
-   ]
-  },
-  {
-   "group": "a team, and the program",
-   "name": "/team",
-   "kind": "slash",
-   "live": true,
-   "effects": []
-  },
-  {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/restart",
    "kind": "slash",
    "live": true,
    "effects": [
-    "settings:run"
+    "settings:agents"
    ]
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/plugins",
    "kind": "slash",
    "live": true,
@@ -530,23 +476,14 @@
    ]
   },
   {
-   "group": "a team, and the program",
-   "name": "/agents",
-   "kind": "slash",
-   "live": true,
-   "effects": [
-    "view:cockpit"
-   ]
-  },
-  {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/steer",
    "kind": "slash",
    "live": true,
    "effects": []
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/queue",
    "kind": "slash",
    "live": true,
@@ -555,7 +492,7 @@
    ]
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/verbose",
    "kind": "slash",
    "live": true,
@@ -564,7 +501,7 @@
    ]
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/anim",
    "kind": "slash",
    "live": true,
@@ -573,14 +510,23 @@
    ]
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
    "name": "/jobs",
    "kind": "slash",
    "live": true,
    "effects": []
   },
   {
-   "group": "a team, and the program",
+   "group": "agents, and the program",
+   "name": "/browser",
+   "kind": "slash",
+   "live": true,
+   "effects": [
+    "panel:browser"
+   ]
+  },
+  {
+   "group": "agents, and the program",
    "name": "/cwd",
    "kind": "slash",
    "live": true,
@@ -598,6 +544,15 @@
     "act:command",
     "card:local",
     "page-state"
+   ]
+  },
+  {
+   "group": "what the model knows",
+   "name": "/memory",
+   "kind": "slash",
+   "live": false,
+   "effects": [
+    "act:command"
    ]
   },
   {
@@ -629,47 +584,11 @@
   },
   {
    "group": "go to",
-   "name": "Cockpit",
-   "kind": "view",
-   "live": true,
-   "effects": [
-    "view:cockpit"
-   ]
-  },
-  {
-   "group": "go to",
    "name": "Cache",
    "kind": "view",
    "live": true,
    "effects": [
     "view:cache"
-   ]
-  },
-  {
-   "group": "go to",
-   "name": "Mail",
-   "kind": "view",
-   "live": true,
-   "effects": [
-    "view:mail"
-   ]
-  },
-  {
-   "group": "go to",
-   "name": "Board",
-   "kind": "view",
-   "live": true,
-   "effects": [
-    "view:board"
-   ]
-  },
-  {
-   "group": "go to",
-   "name": "Replay",
-   "kind": "view",
-   "live": true,
-   "effects": [
-    "view:replay"
    ]
   },
   {
@@ -692,7 +611,7 @@
   },
   {
    "group": "go to",
-   "name": "Tools",
+   "name": "Commands",
    "kind": "view",
    "live": true,
    "effects": [
@@ -773,11 +692,20 @@
   },
   {
    "group": "go to",
-   "name": "Files",
+   "name": "Agents",
    "kind": "action",
    "live": true,
    "effects": [
-    "nav:files"
+    "nav:agents"
+   ]
+  },
+  {
+   "group": "go to",
+   "name": "Browser",
+   "kind": "action",
+   "live": true,
+   "effects": [
+    "nav:browser"
    ]
   },
   {
@@ -791,6 +719,15 @@
   },
   {
    "group": "go to",
+   "name": "Files",
+   "kind": "action",
+   "live": true,
+   "effects": [
+    "nav:files"
+   ]
+  },
+  {
+   "group": "go to",
    "name": "Checkpoints",
    "kind": "action",
    "live": true,
@@ -799,17 +736,8 @@
    ]
   },
   {
-   "group": "go to",
-   "name": "Merge",
-   "kind": "action",
-   "live": true,
-   "effects": [
-    "nav:merge"
-   ]
-  },
-  {
    "group": "settings",
-   "name": "Settings › Models & roles",
+   "name": "Settings › Models",
    "kind": "action",
    "live": true,
    "effects": [
@@ -818,11 +746,11 @@
   },
   {
    "group": "settings",
-   "name": "Settings › Team & run",
+   "name": "Settings › Agents",
    "kind": "action",
    "live": true,
    "effects": [
-    "settings:run"
+    "settings:agents"
    ]
   },
   {
@@ -881,11 +809,11 @@
   },
   {
    "group": "go to",
-   "name": "Radio",
+   "name": "Conversation",
    "kind": "action",
    "live": true,
    "effects": [
-    "rail:focus"
+    "nav:chat"
    ]
   },
   {
@@ -943,31 +871,12 @@
    ]
   },
   {
-   "group": "sessions",
-   "name": "Team…",
-   "kind": "action",
-   "live": true,
-   "effects": [
-    "settings:run"
-   ]
-  },
-  {
    "group": "help",
-   "name": "Take the tour",
+   "name": "Help and keys",
    "kind": "action",
    "live": true,
    "effects": [
-    "tour"
-   ]
-  },
-  {
-   "group": "help",
-   "name": "Customise the Cockpit",
-   "kind": "action",
-   "live": true,
-   "effects": [
-    "dash:unlock",
-    "view:cockpit"
+    "sheet:help"
    ]
   },
   {
@@ -1345,7 +1254,7 @@
    "kind": "program",
    "live": true,
    "effects": [
-    "view:replay"
+    "view:sessions"
    ]
   },
   {
@@ -1647,6 +1556,24 @@
   },
   {
    "group": "the program (sleipnir ...)",
+   "name": "sleipnir schedule pause",
+   "kind": "program",
+   "live": true,
+   "effects": [
+    "runner:schedule pause"
+   ]
+  },
+  {
+   "group": "the program (sleipnir ...)",
+   "name": "sleipnir schedule resume",
+   "kind": "program",
+   "live": true,
+   "effects": [
+    "runner:schedule resume"
+   ]
+  },
+  {
+   "group": "the program (sleipnir ...)",
    "name": "sleipnir schedule rm",
    "kind": "program",
    "live": true,
@@ -1697,15 +1624,6 @@
    "live": true,
    "effects": [
     "runner:storage clean"
-   ]
-  },
-  {
-   "group": "the program (sleipnir ...)",
-   "name": "sleipnir swarm",
-   "kind": "program",
-   "live": true,
-   "effects": [
-    "runner:swarm"
    ]
   },
   {
@@ -1777,7 +1695,7 @@
    "kind": "program",
    "live": true,
    "effects": [
-    "view:cockpit"
+    "view:sessions"
    ]
   },
   {
@@ -1794,13 +1712,17 @@
   "handlers": {
    "/agents": [
     "act:command",
-    "view:cockpit"
+    "panel:agents"
    ],
    "/allow": [
     "act:allowRule"
    ],
    "/anim": [
     "act:setMotion"
+   ],
+   "/browser": [
+    "act:command",
+    "panel:browser"
    ],
    "/budget": [
     "act:setBudget",
@@ -1834,8 +1756,7 @@
     "closeSession"
    ],
    "/fav": [
-    "act:favModel",
-    "settings:models"
+    "act:favModel"
    ],
    "/goal": [
     "act:pauseGoal",
@@ -1887,7 +1808,7 @@
    ],
    "/restart": [
     "confirm",
-    "settings:run"
+    "settings:agents"
    ],
    "/resume": [
     "act:resumeSession",
@@ -1917,13 +1838,6 @@
    "/steer": [
     "act:steer"
    ],
-   "/swarm": [
-    "confirm",
-    "settings:run"
-   ],
-   "/team": [
-    "act:command"
-   ],
    "/trust": [
     "settings:permissions"
    ],
@@ -1935,6 +1849,7 @@
    "/agents",
    "/allow",
    "/anim",
+   "/browser",
    "/budget",
    "/clear",
    "/compact",
@@ -1951,6 +1866,7 @@
    "/jobs",
    "/login",
    "/mcp",
+   "/memory",
    "/mode",
    "/model",
    "/new",
@@ -1971,8 +1887,6 @@
    "/stats",
    "/status",
    "/steer",
-   "/swarm",
-   "/team",
    "/trust",
    "/verbose"
   ]
@@ -1980,16 +1894,12 @@
  "settings": [
   {
    "id": "models",
-   "title": "Models & roles",
+   "title": "Models",
    "group": "session",
-   "summary": "Choose the model the manager and each role run on, and how hard they think.",
+   "summary": "Choose the model the session runs on, the models of its service roles, and how hard they think.",
    "controls": [
     {
      "id": "cli*",
-     "scope": "view"
-    },
-    {
-     "id": "do:open-plugins",
      "scope": "view"
     },
     {
@@ -2037,6 +1947,13 @@
      "note": "reasoning effort of the session (/effort); no configuration key"
     },
     {
+     "id": "seg:semmem",
+     "scope": "config",
+     "keys": [
+      "memory.semantic"
+     ]
+    },
+    {
      "id": "sel:maxo",
      "scope": "view"
     },
@@ -2053,133 +1970,12 @@
      "scope": "view"
     },
     {
-     "id": "tall*",
-     "scope": "flag",
-     "flag": "role-model",
-     "note": "the team, slot by slot (--role-model given once per slot)"
-    },
-    {
-     "id": "tcount*",
-     "scope": "flag",
-     "flag": "swarm"
-    },
-    {
-     "id": "tslot*",
-     "scope": "flag",
-     "flag": "role-model",
-     "note": "the team, slot by slot (--role-model given once per slot)"
-    },
-    {
      "id": "use*",
      "scope": "config",
      "keys": [
       "models.default",
       "models.roles.*"
      ]
-    }
-   ]
-  },
-  {
-   "id": "run",
-   "title": "Team & run",
-   "group": "session",
-   "summary": "How many workers the team has and how they work: separate checkouts, the check before a merge, the helpers.",
-   "controls": [
-    {
-     "id": "cli*",
-     "scope": "view"
-    },
-    {
-     "id": "do:apply",
-     "scope": "flag",
-     "flag": "swarm"
-    },
-    {
-     "id": "do:copycli",
-     "scope": "view"
-    },
-    {
-     "id": "do:open-plugins",
-     "scope": "view"
-    },
-    {
-     "id": "do:teams",
-     "scope": "state",
-     "note": "the saved teams (.sleipnir/teams and ~/.sleipnir/teams through /api/teams), not configuration"
-    },
-    {
-     "id": "do:verify",
-     "scope": "flag",
-     "flag": "verify"
-    },
-    {
-     "id": "flag:autoDocs",
-     "scope": "config",
-     "keys": [
-      "swarm.auto_docs"
-     ],
-     "flag": "auto-docs"
-    },
-    {
-     "id": "flag:commit",
-     "scope": "flag",
-     "flag": "commit"
-    },
-    {
-     "id": "flag:mailman",
-     "scope": "config",
-     "keys": [
-      "swarm.mailman"
-     ],
-     "flag": "mailman"
-    },
-    {
-     "id": "flag:managerApproves",
-     "scope": "config",
-     "keys": [
-      "permissions.manager_approves"
-     ],
-     "flag": "manager-approves"
-    },
-    {
-     "id": "flag:noMcp",
-     "scope": "flag",
-     "flag": "no-mcp"
-    },
-    {
-     "id": "flag:trustProject",
-     "scope": "flag",
-     "flag": "trust-project"
-    },
-    {
-     "id": "id:rv",
-     "scope": "flag",
-     "flag": "verify"
-    },
-    {
-     "id": "seg:isolation",
-     "scope": "config",
-     "keys": [
-      "swarm.isolation"
-     ],
-     "flag": "isolation"
-    },
-    {
-     "id": "tall*",
-     "scope": "flag",
-     "flag": "role-model",
-     "note": "the team, slot by slot (--role-model given once per slot)"
-    },
-    {
-     "id": "tcount*",
-     "scope": "flag",
-     "flag": "swarm"
-    },
-    {
-     "id": "tslot*",
-     "scope": "flag",
-     "flag": "role-model",
-     "note": "the team, slot by slot (--role-model given once per slot)"
     }
    ]
   },
@@ -2191,24 +1987,18 @@
    "controls": [
     {
      "id": "do:budget",
-     "scope": "config",
-     "keys": [
-      "swarm.budget_usd"
-     ]
+     "scope": "state",
+     "note": "the running session's budget (/budget, POST .../budget), applied at once; no configuration key"
     },
     {
      "id": "do:budget-off",
-     "scope": "config",
-     "keys": [
-      "swarm.budget_usd"
-     ]
+     "scope": "state",
+     "note": "the running session's budget (/budget, POST .../budget), applied at once; no configuration key"
     },
     {
      "id": "id:bIn",
-     "scope": "config",
-     "keys": [
-      "swarm.budget_usd"
-     ]
+     "scope": "state",
+     "note": "the running session's budget (/budget, POST .../budget), applied at once; no configuration key"
     }
    ]
   },
@@ -2262,6 +2052,11 @@
     {
      "id": "do:try",
      "scope": "view"
+    },
+    {
+     "id": "flag:trustProject",
+     "scope": "flag",
+     "flag": "trust-project"
     },
     {
      "id": "id:ruleEff",
@@ -2320,9 +2115,153 @@
      ]
     },
     {
+     "id": "seg:sessgit",
+     "scope": "flag",
+     "flag": "git"
+    },
+    {
      "id": "trust*",
      "scope": "state",
      "note": "the trust ledger (a file of its own), not configuration"
+    }
+   ]
+  },
+  {
+   "id": "defaults",
+   "title": "Defaults",
+   "group": "shared",
+   "summary": "What every new session starts with: its model, its permission mode and its GitHub access. New session starts from these.",
+   "controls": [
+    {
+     "id": "id:defModel",
+     "scope": "config",
+     "keys": [
+      "models.default"
+     ]
+    },
+    {
+     "id": "seg:defmode",
+     "scope": "config",
+     "keys": [
+      "permissions.mode"
+     ]
+    },
+    {
+     "id": "seg:gitmode",
+     "scope": "config",
+     "keys": [
+      "permissions.git"
+     ],
+     "flag": "git"
+    }
+   ]
+  },
+  {
+   "id": "agents",
+   "title": "Agents",
+   "group": "shared",
+   "summary": "Which models child agents may run on, for which kinds of work, and how large the agent tree may grow.",
+   "controls": [
+    {
+     "id": "cli*",
+     "scope": "view"
+    },
+    {
+     "id": "do:ag-add",
+     "scope": "config",
+     "keys": [
+      "agents.models"
+     ],
+     "flag": "agent-model"
+    },
+    {
+     "id": "do:agents-restart",
+     "scope": "view"
+    },
+    {
+     "id": "do:agents-revert",
+     "scope": "config",
+     "keys": [
+      "agents.models"
+     ],
+     "flag": "agent-model"
+    },
+    {
+     "id": "do:agents-save",
+     "scope": "config",
+     "keys": [
+      "agents.models"
+     ],
+     "flag": "agent-model"
+    },
+    {
+     "id": "do:agents-stage",
+     "scope": "state",
+     "note": "the delegation policy of the session's next start (PATCH .../launch), not configuration"
+    },
+    {
+     "id": "do:agx-add",
+     "scope": "config",
+     "keys": [
+      "agents.models"
+     ],
+     "flag": "agent-model"
+    },
+    {
+     "id": "do:agx-reg",
+     "scope": "config",
+     "keys": [
+      "agents.models"
+     ],
+     "flag": "agent-model"
+    },
+    {
+     "id": "id:agOff",
+     "scope": "config",
+     "keys": [
+      "agents.off"
+     ],
+     "flag": "no-agents"
+    },
+    {
+     "id": "id:agc-maxChildren",
+     "scope": "config",
+     "keys": [
+      "agents.max_total",
+      "agents.max_children"
+     ]
+    },
+    {
+     "id": "id:agc-maxConcurrent",
+     "scope": "config",
+     "keys": [
+      "agents.max_concurrent"
+     ],
+     "flag": "agents-max"
+    },
+    {
+     "id": "id:agc-maxDepth",
+     "scope": "config",
+     "keys": [
+      "agents.max_depth"
+     ],
+     "flag": "agents-depth"
+    },
+    {
+     "id": "id:agc-maxTotal",
+     "scope": "config",
+     "keys": [
+      "agents.max_total",
+      "agents.max_children"
+     ]
+    },
+    {
+     "id": "seg:agreview",
+     "scope": "config",
+     "keys": [
+      "agents.review"
+     ],
+     "flag": "review"
     }
    ]
   },
@@ -2335,6 +2274,11 @@
     {
      "id": "cli*",
      "scope": "view"
+    },
+    {
+     "id": "flag:noMcp",
+     "scope": "flag",
+     "flag": "no-mcp"
     },
     {
      "id": "mcp:approve",
@@ -2407,50 +2351,11 @@
    "id": "look",
    "title": "Appearance",
    "group": "browser",
-   "summary": "How this page moves and is laid out, its notifications and its keys.",
+   "summary": "The colour theme, how this page moves, its notifications and its keys.",
    "controls": [
     {
-     "id": "do:chrome-menu",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:dash-edit",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:dash-reset",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:layout-export",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:layout-import",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:layout-reset-all",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
-    },
-    {
-     "id": "do:railreset",
+     "id": "id:lookTheme",
      "scope": "browser"
-    },
-    {
-     "id": "do:tour",
-     "scope": "view"
-    },
-    {
-     "id": "id:layoutFile",
-     "scope": "state",
-     "note": "the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration"
     },
     {
      "id": "id:notifySec",
@@ -2470,15 +2375,7 @@
      "scope": "browser"
     },
     {
-     "id": "seg:navmode",
-     "scope": "browser"
-    },
-    {
      "id": "seg:notify",
-     "scope": "browser"
-    },
-    {
-     "id": "seg:radiomode",
      "scope": "browser"
     },
     {
@@ -2492,61 +2389,61 @@
  "newSession": {
   "title": "New session",
   "labels": [
+   "what it is",
    "name",
    "folder (--cwd)",
    "model (--model)",
-   "team (--swarm, --role-model, --team)",
-   "isolation",
-   "verify tasks with (--verify)",
-   "team options",
-   "when you are away (--manager-answers-after, --manager-answers-up-to)",
+   "child agents (--agents-max, --agents-depth, --agent-model, --no-agents)",
+   "at once ",
+   "depth ",
+   "first goal (optional)",
+   "mode (--mode)",
+   "GitHub access (--git)",
    "pre-approve actions (--allow)",
+   "budget (--budget-usd)",
    "trust, tools and memory",
    "lesson memory (--role-model embedder=…)",
    "sandbox (--sandbox)",
-   "budget (--budget-usd)",
-   "compaction at (--compact-at)",
-   "first goal (optional)",
-   "mode (--mode)"
+   "compaction at (--compact-at)"
   ],
   "checkboxes": [
-   "commit --commit",
-   "mailman --mailman",
-   "autoDocs auto-docs (--auto-docs)",
-   "managerApproves manager answers routine questions (--manager-approves)",
-   "trustProject --trust-project",
-   "noMcp --no-mcp",
-   "noMemory --no-memory",
-   "sandboxNetwork --sandbox-network"
+   "trustProject Trust the project --trust-project",
+   "noMcp No tool servers --no-mcp",
+   "noMemory No global memory --no-memory",
+   "sandboxNetwork Network in the sandbox --sandbox-network"
   ],
   "controlFlags": [
+   "agent-model",
+   "agents-depth",
+   "agents-max",
    "allow",
-   "auto-docs",
    "budget-usd",
-   "commit",
    "compact-at",
    "cwd",
-   "isolation",
-   "mailman",
-   "manager-answers-after",
-   "manager-answers-up-to",
-   "manager-approves",
+   "git",
    "mode",
    "model",
+   "no-agents",
    "no-mcp",
    "no-memory",
+   "review",
    "role-model",
    "sandbox",
    "sandbox-network",
-   "swarm",
-   "team",
-   "trust-project",
-   "verify"
+   "trust-project"
   ],
   "controlIds": [
    "nsAddRule",
+   "nsAgAdd",
+   "nsAgCustom",
+   "nsAgDepth",
+   "nsAgMax",
+   "nsAgRows",
+   "nsAgWhy",
+   "nsAgents",
    "nsBoxWhy",
    "nsBudget",
+   "nsChatGoal",
    "nsCli",
    "nsCompact",
    "nsCompactOut",
@@ -2556,12 +2453,17 @@
    "nsDirList",
    "nsDirState",
    "nsEmbedder",
+   "nsErr",
    "nsGit",
    "nsGitRow",
    "nsGoal",
+   "nsKindBox",
+   "nsKindOff",
+   "nsModeDesc",
    "nsModel",
    "nsModelHint",
    "nsModes",
+   "nsMore",
    "nsName",
    "nsProjects",
    "nsRule",
@@ -2572,87 +2474,66 @@
    "nsRules",
    "nsSandbox",
    "nsStart",
-   "nsSw",
-   "nsTeamErr",
-   "nsTeamRows",
-   "nsTeams",
-   "nsVerify",
-   "nsVerifyHints",
    "nsWarn"
   ],
-  "commandLine": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --swarm 8 --isolation worktree --verify v --commit --mailman --auto-docs=false --manager-approves=false --manager-answers-after 10m --manager-answers-up-to high --budget-usd 5 --compact-at 40 --role-model backend=a/w --allow tests --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
+  "commandLine": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --git fork --budget-usd 5 --compact-at 40 --role-model judge=a/w --allow tests --agents-max 4 --agents-depth 2 --agent-model a/w=test --review any --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
   "flags": [
+   "agent-model",
+   "agents-depth",
+   "agents-max",
    "allow",
-   "auto-docs",
    "budget-usd",
-   "commit",
    "compact-at",
    "cwd",
-   "isolation",
-   "mailman",
-   "manager-answers-after",
-   "manager-answers-up-to",
-   "manager-approves",
+   "git",
    "mode",
    "model",
+   "no-agents",
    "no-mcp",
    "no-memory",
    "resume",
+   "review",
    "role-model",
    "sandbox",
    "sandbox-network",
-   "swarm",
-   "team",
-   "trust-project",
-   "verify"
+   "trust-project"
   ],
-  "commandLineNamed": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --swarm 8 --team crew --isolation worktree --verify v --commit --mailman --auto-docs=false --manager-approves=false --manager-answers-after 10m --manager-answers-up-to high --budget-usd 5 --compact-at 40 --allow tests --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
-  "flagsMailmanOff": [
+  "commandLineNoAgents": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --git fork --budget-usd 5 --compact-at 40 --role-model judge=a/w --allow tests --no-agents --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
+  "flagsNoAgents": [
    "allow",
-   "auto-docs",
    "budget-usd",
-   "commit",
    "compact-at",
    "cwd",
-   "isolation",
-   "mailman",
-   "manager-answers-after",
-   "manager-answers-up-to",
-   "manager-approves",
+   "git",
    "mode",
    "model",
+   "no-agents",
    "no-mcp",
    "no-memory",
    "resume",
    "role-model",
    "sandbox",
    "sandbox-network",
-   "swarm",
-   "trust-project",
-   "verify"
+   "trust-project"
   ],
   "labelFlags": [
+   "agent-model",
+   "agents-depth",
+   "agents-max",
    "allow",
-   "auto-docs",
    "budget-usd",
-   "commit",
    "compact-at",
    "cwd",
-   "mailman",
-   "manager-answers-after",
-   "manager-answers-up-to",
-   "manager-approves",
+   "git",
    "mode",
    "model",
+   "no-agents",
    "no-mcp",
    "no-memory",
    "role-model",
    "sandbox",
    "sandbox-network",
-   "swarm",
-   "team",
-   "trust-project",
-   "verify"
+   "trust-project"
   ],
   "modes": [
    "accept-edits",
@@ -2673,31 +2554,20 @@
   "settingsButton": true
  },
  "runLine": {
-  "line": "sleipnir chat --model a/m --mode plan --swarm 8 --isolation worktree --verify v --budget-usd 5 --commit --mailman --no-mcp --no-memory --trust-project",
-  "flags": [
-   "budget-usd",
-   "commit",
-   "isolation",
-   "mailman",
-   "mode",
-   "model",
-   "no-mcp",
-   "no-memory",
-   "swarm",
-   "trust-project",
-   "verify"
-  ]
+  "line": "",
+  "flags": []
  },
  "runner": {
   "listed": [
    "chat",
    "run",
-   "swarm",
    "research",
    "scan",
    "pentest",
    "schedule",
    "schedule add",
+   "schedule pause",
+   "schedule resume",
    "schedule rm",
    "daemon",
    "demo",
@@ -2787,36 +2657,32 @@
     "mode": "tty_only",
     "positionals": [],
     "flags": [
+     "agent-model",
+     "agents-depth",
+     "agents-max",
      "allow",
-     "auto-docs",
      "auto-fix",
      "auto-merge",
      "budget-usd",
-     "commit",
      "compact-at",
      "continue",
      "cwd",
-     "isolation",
-     "mailman",
-     "manager-answers-after",
-     "manager-answers-up-to",
-     "manager-approves",
+     "git",
      "mode",
      "model",
+     "no-agents",
      "no-anim",
      "no-mcp",
      "no-memory",
      "plain",
      "resume",
+     "review",
      "role-model",
      "sandbox",
      "sandbox-network",
-     "swarm",
-     "team",
      "training-logs",
      "trust-project",
-     "verbose",
-     "verify"
+     "verbose"
     ],
     "modeWith": {}
    },
@@ -2826,100 +2692,45 @@
      "PROMPT"
     ],
     "flags": [
+     "agent-model",
+     "agents-depth",
+     "agents-max",
      "allow",
      "ask-timeout",
-     "auto-docs",
      "auto-fix",
      "auto-merge",
      "budget-usd",
      "capture",
-     "commit",
      "context-window",
      "continue",
      "cwd",
      "delegated",
      "effort",
-     "isolation",
+     "git",
      "json",
-     "mailman",
-     "manager-approves",
      "max-steps",
      "mcp-config",
      "mode",
      "model",
+     "no-agents",
      "no-mcp",
      "no-memory",
      "no-recon",
      "no-web",
      "quiet",
      "resume",
+     "review",
      "role-model",
      "sandbox",
      "sandbox-network",
      "session-dir",
-     "swarm",
-     "team",
      "training-logs",
      "trust-project",
-     "verbose",
-     "verify"
+     "verbose"
     ],
     "modeWith": {
      "allow": "priv",
      "trust-project": "priv",
-     "verify": "priv",
-     "mcp-config": "priv",
-     "mode": "priv"
-    }
-   },
-   "swarm": {
-    "mode": "net",
-    "positionals": [
-     "N",
-     "GOAL"
-    ],
-    "flags": [
-     "allow",
-     "ask-timeout",
-     "auto-docs",
-     "auto-fix",
-     "auto-merge",
-     "budget-usd",
-     "capture",
-     "commit",
-     "context-window",
-     "continue",
-     "cwd",
-     "delegated",
-     "effort",
-     "isolation",
-     "json",
-     "mailman",
-     "manager-approves",
-     "max-steps",
-     "mcp-config",
-     "mode",
-     "model",
-     "no-mcp",
-     "no-memory",
-     "no-recon",
-     "no-web",
-     "quiet",
-     "resume",
-     "role-model",
-     "sandbox",
-     "sandbox-network",
-     "session-dir",
-     "team",
-     "training-logs",
-     "trust-project",
-     "verbose",
-     "verify"
-    ],
-    "modeWith": {
-     "allow": "priv",
-     "trust-project": "priv",
-     "verify": "priv",
      "mcp-config": "priv",
      "mode": "priv"
     }
@@ -2990,12 +2801,31 @@
      "check",
      "cron",
      "cwd",
+     "git",
      "mode",
-     "model"
+     "model",
+     "sandbox",
+     "sandbox-network"
     ],
     "modeWith": {
      "mode": "tty_only"
     }
+   },
+   "schedule pause": {
+    "mode": "run",
+    "positionals": [
+     "ID"
+    ],
+    "flags": [],
+    "modeWith": {}
+   },
+   "schedule resume": {
+    "mode": "priv",
+    "positionals": [
+     "ID"
+    ],
+    "flags": [],
+    "modeWith": {}
    },
    "schedule rm": {
     "mode": "priv",
@@ -3661,6 +3491,7 @@
     "mode": "net",
     "positionals": [],
     "flags": [
+     "agent-model",
      "allow",
      "allow-insecure-http",
      "api-key-env",
@@ -3688,8 +3519,8 @@
      "max-steps",
      "max-tokens",
      "max-wall",
-     "mode",
      "model",
+     "no-agents",
      "no-net-isolation",
      "out",
      "outage-patience",
@@ -3698,6 +3529,7 @@
      "progress-budget",
      "progress-sample",
      "require-net-isolation",
+     "review",
      "rewards",
      "role-model",
      "rpm",
@@ -3706,7 +3538,6 @@
      "score-savepoints",
      "seed",
      "set-env",
-     "swarm",
      "target-price",
      "tasks",
      "temperature",
@@ -3725,7 +3556,6 @@
      "no-net-isolation": "priv",
      "pass-env": "priv",
      "set-env": "priv",
-     "mode": "priv",
      "perm-mode": "priv"
     }
    },
@@ -3748,6 +3578,7 @@
     "mode": "net",
     "positionals": [],
     "flags": [
+     "agent-model",
      "allow",
      "allow-insecure-http",
      "api-key-env",
@@ -3773,9 +3604,9 @@
      "max-steps",
      "max-tokens",
      "max-wall",
-     "mode",
      "model",
      "n",
+     "no-agents",
      "no-net-isolation",
      "out",
      "outage-patience",
@@ -3784,6 +3615,7 @@
      "progress-budget",
      "progress-sample",
      "require-net-isolation",
+     "review",
      "rewards",
      "role-model",
      "rpm",
@@ -3793,7 +3625,6 @@
      "score-savepoints",
      "seed",
      "set-env",
-     "swarm",
      "tag",
      "target-price",
      "task-seed",
@@ -3814,7 +3645,6 @@
      "no-net-isolation": "priv",
      "pass-env": "priv",
      "set-env": "priv",
-     "mode": "priv",
      "perm-mode": "priv"
     }
    },
@@ -3938,6 +3768,7 @@
     "mode": "net",
     "positionals": [],
     "flags": [
+     "agent-model",
      "allow",
      "allow-insecure-http",
      "api-key-env",
@@ -3963,9 +3794,9 @@
      "max-steps",
      "max-tokens",
      "max-wall",
-     "mode",
      "model",
      "n",
+     "no-agents",
      "no-net-isolation",
      "out",
      "outage-patience",
@@ -3974,6 +3805,7 @@
      "progress-budget",
      "progress-sample",
      "require-net-isolation",
+     "review",
      "rewards",
      "role-model",
      "rpm",
@@ -3982,7 +3814,6 @@
      "score-savepoints",
      "seed",
      "set-env",
-     "swarm",
      "tag",
      "target-price",
      "task-seed",
@@ -4003,7 +3834,6 @@
      "no-net-isolation": "priv",
      "pass-env": "priv",
      "set-env": "priv",
-     "mode": "priv",
      "perm-mode": "priv"
     }
    },

@@ -9,9 +9,10 @@
 [![CodeQL](https://github.com/Anemos-labs/Sleipnir/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/Anemos-labs/Sleipnir/actions/workflows/codeql.yml)
 [![Release](https://img.shields.io/github/v/release/Anemos-labs/Sleipnir?sort=semver)](https://github.com/Anemos-labs/Sleipnir/releases)
 
-Sleipnir is a terminal and browser coding agent for local and hosted models. It
-runs as a single agent, or as a team where a manager divides a task among
-specialist workers, reviews what they produce, and verifies it before calling it done.
+Sleipnir is a terminal and browser coding agent for local and hosted models. Any
+agent can start child agents for parts of its job, each with the same tools, in a git
+worktree of its own when it writes; their changes are merged back when they finish.
+You decide which models may do which kind of work and how far delegation may go.
 
 ### Benchmark
 
@@ -30,7 +31,7 @@ and Sleipnir and opencode are the cheapest.
 Single-agent mode, 145 to 180 runs per harness and model. The method, the per-language results and the caveats are in
 [Benchmarks](docs/BENCHMARKS.md#against-other-harnesses).
 
-**Contents:** [Install](#install) · [First run](#first-run) · [How the team works](#how-the-team-works) ·
+**Contents:** [Install](#install) · [First run](#first-run) · [Child agents](#child-agents) ·
 [Goals](#goals) · [Browser interface](#browser-interface) · [Automation](#automation) ·
 [Safety](#safety) · [Documentation](#documentation) · [Development](#development)
 
@@ -89,19 +90,24 @@ Other ways in:
 
 Full list and options: [Providers](docs/PROVIDERS.md).
 
-## How the team works
+## Child agents
 
-The default team is one manager and eight workers, one per role: architect, scout,
-backend, frontend, devops, tester, docs and reviewer. The manager plans, delegates
-and reviews, and handles small requests itself. Workers start only when needed.
+The agent you talk to decides when a job is worth splitting. It starts child agents with
+the `agent` tool, each for a kind of work (plan, code, test, review, research, docs), and
+each child may start its own. A child that writes works in a git worktree of its own;
+when its turn ends well, its changes are merged into its parent's directory. Planning
+and research children are read-only; a reviewer of changed code works in a copy of it that is never merged. Every agent works out loud, so the chat
+shows what the children are doing behind a short id.
 
 | Flag | Effect |
 |---|---|
-| `--swarm 0` | A single agent, no team |
-| `--swarm N` | N workers (at least 8) |
-| `--role-model ROLE=MODEL` | A model per role, repeatable |
+| `--agent-model MODEL=WORK[,WORK…]` | A model children may run on and the work it may do, repeatable |
+| `--agents-max N` | Children running at once (default 64) |
+| `--agents-depth N` | How deep delegation goes (default 3) |
+| `--no-agents` | A single agent: no children |
 
-`Ctrl+G` (or `/agents`) opens the live team view. Details: [Team protocol](docs/SWARM-PROTOCOL.md).
+The same policy lives in the `agents` section of the configuration. `Ctrl+G` (or `/agents`)
+opens the agents page. Details: [Agent tree](docs/AGENT-TREE.md).
 
 ## Goals
 
@@ -117,10 +123,12 @@ missing. Escape interrupts and pauses the goal; `/goal resume` continues it.
 | Command | Action |
 |---|---|
 | `/goal`, `/goal pause` | View or pause the goal |
-| `/model`, `/roles`, `/effort` | Choose models and reasoning effort |
+| `/model`, `/roles`, `/effort` | Choose the main and service models and reasoning effort |
 | `/research [depth] QUESTION` | Research the web into a cited wiki ([details](docs/RESEARCH.md)) |
+| `/scan [depth] [DIR]` | Map the repository, hunt it for holes and report what was proved ([details](docs/SCAN.md)) |
 | `/pentest [depth] TARGET` | Attack a live target and report what it confirmed ([details](docs/PENTEST.md)) |
-| `/diff`, `/rewind` | Inspect or restore a checkpoint |
+| `/browser` | The agents' browser: its tabs, a screenshot, or a spot of the page pointed out ([details](docs/BROWSER.md)) |
+| `/diff`, `/rewind` | Inspect a checkpoint; go back to before one of your messages |
 | Ctrl+T or `/stats` | Live usage and cache statistics |
 | `/help` | Every command |
 
@@ -130,23 +138,28 @@ missing. Escape interrupts and pauses the goal; `/goal resume` continues it.
 sleipnir web --open
 ```
 
-The same sessions in a browser: the team at work, permission questions, files,
-changes, checkpoints, settings and tools. It listens on loopback only, with a
-per-run token. [Interface](docs/UX.md#web-interface) · [HTTP API](docs/WEB-API.md)
+The same sessions in a browser, laid out as a chat: the sessions on the left, the
+conversation with each child agent as a card in the middle, and a side panel with
+the agents, changes, files, checkpoints and the agents' browser. It listens on
+loopback only, with a per-run token. [Interface](docs/UX.md#web-interface) · [HTTP API](docs/WEB-API.md)
 
 ## Automation
 
 ```sh
 sleipnir run "fix the failing test"
-sleipnir swarm 8 "implement the API and client" --verify "go test {dirs}"
+sleipnir run --agents-max 8 "implement the API and client, with tests"
 sleipnir --continue
+sleipnir schedule add --cron '0 6 * * 1-5' "update the dependencies and run the tests"
 ```
 
+A session killed mid-turn resumes from its newest snapshot. `sleipnir schedule` runs goals on a cron schedule
+(`pause` and `resume` a job; `sleipnir daemon` runs the due ones).
+
 Other harnesses can delegate to Sleipnir too: `sleipnir mcp serve` is an MCP server whose tools start a goal, follow
-it and read its result, so Claude Code, Codex or an editor can hand work to a Sleipnir team
+it and read its result, so Claude Code, Codex or an editor can hand work to Sleipnir
 ([Sleipnir as a tool server](docs/MCP.md#sleipnir-as-a-tool-server)). An editor or harness that speaks the Agent Client
-Protocol can drive Sleipnir agents and teams directly with `sleipnir acp serve`
-([Agent Client Protocol](docs/ACP.md)).
+Protocol can drive Sleipnir directly with `sleipnir acp serve`, and Sleipnir can run
+external ACP agents as children ([Agent Client Protocol](docs/ACP.md)).
 
 See the [CLI reference](docs/CLI.md).
 
@@ -154,17 +167,21 @@ See the [CLI reference](docs/CLI.md).
 
 Permissions control edits and commands, checkpoints make changes reversible, and a
 project's hooks, configuration and tool servers must be trusted before they run.
+GitHub access is a mode of its own: `--git local` (the default) publishes nothing,
+`--git fork` pushes branches to your own fork only, and `--git github` allows pushes,
+pull requests and issues as the permission mode allows; auto-fix and auto-merge
+([GitHub delivery](docs/GITHUB-DELIVERY.md)) need it.
 [Security](docs/SECURITY.md)
 
 Cache reuse depends on the provider, model and workload; the stats panel reports
-provider-measured usage, and a team does not guarantee lower cost.
+provider-measured usage, and child agents do not guarantee lower cost.
 [Cache design](docs/CACHE-DESIGN.md) · [Validation](docs/VALIDATION.md)
 
 ## Documentation
 
 - **Use:** [Getting started](docs/GETTING-STARTED.md), [CLI](docs/CLI.md), [configuration](docs/CONFIGURATION.md), [providers](docs/PROVIDERS.md)
 - **Extend:** [plugins](docs/PLUGINS.md), [extensions](docs/EXTENDING.md), [MCP](docs/MCP.md), [ACP](docs/ACP.md), [web API](docs/WEB-API.md)
-- **Understand:** [architecture](docs/ARCHITECTURE.md), [team protocol](docs/SWARM-PROTOCOL.md), [interfaces](docs/UX.md), [limitations](docs/STATUS.md), [roadmap](docs/ROADMAP.md)
+- **Understand:** [architecture](docs/ARCHITECTURE.md), [agent tree](docs/AGENT-TREE.md), [interfaces](docs/UX.md), [limitations](docs/STATUS.md), [roadmap](docs/ROADMAP.md)
 
 Every document, grouped by purpose: [documentation index](docs/README.md).
 

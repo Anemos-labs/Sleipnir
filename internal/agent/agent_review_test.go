@@ -122,7 +122,7 @@ func arvBlock(ctx context.Context, ch <-chan struct{}) {
 // Run drains the inbox only before a request and behind tool results. When the
 // model's answer has no tool calls it returns immediately, so anything Send()
 // delivered while that request was in flight is left in the inbox with nothing to
-// wake the agent (swarm.deliver saw the agent as running and did not restart it).
+// wake the agent (a deliverer that saw the agent running did not start another run).
 func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 	gate := make(chan struct{})
 	inflight := make(chan struct{}, 1)
@@ -137,7 +137,7 @@ func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := a.Run(context.Background(), "do the task"); done <- err }()
 	<-inflight
-	a.Send("[mail m1 contract from mgr] POST /users now returns 201")
+	a.Send("[mail from session s-2] POST /users now returns 201")
 	close(gate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 
 // The compactor job is deliberately detached from the caller's context
 // (context.WithoutCancel + 3 minute timeout) and is not tracked by anything the
-// swarm can wait on: after the run is cancelled (Shutdown) it keeps calling the
+// session can wait on: after the run is cancelled (Shutdown) it keeps calling the
 // provider, spending money and writing events into a log that is being closed.
 func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 	compGate := make(chan struct{})
@@ -178,7 +178,7 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 		if n <= 6 {
 			return arvTool(fmt.Sprintf("c%d", n), "big", map[string]any{"n": n}), warm
 		}
-		arvBlock(ctx, mainGate) // the agent is mid-request when the swarm shuts down
+		arvBlock(ctx, mainGate) // the agent is mid-request when the session shuts down
 		return arvText("done"), warm
 	}
 	pl := tokenPlanner()
@@ -197,7 +197,7 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 		}
 		t.Fatalf("setup: no compactor call was started (steps taken: %d)", steps.Load())
 	}
-	cancel() // swarm shutdown / user interrupt
+	cancel() // session shutdown / user interrupt
 	select {
 	case <-runDone:
 	case <-time.After(5 * time.Second):
@@ -215,8 +215,8 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 
 // C-08 (fixed): there used to be no time-to-first-byte deadline on a model request.
 // The stream-idle watchdog was armed only after response headers arrived, so a
-// server that accepts the request and goes silent held the agent (its governor
-// slot, and the warm gate if it is the primer) until the caller's context ended.
+// server that accepts the request and goes silent held the agent until the
+// caller's context ended.
 // The adapters now arm the watchdog when the request is sent: a silent server ends
 // the attempt with provider.ErrTimeout after FirstByteTimeout (StreamIdleTimeout
 // when only that is set), and a request that gets no response twice is not retried
@@ -237,5 +237,80 @@ func TestConc_HungRequestIsBoundedByTheFirstByteDeadline(t *testing.T) {
 	_, err := a.Run(ctx, "hello")
 	if d := time.Since(start); d > 4*time.Second { // two attempts of 200ms; only the caller's 8 s deadline would take longer
 		t.Fatalf("a silent server held the request for %v (error: %v); StreamIdleTimeout=200ms never applied because it is armed after the headers; only the caller's deadline ended it", d.Round(time.Millisecond), err)
+	}
+}
+
+// An endpoint that reports no usage (one that never sends it, or a stream cut between its finish and its usage chunk) does not make
+// the run free: a budget would never stop it. The answer is counted at the estimated sizes and says so.
+func TestAnAnswerWithoutUsageIsCountedAtItsEstimatedSize(t *testing.T) {
+	p := &arvProvider{fn: func(context.Context, *provider.Request) (core.Turn, core.Usage) {
+		return arvText("done"), core.Usage{}
+	}}
+	a, log := newARV(t, p, arvRigOpts{})
+	if _, err := a.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	u, usd := a.Usage()
+	if u.InputTokens == 0 || u.OutputTokens == 0 || usd <= 0 {
+		t.Fatalf("an answer without usage was free: %+v $%v", u, usd)
+	}
+	seen := false
+	for _, e := range log.OfType(events.TypeModelResponse) {
+		if strings.Contains(string(e.Data), `"usage_estimated":true`) {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Error("the response event does not say its usage is an estimate")
+	}
+}
+
+// thinkingLoop reasons without end on its first call (until the call is given up), and answers on the next.
+type thinkingLoop struct{ calls atomic.Int64 }
+
+func (p *thinkingLoop) Profile() provider.Profile {
+	return provider.Profile{Name: "loop", Dialect: "openai-chat", Cache: cost.OpenAICacheModel()}
+}
+
+func (p *thinkingLoop) Do(ctx context.Context, req *provider.Request, on func(provider.Event)) (*provider.Response, error) {
+	n := p.calls.Add(1)
+	on(provider.Event{Kind: provider.EvStart})
+	if n == 1 {
+		for {
+			select {
+			case <-ctx.Done():
+				return nil, &provider.Error{Kind: provider.ErrNetwork, Message: "request cancelled", Err: ctx.Err()}
+			case <-time.After(5 * time.Millisecond):
+				on(provider.Event{Kind: provider.EvThinking, Text: "hmm "})
+			}
+		}
+	}
+	on(provider.Event{Kind: provider.EvText, Text: "done"})
+	return &provider.Response{ID: "r", Model: "arv-1", Turn: core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text("done")}}, Stop: core.StopEnd}, nil
+}
+
+// A model caught in a reasoning loop (reasoning without writing anything, call after call of the stream) does not hold its agent
+// until the token cap: past ThinkingStall the call is given up, said so, and asked once more.
+func TestAReasoningLoopIsGivenUpAndAskedAgain(t *testing.T) {
+	old := agent.ThinkingStall
+	agent.ThinkingStall = 100 * time.Millisecond
+	defer func() { agent.ThinkingStall = old }()
+	p := &thinkingLoop{}
+	a, log := newARV(t, p, arvRigOpts{})
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := a.Run(ctx, "go")
+	if err != nil || res.Text != "done" {
+		t.Fatalf("run: %+v, %v", res, err)
+	}
+	if n := p.calls.Load(); n != 2 {
+		t.Errorf("%d calls, want the looping one and one more", n)
+	}
+	seen := false
+	for _, e := range log.OfType(events.TypeModelError) {
+		seen = seen || strings.Contains(string(e.Data), "thinking_stall")
+	}
+	if !seen {
+		t.Error("the given-up call is not in the log")
 	}
 }

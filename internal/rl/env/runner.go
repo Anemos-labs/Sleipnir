@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,7 +21,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/rl"
 )
 
-// Harness runs one agent (or swarm) on a task inside a prepared workspace. It is
+// Harness runs an agent (and the child agents it starts) on a task inside a prepared workspace. It is
 // implemented by internal/session; this package only depends on the interface.
 //
 // The contract, which Runner relies on to keep infrastructure noise out of the
@@ -34,7 +35,7 @@ import (
 //     is down or rejects the credentials, the log cannot be written. Anything the
 //     policy can cause (invalid tool calls, running out of steps or budget,
 //     giving up, wrecking the repository) is a normal result: return
-//     RunResult{Claimed: "gave_up" | "budget" | "blocked", Err: ...}. An error
+//     RunResult{Claimed: "gave_up" | "budget", Err: ...}. An error
 //     here makes the episode an infra_error that exporters drop; if a policy
 //     could trigger it on purpose it would learn to.
 //   - Run must stop promptly when ctx ends (the wall-clock budget is enforced
@@ -53,12 +54,15 @@ type RunSpec struct {
 	RunDir string
 	Policy PolicySpec
 	// Capture asks for token-level capture from the endpoint.
-	Capture    bool
-	Swarm      bool
-	Agents     int
+	Capture bool
+	// RoleModels names the models of the service roles (compactor, judge, ...) when they differ from the policy's.
 	RoleModels map[string]string
-	// Single runs the task as one agent even when its team says swarm: the baseline a swarm is compared with.
-	Single bool
+	// NoAgents turns delegation off: the agent works alone, the baseline a run with child agents is compared with.
+	NoAgents bool
+	// AgentModels are the models child agents may run on, per kind of work (tree.Policy.Models); empty runs every child on the
+	// policy's model. Review is the tree's review mode (tree.Policy.Review).
+	AgentModels []tree.ModelRule
+	Review      string
 	// TargetPrice names the price model episodes are repriced under.
 	TargetPrice string
 	Seed        int64
@@ -79,7 +83,7 @@ type RunSpec struct {
 	// fresh network namespace with loopback up. It is nil when the task may use
 	// the network and nothing is confined, or the host cannot isolate; the
 	// reason is in the run manifest's warnings. The harness owns the agent's
-	// shell (and the swarm's done check), so applying it is the harness's job.
+	// shell, so applying it is the harness's job.
 	NetPrefix []string
 	// Clock is the attempt's wall clock, which stops while the policy endpoint is
 	// down. The harness reports outages to it: Down at a failure that is one
@@ -97,11 +101,11 @@ type RunSpec struct {
 	Savepoints *SavepointHook
 	// Resume says that RunDir holds the log of an earlier attempt, cut back to a
 	// savepoint, and Workspace the tree captured at it: the harness resumes that
-	// session and tells its agent (a team's manager) to continue (ResumeNote)
+	// session and tells its root agent to continue (ResumeNote)
 	// instead of giving it the task. Budget is then what is left of the task's.
 	Resume bool
-	// CompactFirst asks a resumed session to compact its agent's (a team's
-	// manager's) context before it continues: the first attempt of a branch made
+	// CompactFirst asks a resumed session to compact its root agent's context
+	// before it continues: the first attempt of a branch made
 	// with --compact-first, whose siblings then summarise the same state.
 	CompactFirst bool
 }
@@ -110,7 +114,7 @@ type RunSpec struct {
 type RunResult struct {
 	// FinalMessage is the agent's last message (the answer of a recall task).
 	FinalMessage string
-	// Claimed is "done", "blocked", "gave_up" or "budget".
+	// Claimed is "done", "gave_up" or "budget".
 	Claimed string
 	// Err is the agent-side reason a run ended abnormally (not an infra fault).
 	Err error
@@ -206,14 +210,16 @@ type Runner struct {
 
 // RolloutOpts configures one Rollout call.
 type RolloutOpts struct {
-	RunID      string
-	Policy     PolicySpec
-	Capture    bool
-	Swarm      bool
-	Agents     int
+	RunID   string
+	Policy  PolicySpec
+	Capture bool
+	// RoleModels names the models of the service roles (compactor, judge, ...) when they differ from the policy's.
 	RoleModels map[string]string
-	// Single runs every task as one agent, swarm tasks too (Swarm and Agents are then ignored).
-	Single      bool
+	// NoAgents turns delegation off for every rollout (RunSpec.NoAgents).
+	NoAgents bool
+	// AgentModels and Review are the delegation policy's models and review mode for every rollout (RunSpec).
+	AgentModels []tree.ModelRule
+	Review      string
 	TargetPrice string
 	Seed        int64
 	// Group labels GRPO groups: the group of a task is "<task>@<Group>". The
@@ -330,8 +336,6 @@ type RolloutResult struct {
 	RepeatedReads    int         `json:"repeated_reads,omitempty"`
 	FinalAnswerChars int         `json:"final_answer_chars,omitempty"`
 	Rank             *rl.RankKey `json:"rank_key,omitempty"`
-	// Closures counts the typed reasons the swarm board closed its tasks for (rl.Outcome.Closures), for a team run.
-	Closures map[string]int `json:"closures,omitempty"`
 	// ProtectedTouched are protected paths the agent's diff changed.
 	ProtectedTouched []string             `json:"protected_touched,omitempty"`
 	Error            string               `json:"error,omitempty"`
@@ -852,16 +856,11 @@ func (rn *run) attempt(ctx context.Context, j job, dir string, attempt int) (out
 
 	// 2. the agent
 	st.set("agent", attempt)
-	// A swarm task runs as a swarm even when the caller did not ask for one, and
-	// the team size defaults to the task's.
-	swarm, agents := (rn.opts.Swarm || task.Team.Mode == "swarm") && !rn.opts.Single, rn.opts.Agents
-	if agents == 0 {
-		agents = task.Team.Agents
-	}
 	spec := RunSpec{
-		Task: task, Workspace: ws.Dir, RunDir: dir, Policy: rn.policy, Capture: rn.opts.Capture, Swarm: swarm, Single: rn.opts.Single,
-		Agents: agents, RoleModels: rn.opts.RoleModels, TargetPrice: rn.opts.TargetPrice,
-		Seed: seed, Budget: mergeBudget(task.Budget, rn.opts.Budget),
+		Task: task, Workspace: ws.Dir, RunDir: dir, Policy: rn.policy, Capture: rn.opts.Capture,
+		RoleModels: rn.opts.RoleModels, NoAgents: rn.opts.NoAgents, AgentModels: rn.opts.AgentModels, Review: rn.opts.Review,
+		TargetPrice: rn.opts.TargetPrice,
+		Seed:        seed, Budget: mergeBudget(task.Budget, rn.opts.Budget),
 		Sample: j.sample, Group: rn.groupID(task.ID), Attempt: attempt, Env: ws.Env(),
 		NetPrefix: r.Workspaces.CommandPrefix(task, ws), OutagePatience: r.outagePatience(),
 	}
@@ -872,7 +871,7 @@ func (rn *run) attempt(ctx context.Context, j job, dir string, attempt int) (out
 	if resume != nil {
 		spec.Resume = true
 		priorActive = time.Duration(resume.ActiveWallMs) * time.Millisecond
-		spec.Budget = remainingBudget(spec.Budget, prior, !swarm)
+		spec.Budget = remainingBudget(spec.Budget, prior)
 		if wall > 0 {
 			wall = max(wall-priorActive, time.Millisecond)
 		}
@@ -1468,7 +1467,6 @@ func ResultFromEpisode(ep *rl.Episode, tags []string) RolloutResult {
 		res.Units, res.Guards = c.Units, c.Guards
 	}
 	efficiencyFields(&res, ep)
-	res.Closures = cloneClosures(ep.Outcome.Closures)
 	roles := map[string]*RoleStats{}
 	rewardSum := map[string]float64{}
 	mainSteps, allSteps := 0, 0
@@ -1565,7 +1563,7 @@ func mergeBudget(task, run rl.Budget) rl.Budget {
 	return b
 }
 
-// checkResumable refuses to continue a run directory under another policy, seed or team, or with a verifier that
+// checkResumable refuses to continue a run directory under another policy, seed or role models, or with a verifier that
 // changed. Finished episodes are skipped on a rerun, and they were produced under what the manifest says: resuming
 // under something else would file new rollouts among the old results and report the mixture as one experiment.
 func (rn *run) checkResumable() error {
@@ -1590,10 +1588,6 @@ func (rn *run) checkResumable() error {
 	}
 	if old.Config.Seed != rn.opts.Seed {
 		diffs = append(diffs, fmt.Sprintf("seed %d, this run uses %d", old.Config.Seed, rn.opts.Seed))
-	}
-	if old.Config.Swarm != rn.opts.Swarm || old.Config.Agents != rn.opts.Agents || old.Config.Single != rn.opts.Single {
-		diffs = append(diffs, fmt.Sprintf("team swarm=%v agents=%d single=%v, this run uses swarm=%v agents=%d single=%v",
-			old.Config.Swarm, old.Config.Agents, old.Config.Single, rn.opts.Swarm, rn.opts.Agents, rn.opts.Single))
 	}
 	if !sameRoleModels(old.Config.RoleModels, rn.opts.RoleModels) {
 		diffs = append(diffs, "role models differ")

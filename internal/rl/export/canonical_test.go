@@ -46,9 +46,9 @@ func TestDedupExpandRoundTripIsByteIdentical(t *testing.T) {
 	fx, _ := fixture(t)
 	srcs := map[string][]export.Source{
 		"fixture": {fx},
-		"swarm":   {swarmSource(t, true)},
+		"tree":    {treeSource(t, true)},
 		"group":   group(t, 4),
-		"mixed":   append(group(t, 2), swarmSource(t, false)),
+		"mixed":   append(group(t, 2), treeSource(t, false)),
 	}
 	for name, s := range srcs {
 		for _, red := range []bool{false, true} {
@@ -180,8 +180,8 @@ func TestDedupStepReferences(t *testing.T) {
 }
 
 func TestCanonicalKeepsEverythingAndIgnoresRoles(t *testing.T) {
-	src := swarmSource(t, true)
-	out, st := run(t, []export.Source{src}, export.Options{Format: export.FormatCanonical, DropFlagged: true, Inline: true, Roles: []string{"manager"}, Advantage: func(eps []*rl.Episode) error {
+	src := treeSource(t, true)
+	out, st := run(t, []export.Source{src}, export.Options{Format: export.FormatCanonical, DropFlagged: true, Inline: true, Roles: []string{"reviewer"}, Advantage: func(eps []*rl.Episode) error {
 		eps[0].Agents[0].Steps[0].Advantage = 0.25
 		return nil
 	}})

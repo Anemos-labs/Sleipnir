@@ -1,7 +1,7 @@
 package workspace
 
 import (
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -25,33 +25,27 @@ func TestSmokeHappyPath(t *testing.T) {
 		t.Fatalf("Changed = %v, %v", changed, err)
 	}
 
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f go.mod"})
-	r1 := mustSubmit(t, q, Submission{Tree: a, Task: "T1 add Sub"})
-	r2 := mustSubmit(t, q, Submission{Tree: b, Task: "T2 docs"})
-	if !r1.Merged() || !r2.Merged() {
-		t.Fatalf("results: %+v / %+v", r1, r2)
+	patch, err := b.Diff(tctx(t))
+	if err != nil || !strings.Contains(patch, "docs/guide.md") {
+		t.Fatalf("Diff: %q, %v", patch, err)
 	}
-	patch, err := q.Finish(tctx(t))
-	if err != nil || patch == "" {
-		t.Fatalf("Finish: %q, %v", patch, err)
-	}
-	t.Logf("patch:\n%s", patch)
-	ff, err := q.FastForward(tctx(t))
-	if err != nil {
-		t.Fatalf("FastForward: %v", err)
-	}
-	t.Logf("ff: %+v", ff)
-	if got := readFile(t, filepath.Join(dir, "docs", "guide.md")); got == "" {
-		t.Fatal("no file")
-	}
-	t.Logf("events: %v", log.types())
-	if err := q.Close(tctx(t)); err != nil {
+	if _, err := b.Commit(tctx(t), "T2 docs"); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.Remove(tctx(t), false); err != nil {
+	if got := log.count(EventCommit); got != 1 {
+		t.Fatalf("events: %v", log.types())
+	}
+	// uncommitted and unmerged work is refused without force
+	if err := a.Remove(tctx(t), false); err == nil {
+		t.Fatal("Remove of a tree with uncommitted work")
+	}
+	if err := b.Remove(tctx(t), false); err == nil {
+		t.Fatal("Remove of a tree with unmerged commits")
+	}
+	if err := a.Remove(tctx(t), true); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Remove(tctx(t), false); err != nil {
+	if err := b.Remove(tctx(t), true); err != nil {
 		t.Fatal(err)
 	}
 }

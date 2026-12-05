@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/gitguard"
 	"github.com/anemos-labs/sleipnir/internal/mcp/mcptest"
 )
 
@@ -16,6 +17,8 @@ import (
 //     a child process, with its own signals, exit status and terminal.
 func TestMain(m *testing.M) {
 	switch {
+	case len(os.Args) > 1 && os.Args[1] == gitguard.Command:
+		os.Exit(gitguard.Main(os.Args[2:]))
 	case mcptest.IsHelper():
 		mcptest.HelperMain()
 		return
@@ -26,8 +29,8 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// The context of a command that does one thing is cancelled by the signals it asks for, and says which one came; after it the
-// system has the signals back (a second Ctrl-C ends the process at once), which is why only one is sent here.
+// The context of a command that does one thing is cancelled by the signals it asks for, and says which one came. A SIGTERM's echo
+// is let go; a second Ctrl-C would end the process at once, which is why none is sent here.
 func TestInterruptContextIsCancelledByTheSignalAndSaysWhich(t *testing.T) {
 	ctx, caught, stop := interruptContext(syscall.SIGTERM)
 	defer stop()
@@ -48,6 +51,12 @@ func TestInterruptContextIsCancelledByTheSignalAndSaysWhich(t *testing.T) {
 	if caught() != syscall.SIGTERM {
 		t.Fatalf("caught() = %v, want SIGTERM", caught())
 	}
+	// The same signal again at once (GNU timeout sends it to the process and to its group) is the echo of the first: the process
+	// lives on to clean up. Were the system's default back, this test's process would end here.
+	if _, err := sendSignalToSelf(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
 	for sig, want := range map[os.Signal]int{os.Interrupt: 130, syscall.SIGTERM: 143} {
 		if got := interruptStatus(sig); got != want {
 			t.Errorf("interruptStatus(%v) = %d, want %d", sig, got, want)

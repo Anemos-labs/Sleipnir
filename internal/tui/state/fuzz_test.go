@@ -14,8 +14,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/state/statetest"
 )
 
-// fuzzPrefix is the session an event that the fuzzer makes falls into: the hand-built swarm up to its busiest moment, so that a
-// fuzzed event finds agents, tasks, leases, merge entries, open tools and requests for its handler to work on (a handler that has
+// fuzzPrefix is the session an event that the fuzzer makes falls into: the hand-built session up to its busiest moment, so that a
+// fuzzed event finds agents, merges, open tools and requests for its handler to work on (a handler that has
 // nothing to look up is a handler that is barely exercised).
 func fuzzPrefix() []events.Event {
 	evs := handBuiltSession()
@@ -27,7 +27,7 @@ func fuzzPrefix() []events.Event {
 	return evs
 }
 
-// FuzzApply folds one event of any type, agent, payload, seq and time into a State that already holds a swarm. Whatever it is, Apply
+// FuzzApply folds one event of any type, agent, payload, seq and time into a State that already holds a tree of agents. Whatever it is, Apply
 // must not panic (the barrier counts a panic: it is a bug), the snapshot must marshal, and every table must be inside its cap.
 func FuzzApply(f *testing.F) {
 	seen := map[string]int{}

@@ -534,6 +534,7 @@ func (p *parser) finish() {
 		p.st.problem("empty command name")
 	}
 	p.scripts(&s)
+	s.Stdin = append([]string(nil), c.bodies...)
 	p.stdinScripts(&s, c.bodies)
 	if len(c.words) == 0 && len(c.bodies) > 0 && p.last >= 0 {
 		// "{ bash; } <<EOF" and "while ...; do sh; done <<<cmd": the body feeds the
@@ -611,7 +612,26 @@ func (p *parser) flush() {
 // (also behind sudo) and parses it as part of this line: what a shell is told
 // to run is exactly as relevant as what is written at the top level.
 func (p *parser) scripts(s *Simple) {
+	p.scriptsAt(s, 0)
+}
+
+// scriptsAt is scripts for a command found depth runners deep (find -exec xargs sh -c ...).
+func (p *parser) scriptsAt(s *Simple, depth int) {
 	prog, args := s.EffectiveCommand()
+	// a runner that is not peeled (xargs, find -exec, flock, watch) runs a command of its own, which is a command of the line like
+	// any other: reported, so it is judged, and its own script (xargs sh -c '...') read
+	if depth < maxDepth {
+		for _, vec := range runsCommands(prog, args) {
+			c := *s
+			c.Program, c.Args, c.Raw, c.Wrappers, c.Env, c.Redirects = vec[0], vec[1:], Join(vec), nil, nil, nil
+			c.Nested, c.Child = true, true
+			if prob := peel(&c); prob != "" {
+				p.st.problem(prob)
+			}
+			p.pending = append(p.pending, c)
+			p.scriptsAt(&p.pending[len(p.pending)-1], depth+1)
+		}
+	}
 	script, kind := inlineScript(prog, args)
 	switch kind {
 	case inlineNone:

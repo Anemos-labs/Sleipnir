@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,10 +21,13 @@ import (
 
 // scanAction is POST /api/sessions/{id}/scan: start a scan (the goal /scan sets, queued like any goal), write a finding up as
 // an issue, open the issue the person approved, or set the goal that fixes a finding.
-func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (map[string]any, error) {
+func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (_ map[string]any, err error) {
 	s := t.readySession(ctx)
 	if s == nil {
 		return nil, t.noSession()
+	}
+	if req.Action == "start" {
+		defer func() { notStarted(s, "deep scan", err) }()
 	}
 	if msg, off := s.SlashOff("/scan"); off {
 		return nil, werr(http.StatusConflict, "plugin_off", msg)
@@ -34,10 +38,11 @@ func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (map[stri
 		if err != nil {
 			return nil, werr(http.StatusBadRequest, "bad_scan", err.Error())
 		}
-		queued, err := t.goalAction(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true)
+		queued, err := t.goalActionShown(ctx, s, wire.GoalRequest{Action: "set", Text: text}, true, strings.TrimSpace("Deep scan of this folder: "+firstNonEmpty(strings.TrimSpace(req.Focus), "everything")))
 		if err != nil {
 			return nil, err
 		}
+		t.markRun("scan")
 		return map[string]any{"ok": true, "queued": queued}, nil
 	case "rerun":
 		text, err := s.RerunScan(ctx, req.Slug, req.Pull)
@@ -54,9 +59,10 @@ func (t *webTab) scanAction(ctx context.Context, req wire.ScanRequest) (map[stri
 		if err != nil {
 			return nil, werr(http.StatusBadRequest, "bad_finding", err.Error())
 		}
-		return map[string]any{"ok": true, "title": title, "body": body}, nil
+		repo, public := s.ScanIssueTarget(ctx)
+		return map[string]any{"ok": true, "title": title, "body": body, "repo": repo, "public": public}, nil
 	case "issue":
-		u, err := s.OpenScanIssue(ctx, req.Title, req.Body)
+		u, err := s.OpenScanIssue(ctx, req.Title, req.Body, req.Repo)
 		if err != nil {
 			return nil, werr(http.StatusBadGateway, "issue_failed", err.Error())
 		}
@@ -142,7 +148,7 @@ func (h *webHostImpl) scanClone(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, werr(http.StatusBadRequest, "bad_scan", "cloned into "+dir+", but the scan was not created: "+err.Error()))
 		return
 	}
-	ok(w, map[string]any{"ok": true, "dir": dir, "slug": run.Slug, "team": run.Team(), "shards": len(run.Shards),
+	ok(w, map[string]any{"ok": true, "dir": dir, "slug": run.Slug, "wanted": run.Wanted(), "shards": len(run.Shards),
 		"goal": scan.Objective(run, filepath.Join(dir, filepath.FromSlash(scan.BriefPath(run.Slug))))})
 }
 

@@ -46,6 +46,8 @@ func (e *Error) Outage() Outage {
 	switch {
 	case e == nil:
 		return NotOutage
+	case e.Kind == ErrPayment || e.Kind == ErrAuth:
+		return NotOutage // an exhausted quota or plan, or a refused key, whatever status carried it: waiting minutes does not cure it
 	case e.Status >= 500 || e.Status == http.StatusTooManyRequests:
 		return OutageAnswered
 	case e.Status != 0:

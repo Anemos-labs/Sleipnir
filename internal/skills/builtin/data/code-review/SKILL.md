@@ -13,7 +13,7 @@ Name what is under review: a task's diff, a branch against its base (`git diff <
 
 ## 2. Find the sources
 
-- **Spec:** the user's request, the task and its acceptance criteria, the accepted agreement, a linked issue. With none, say so and review the standards axis only.
+- **Spec:** the user's request, the brief and its acceptance criteria, a linked issue. With none, say so and review the standards axis only.
 - **Standards:** the project's instruction files (AGENTS.md, CONTRIBUTING.md, CODING_STANDARDS.md, style guides), its linters and formatters, and the conventions visible in neighbouring code.
 
 ## 3. Review the spec axis

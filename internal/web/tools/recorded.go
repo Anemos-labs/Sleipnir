@@ -21,11 +21,10 @@ import (
 )
 
 // recordedRow is a recorded session as the Sessions view and the Resume dialog read it: wire.RecordedSession, plus whether it is
-// being written now and how the end of its isolated run went.
+// being written now.
 type recordedRow struct {
 	wire.RecordedSession
-	Live        bool                 `json:"live,omitempty"`
-	Integration *session.Integration `json:"integration,omitempty"`
+	Live bool `json:"live,omitempty"`
 }
 
 // maxFirstShown bounds the first prompt of a row, in runes.
@@ -41,13 +40,8 @@ func rowOf(r session.Recorded, now time.Time) recordedRow {
 		ID: r.ID, Name: runner.Clean(r.Name), First: runner.Clean(first), Model: runner.Clean(r.Model), Cost: r.CostUSD,
 		MB: mb(r.Bytes), AgeS: max(now.Sub(r.LastWritten).Seconds(), 0), Agents: r.Agents, Resumable: r.Resumable,
 		Dur: r.Duration.Seconds(), Interrupted: r.Interrupted, Cwd: r.Cwd, LastWritten: r.LastWritten.UnixMilli(), Locked: r.Locked,
-		List: r.ListUSD, Plan: r.Plan, Mailman: r.Mailman, Pinned: r.Pinned,
+		List: r.ListUSD, Plan: r.Plan, Pinned: r.Pinned,
 	}, Live: r.Live}
-	if r.Integration != nil {
-		in := *r.Integration
-		in.Message, in.Hint, in.Branch = runner.Clean(in.Message), runner.Clean(in.Hint), runner.Clean(in.Branch)
-		row.Integration = &in
-	}
 	return row
 }
 
@@ -70,7 +64,9 @@ func (s *service) registerRecorded() {
 	}, web.RouteOpts{})
 }
 
-// handleRecorded is GET /api/recorded: the session directories no tab hosts, newest first, and their size in all.
+// handleRecorded is GET /api/recorded: the session directories no tab hosts, newest first, and their size in all. A session in which
+// nothing happened (session.Recorded.Empty: each start of sleipnir web leaves one) is not listed unless it is pinned or a process holds
+// it, as `sleipnir sessions` leaves it out (one written a moment ago by a process that has stopped is not listed); a prune still finds it.
 func (s *service) handleRecorded(w http.ResponseWriter, r *http.Request) {
 	now := s.o.Now()
 	list, err := session.ListRecorded(s.home(), now)
@@ -83,7 +79,7 @@ func (s *service) handleRecorded(w http.ResponseWriter, r *http.Request) {
 	rows := []recordedRow{}
 	var total int64
 	for _, rec := range list {
-		if _, ok := hosted[rec.ID]; ok {
+		if _, ok := hosted[rec.ID]; ok || rec.Empty && !rec.Pinned && !rec.Locked {
 			continue
 		}
 		rows = append(rows, rowOf(rec, now))

@@ -28,7 +28,7 @@ const (
 	trustAskedAndSaved = "asked-and-remembered"
 	// trustDeclined: asked, and the answer was no.
 	trustDeclined = "declined"
-	// trustNotAsked: not trusted, and there was nobody to ask (a run, a swarm, a rollout).
+	// trustNotAsked: not trusted, and there was nobody to ask (a run, a rollout).
 	trustNotAsked = "not-asked"
 )
 
@@ -69,7 +69,7 @@ func RememberTrust(home, cwd string, fp *trust.Footprint, now time.Time) error {
 
 // resolveTrust decides whether the session may use what the project itself says (its instruction files, its settings, its skills):
 // the flag says so for one run; an answer that the person gave before holds for exactly the files they saw (a changed file voids it, and
-// they are told which); a chat asks when it has nothing else to go by, and a run, a swarm or a rollout, which have no one to ask, go
+// they are told which); a chat asks when it has nothing else to go by, and a run or a rollout, which have no one to ask, go
 // without. Trust confirmed for files of a digest (Options.TrustDigest) holds while they keep it. On "yes" it sets o.TrustProject. The notices are for the person (the sink exists, the log does not yet).
 func resolveTrust(ctx context.Context, o *Options) (*trustInfo, error) {
 	if o.TrustProject && o.TrustDigest == "" {
@@ -137,7 +137,7 @@ func resolveTrust(ctx context.Context, o *Options) (*trustInfo, error) {
 	return info, nil
 }
 
-// trustWrite is called before the session writes files that may be instruction files (a merge of the team's results, a note of the
+// trustWrite is called before the session writes files that may be instruction files (a note of the
 // memory tool), and returns the renewal to call with the files once they are written. The harness keeps AGENTS.md for the agents of
 // later sessions, and a yes voided by its own edits would leave them out of exactly those sessions. The renewal does nothing unless
 // the project's files, before the write, were still the ones the person's yes covers: a change made before it is not the session's

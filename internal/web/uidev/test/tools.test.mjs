@@ -51,10 +51,12 @@ test('a job row: Run now, Edit, Pause or Resume, Log, Remove; a paused job says 
   const quiet = S.jobRow(job({ lastExit: 'no change', check: 'git ls-remote origin main' }), {}, 'x');
   assert.match(quiet, /class="dim">◌ no change/, 'a slot its check skipped is neither a success nor a failure'); assert.match(quiet, /when changed: git ls-remote origin main/);
   assert.doesNotMatch(run, /when changed/, 'a job without a check says nothing about one');
+  assert.match(run, /· GitHub access as configured ·/, 'a job written before jobs kept a git mode runs with the configuration\'s');
+  assert.match(S.jobRow(job({ git: 'local', sandbox: 'docker', sandboxNetwork: true }), {}, 'x'), /· GitHub access Off · sandbox docker with network ·/, 'the row says what the runs may publish and where they run');
 });
 
 test('a job row shows every field as text', () => {
-  const { SL } = setup(), h = SL.toolkit.schedule.jobRow(job({ id: 'j' + EVIL, cron: EVIL, goal: EVIL, dir: EVIL, model: EVIL, mode: EVIL, budgetUsd: EVIL, lastRun: EVIL, lastExit: EVIL, check: EVIL }), { log: null }, EVIL);
+  const { SL } = setup(), h = SL.toolkit.schedule.jobRow(job({ id: 'j' + EVIL, cron: EVIL, goal: EVIL, dir: EVIL, model: EVIL, mode: EVIL, budgetUsd: EVIL, lastRun: EVIL, lastExit: EVIL, check: EVIL, git: EVIL, sandbox: EVIL }), { log: null }, EVIL);
   assert.ok(!hasMarkup(h)); assert.deepEqual(plain(scriptAttrs(h)), []); assert.ok(h.includes('&lt;img'));
 });
 
@@ -64,8 +66,9 @@ test('the daemon line: stopped offers every and Start; here offers Stop; held by
   assert.match(stopped, /◌ stopped/); assert.match(stopped, /id="dmEvery" type="text" value="45s"/); assert.match(stopped, />Start the scheduler</); assert.match(stopped, /title="sleipnir daemon --once[^"]*">Run what is due now</);
   const here = d({ running: true, owner: 'here', pid: 4321, every: '1m', timeout: '30m' }, {});
   assert.match(here, /● running/); assert.match(here, /pid 4321 · every 1m · 30m/); assert.match(here, />Stop the scheduler</); assert.doesNotMatch(here, /dmEvery/); assert.doesNotMatch(here, /disabled/);
-  const ext = d({ running: true, owner: 'external', pid: 4242, every: '30s', timeout: '' }, {});
+  const ext = d({ running: true, owner: 'external', pid: 4242, every: '', timeout: '1h0m0s per run' }, {});
   assert.match(ext, /another process holds it/); assert.match(ext, /data-dm disabled/);
+  assert.match(ext, /pid 4242 · 1h0m0s per run/, 'how often another process looks is not known, and is not guessed');
   assert.ok(!hasMarkup(d({ running: true, owner: EVIL, pid: EVIL, every: EVIL, timeout: EVIL }, {})) && !hasMarkup(d({ running: false }, { every: EVIL })));
 });
 
@@ -75,7 +78,9 @@ test('the form of a job: what is checked before the server is asked, and the bod
   assert.deepEqual(plain(S.validateJob({ goal: 'g', budget: '0.5' }, true)), []);
   assert.deepEqual(plain(S.validateJob({ goal: 'g', budget: '0' }, true)), []); // 0 is no limit, as in the CLI
   assert.equal(S.validateJob({ goal: 'g', budget: '-1' }, true)[0].text, 'the budget is a number of dollars, 0 for no limit');
-  assert.deepEqual(plain(S.jobRequest({ cron: ' 0 9 * * * ', goal: ' go ', dir: '/p', model: '', mode: 'plan', budget: '0.5' })), { cron: '0 9 * * *', goal: 'go', dir: '/p', model: '', mode: 'plan', budgetUsd: 0.5, check: '' });
+  assert.deepEqual(plain(S.jobRequest({ cron: ' 0 9 * * * ', goal: ' go ', dir: '/p', model: '', mode: 'plan', budget: '0.5' })), { cron: '0 9 * * *', goal: 'go', dir: '/p', model: '', mode: 'plan', budgetUsd: 0.5, check: '', git: '', sandbox: '', sandboxNetwork: false });
+  assert.deepEqual(plain(S.jobRequest({ cron: '@daily', goal: 'g', budget: '1', git: 'local', sandbox: ' docker ', sandboxNet: true })).git, 'local');
+  assert.equal(S.jobRequest({ cron: '@daily', goal: 'g', budget: '1', sandbox: ' docker ', sandboxNet: true }).sandbox, 'docker');
   assert.equal(S.jobRequest({ cron: '@hourly', goal: 'g', budget: '1', check: '  git rev-parse HEAD ' }).check, 'git rev-parse HEAD');
 });
 

@@ -13,6 +13,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/kv"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -182,7 +183,7 @@ func (a *Agent) env() *tools.Env {
 		Agent: a.cfg.ID, Role: a.cfg.Role, Cwd: a.cfg.Workdir, Root: a.cfg.Root, Tmp: a.cfg.Tmp,
 		Files: a.cfg.Files, Guard: a.cfg.Guard, Perm: a.cfg.Perm, Snap: a.cfg.Snap,
 		Blobs: a.cfg.Blobs, Emit: a.cfg.Events, Handles: a.cfg.Handles,
-		Limits: a.cfg.Limits, Now: a.cfg.Now,
+		Limits: a.cfg.Limits, Now: a.cfg.Now, Blind: a.cfg.Model.NoImages && a.cfg.Images.Describer == nil,
 		Out: func(stream, text string) {},
 	}).Defaults()
 }
@@ -191,6 +192,7 @@ func (a *Agent) env() *tools.Env {
 // and changed nothing (tools.Result.Unchanged), which the repeat guard counts when it is repeated.
 func (a *Agent) runOne(ctx context.Context, call core.Block) (out core.Block, exitFailed, unchanged bool) {
 	start := time.Now()
+	ctx, asked := perm.WithAskWait(ctx) // the time its questions wait for answers is not the tool's
 	name := a.toolNameFor(call.ToolName, call.Input)
 	if tool, in, ok := actionCall(a.cfg.Tools.Get, call.ToolName, call.Input); ok {
 		name, call.Input = tool, in // "task.get": the task tool with action get (see actionCall)
@@ -208,7 +210,7 @@ func (a *Agent) runOne(ctx context.Context, call core.Block) (out core.Block, ex
 			res = tools.Errorf("tool %s crashed: %v", call.ToolName, r)
 			a.emit("tool.panic", map[string]any{"name": call.ToolName, "stack": string(debug.Stack())})
 		}
-		out = a.finishResult(call, res, time.Since(start))
+		out = a.finishResult(call, res, max(time.Since(start)-asked.Waited(), 0), asked.Waited())
 		// a command that failed is not a tool error: the model reads what it printed, and the repeat guard counts it
 		exitFailed = res != nil && !res.IsError && res.Failed()
 		unchanged = res != nil && !res.IsError && res.Unchanged
@@ -316,7 +318,9 @@ func (a *Agent) seeable(blocks []core.Block) []core.Block {
 // the agent has the recall tool and the result could be saved.
 const perResultCap = 60_000
 
-func (a *Agent) finishResult(call core.Block, res *tools.Result, took time.Duration) core.Block {
+// finishResult makes the result block of a call that has ended, tells the sink and writes tool.result: took is the time the tool worked
+// and waited the time its permission questions waited for answers (in line behind other questions included), which took leaves out.
+func (a *Agent) finishResult(call core.Block, res *tools.Result, took, waited time.Duration) core.Block {
 	if res == nil {
 		res = tools.Errorf("no result")
 	}
@@ -356,10 +360,14 @@ func (a *Agent) finishResult(call core.Block, res *tools.Result, took time.Durat
 		}
 	}
 	a.cfg.Sink.ToolEnd(a.cfg.ID, a.shownCall(call), res, took)
-	a.emit(events.TypeToolResult, map[string]any{
+	result := map[string]any{
 		"id": call.ToolID, "name": call.ToolName, "error": res.IsError, "chars": len(res.Text),
 		"truncated": res.Truncated, "handle": res.Handle, "ref": res.FullRef, "full_chars": res.FullChars, "ms": took.Milliseconds(), "meta": res.Meta,
-	})
+	}
+	if waited > 0 {
+		result["waited_ms"] = waited.Milliseconds() // ms leaves it out; a reader of an older log, whose ms has it in, finds no waited_ms
+	}
+	a.emit(events.TypeToolResult, result)
 	return core.ToolResult(call.ToolID, res.IsError, content...)
 }
 
@@ -386,7 +394,7 @@ func (a *Agent) callTool(c core.Block) string {
 	return a.toolNameFor(c.ToolName, c.Input)
 }
 
-// dottedAction reads a call name written as "tool.action" ("task.get", "pool.agree", "functions.task.get"): some models address an
+// dottedAction reads a call name written as "tool.action" ("agent.spawn", "functions.agent.spawn"): some models address an
 // action of a tool as a tool of its own. ok is false unless tool is a tool whose input schema lists action among the values of its
 // "action" property; nothing else is guessed.
 func dottedAction(get func(string) (tools.Tool, bool), name string) (tool, action string, ok bool) {

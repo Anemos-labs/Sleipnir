@@ -3,8 +3,8 @@
 // /api/fs/dirs, here a small tree of folders): Tab completes what the names share, the arrow keys and Enter choose one, Escape closes the
 // list and not the dialog, and an answer that arrives late for an older text is dropped. What the path is (a project, a folder to make,
 // a file, a repository or not) is said under the field and decides what Start sends: the full path, createDir for a folder that does
-// not exist, gitInit for a new or empty folder unless it is unchecked; a path nothing can start in sends nothing. The checks the folder's
-// files suggest fill --verify, and an allow rule that cannot be one is said so before the request.
+// not exist, gitInit for a new or empty folder unless it is unchecked; a path nothing can start in sends nothing. An allow rule that cannot
+// be one is said so before the request.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, FakeEvent } from './pagedom.mjs';
@@ -83,7 +83,7 @@ test('what the path is shows under the field: a project, a folder to make, a fil
   await write(L, '/home/me/code/notes'); assert.match(stateText(L), /Not a git repository\./); assert.match(L.$('#nsDirState .qh').getAttribute('data-help'), /Checkpoints and rewind still work/);
   await write(L, '/home/me/code/api-server'); assert.match(stateText(L), /A git repository\./);
   await write(L, '/home/me/code/readme.txt'); assert.match(stateText(L), /That is a file, not a folder\./);
-  await write(L, '/home/me/nothing/deeper'); assert.match(stateText(L), /does not exist, and neither does the one it would be made in/);
+  await write(L, '/home/me/nothing/deeper'); assert.match(stateText(L), /New folder: it and the folders above it that do not exist are made/);
   await write(L, '~/code'); assert.match(stateText(L), /\/home\/me\/code/, 'a path written with ~ is also shown in full');
   await write(L, '/home/me/code'); assert.doesNotMatch(L.$('#nsDirState').innerHTML, /dirabs/, 'a path written in full is not repeated');
 });
@@ -108,14 +108,18 @@ test('Start sends the full path, createDir for a folder to make, and gitInit unl
   assert.deepEqual([spec(N).createDir, spec(N).gitInit], [undefined, undefined], 'a folder with files is never made a repository');
   const P = await open({ cwd: BASE }); await start(P);
   assert.deepEqual([spec(P).cwd, spec(P).createDir, spec(P).gitInit], [BASE, undefined, undefined], 'a project of the server needs nothing');
+  const Q = await open({ cwd: '' });
+  await write(Q, '/home/me/nothing/deeper'); await start(Q);
+  assert.deepEqual([spec(Q).cwd, spec(Q).createDir, spec(Q).createParents], ['/home/me/nothing/deeper', true, true], 'the folders above a folder to make are made with it');
 });
 
 test('a path nothing can start in sends nothing and says why; a path the server could not check must be written in full', async () => {
-  for (const [text, why] of [['/home/me/code/readme.txt', /a file/], ['/home/me/nothing/deeper', /does not exist/]]) {
+  for (const [text, why] of [['/home/me/code/readme.txt', /a file/]]) {
     const L = await open({ cwd: '' });
     await write(L, text); await start(L);
     assert.equal(spec(L), null, text + ' started something');
     assert.match(L.$('#toasts').textContent, why);
+    assert.match(L.$('#nsErr').textContent, why, 'the reason is said in the dialog too');
     assert.equal(L.SL.ui.hasModal(), true, 'the dialog stays for another try');
   }
   const L = await boot({ route: (method, p) => (/^\/api\/fs\/dirs/.test(p) ? { _status: 504, error: 'slow', code: 'slow' } : undefined) });
@@ -144,22 +148,15 @@ test('with the box empty the projects of the server are offered, and the Project
   await write(L, '~/code/zz');
   assert.equal(L.$('#nsDirList').hidden, true, 'nothing starts with zz');
   L.$('#nsProjects').click(); await L.settle();
-  assert.equal(L.$('#nsDirList').hidden, false); assert.equal(L.$('#nsDirList li.dir .dn').textContent, BASE);
+  assert.equal(L.$('#nsDirList').hidden, false); assert.equal(L.$('#nsDirList li.dir .dn').textContent, BASE.split('/').pop(), 'the folder\'s name first');
+  assert.equal(L.$('#nsDirList li.dir .dp').textContent, BASE.split('/').slice(0, -1).join('/'), 'the folder above it beside it');
   L.$('#nsDirList li.dir').click(); await L.settle();
   assert.equal(value(L), BASE + '/');
 });
 
-test('the checks a folder\'s files suggest fill --verify, and a rule that cannot be one is said so before anything is sent', async () => {
-  const L = await open({ cwd: '', verify: '' });
+test('a rule that cannot be one is said so before anything is sent', async () => {
+  const L = await open({ cwd: '' });
   await write(L, '/home/me/code/shop');
-  const chip = L.$('#nsVerifyHints [data-vh]');
-  assert.equal(chip.dataset.vh, 'go test {dirs}'); assert.match(chip.getAttribute('data-help'), /Suggested by go\.mod/);
-  chip.click(); await L.settle();
-  assert.equal(L.$('#nsVerify').value, 'go test {dirs}');
-  assert.match(L.$('#nsCli').textContent, /--verify 'go test \{dirs\}'/);
-  await write(L, '/home/me/code/notes');
-  assert.match(L.$('#nsVerifyHints').textContent, /no build files recognised here/);
-
   const r = L.focus('#nsRule'); r.value = 'Bash(go test'; await L.$('#nsAddRule').click(); await L.settle();
   assert.equal(L.$('#nsRuleErr').hidden, false); assert.match(L.$('#nsRuleErr').textContent, /is not a rule/);
   assert.deepEqual(L.SL.ui.dialogs.ruleProblem('Bash(go test:*)'), '');
@@ -183,7 +180,9 @@ test('the words that describe a path, and what a taken name and Tab make of the 
   assert.equal(folder.common([{ name: 'Shop' }], 'sh'), 'Shop', 'the case of the name is taken');
   assert.equal(folder.common([], 'x'), '');
   const D = folder.describe;
-  assert.deepEqual([D(null).level, D({ exists: true, dir: false }).level, D({ exists: false, parentOk: false }).level, D({ exists: false, parentOk: true, git: 'none' }).level], ['', 'bad', 'bad', 'new']);
+  assert.deepEqual([D(null).level, D({ exists: true, dir: false }).level, D({ exists: false, parentOk: false }).level, D({ exists: false, parentOk: true, git: 'none' }).level], ['', 'bad', 'new', 'new']);
+  assert.equal(D({ exists: false, parentOk: false }).parents, true, 'the folders above are made too');
+  assert.equal(D({ exists: false, parentOk: false }, { make: false }).level, 'bad', 'a job never makes a folder');
   assert.equal(D({ exists: true, dir: true, readable: false }).level, 'bad');
   assert.equal(D({ exists: true, dir: true, readable: true, empty: true, git: 'none' }).git, 'offer');
   assert.equal(D({ exists: true, dir: true, readable: true, git: 'none' }).git, 'files');

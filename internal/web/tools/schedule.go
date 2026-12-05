@@ -11,12 +11,15 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/perm"
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
 	"github.com/anemos-labs/sleipnir/internal/sched"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/runner"
@@ -85,7 +88,7 @@ func (s *service) jobOf(j sched.Job, now time.Time) wire.ScheduleJob {
 	out := wire.ScheduleJob{
 		ID: j.ID, Cron: j.Cron, Goal: runner.Clean(j.Goal), Dir: j.Dir, Model: j.Model, Mode: j.Mode, BudgetUSD: j.BudgetUSD,
 		Created: iso(j.Created), LastRun: iso(j.LastRun), LastExit: runner.Clean(j.LastExit), Paused: j.Paused,
-		Check: runner.Clean(j.Check),
+		Check: runner.Clean(j.Check), Git: j.Git, Sandbox: j.Sandbox, SandboxNetwork: j.SandboxNetwork,
 	}
 	if j.Log != "" {
 		out.Log = s.shortHome(j.Log)
@@ -194,15 +197,19 @@ func jobDir(dir string) error {
 }
 
 // jobRequest is wire.JobRequest with the CLI's default for a budget left out (BudgetUSD nil): US$1 for a new job, the job's own for
-// an edit. An explicit 0 is no limit, as `schedule add --budget-usd 0`.
+// an edit. An explicit 0 is no limit, as `schedule add --budget-usd 0`. A git mode or a sandbox left out is none for a new job and
+// the job's own for an edit; the person chooses them here, so any mode may be chosen.
 type jobRequest struct {
-	Cron      string   `json:"cron"`
-	Goal      string   `json:"goal"`
-	Dir       string   `json:"dir"`
-	Model     string   `json:"model,omitempty"`
-	Mode      string   `json:"mode,omitempty"`
-	BudgetUSD *float64 `json:"budgetUsd"`
-	Check     string   `json:"check,omitempty"`
+	Cron           string   `json:"cron"`
+	Goal           string   `json:"goal"`
+	Dir            string   `json:"dir"`
+	Model          string   `json:"model,omitempty"`
+	Mode           string   `json:"mode,omitempty"`
+	BudgetUSD      *float64 `json:"budgetUsd"`
+	Check          string   `json:"check,omitempty"`
+	Git            *string  `json:"git"`
+	Sandbox        *string  `json:"sandbox"`
+	SandboxNetwork *bool    `json:"sandboxNetwork"`
 }
 
 // defaultBudget is the CLI's `schedule add --budget-usd`.
@@ -219,6 +226,26 @@ func (s *service) checkJob(ctx context.Context, req jobRequest, prev *sched.Job)
 	default:
 		j.BudgetUSD = defaultBudget
 	}
+	if prev != nil {
+		j.Git, j.Sandbox, j.SandboxNetwork = prev.Git, prev.Sandbox, prev.SandboxNetwork
+	}
+	if req.Git != nil {
+		j.Git = strings.ToLower(strings.TrimSpace(*req.Git))
+	}
+	if req.Sandbox != nil {
+		j.Sandbox = strings.TrimSpace(*req.Sandbox)
+	}
+	if req.SandboxNetwork != nil {
+		j.SandboxNetwork = *req.SandboxNetwork
+	}
+	if j.Git != "" && !slices.Contains(perm.GitModes, j.Git) {
+		return j, werr(http.StatusBadRequest, "bad_git", "the git mode is local, fork or github, or empty for the configuration's")
+	}
+	box, err := sandbox.Parse(j.Sandbox)
+	if err != nil || (j.SandboxNetwork && !box.Enabled()) {
+		return j, werr(http.StatusBadRequest, "bad_sandbox", "the sandbox is docker or docker=IMAGE, and the network needs one")
+	}
+	j.Sandbox = box.String()
 	if len(j.Cron) > maxCron {
 		return j, werr(http.StatusBadRequest, "bad_cron", "the cron expression is not valid")
 	}
@@ -313,8 +340,8 @@ func (s *service) find(id string) (sched.Job, error) {
 	return sched.Job{}, werr(http.StatusNotFound, "not_found", "no such job")
 }
 
-// handleEditJob is PUT /api/schedule/jobs/{job} (confirmed for job.edit:<job>): the job's cron, goal, directory, model, mode,
-// budget and check; its id, creation and run records stay.
+// handleEditJob is PUT /api/schedule/jobs/{job} (confirmed for job.edit:<job>): the job's cron, goal, directory, model, mode, git
+// mode, sandbox, budget and check; its id, creation and run records stay.
 func (s *service) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	id, err := jobParam(r)
 	if err != nil {
@@ -340,6 +367,7 @@ func (s *service) handleEditJob(w http.ResponseWriter, r *http.Request) {
 	}
 	edited, err := s.store().Update(id, func(x *sched.Job) {
 		x.Cron, x.Goal, x.Dir, x.Model, x.Mode, x.BudgetUSD, x.Check = j.Cron, j.Goal, j.Dir, j.Model, j.Mode, j.BudgetUSD, j.Check
+		x.Git, x.Sandbox, x.SandboxNetwork = j.Git, j.Sandbox, j.SandboxNetwork
 	})
 	if err != nil {
 		s.jobError(w, r, err)
@@ -359,6 +387,7 @@ func (s *service) jobError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // handlePause is POST /api/schedule/jobs/{job}/pause {paused}: a paused job is listed and can be run by hand, and the daemon skips it.
+// Resuming one ({"paused": false}) is confirmed for job.resume:<job>.
 func (s *service) handlePause(w http.ResponseWriter, r *http.Request) {
 	id, err := jobParam(r)
 	if err != nil {
@@ -369,6 +398,10 @@ func (s *service) handlePause(w http.ResponseWriter, r *http.Request) {
 		Paused bool `json:"paused"`
 	}
 	if !web.DecodeJSON(w, r, &body) {
+		return
+	}
+	// resuming sets the job to run again unattended, as adding it does: it needs the confirmation of its own scope; pausing does not
+	if !body.Paused && !s.srv.RequireConfirm(w, r, "job.resume:"+id) {
 		return
 	}
 	j, err := s.store().Update(id, func(x *sched.Job) { x.Paused = body.Paused })

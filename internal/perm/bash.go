@@ -3,6 +3,7 @@ package perm
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path"
@@ -57,6 +58,10 @@ type unit struct {
 	envAcc   []access // the files the values of its environment assignments name (read)
 	network  bool
 	venv     *venvUse // a command that creates or installs into a Python virtual environment (venv.go)
+	// dirs are the directories a git or gh command may run in (where the line's cd commands led); dirsUnknown is set when a cd
+	// could not be followed. The publish guard (publish.go) looks at the repository there.
+	dirs        []string
+	dirsUnknown bool
 
 	tool bool // a non-shell tool request
 	req  *Request
@@ -72,7 +77,6 @@ type evaluator struct {
 	rs         *resolver
 	r          Request
 	globBudget int
-	unroutine  bool // a part of the request is not routine (routine.go)
 	// vars are the shell variables an earlier statement of the same command line set to a known value (noteAssignments), and
 	// exported those of them an export (or declare -x) statement gave to the commands the line starts.
 	vars     map[string]string
@@ -88,8 +92,8 @@ type evaluator struct {
 	gitEnv bool
 	// riskCwd is the working-directory set of the unit highRisk is judging.
 	riskCwd *cwdSet
-	// index is set when a unit of the request installs packages into a virtual environment of the workspace (venv.go): the one
-	// routine question that reaches beyond this machine, to the package index.
+	// index is set when a unit of the request installs packages into a virtual environment of the workspace (venv.go): a question
+	// about it says that it reaches beyond this machine, to the package index.
 	index bool
 	// cleanEnv is set when a command of the line runs under env, which can start a new shell without the exported variables.
 	cleanEnv bool
@@ -106,7 +110,6 @@ func (e *Engine) evaluate(v *view, r Request) verdict {
 		}
 		return ask("the tool marked this action high risk", nil).protected(TierGuarded)
 	}
-	res.routine = res.kind == vAsk && !ev.unroutine && !res.askRule && res.tier == "" && r.Risk != RiskHigh
 	res.index = ev.index
 	return res
 }
@@ -351,11 +354,16 @@ func (ev *evaluator) bash(cmd string) verdict {
 	if why == "" && tooMany {
 		why = fmt.Sprintf("it has more than %d commands, too many to check", maxUnits)
 	}
-	if why != "" {
-		ev.unroutine = true
-	}
 	if why == "" || res.kind == vDeny {
 		return res
+	}
+	if hid := hiddenReason(cmd, an); hid != "" && free(ev.v.mode) {
+		// what is judged here is what the line shows; a construct that runs a command the line does not show would take that
+		// command past every guard, so even a mode that allows what it is not asked about does not allow it
+		if ev.v.mode == ModeYolo {
+			return deny("cannot be checked beforehand: " + hid + "; write the command plainly")
+		}
+		return ask("cannot be checked beforehand: "+hid+"; write the command plainly", nil).protected(TierGuarded)
 	}
 	if free(ev.v.mode) {
 		if !tooMany {
@@ -947,12 +955,50 @@ func unquoteAssigned(v string) string {
 	return v
 }
 
+// hiddenReason names a construct that runs a command the text does not show as one: a construct the parser marks as hiding
+// (shellparse.Analysis.Hides), or quoted text that looks like a command substitution where bash evaluates it as an expression.
+func hiddenReason(cmd string, an shellparse.Analysis) string {
+	switch {
+	case an.Hides != "":
+		return "it hides a command (" + an.Hides + ")"
+	case evaluatesSubscriptSubstitution(cmd, an):
+		return "a command substitution in an array subscript or a prompt expansion runs when bash evaluates it, even inside quotes"
+	}
+	return ""
+}
+
+// subscriptSubstitution is an array subscript holding a command substitution: a[$(cmd)], a[`cmd`].
+var subscriptSubstitution = regexp.MustCompile("[A-Za-z_][A-Za-z0-9_]*\\[[^]]*(\\$\\(|`)")
+
+// evaluatesSubscriptSubstitution is the part of evaluatesQuotedSubstitution that is sure: bash runs a command substitution written
+// in an array subscript, quotes or not, where it evaluates the subscript ([[ 'a[$(cmd)]' -eq 0 ]], printf -v, read, test -v, or a
+// variable holding it in arithmetic), and one in a variable expanded as a prompt (${x@P}). Real substitutions elsewhere are read
+// and judged as commands.
+func evaluatesSubscriptSubstitution(cmd string, an shellparse.Analysis) bool {
+	prompt := strings.Contains(cmd, "@P}")
+	arith := false
+	for _, m := range arithmeticMarkers {
+		arith = arith || strings.Contains(cmd, m)
+	}
+	for _, c := range an.Commands {
+		for _, v := range append(append([]string(nil), c.Args...), c.Env...) {
+			if prompt && looksLikeSubstitution(v) {
+				return true
+			}
+			if subscriptSubstitution.MatchString(v) && (arith || evalBuiltins[shellparse.ProgramName(c.Program)]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // opaqueReason names the constructs whose effect cannot be judged from the text.
 func opaqueReason(cmd string, an shellparse.Analysis) string {
 	switch {
 	case !an.Parsed:
 		return "the command could not be parsed reliably (" + an.Problem + "); split it into simpler commands"
-	case an.HasCommandSubstitution:
+	case an.HasCommandSubstitution && !onlySeqSubstitutions(cmd):
 		return "it contains a command substitution, whose output is only known when it runs; run the inner command on its own first"
 	case an.HasProcessSubstitution:
 		return "it contains a process substitution; write the data to a file first"
@@ -962,6 +1008,20 @@ func opaqueReason(cmd string, an shellparse.Analysis) string {
 		return "quoted text that looks like a command substitution could be run by bash's own expression evaluation"
 	}
 	return ""
+}
+
+// seqSubstitution is a command substitution that runs seq on literal integers: $(seq 40), $(seq 1 40), $(seq 0 5 100).
+var seqSubstitution = regexp.MustCompile(`\$\([ \t]*seq([ \t]+-?[0-9]{1,9}){1,3}[ \t]*\)`)
+
+// onlySeqSubstitutions reports whether every command substitution of cmd is a seqSubstitution: its output is numbers, whatever the
+// files say, so it cannot name a file or a program the text does not show (a polling loop's `for i in $(seq 1 40)`). The seq it
+// runs is judged as every other command of the line is. A backquote anywhere keeps the line opaque.
+func onlySeqSubstitutions(cmd string) bool {
+	if strings.Contains(cmd, "`") || !seqSubstitution.MatchString(cmd) {
+		return false
+	}
+	an := shellparse.Parse(seqSubstitution.ReplaceAllString(cmd, "1"))
+	return an.Parsed && !an.HasCommandSubstitution && !an.HasProcessSubstitution
 }
 
 // evalBuiltins are bash builtins that evaluate some of their arguments as
@@ -977,7 +1037,8 @@ var evalBuiltins = map[string]bool{
 // arithmeticMarkers show that a command line evaluates variable contents as
 // arithmetic, which runs command substitutions hidden in array subscripts:
 // x='a[$(cmd)]'; echo $((x)) runs cmd, and so does the legacy form echo $[x].
-var arithmeticMarkers = []string{"((", "$[", "[[", "let ", "declare -i", "typeset -i", " -eq ", " -ne ", " -lt ", " -gt ", " -le ", " -ge "}
+var arithmeticMarkers = []string{"((", "$[", "[[", "let ", "declare -i", "typeset -i", " -eq ", " -ne ", " -lt ", " -gt ", " -le ", " -ge ",
+	"@P}"} // ${x@P} expands x as a prompt string, which runs the command substitutions in it
 
 // looksLikeSubstitution reports text such as $(cmd) or `cmd`; an arithmetic
 // expansion $((1+1)) is not one.
@@ -1102,9 +1163,14 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 	// allowlist.
 	if u.dyn == "" && u.name != "" && !slices.Contains(s.Wrappers, "npx") {
 		sa := analyseSafe(u.name, s.Args)
-		if sa.ok && u.name == "git" {
+		if sa.ok && u.name == "git" && gitRunsHelpers(s.Args) {
 			if why := ev.gitHelpers(cw, sa.chdir); why != "" {
 				sa = safeAnalysis{why: "git runs a program the repository chose: " + why}
+			}
+		}
+		if sa.ok && shellparse.InterpreterName(u.name) == "python" && len(s.Args) >= 2 && s.Args[0] == "-m" {
+			if why := pythonModuleShadowed(cw, s.Args[1]); why != "" {
+				sa = safeAnalysis{why: why}
 			}
 		}
 		if sa.ok {
@@ -1187,6 +1253,13 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 		}
 		u.accesses = append(u.accesses, resolved...)
 	}
+	// patch and git apply write the files their diff names: the diff is data, but where it is in the line (a heredoc) or in a file
+	// it names, the paths it would write are judged as writes, so it cannot plant a file in .git or a steering directory
+	if isPatcher(u.name, s.Args) {
+		for _, p := range diffTargets(ev.patchText(s, cw)) {
+			u.accesses = append(u.accesses, ev.resolve(pathUse{raw: p, write: true, literal: true}, cw)...)
+		}
+	}
 	if u.name == "for" {
 		// A loop's word list is data as often as files ("for i in $ITEMS"); the
 		// body's own uses of the variable are judged where they occur. Keep
@@ -1198,6 +1271,9 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 			}
 		}
 		u.accesses = kept
+	}
+	if p := programBase(s.Program); p == "git" || p == "gh" {
+		u.dirs, u.dirsUnknown = slices.Clone(cw.dirs), cw.unknown
 	}
 	ev.riskCwd = cw
 	u.high = ev.highRisk(u)
@@ -1283,6 +1359,11 @@ func (ev *evaluator) highRisk(u *unit) *riskInfo {
 		return &riskInfo{why: "it runs with elevated privileges (sudo/doas/su)"}
 	}
 	name, args := u.name, s.Args
+	if name == "" {
+		// a program outside the standard directories (~/.local/bin/sleipnir, a copy of crontab) does what its name says as much as
+		// the standard one: a rule keyed by name does not cover it, but the guards against what that name does still hold
+		name = path.Base(s.Program)
+	}
 	switch {
 	case name == "rm":
 		recursive := hasShort(args, "rR") || hasLong(args, "--recursive")
@@ -1307,6 +1388,24 @@ func (ev *evaluator) highRisk(u *unit) *riskInfo {
 			}
 			if e := ev.emptiedWord(p); e != "" && ev.bareStar(e) {
 				return &riskInfo{why: "recursive delete of " + p + ", which is " + e + " when a command whose output it holds fails", markers: mk}
+			}
+		}
+	case name == "find" && slices.Contains(args, "-delete") && !findNarrowed(args):
+		// find . -delete with nothing that picks what it deletes is rm -rf of its start paths (no start path is ".")
+		starts := findStarts(args)
+		if len(starts) == 0 {
+			starts = []string{"."}
+		}
+		for _, a := range u.accesses {
+			if a.dynamic || ev.broad(a.real) {
+				return &riskInfo{why: "find -delete of " + a.raw + " with nothing that narrows what it deletes", markers: []string{"-delete"}}
+			}
+		}
+		for _, p := range starts {
+			if p == "." || p == "./" || ev.bareStar(p) {
+				if ev.broad(realPath(filepath.Clean(ev.startDir()))) {
+					return &riskInfo{why: "find -delete of " + p + " with nothing that narrows what it deletes", markers: []string{"-delete"}}
+				}
 			}
 		}
 	case name == "chmod" || name == "chown" || name == "chgrp":
@@ -1544,4 +1643,151 @@ func isForkBomb(cmd string) bool {
 		}
 		from = j + 3
 	}
+}
+
+// findNarrowers are the tests of find that choose which files an action applies to by what they are called or hold; -type does not
+// (find . -type f -delete still empties the tree).
+var findNarrowers = map[string]bool{"-name": true, "-iname": true, "-path": true, "-ipath": true, "-wholename": true, "-iwholename": true,
+	"-regex": true, "-iregex": true, "-newer": true, "-mtime": true, "-mmin": true, "-atime": true, "-amin": true, "-ctime": true,
+	"-cmin": true, "-size": true, "-empty": true, "-perm": true, "-user": true, "-group": true, "-links": true, "-inum": true,
+	"-samefile": true, "-lname": true, "-ilname": true, "-newermt": true, "-used": true}
+
+// findNarrowed reports whether a find command line has a test that picks which files its action applies to.
+func findNarrowed(args []string) bool {
+	for _, a := range args {
+		if findNarrowers[a] {
+			return true
+		}
+	}
+	return false
+}
+
+// findStarts are the start paths of a find command line: its words before the first expression (after the -H, -L, -P and -D, -O
+// options).
+func findStarts(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-H" || a == "-L" || a == "-P":
+		case a == "-D" || strings.HasPrefix(a, "-O"):
+			if a == "-D" {
+				i++
+			}
+		case strings.HasPrefix(a, "-") || a == "(" || a == "!" || a == ",":
+			return out
+		default:
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// isPatcher reports whether a command applies a diff to files: patch, or git apply (git am applies mails the same way).
+func isPatcher(name string, args []string) bool {
+	if name == "patch" {
+		return true
+	}
+	if name != "git" {
+		return false
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		return a == "apply" || a == "am"
+	}
+	return false
+}
+
+// maxPatchRead bounds what is read of a diff a patch command names.
+const maxPatchRead = 4 << 20
+
+// patchText is the diff a patch command applies, as far as the line shows it: its heredocs and here-strings, the file its
+// standard input is redirected from, and the files it names (patch -i FILE, git apply FILE). A diff piped from another command
+// is not known here.
+func (ev *evaluator) patchText(s shellparse.Simple, cw *cwdSet) string {
+	var b strings.Builder
+	for _, t := range s.Stdin {
+		b.WriteString(t)
+		b.WriteByte('\n')
+	}
+	var files []string
+	for _, r := range s.Redirects {
+		if r.Op == "<" {
+			files = append(files, r.Target)
+		}
+	}
+	for i, a := range s.Args {
+		switch {
+		case a == "-i" || a == "--input":
+			if i+1 < len(s.Args) {
+				files = append(files, s.Args[i+1])
+			}
+		case strings.HasPrefix(a, "--input="):
+			files = append(files, strings.TrimPrefix(a, "--input="))
+		case strings.HasSuffix(a, ".diff") || strings.HasSuffix(a, ".patch"):
+			files = append(files, a)
+		}
+	}
+	for _, f := range files {
+		p := f
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(ev.startDir(), p)
+		}
+		fh, err := os.Open(p)
+		if err != nil {
+			continue
+		}
+		data, _ := io.ReadAll(io.LimitReader(fh, maxPatchRead))
+		fh.Close()
+		b.Write(data)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+// diffTargets are the paths a unified or git diff would write, each also with its first one and two directories dropped: patch
+// strips as many as -p says (and git apply one, the a/ and b/), so every reading is judged.
+func diffTargets(text string) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if i := strings.IndexByte(p, '\t'); i >= 0 {
+			p = p[:i] // a timestamp after the name
+		}
+		p = strings.Trim(p, `"`)
+		if p == "" || p == "/dev/null" {
+			return
+		}
+		for k := 0; k < 3 && p != ""; k++ {
+			if !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+			_, rest, ok := strings.Cut(p, "/")
+			if !ok {
+				break
+			}
+			p = rest
+		}
+	}
+	for _, line := range strings.Split(text, "\n") {
+		switch {
+		case strings.HasPrefix(line, "+++ "), strings.HasPrefix(line, "--- "):
+			add(line[4:])
+		case strings.HasPrefix(line, "rename to "), strings.HasPrefix(line, "copy to "):
+			_, p, _ := strings.Cut(line, " to ")
+			add(p)
+		case strings.HasPrefix(line, "diff --git "):
+			for _, w := range strings.Fields(line[len("diff --git "):]) {
+				add(w)
+			}
+		}
+		if len(out) > 4096 {
+			break
+		}
+	}
+	return out
 }

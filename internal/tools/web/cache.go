@@ -7,7 +7,7 @@ import (
 )
 
 // cache is the in-memory page cache shared by every agent of a session. Agents
-// in a swarm tend to read the same documentation pages, and paging through a
+// in an agent tree tend to read the same documentation pages, and paging through a
 // long document must not refetch it once per page, so converted pages are kept
 // for a while, keyed by the requested URL alone.
 //

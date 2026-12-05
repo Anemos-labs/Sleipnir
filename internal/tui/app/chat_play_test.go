@@ -97,7 +97,7 @@ func chatStory(t *testing.T) *ChatTranscript {
 	p.put(ChatRecord{Kind: RecAsk, Ask: &ChatAsk{Request: perm.Request{Agent: "main", Role: "worker", Tool: "edit", Paths: []string{"/work/proj/a.go"},
 		Summary: "edit a.go [default mode: writing /work/proj/a.go needs approval]", RememberRules: []string{"Edit(/work/proj/**)"}}, Allow: true}})
 	p.at(6200).key("1")
-	p.at(6200).put(ChatRecord{Kind: RecToolEnd, Agent: "main", Call: edit, TookMS: 1900,
+	p.at(6200).put(ChatRecord{Kind: RecToolEnd, Agent: "main", Call: edit, TookMS: 30, // the tool's own time: the agent leaves the question's wait out
 		Result: &ChatResult{Text: "Edited a.go", Meta: map[string]any{"added": float64(1), "removed": float64(1),
 			"diff": "@@ -1,3 +1,3 @@\n a\n-x := page * size\n+x := (page - 1) * size\n c"}}})
 	p.at(6300).put(ChatRecord{Kind: RecTurnEnd, End: &ChatTurnEnd{Steps: 3, CostUSD: 0.0123, HitRatio: 0.8}})
@@ -183,8 +183,8 @@ func TestPlayChatShowsTheSessionAsTheTranscriptTellsIt(t *testing.T) {
 		{"the failing command", []string{"● Bash go test ./...", "✗ 1.3s · exit 1", "⎿ --- FAIL: TestX"}},
 		{"the question", []string{"Edit a file", "1 2 3 answers", "waiting for your answer"}},
 		// the edit's own time: the 1.9 s the person took to answer are the question's, not the tool's (the line says so while it waits)
-		{"the edit as a diff", []string{"● Edit a.go", "✓ 0s", "+1 −1", "(page - 1) * size"}},
-		{"the end of the turn", []string{"── 5.0s", "3 steps", "$0.01"}},
+		{"the edit as a diff", []string{"● Edit a.go", "✓ 30ms", "+1 −1", "(page - 1) * size"}},
+		{"the end of the turn", []string{"── 5s", "$0.01"}},
 		{"the second goal sent", []string{"❯ again", "esc to interrupt"}},
 		{"the words that were cut", []string{"I will start by looking at"}},
 		{"the cancel", []string{"(cancelled)"}},

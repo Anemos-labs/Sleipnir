@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
@@ -26,30 +27,91 @@ const (
 	embedBatch       = 64       // texts per request
 	maxEmbedResponse = 64 << 20 // bytes of one response read
 	embedTimeout     = 60 * time.Second
+	// stallPause is how long an endpoint that did not answer in time is not asked again: a search falls back to keywords at
+	// once instead of waiting out the timeout on every call.
+	stallPause = 5 * time.Minute
 )
+
+// stall remembers when an endpoint last failed to answer in time. It is safe for concurrent use.
+type stall struct {
+	mu    sync.Mutex
+	until time.Time
+}
+
+// check is the error of a call made while the endpoint is paused, nil otherwise.
+func (s *stall) check() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if left := time.Until(s.until); left > 0 {
+		return fmt.Errorf("the endpoint did not answer in time a moment ago; it is asked again in %s", left.Round(time.Second))
+	}
+	return nil
+}
+
+// note pauses the endpoint when err, the error of a call made with ctx, is a timeout: the client's, or the deadline of ctx. A
+// call the caller cancelled pauses nothing.
+func (s *stall) note(ctx context.Context, err error) {
+	var ne net.Error
+	if !errors.Is(err, context.DeadlineExceeded) && !(errors.As(err, &ne) && ne.Timeout()) || errors.Is(ctx.Err(), context.Canceled) {
+		return
+	}
+	s.mu.Lock()
+	s.until = time.Now().Add(stallPause)
+	s.mu.Unlock()
+}
 
 // Usage is what an embeddings endpoint reported for the requests it answered.
 type Usage struct {
 	Requests     int
 	PromptTokens int
-	Cost         float64 // US dollars, from usage.cost; 0 when the endpoint does not report it
+	// Cost is in US dollars: each answer's usage.cost, else its tokens at the model's price (SetPrice); an answer without either
+	// counts 0, never a guessed price.
+	Cost float64
 }
 
-// HTTPEmbedder calls an OpenAI-compatible POST {base}/embeddings. It is safe for concurrent use.
+// add counts one answer of tokens tokens: what the endpoint reported it cost, else the tokens at perM dollars per million tokens
+// (0, a price that is not known, counts nothing).
+func (u *Usage) add(tokens int, cost *float64, perM float64) {
+	u.Requests++
+	u.PromptTokens += tokens
+	switch {
+	case cost != nil:
+		if *cost > 0 {
+			u.Cost += *cost
+		}
+	case tokens > 0 && perM > 0:
+		u.Cost += float64(tokens) * perM / 1e6
+	}
+}
+
+// HTTPEmbedder calls an OpenAI-compatible POST {base}/embeddings, with the credentials in the texts withheld (config.ScrubText).
+// It is safe for concurrent use.
 type HTTPEmbedder struct {
 	url, apiKey, model string
 	headers            map[string]string
 	hc                 *http.Client
 	keyErr             error // why the key must not be sent to this URL
+	stall              *stall
 
 	mu    sync.Mutex
 	usage Usage
+	perM  float64 // the model's price per million input tokens (SetPrice), 0 when it is not known
+}
+
+// SetPrice gives the model's known price in US dollars per million input tokens, which charges the tokens of an answer that
+// reports no usage.cost; without it (or with 0) such an answer counts nothing. It returns e.
+func (e *HTTPEmbedder) SetPrice(perM float64) *HTTPEmbedder {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.perM = max(perM, 0)
+	return e
 }
 
 // NewHTTPEmbedder returns an embedder for model at baseURL (the API root, such as https://host/api/v1). apiKey goes in an
 // Authorization: Bearer header when it is not empty, and only over https or to a loopback host. headers are added to every
 // request. A nil client gets one that honours HTTPS_PROXY and the like, reports a refused proxy CONNECT as such, and times out
-// after a minute; any client is wrapped so that redirects stay on the endpoint's origin.
+// after a minute; any client is wrapped so that redirects stay on the endpoint's origin. An endpoint that does not answer in time is
+// not asked again for five minutes: its calls fail at once.
 func NewHTTPEmbedder(baseURL, apiKey, model string, headers map[string]string, client *http.Client) *HTTPEmbedder {
 	if client == nil {
 		client = &http.Client{Timeout: embedTimeout, Transport: &http.Transport{
@@ -62,7 +124,7 @@ func NewHTTPEmbedder(baseURL, apiKey, model string, headers map[string]string, c
 		}}
 	}
 	base := strings.TrimRight(baseURL, "/")
-	e := &HTTPEmbedder{url: base + "/embeddings", apiKey: apiKey, model: model, headers: headers, hc: provider.HardenClient(client)}
+	e := &HTTPEmbedder{url: base + "/embeddings", apiKey: apiKey, model: model, headers: headers, hc: provider.HardenClient(client), stall: &stall{}}
 	if apiKey != "" {
 		e.keyErr = provider.CheckKeyTransport(base)
 	}
@@ -91,6 +153,9 @@ func (e *HTTPEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 	if e.keyErr != nil {
 		return nil, fmt.Errorf("embeddings: %w", e.keyErr)
 	}
+	if err := e.stall.check(); err != nil {
+		return nil, fmt.Errorf("embeddings: %w", err)
+	}
 	out := make([][]float32, 0, len(texts))
 	for start := 0; start < len(texts); start += embedBatch {
 		vs, err := e.embed(ctx, texts[start:min(start+embedBatch, len(texts))])
@@ -100,6 +165,16 @@ func (e *HTTPEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, 
 		out = append(out, vs...)
 	}
 	return out, nil
+}
+
+// scrubAll is texts with their credentials withheld (config.ScrubText): what leaves for an embeddings or rerank endpoint (notes,
+// archived turns, code) may hold a token.
+func scrubAll(texts []string) []string {
+	out := make([]string, len(texts))
+	for i, t := range texts {
+		out[i] = config.ScrubText(t)
+	}
+	return out
 }
 
 // embedResponse is the part of an embeddings answer that is read.
@@ -119,7 +194,7 @@ func (e *HTTPEmbedder) embed(ctx context.Context, texts []string) ([][]float32, 
 	body, err := json.Marshal(struct {
 		Model string   `json:"model"`
 		Input []string `json:"input"`
-	}{e.model, texts})
+	}{e.model, scrubAll(texts)})
 	if err != nil {
 		return nil, err
 	}
@@ -137,11 +212,13 @@ func (e *HTTPEmbedder) embed(ctx context.Context, texts []string) ([][]float32, 
 	}
 	res, err := e.hc.Do(req)
 	if err != nil {
+		e.stall.note(ctx, err)
 		return nil, fmt.Errorf("embeddings: %w", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxEmbedResponse+1))
 	if err != nil {
+		e.stall.note(ctx, err)
 		return nil, fmt.Errorf("embeddings: reading the answer: %w", err)
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
@@ -159,11 +236,7 @@ func (e *HTTPEmbedder) embed(ctx context.Context, texts []string) ([][]float32, 
 		return nil, fmt.Errorf("embeddings: the answer is not an embeddings response: %w", err)
 	}
 	e.mu.Lock()
-	e.usage.Requests++
-	e.usage.PromptTokens += r.Usage.PromptTokens
-	if r.Usage.Cost != nil && *r.Usage.Cost > 0 {
-		e.usage.Cost += *r.Usage.Cost
-	}
+	e.usage.add(r.Usage.PromptTokens, r.Usage.Cost, e.perM)
 	e.mu.Unlock()
 	if len(r.Data) != len(texts) {
 		return nil, fmt.Errorf("embeddings: %d vectors for %d texts", len(r.Data), len(texts))

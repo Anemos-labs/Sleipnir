@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -43,13 +42,15 @@ type policyFlags struct {
 	temperature, topP                float64
 	maxTokens                        int
 	capture                          bool
+	noAgents                         bool
+	agentModels                      *agentModelFlag
+	review                           string
 	allowInsecureHTTP                bool
-	swarm                            int
 	roleModels                       kvFlags
 	seed                             int64
 	ctxTokens                        int
 	softLimit                        int
-	mode, permMode, allow            string
+	permMode, allow                  string
 	ignoreRepo                       bool
 	rpm                              int
 }
@@ -65,41 +66,18 @@ func (p *policyFlags) register(fs *flag.FlagSet) {
 	fs.IntVar(&p.maxTokens, "max-tokens", 0, "completion limit per request (overrides --sampling)")
 	fs.BoolVar(&p.capture, "capture", false, "ask the endpoint for token ids and logprobs (needed for the tokens export; self-hosted vLLM/SGLang-style servers)")
 	fs.BoolVar(&p.allowInsecureHTTP, "allow-insecure-http", false, "let the policy's API key travel over plain http to a host that is not this machine (a self-hosted server on a trusted network); off by default")
-	fs.IntVar(&p.swarm, "swarm", 0, "run a manager and N workers instead of a single agent (default: what the task's team says)")
-	fs.Var(p.roleModels, "role-model", "role=model override for a swarm role, repeatable (e.g. worker=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model")
+	fs.Var(p.roleModels, "role-model", "role=model override for a service role, repeatable (e.g. judge=heimdallm/deepseek/deepseek-v4-flash); compaction always runs on the agent's own model")
+	fs.BoolVar(&p.noAgents, "no-agents", false, "delegation off: each rollout's agent works alone, the baseline a run with child agents is compared with")
+	p.agentModels = &agentModelFlag{}
+	fs.Var(p.agentModels, "agent-model", agentModelHelp)
+	fs.StringVar(&p.review, "review", "", reviewHelp)
 	fs.Int64Var(&p.seed, "seed", 0, "run seed; each rollout's sampling seed derives from it")
 	fs.IntVar(&p.ctxTokens, "context-tokens", 0, "the policy's context window when a task does not set one")
 	fs.IntVar(&p.softLimit, "thread-soft-limit", 0, "the size of an agent's thread, in tokens, at which compaction is considered (0: the default, 20000); a larger one compacts later or never within a rollout")
-	fs.StringVar(&p.mode, "mode", "", "who works: single (every task as one agent, swarm tasks too: the baseline a swarm is compared with) | swarm:N (a manager and N workers, the same as --swarm N) | empty: what each task's team says")
 	fs.StringVar(&p.permMode, "perm-mode", "", "permission mode of the agents: accept-edits (the default) | default | plan | bypass | yolo")
 	fs.StringVar(&p.allow, "allow", "", "permission allow rules replacing the built-in set (comma-separated, e.g. 'Bash(go:*),Bash(git status:*)'; none for no rules)")
 	fs.BoolVar(&p.ignoreRepo, "ignore-repo-instructions", false, "do not load AGENTS.md-style files of a task's repository into the agents' context")
-	fs.IntVar(&p.rpm, "rpm", 0, "pace the policy requests of ALL rollouts to this many per minute (0: no pacing); swarm governors are per rollout, so --concurrency multiplies their limits")
-}
-
-// team is who works, from --mode and --swarm: a manager and n workers, every task as a single agent, or (neither) what
-// each task's team says.
-func (p *policyFlags) team() (swarm bool, agents int, single bool, err error) {
-	switch {
-	case p.mode == "":
-		swarm, workers := teamOf(p.swarm)
-		return swarm, workers, false, nil
-	case p.mode == "single":
-		if p.swarm > 0 {
-			return false, 0, false, errors.New("--mode single and --swarm contradict each other")
-		}
-		return false, 0, true, nil
-	case strings.HasPrefix(p.mode, "swarm:"):
-		n, perr := strconv.Atoi(strings.TrimPrefix(p.mode, "swarm:"))
-		if perr != nil || n < 1 {
-			return false, 0, false, fmt.Errorf("--mode %q: want swarm:N with N workers, the manager not counted, at least 1", p.mode)
-		}
-		if p.swarm > 0 && p.swarm != n {
-			return false, 0, false, errors.New("--mode swarm:N and --swarm name different sizes")
-		}
-		return true, n, false, nil
-	}
-	return false, 0, false, fmt.Errorf("--mode %q: want single or swarm:N", p.mode)
+	fs.IntVar(&p.rpm, "rpm", 0, "pace the policy requests of ALL rollouts to this many per minute (0: no pacing); a rollout's child agents count too")
 }
 
 // permissions is the permission mode and allow rules the flags ask for: empty mode and nil rules mean the harness defaults.
@@ -186,18 +164,16 @@ func (p *policyFlags) resolve(fs *flag.FlagSet) (env.PolicySpec, *harness.Harnes
 	if err != nil {
 		return env.PolicySpec{}, nil, err
 	}
-	if _, _, _, err := p.team(); err != nil {
-		return env.PolicySpec{}, nil, err
-	}
 	if p.rpm < 0 {
 		return env.PolicySpec{}, nil, errors.New("--rpm must not be negative")
 	}
 	// Rollouts run on the defaults plus the user's provider entries: a role model
-	// (--role-model manager=my-alias/model) resolves against them, as --model does.
+	// (--role-model judge=my-alias/model) resolves against them, as --model does.
 	rolloutCfg := config.Defaults()
 	rolloutCfg.Providers = cfg.Providers
 	h := &harness.Harness{
 		Config:        rolloutCfg,
+		CatalogDir:    filepath.Join(stateDir(home), "cache"),
 		PolicyOptions: prov.Options, PolicyHeaders: prov.Headers, ContextTokens: p.ctxTokens, ThreadSoftLimit: p.softLimit,
 		// What the user's own provider entry allows, or what this command line says.
 		PolicyAllowInsecureHTTP: p.allowInsecureHTTP || prov.AllowInsecureHTTP, PolicyAllowHosts: prov.AllowHosts,
@@ -252,7 +228,7 @@ func (r *rigFlags) register(fs *flag.FlagSet) {
 	fs.DurationVar(&r.savepointEvery, "savepoint-every", 0, "take a savepoint of every rollout this often (agent state in the log, work tree captured), and resume an interrupted rollout from its newest savepoint instead of starting over: on an infra retry or a rerun into the same --out (default off; 15m suits runs of hours)")
 	fs.BoolVar(&r.scoreSavepoints, "score-savepoints", false, "with --savepoint-every: score the work tree of every savepoint with the task's verifier in progress mode, in the background (progress.jsonl, the episode's progress)")
 	fs.BoolVar(&r.keepFailed, "keep-failed", false, "keep the workspaces of failed rollouts for debugging")
-	fs.Float64Var(&r.budgetUSD, "budget-usd", 0, "spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a single agent has no cap and a swarm the session's default of $50)")
+	fs.Float64Var(&r.budgetUSD, "budget-usd", 0, "spend cap of one rollout whose task sets none, in US dollars: the agent stops as a budget outcome (without it a rollout has no cap)")
 	fs.IntVar(&r.maxSteps, "max-steps", 0, "step cap of one rollout whose task sets none")
 	fs.IntVar(&r.maxRequests, "max-requests", 0, "cap on the model requests the endpoint answers in one rollout whose task sets none (refused and repeated requests do not count)")
 	fs.Float64Var(&r.maxSpend, "max-spend-usd", 0, "spend cap of the whole run, failed attempts and earlier invocations into the same --out included (see ledger.jsonl): no further rollout starts once it is reached; rollouts in flight finish, so give --budget-usd too")
@@ -556,13 +532,9 @@ func rlRollout(ctx context.Context, args []string, stdout, stderr io.Writer) err
 	defer rg.Close()
 	rg.Runner.Progress = progressPrinter(stderr)
 	fmt.Fprintf(stderr, "rolling out %d tasks x %d samples with %s (%s) into %s\n", len(tasks), *group, pol.Model, pol.BaseURL, *out)
-	swarm, agents, single, terr := pf.team()
-	if terr != nil {
-		return fmt.Errorf("rl rollout: %w", terr)
-	}
 	sum, err := rg.Runner.Rollout(ctx, tasks, *group, env.RolloutOpts{
-		RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture, Swarm: swarm, Agents: agents, Single: single,
-		RoleModels: pf.roleModels, TargetPrice: rf.target, Seed: pf.seed, Force: *force, KeepFailed: rf.keepFailed,
+		RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture,
+		RoleModels: pf.roleModels, NoAgents: pf.noAgents, AgentModels: pf.agentModels.rules, Review: pf.review, TargetPrice: rf.target, Seed: pf.seed, Force: *force, KeepFailed: rf.keepFailed,
 		Budget: rf.budget(stderr),
 	})
 	if sum != nil {
@@ -636,14 +608,10 @@ func rlEval(ctx context.Context, args []string, stdout, stderr io.Writer) error 
 	}
 	defer rg.Close()
 	rg.Runner.Progress = progressPrinter(stderr)
-	swarm, agents, single, terr := pf.team()
-	if terr != nil {
-		return fmt.Errorf("rl eval: %w", terr)
-	}
 	rep, err := env.Eval(ctx, rg.Runner, tasks, env.EvalOptions{
 		Samples: *samples, ExcludeFile: *exclude,
-		Rollout: env.RolloutOpts{RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture, Swarm: swarm, Agents: agents, Single: single,
-			RoleModels: pf.roleModels, TargetPrice: rf.target, Seed: pf.seed, Budget: rf.budget(stderr)},
+		Rollout: env.RolloutOpts{RunID: filepath.Base(*out), Policy: pol, Capture: pf.capture,
+			RoleModels: pf.roleModels, NoAgents: pf.noAgents, AgentModels: pf.agentModels.rules, Review: pf.review, TargetPrice: rf.target, Seed: pf.seed, Budget: rf.budget(stderr)},
 	})
 	var ce *env.ContaminationError
 	if errors.As(err, &ce) {

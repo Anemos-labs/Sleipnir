@@ -179,7 +179,7 @@ func firstNonEmpty(ss ...string) string {
 //
 // The result is capped at max. A misconfigured gateway or a daily quota can ask
 // for hours, and the agent trusts this value over its own backoff: an absurd
-// number would park an agent, and with it possibly the whole swarm's queue.
+// number would park an agent, and with it possibly the whole session's queue.
 func parseRetryAfter(h http.Header, now time.Time, max time.Duration, useReset bool) time.Duration {
 	if max <= 0 {
 		max = 2 * time.Minute

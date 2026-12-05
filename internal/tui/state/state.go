@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
-	"sort"
 	"sync"
 	"time"
 
@@ -39,20 +38,14 @@ type State struct {
 	sess     Session
 	totals   Totals
 	agents   map[string]*agentState
-	tasks    map[string]*taskState
-	board    boardState
-	mail     mailState
-	merge    mergeState
-	leases   leaseState
 	gov      govState
 	perms    permState
-	sup      Supervision
 	feed     ring[FeedLine]
 	models   map[string]*modelState
 	prefixes map[string]*prefixState
 	anoms    ring[Anomaly]
 	shared   []string // the shared layers (G1 hashes) that requests have carried, oldest first
-	sup2     superviseState
+	goals    goalState
 	hooks    hookState
 }
 
@@ -79,21 +72,15 @@ func (s *State) init() {
 	s.sess = Session{}
 	s.totals = Totals{Savings: Savings{Assumption: SavingsAssumption}}
 	s.agents = map[string]*agentState{}
-	s.tasks = map[string]*taskState{}
-	s.board = newBoardState()
-	s.mail = newMailState()
-	s.merge = newMergeState()
-	s.leases = newLeaseState()
 	s.gov = govState{}
 	s.perms = permState{recent: newRing[PermDecision](PermLog)}
-	s.sup = Supervision{}
 	s.feed = newRing[FeedLine](FeedCap)
 	s.models = map[string]*modelState{}
 	s.prefixes = map[string]*prefixState{}
 	s.anoms = newRing[Anomaly](AnomalyLog)
 	s.shared = nil
-	s.sup2 = newSuperviseState()
-	s.hooks.agents, s.hooks.tasks = nil, nil
+	s.goals = newGoalState()
+	s.hooks.agents = nil
 	if s.hooks.notified != nil {
 		s.hooks.notified = map[string]Status{} // the agents are gone; the callbacks stay registered
 	}
@@ -197,12 +184,12 @@ func (s *State) apply(e events.Event) {
 
 	case events.TypeAgentSpawn:
 		s.onSpawn(e, t)
-	case "agent.assign":
-		s.onAssign(e, t)
 	case events.TypeAgentState:
 		s.onAgentState(e, t)
-	case events.TypeAgentEnd:
-		s.onAgentEnd(e, t)
+	case TypeAgentMerge:
+		s.onAgentMerge(e, t)
+	case TypeAgentWorktree:
+		s.onAgentWorktree(e, t)
 	case events.TypeAgentStuck:
 		s.onStuck(e, t)
 	case events.TypeAgentCancel:
@@ -216,6 +203,8 @@ func (s *State) apply(e events.Event) {
 		s.onResponse(e, t)
 	case events.TypeModelError:
 		s.onModelError(e, t)
+	case events.TypeModelRecover:
+		s.onModelRecover(e, t)
 	case events.TypeToolCall:
 		s.onToolCall(e, t)
 	case events.TypeToolResult:
@@ -236,29 +225,6 @@ func (s *State) apply(e events.Event) {
 	case events.TypeLayerCommit:
 		s.onLayerCommit(e, t)
 
-	case events.TypeBoardOp:
-		s.onBoardOp(e, t)
-	case events.TypeMailSend:
-		s.onMailSend(e, t)
-	case events.TypeMailRoute:
-		s.onMailRoute(e, t)
-	case events.TypeMailDeliver:
-		s.onMailDeliver(e, t)
-	case "mail.drop":
-		s.onMailDrop(e, t)
-	case events.TypeMailAck:
-		s.onMailAck(e, t)
-	case events.TypeMailDigest:
-		s.onMailDigest(e, t)
-	case events.TypeMailDirect:
-		s.onMailDirect(e, t)
-	case events.TypeMailBatch:
-		s.onMailBatch(e, t)
-	case events.TypeMailmanState:
-		s.onMailman(e, t)
-
-	case events.TypeLease:
-		s.onLease(e, t)
 	case events.TypeGovernor:
 		s.onGovernor(e, t)
 	case "swarm.budget":
@@ -269,12 +235,6 @@ func (s *State) apply(e events.Event) {
 		s.onPermAsk(e, t)
 	case events.TypePermDecide:
 		s.onPermDecide(e, t)
-	case events.TypeSwarmHold, events.TypeSwarmUnfinished, events.TypeSwarmWake, events.TypeSwarmWakePaused, events.TypeSwarmWakeLimit, events.TypeSwarmStop, "swarm.shutdown":
-		s.onSupervision(e, t)
-	case events.TypeSwarmStall:
-		s.onStall(e, t)
-	case events.TypeSwarmHandover:
-		s.onHandover(e, t)
 	case TypeGoalState:
 		s.onGoalState(e, t)
 	case TypeGoalJudge:
@@ -286,19 +246,23 @@ func (s *State) apply(e events.Event) {
 	case TypePluginState:
 		s.onPluginState(e, t)
 
-	case events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit, events.TypeWorkspaceReset,
-		events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail, events.TypeMergeRolledBack,
-		events.TypeMergeRejected, events.TypeMergeFastFwd, events.TypeTaskMerge, events.TypeSwarmIntegration:
-		s.onMerge(e, t)
-
 	case events.TypeAgentRestore:
 		s.onRestore(e, t)
 
 	case events.TypeTurnAppend, events.TypeAgentSnapshot, events.TypeCachePlan, events.TypeRecall,
 		events.TypeOutcome, events.TypeRLOutage, events.TypeRLFork, "tool.spill", "tool.budget", "hook.run",
 		events.TypePermState, events.TypeModelSwitch, "agent.prepare", "session.isolation", events.TypeSessionSavepoint, "swarm.integration_state", "swarm.progress_push", TypeWebAction, "verify.run",
-		"swarm.restart", events.TypeMergeBatch:
+		"swarm.restart", events.TypeMergeBatch, TypeAgentNarrate:
 		// Known, and nothing the UI shows: the transcript is the conversation's, not the state's.
+	case events.TypeAgentEnd, "agent.assign", events.TypeBoardOp, events.TypeMailSend, events.TypeMailRoute, events.TypeMailDeliver, "mail.drop",
+		events.TypeMailAck, events.TypeMailDigest, events.TypeMailDirect, events.TypeMailBatch, events.TypeMailmanState, events.TypeLease,
+		events.TypeSwarmHold, events.TypeSwarmUnfinished, events.TypeSwarmWake, events.TypeSwarmWakePaused, events.TypeSwarmWakeLimit,
+		events.TypeSwarmStop, "swarm.shutdown", events.TypeSwarmStall, events.TypeSwarmHandover,
+		events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit, events.TypeWorkspaceReset,
+		events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail, events.TypeMergeRolledBack,
+		events.TypeMergeRejected, events.TypeMergeFastFwd, events.TypeTaskMerge, events.TypeSwarmIntegration:
+		// Known: the fixed team of an older release (its board, mail, leases, supervision and merge queue) and the workspace's own
+		// records. A log that has them is read for everything else; the agent tree's events say what a session's agents did.
 	default:
 		s.stats.Unknown++
 		if _, ok := s.stats.UnknownTypes[e.Type]; ok || len(s.stats.UnknownTypes) < MaxUnknownTypes {
@@ -368,12 +332,11 @@ func (s *State) line(seq uint64, t time.Time, agent string, kind FeedKind, glyph
 
 // ---- agents -----------------------------------------------------------------------------------------------------------
 
-// nonAgents are the names the harness uses for events that are nobody's: the swarm runtime, the harness's own mail and board
-// writes, the notes curator.
+// nonAgents are the names the harness uses for events that are nobody's: the runtime of an older release's team ("swarm"), the
+// harness's own writes, the notes curator.
 var nonAgents = map[string]bool{"": true, "swarm": true, "harness": true, "curator": true}
 
-// agent returns the agent with the id, creating it on first sight (the log writes an agent's first board and state events before
-// its agent.spawn). It returns nil for an id that is no agent, and for a new agent that does not fit under MaxAgents: the agent
+// agent returns the agent with the id, creating it on first sight (an event about an agent may come before its agent.spawn). It returns nil for an id that is no agent, and for a new agent that does not fit under MaxAgents: the agent
 // that has been idle, done or failed the longest makes room; if all of them are active the new one is dropped.
 func (s *State) agent(id string, t time.Time) *agentState {
 	id = clip(id, textID)
@@ -419,41 +382,5 @@ func (s *State) forget(a *agentState) {
 	if g := s.prefixes[a.prefix]; g != nil {
 		delete(g.riders, a.ID)
 	}
-	for _, path := range a.leaseOrder {
-		if l, ok := s.leases.held[path]; ok && l.Agent == a.ID {
-			delete(s.leases.held, path)
-		}
-	}
 	s.stats.Dropped++
-}
-
-// sortedAgents returns the agents in display order: the manager first, then the agents of the session by id (digits compare as
-// numbers: be-2 before be-10), then the harness's own service agents.
-func (s *State) sortedAgents() []*agentState {
-	out := make([]*agentState, 0, len(s.agents))
-	for _, a := range s.agents {
-		out = append(out, a)
-	}
-	sort.Slice(out, func(i, j int) bool { return agentLess(&out[i].Agent, &out[j].Agent) })
-	return out
-}
-
-// agentLess is the display order of agents.
-func agentLess(a, b *Agent) bool {
-	ra, rb := agentRank(a), agentRank(b)
-	if ra != rb {
-		return ra < rb
-	}
-	return idLess(a.ID, b.ID)
-}
-
-// agentRank orders managers before ordinary workers and service agents after them.
-func agentRank(a *Agent) int {
-	switch {
-	case a.Role == "manager":
-		return 0
-	case a.Service:
-		return 2
-	}
-	return 1
 }

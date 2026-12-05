@@ -24,4 +24,4 @@ When the question is ambiguous, pick the kind that matches the code around it (a
 3. **No persistence** unless persistence is the question; then use a scratch file or database named for deletion.
 4. **No polish.** No tests, no error handling beyond what lets it run, no abstractions.
 5. **Show the state** after every action or variant switch.
-6. **Capture the answer, delete the code.** Fold the chosen design into the real code, record the verdict and the question it settled in the task result or commit message, and remove the prototype (or keep it on a branch of its own, out of the main line).
+6. **Capture the answer, delete the code.** Fold the chosen design into the real code, record the verdict and the question it settled in the report or commit message, and remove the prototype (or keep it on a branch of its own, out of the main line).

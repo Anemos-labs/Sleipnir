@@ -88,7 +88,7 @@ type refusedCommand struct {
 	n             int
 }
 
-// RefusedWithNoOneToAsk lists the commands and the edits that were refused because the run had nobody to ask (a run, a swarm), each
+// RefusedWithNoOneToAsk lists the commands and the edits that were refused because the run had nobody to ask (a run, a rollout), each
 // with how many times, in the order they first came. It is what a person who did not mean to refuse them needs to see at the end.
 func (s *Session) RefusedWithNoOneToAsk() []RefusedCommand {
 	s.refusedMu.Lock()

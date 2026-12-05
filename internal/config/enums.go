@@ -16,9 +16,6 @@ func PermModes() []perm.Mode { return slices.Clone(permModes) }
 // CacheTTLs lists the lifetimes cache.shared_ttl accepts.
 func CacheTTLs() []string { return slices.Clone(cacheTTLs) }
 
-// Isolations lists the values swarm.isolation accepts.
-func Isolations() []string { return slices.Clone(isolations) }
-
 // TestsPreset is the name that stands for the build and test commands of most projects wherever an allow rule is taken (--allow,
 // /allow, the web's rule form): perm.TestsAllow.
 const TestsPreset = "tests"

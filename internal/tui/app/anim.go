@@ -52,9 +52,6 @@ func each(sn *state.Snapshot, fn func(seq uint64)) {
 			fn(seq)
 		}
 	}
-	for _, m := range sn.Mail.Recent {
-		call(m.Seq)
-	}
 	for _, a := range sn.Agents {
 		call(a.SpawnSeq)
 		call(a.Stack.RespSeq)

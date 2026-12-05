@@ -3,6 +3,7 @@ package env
 import (
 	"context"
 	"encoding/json"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -72,9 +73,6 @@ type Summary struct {
 	PausedMs int64 `json:"paused_ms,omitempty"`
 	// Efficiency holds the means of the best-of-n signals over completed rollouts.
 	Efficiency Efficiency `json:"efficiency"`
-	// Closures sums, over completed rollouts, how the swarm board closed its tasks ("done:verified", "failed:superseded",
-	// "handed_off", ...). It is absent for runs of single agents.
-	Closures map[string]int `json:"closures,omitempty"`
 
 	PerTask     []TaskSummary   `json:"per_task"`
 	InfraErrors []InfraRecord   `json:"infra_errors,omitempty"`
@@ -228,7 +226,6 @@ func buildSummary(runID string, started, ended time.Time, tasks []rl.Task, group
 		s.InfraRate = float64(s.Infra) / float64(d)
 	}
 	s.Efficiency = efficiencyOf(results)
-	s.Closures = closuresOf(results)
 	byTask := map[string][]RolloutResult{}
 	for _, r := range results {
 		byTask[r.Task] = append(byTask[r.Task], r)
@@ -277,10 +274,10 @@ type ManifestConfig struct {
 	Concurrency   int               `json:"concurrency"`
 	Seed          int64             `json:"seed"`
 	Capture       bool              `json:"capture,omitempty"`
-	Swarm         bool              `json:"swarm,omitempty"`
-	Single        bool              `json:"single,omitempty"`
-	Agents        int               `json:"agents,omitempty"`
 	RoleModels    map[string]string `json:"role_models,omitempty"`
+	NoAgents      bool              `json:"no_agents,omitempty"`
+	AgentModels   []tree.ModelRule  `json:"agent_models,omitempty"`
+	Review        string            `json:"review,omitempty"`
 	TargetPrice   string            `json:"target_price,omitempty"`
 	InfraRetries  int               `json:"infra_retries"`
 	VerifyRepeats int               `json:"verify_repeats"`
@@ -350,8 +347,8 @@ func (rn *run) writeManifest(status string) error {
 	m.Updated = rn.r.now().UTC()
 	r := rn.r
 	m.Config = ManifestConfig{
-		Concurrency: max(r.Concurrency, 1), Seed: rn.opts.Seed, Capture: rn.opts.Capture, Swarm: rn.opts.Swarm, Single: rn.opts.Single,
-		Agents: rn.opts.Agents, RoleModels: rn.opts.RoleModels, TargetPrice: rn.opts.TargetPrice,
+		Concurrency: max(r.Concurrency, 1), Seed: rn.opts.Seed, Capture: rn.opts.Capture,
+		RoleModels: rn.opts.RoleModels, NoAgents: rn.opts.NoAgents, AgentModels: rn.opts.AgentModels, Review: rn.opts.Review, TargetPrice: rn.opts.TargetPrice,
 		InfraRetries: r.retries(), VerifyRepeats: max(r.VerifyRepeats, 1), PassPolicy: r.VerifyPassPolicy,
 		OutagePatienceMs: msOrOff(r.outagePatience()), MaxOutagePauseMs: msOrOff(r.maxOutagePause()),
 		SavepointEveryMs: max(r.SavepointEvery, 0).Milliseconds(),

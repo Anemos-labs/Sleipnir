@@ -10,8 +10,8 @@ import (
 // movesQueuedBranch says why a git command run by a confined agent would move a local branch other than the one its tree has checked
 // out, or "" when it would not. A confined agent's tree shares the repository's refs with the person's checkout and every other tree,
 // so a ref write is not a file access the tree check sees: git update-ref refs/heads/<the checkout's branch> moved the person's branch
-// to the integration tip while their files stayed behind, and their next look at git status showed every merged change undone. The
-// merge queue alone moves the checkout's branch and the run's branches.
+// while their files stayed behind, and their next look at git status showed every merged change undone. Only the harness moves the
+// checkout's branch and the session's branches: a child's work reaches its parent by the harness's merge.
 func (ev *evaluator) movesQueuedBranch(u *unit) string {
 	if u.name != "git" || u.simple == nil {
 		return ""
@@ -43,8 +43,8 @@ sub:
 	if len(ev.rs.roots) > 0 {
 		checkout, _ = gitBranch(ev.rs.roots[0].lex)
 	}
-	// queued names a branch only the merge queue moves: the person's checkout's, and the run's branches (the integration branch and
-	// the agents' trees, all under sleipnir/). An agent's own branch is its own, unless it would lose it (move, delete).
+	// queued names a branch only the harness moves: the person's checkout's, and the session's branches (the child agents' trees,
+	// all under sleipnir/). An agent's own branch is its own, unless it would lose it (move, delete).
 	queued := func(ref string, losing bool) bool {
 		b := strings.TrimPrefix(ref, "refs/heads/")
 		if b == "" || (b == own && !losing) {
@@ -54,8 +54,8 @@ sub:
 	}
 	refuse := func(what, ref string) string {
 		return ev.r.Agent + " may not move branch " + strings.TrimPrefix(ref, "refs/heads/") + " (" + clipText(what, 80) + "): only the " +
-			"merge queue moves the person's checkout's branch and the run's branches, and a branch moved without its files makes " +
-			"merged work look undone. Accepted work reaches the checkout by the merge. To read a branch, name it instead of checking it out " +
+			"harness moves the person's checkout's branch and the session's branches, and a branch moved without its files makes " +
+			"merged work look undone. A child's work reaches its parent by the harness's merge. To read a branch, name it instead of checking it out " +
 			"(git show <branch>:<path>, git log <branch>, git diff <branch>); do not move it another way"
 	}
 	sub, rest := args[i], args[i+1:]
@@ -279,6 +279,9 @@ func pushMayBeLocal(dir, dest string) bool {
 	return false
 }
 
+// RemoteURL reports whether an address git pushes to is on another machine.
+func RemoteURL(s string) bool { return remoteURL(s) }
+
 // remoteURL reports whether s names a repository on another machine: a URL of a scheme other than file, or an scp-like
 // [user@]host:path.
 func remoteURL(s string) bool {
@@ -288,8 +291,12 @@ func remoteURL(s string) bool {
 	if scheme, _, ok := strings.Cut(s, "://"); ok {
 		return scheme != ""
 	}
-	host, _, ok := strings.Cut(s, ":")
-	return ok && host != "" && !strings.ContainsAny(host, "/\\") && len(host) > 1 // C:\repo is a Windows path
+	host, rest, ok := strings.Cut(s, ":")
+	if !ok || host == "" || strings.ContainsAny(host, "/\\") {
+		return false
+	}
+	// C:\repo and C:/repo are Windows paths; x:owner/repo is a host named x (git reads it so on every system but Windows)
+	return len(host) > 1 || rest != "" && rest[0] != '/' && rest[0] != '\\'
 }
 
 // remoteURLs reads the url and pushurl of remote name from the configuration of the repository at dir. ok is false when it cannot

@@ -15,8 +15,8 @@
 # The words after "flags:" are the command line given to the binary, followed by -h.
 # The script also fails when a command that the binary lists (sleipnir --help, rl help,
 # rl taskgen help, rl tasks help) has no marker in the document, so a new command cannot
-# be forgotten. `swarm` (which is `run --swarm`), `version` and the command groups
-# themselves (rl, rl taskgen, rl tasks) take no marker. A subcommand of a listed command
+# be forgotten. `version` and the command groups themselves (rl, rl taskgen, rl tasks)
+# take no marker. A subcommand of a listed command
 # (`sessions prune`) may have one when its help starts "usage: sleipnir sessions prune".
 set -eu
 LC_ALL=C
@@ -83,7 +83,7 @@ done
 # --- what the binary offers
 {
   run --help | awk '/^Every day:/ { on = 1 } /^A model is written/ { on = 0 } on' | names_in \
-    | grep -v -x -e swarm -e version -e rl || true
+    | grep -v -x -e version -e rl || true
   run rl help | names_in | grep -v -x -e taskgen -e tasks | sed 's/^/rl /' || true
   run rl taskgen help | names_in | sed 's/^/rl taskgen /'
   run rl tasks help | names_in | sed 's/^/rl tasks /'

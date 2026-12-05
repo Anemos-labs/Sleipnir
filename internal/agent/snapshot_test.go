@@ -465,7 +465,7 @@ func TestACompactorWhosePatchesFailIsBenchedForEveryAgent(t *testing.T) {
 	health := agent.NewCompactorHealth()
 	sink := &noticeSink{}
 
-	// each compaction is another agent of the session, as in a team: they share the record
+	// each compaction is another agent of the session, as with child agents: they share the record
 	compact := func() (own int, r *rig) {
 		pl := tokenPlanner()
 		pl.SoftThreadTokens, pl.HardThreadTokens = 1_000_000, 2_000_000
@@ -527,7 +527,7 @@ func TestACompactorWhosePatchesFailIsBenchedForEveryAgent(t *testing.T) {
 	}
 }
 
-// A team that snapshots every step wrote a full snapshot per step and kept them all: 13 GB in one run, of which a resume reads
+// A session of many agents that snapshot every step wrote a full snapshot per step and kept them all: 13 GB in one run, of which a resume reads
 // each agent's newest. By default a new snapshot replaces the previous one in the blob store, and the request and response
 // payloads only a trajectory export reads are not stored; training logs keep all of it.
 func TestOnlyTrainingLogsKeepEverySnapshotAndPayload(t *testing.T) {
@@ -617,5 +617,111 @@ func TestAResumedAgentDropsTheSnapshotItWasRestoredFrom(t *testing.T) {
 	}
 	if blobs.Has(d.Blob) {
 		t.Error("the snapshot the agent was restored from is kept after a newer one replaced it")
+	}
+}
+
+// durableBlobs counts the snapshots stored durably and those stored without.
+type durableBlobs struct {
+	events.Blobs
+	durable, plain *int
+}
+
+func isSnapshot(data []byte) bool {
+	var snap agent.Snapshot
+	return json.Unmarshal(data, &snap) == nil && snap.Version != 0 && snap.Agent != ""
+}
+
+func (b durableBlobs) Put(data []byte) (core.Hash, error) {
+	if isSnapshot(data) {
+		*b.plain++
+	}
+	return b.Blobs.Put(data)
+}
+
+func (b durableBlobs) PutDurable(data []byte) (core.Hash, error) {
+	if isSnapshot(data) {
+		*b.durable++
+	}
+	return b.Blobs.Put(data)
+}
+
+// A snapshot is what a resume cannot do without: it is stored durably where the store can, so that a power loss after the log names
+// it cannot leave it empty.
+func TestSnapshotsAreStoredDurably(t *testing.T) {
+	var durable, plain int
+	r := newRig(t, rigOpts{snapSteps: true, blobs: durableBlobs{events.NewMemBlobs(), &durable, &plain}}, workLoop(1))
+	if _, err := r.agent.Run(context.Background(), "make a change"); err != nil {
+		t.Fatal(err)
+	}
+	if durable == 0 || plain != 0 {
+		t.Fatalf("snapshots stored durably %d, without %d", durable, plain)
+	}
+}
+
+// PutDurable stores what Put stores, under the same hash, also when the blob is there already.
+func TestPutDurableStoresTheBlob(t *testing.T) {
+	blobs, err := events.NewDirBlobs(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h1, err := blobs.Put([]byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		h, err := blobs.PutDurable([]byte("x"))
+		if err != nil || h != h1 {
+			t.Fatalf("PutDurable = %s %v, Put gave %s", h, err, h1)
+		}
+	}
+	h2, err := blobs.PutDurable([]byte("y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := blobs.Get(h2); err != nil || string(b) != "y" {
+		t.Fatalf("Get = %q %v", b, err)
+	}
+}
+
+// An agent's first tool batch may change files: a snapshot is saved before its first request, so a session killed during that step
+// can still be resumed (and told what its conversation lacks).
+func TestTheFirstStepHasASnapshotBeforeItsRequest(t *testing.T) {
+	r := newRig(t, rigOpts{}, workLoop(1))
+	if _, err := r.agent.Run(context.Background(), "make a change"); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range r.log.All() {
+		switch e.Type {
+		case events.TypeAgentSnapshot:
+			return
+		case events.TypeModelRequest:
+			t.Fatal("the first request was sent before any snapshot")
+		}
+	}
+	t.Fatal("no snapshot at all")
+}
+
+// spendSink counts the side requests it is told cost the agent something.
+type spendSink struct {
+	agent.NopSink
+	n *atomic.Int64
+}
+
+func (s spendSink) Spent(string) { s.n.Add(1) }
+
+// A compaction is paid for by the agent that compacts: a sink that watches a budget across agents is told at once, not at the end of
+// the agent's turn.
+func TestACompactionsCostIsReportedAtOnce(t *testing.T) {
+	var told atomic.Int64
+	pl := tokenPlanner()
+	pl.SoftThreadTokens = 6500
+	pl.MinThreadTokens = 2000
+	r := newRig(t, rigOpts{planner: pl, sink: spendSink{n: &told}, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}},
+		scriptedWork(22, func(c *mock.Call) string { return compactorPatch(3)(c) }))
+	if _, err := r.agent.Run(context.Background(), "please build the whole thing"); err != nil {
+		t.Fatal(err)
+	}
+	if told.Load() == 0 {
+		t.Fatal("no compaction's cost was reported")
 	}
 }

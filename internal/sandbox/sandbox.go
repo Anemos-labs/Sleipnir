@@ -640,12 +640,16 @@ func (b *Box) Wrap(exe string) []string {
 	return []string{exe, ExecCommand, b.Name, "--"}
 }
 
+// removeTimeout bounds the engine's removal of a container when a session closes; a container a removal that timed out leaves
+// behind is pruned at the next start (Prune). A variable so that a test on a loaded engine can wait longer.
+var removeTimeout = 30 * time.Second
+
 // Close removes the container and everything running in it.
 func (b *Box) Close() error {
 	if b == nil || b.Name == "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), removeTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, b.docker, "rm", "--force", b.Name).CombinedOutput()
 	if err != nil && !bytes.Contains(out, []byte("No such container")) {

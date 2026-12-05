@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
@@ -30,15 +31,26 @@ type HTTPReranker struct {
 	headers            map[string]string
 	hc                 *http.Client
 	keyErr             error
+	stall              *stall
 
 	mu    sync.Mutex
 	usage Usage
+	perM  float64 // the model's price per million input tokens (SetPrice), 0 when it is not known
+}
+
+// SetPrice is HTTPEmbedder.SetPrice for the reranker: the price per million tokens of an answer that reports no usage.cost. It
+// returns r.
+func (r *HTTPReranker) SetPrice(perM float64) *HTTPReranker {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.perM = max(perM, 0)
+	return r
 }
 
 // NewHTTPReranker returns a reranker for model at baseURL, with the key, headers and client rules of NewHTTPEmbedder.
 func NewHTTPReranker(baseURL, apiKey, model string, headers map[string]string, client *http.Client) *HTTPReranker {
 	e := NewHTTPEmbedder(baseURL, apiKey, model, headers, client) // the same client, key and URL checks
-	return &HTTPReranker{url: strings.TrimSuffix(e.url, "/embeddings") + "/rerank", apiKey: apiKey, model: model, headers: headers, hc: e.hc, keyErr: e.keyErr}
+	return &HTTPReranker{url: strings.TrimSuffix(e.url, "/embeddings") + "/rerank", apiKey: apiKey, model: model, headers: headers, hc: e.hc, keyErr: e.keyErr, stall: &stall{}}
 }
 
 // TakeUsage returns what the endpoint reported since the last TakeUsage and starts counting again.
@@ -58,11 +70,14 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []string) 
 	if r.keyErr != nil {
 		return nil, fmt.Errorf("rerank: %w", r.keyErr)
 	}
+	if err := r.stall.check(); err != nil {
+		return nil, fmt.Errorf("rerank: %w", err)
+	}
 	body, err := json.Marshal(struct {
 		Model     string   `json:"model"`
 		Query     string   `json:"query"`
 		Documents []string `json:"documents"`
-	}{r.model, query, docs})
+	}{r.model, config.ScrubText(query), scrubAll(docs)})
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +95,13 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []string) 
 	}
 	res, err := r.hc.Do(req)
 	if err != nil {
+		r.stall.note(ctx, err)
 		return nil, fmt.Errorf("rerank: %w", err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxRerankResponse+1))
 	if err != nil {
+		r.stall.note(ctx, err)
 		return nil, fmt.Errorf("rerank: reading the answer: %w", err)
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
@@ -111,11 +128,7 @@ func (r *HTTPReranker) Rerank(ctx context.Context, query string, docs []string) 
 		return nil, fmt.Errorf("rerank: the answer is not a rerank response: %w", err)
 	}
 	r.mu.Lock()
-	r.usage.Requests++
-	r.usage.PromptTokens += a.Usage.TotalTokens
-	if a.Usage.Cost != nil && *a.Usage.Cost > 0 {
-		r.usage.Cost += *a.Usage.Cost
-	}
+	r.usage.add(a.Usage.TotalTokens, a.Usage.Cost, r.perM)
 	r.mu.Unlock()
 	scores := make([]float64, len(docs))
 	for _, x := range a.Results {

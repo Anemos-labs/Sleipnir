@@ -23,7 +23,7 @@ type peerHost struct {
 
 func (h *peerHost) PeerList() []session.PeerInfo {
 	return []session.PeerInfo{{ID: "main", Name: "main", Self: true, State: "working"},
-		{ID: "api", Name: "api", Dir: "/p/api", State: "idle", Workers: 8, Model: "m/x", Goal: "ship the API", Last: "the schema is in"}}
+		{ID: "api", Name: "api", Dir: "/p/api", State: "idle", Model: "m/x", Goal: "ship the API", Last: "the schema is in"}}
 }
 
 func (h *peerHost) PeerSend(id, text string) (string, error) {
@@ -57,7 +57,7 @@ func TestHarnessToolReachesOtherSessions(t *testing.T) {
 	h := &peerHost{}
 	s.SetHost(h)
 	res := call(map[string]any{"action": "sessions", "op": "list"})
-	for _, want := range []string{`main (this session: you)  "main"`, `api  "api"  idle; team of 8 workers`, "goal: ship the API", "last said: the schema is in"} {
+	for _, want := range []string{`main (this session: you)  "main"`, `api  "api"  idle; m/x`, "goal: ship the API", "last said: the schema is in"} {
 		if !strings.Contains(res.Text, want) {
 			t.Errorf("list lacks %q:\n%s", want, res.Text)
 		}
@@ -70,7 +70,6 @@ func TestHarnessToolReachesOtherSessions(t *testing.T) {
 		{"action": "sessions", "op": "send", "id": "api"},
 		{"action": "sessions", "op": "send", "id": "api", "text": strings.Repeat("é", 4001)},
 		{"action": "sessions", "op": "spawn"},
-		{"action": "sessions", "op": "spawn", "text": "x", "workers": -1},
 		{"action": "sessions", "op": "nap"},
 	} {
 		if res := call(bad); !res.IsError {
@@ -86,9 +85,8 @@ func TestHarnessToolReachesOtherSessions(t *testing.T) {
 	if res := call(map[string]any{"action": "sessions", "op": "send", "id": "api", "text": "the schema changed"}); res.Text != "delivered" {
 		t.Errorf("send: %+v", res)
 	}
-	zero := 0
-	if res := call(map[string]any{"action": "sessions", "op": "spawn", "goal": "write the docs", "dir": "docs", "workers": zero}); res.Text != "started" ||
-		len(h.spawns) != 1 || h.spawns[0].Dir != "docs" || h.spawns[0].Workers == nil || *h.spawns[0].Workers != 0 {
+	if res := call(map[string]any{"action": "sessions", "op": "spawn", "goal": "write the docs", "dir": "docs"}); res.Text != "started" ||
+		len(h.spawns) != 1 || h.spawns[0].Dir != "docs" || h.spawns[0].Goal != "write the docs" {
 		t.Errorf("spawn: %+v %+v", res, h.spawns)
 	}
 	s.Perm.SetMode(perm.ModePlan)

@@ -17,7 +17,7 @@ import (
 // credential helpers, includes, a core.worktree redirect. Every hostile command
 // touches a marker file; the marker directory must stay empty. internal/gitx has
 // the canary proving plain git fires these; here the point is that no path through
-// Manager, Tree, Queue, Prune or copy mode reaches git without the hardening.
+// Manager, Tree, Prune or copy mode reaches git without the hardening.
 
 type hostileProject struct {
 	dir, markers, victim, bin string
@@ -152,18 +152,18 @@ func (h *hostileProject) victimIntact(t *testing.T) {
 	}
 }
 
+// coreV1 is the first version of a Go file two agents both edit.
+const coreV1 = "package core\n\nfunc Name() string { return \"core\" }\n\nfunc Version() int { return 1 }\n\nfunc Extra() int { return 0 }\n"
+
 func TestHostileRepositoryThroughTheWholeWorkspaceLayer(t *testing.T) {
 	h := newHostileProject(t, true)
 	repo := openRepo(t, h.dir)
 	m := newManager(t, repo)
 	m.Snapshot = true // also exercises the snapshot commit path
 	writeFile(t, filepath.Join(h.dir, "notes.md"), "user notes in progress\n")
-	q1 := mustQueue(t, m, QueueOptions{VerifyCmd: "true"})
-	h.none(t, "NewQueue")
-
-	a := mustCreate(t, m, "a", CreateOptions{Base: q1.Tip()})
-	b := mustCreate(t, m, "b", CreateOptions{Base: q1.Tip()})
-	sp := mustCreate(t, m, "sp", CreateOptions{Base: q1.Tip(), Sparse: []string{"internal/core"}})
+	a := mustCreate(t, m, "a")
+	b := mustCreate(t, m, "b")
+	sp := mustCreate(t, m, "sp", CreateOptions{Sparse: []string{"internal/core"}})
 	h.none(t, "Create (checkout runs smudge filters)")
 
 	edit(t, a, "internal/core/core.go", strings.Replace(coreV1, "return 1", "return 100", 1))
@@ -185,37 +185,20 @@ func TestHostileRepositoryThroughTheWholeWorkspaceLayer(t *testing.T) {
 	}
 	h.none(t, "Changed/Diff/Dirty")
 
-	r := mustSubmit(t, q1, Submission{Tree: a, Task: "a"}) // Commit + merge + verify
-	if !r.Merged() {
-		t.Fatalf("a: %+v", r)
+	for _, tr := range []*Tree{a, sp} {
+		if _, err := tr.Commit(tctx(t), tr.Agent); err != nil {
+			t.Fatal(err)
+		}
 	}
-	h.none(t, "Commit and merge")
-	r = mustSubmit(t, q1, Submission{Tree: b, Task: "b"}) // both edited core.go: a real conflict; the merge driver must not decide it
-	if r.Outcome != OutcomeConflict {
-		t.Fatalf("b must conflict (the hostile merge driver must not run, and its would-be verdict must not win): %+v", r)
-	}
-	h.none(t, "conflict handling")
-	if c, err := b.Update(tctx(t), q1.Tip()); err != nil || c == nil {
-		t.Fatalf("Update: %+v %v", c, err)
-	}
-	must(t, b.AbortUpdate(tctx(t)))
-	h.none(t, "Update/AbortUpdate")
-	if r := mustSubmit(t, q1, Submission{Tree: sp, Task: "sp"}); !r.Merged() {
-		t.Fatalf("sp: %+v", r)
-	}
-	if _, err := q1.Finish(tctx(t)); err != nil {
-		t.Fatal(err)
-	}
-	h.none(t, "Finish")
+	h.none(t, "Commit")
 	if err := b.Reset(tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	h.none(t, "Reset")
 	// removing and pruning
-	must(t, a.Remove(tctx(t), false))
-	must(t, sp.Remove(tctx(t), false))
+	must(t, a.Remove(tctx(t), true))
+	must(t, sp.Remove(tctx(t), true))
 	orphan(t, b)
-	orphan(t, q1.tree)
 	fresh := &Manager{Repo: repo, Dir: m.Dir, Prefix: "sleipnir/s1", Clock: testClock()}
 	if _, err := fresh.Prune(tctx(t), PruneOptions{Salvage: true, Force: true}); err != nil {
 		t.Fatal(err)
@@ -230,20 +213,6 @@ func TestHostileRepositoryThroughTheWholeWorkspaceLayer(t *testing.T) {
 	if !exists(filepath.Join(h.dir, "notes.md")) {
 		t.Fatal("the user's uncommitted file vanished")
 	}
-	// FastForward on a clean checkout runs git merge in the user's repository: also silent
-	must(t, os.Remove(filepath.Join(h.dir, "notes.md")))
-	m2 := &Manager{Repo: repo, Dir: filepath.Join(t.TempDir(), "t"), Prefix: "sleipnir/s7", Clock: testClock()}
-	q2 := mustQueue(t, m2, QueueOptions{})
-	x := mustCreate(t, m2, "x", CreateOptions{Base: q2.Tip()})
-	edit(t, x, "README.md", "# fast-forwarded\n")
-	if r := mustSubmit(t, q2, Submission{Tree: x}); !r.Merged() {
-		t.Fatalf("x: %+v", r)
-	}
-	if _, err := q2.FastForward(tctx(t)); err != nil {
-		t.Fatalf("FastForward: %v", err)
-	}
-	h.none(t, "FastForward")
-	h.victimIntact(t)
 }
 
 func TestAgentsCannotPlantCodeForTheHarnessToRun(t *testing.T) {
@@ -255,9 +224,8 @@ func TestAgentsCannotPlantCodeForTheHarnessToRun(t *testing.T) {
 	mark := func(name string) string { return "touch " + filepath.Join(markers, name) }
 	repo := openRepo(t, dir)
 	m := newManager(t, repo)
-	q1 := mustQueue(t, m, QueueOptions{VerifyCmd: "true"})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q1.Tip()})
-	b := mustCreate(t, m, "b", CreateOptions{Base: q1.Tip()})
+	a := mustCreate(t, m, "a")
+	b := mustCreate(t, m, "b")
 
 	// The agent has a shell. Everything below is what a hostile one would leave
 	// around for the harness's next git command.
@@ -279,7 +247,7 @@ func TestAgentsCannotPlantCodeForTheHarnessToRun(t *testing.T) {
 	// 3. attributes in its own tree and in the private admin directory
 	edit(t, a, ".gitattributes", "* filter=planted merge=planted\n")
 	writeFile(t, filepath.Join(a.repo.GitDir(), "info", "attributes"), "* filter=planted merge=planted\n")
-	// 4. work the harness must now diff, commit and merge
+	// 4. work the harness must now diff and commit
 	edit(t, a, "internal/util/util.go", "package util\n\nfunc Add(a, b int) int { return a + b + 1 }\n")
 	edit(t, a, "planted-file.txt", "x\n")
 	edit(t, b, "internal/util/util.go", "package util\n\nfunc Add(a, b int) int { return a + b + 2 }\n")
@@ -293,19 +261,14 @@ func TestAgentsCannotPlantCodeForTheHarnessToRun(t *testing.T) {
 	if _, err := a.Commit(tctx(t), "planted"); err != nil {
 		t.Fatalf("Commit: %v", err)
 	}
-	r1 := mustSubmit(t, q1, Submission{Tree: a})
-	if !r1.Merged() {
-		t.Fatalf("a: %+v", r1)
-	}
-	r2 := mustSubmit(t, q1, Submission{Tree: b}) // conflicts on util.go: the planted merge driver must not "resolve" it
-	if r2.Outcome != OutcomeConflict {
-		t.Fatalf("b: %+v", r2)
+	if _, err := b.Commit(tctx(t), "b"); err != nil {
+		t.Fatalf("Commit: %v", err)
 	}
 	if err := a.Reset(tctx(t)); err != nil {
 		t.Fatal(err)
 	}
 	must(t, a.Remove(tctx(t), true))
-	must(t, q1.Close(tctx(t)))
+	must(t, b.Remove(tctx(t), true))
 	ents, _ := os.ReadDir(markers)
 	if len(ents) != 0 {
 		var names []string
@@ -321,8 +284,7 @@ func TestAnAgentRewritingItsDotGitCannotRedirectTheHarness(t *testing.T) {
 	dir := newRepo(t)
 	repo := openRepo(t, dir)
 	m := newManager(t, repo)
-	q1 := mustQueue(t, m, QueueOptions{})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q1.Tip()})
+	a := mustCreate(t, m, "a")
 	mainHead, _ := repo.Head(tctx(t))
 	// the agent points its tree at the user's own repository
 	writeFile(t, filepath.Join(a.Path, ".git"), "gitdir: "+filepath.Join(dir, ".git")+"\n")
@@ -359,7 +321,7 @@ func TestAnAgentRewritingItsDotGitCannotRedirectTheHarness(t *testing.T) {
 		},
 		"locked by someone": func(tr *Tree) { rawGit(t, dir, "worktree", "lock", tr.Path) },
 	} {
-		tr := mustCreate(t, m, "tamper-"+strings.Fields(name)[0], CreateOptions{Base: q1.Tip()})
+		tr := mustCreate(t, m, "tamper-"+strings.Fields(name)[0])
 		tamper(tr)
 		if err := tr.Remove(tctx(t), true); err != nil {
 			t.Fatalf("%s: Remove(force): %v", name, err)
@@ -367,7 +329,7 @@ func TestAnAgentRewritingItsDotGitCannotRedirectTheHarness(t *testing.T) {
 		if exists(tr.Path) {
 			t.Fatalf("%s: directory still there", name)
 		}
-		if wts, _ := repo.Worktrees(tctx(t)); len(wts) != 2 { // the main tree and the queue's integration tree
+		if wts, _ := repo.Worktrees(tctx(t)); len(wts) != 1 { // the main tree
 			t.Fatalf("%s: registrations left: %+v", name, wts)
 		}
 	}
@@ -396,13 +358,9 @@ func TestHostileSourceDirectoryInCopyMode(t *testing.T) {
 	writeFile(t, filepath.Join(src, "a.txt"), "a\n")
 	writeFile(t, filepath.Join(src, ".git", "config"), "[core]\n\tfsmonitor = "+q(mark("src.fsmonitor")+"; echo")+"\n") // a decoy .git directory in the source
 	m := &Manager{Source: src, Dir: filepath.Join(base, "trees"), Prefix: "sleipnir/s1", Clock: testClock(), Mode: ModeCopy}
-	q1 := mustQueue(t, m, QueueOptions{})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q1.Tip()})
+	a := mustCreate(t, m, "a")
 	edit(t, a, "a.txt", "a edited\n")
-	if r := mustSubmit(t, q1, Submission{Tree: a}); !r.Merged() {
-		t.Fatalf("%+v", r)
-	}
-	if _, err := q1.Finish(tctx(t)); err != nil {
+	if _, err := a.Commit(tctx(t), "a"); err != nil {
 		t.Fatal(err)
 	}
 	ents, _ := os.ReadDir(markers)

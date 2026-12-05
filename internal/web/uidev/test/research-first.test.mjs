@@ -1,4 +1,4 @@
-// research-first.test.mjs: the New session dialog (87-ui-sheets.js) offers to research the first goal before the team builds, as
+// research-first.test.mjs: the New session dialog (87-ui-sheets.js) offers to research the first goal before the agents build, as
 // /goal --research=DEPTH does in the terminal. The control shows only while the research plugin is on; a depth with a goal sends the
 // goal behind --research=DEPTH and the command line says so; a depth without a goal researches nothing, says why, and sends no goal.
 import test from 'node:test';
@@ -21,7 +21,7 @@ test('research first starts off, and a depth sends the first goal behind --resea
   assert.equal(L.$('[data-seg="research"][data-v="off"]').getAttribute('aria-pressed'), 'true');
   assert.equal(L.$('#nsResWhy').hidden, true);
   type(L, '#nsGoal', 'build a ledger with tests'); await pick(L, 'deep');
-  assert.match(L.$('#nsResWhy').textContent, /10 researchers over three rounds.*then the team builds/);
+  assert.match(L.$('#nsResWhy').textContent, /10 researchers over three rounds.*then the build/);
   assert.match(L.$('#nsCli').textContent, /# then: \/goal --research=deep build a ledger with tests/);
   await start(L);
   assert.equal(spec(L).goalText, '--research=deep build a ledger with tests');

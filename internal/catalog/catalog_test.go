@@ -365,3 +365,52 @@ func TestCheckKeyWithAnUnknownModelSendsNothing(t *testing.T) {
 		t.Errorf("an unknown provider: %+v", kc)
 	}
 }
+
+// KeyOrigin names where a provider's key comes from: a stored key is not reported as the environment variable's, which is not set.
+func TestKeyOriginSaysWhereTheKeyIs(t *testing.T) {
+	const env = "CATTEST_ORIGIN_API_KEY"
+	t.Setenv(env, "")
+	t.Cleanup(func() { harden.Provide(env, "") })
+	if got := KeyOrigin(""); got != "no key" {
+		t.Errorf("a provider without a key variable: %q", got)
+	}
+	if got := KeyOrigin(env); !strings.Contains(got, "not set") {
+		t.Errorf("no key anywhere: %q", got)
+	}
+	harden.Provide(env, "stored-origin-value")
+	if got := KeyOrigin(env); got != "key stored by sleipnir login as "+env || strings.Contains(got, "stored-origin-value") {
+		t.Errorf("a stored key: %q", got)
+	}
+	t.Setenv(env, "env-origin-value")
+	if got := KeyOrigin(env); got != "key from $"+env {
+		t.Errorf("the environment wins: %q", got)
+	}
+}
+
+// A change to the favourites starts from the user's own list: a project's list (which replaces the user's in the merged
+// configuration) is never saved into the user's file, and the user's own favourites are kept.
+func TestAFavoriteChangeInAProjectKeepsTheUsersOwnList(t *testing.T) {
+	home := isolate(t)
+	if err := config.Save(config.UserConfigPath(home), map[string]any{"models": map[string]any{"favorites": []string{"u/mine"}}}); err != nil {
+		t.Fatal(err)
+	}
+	proj := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(proj, ".sleipnir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".sleipnir", "config.json"), []byte(`{"models":{"favorites":["p/theirs"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(proj)
+	favs, err := EditFavorites(home, true, []string{"x/new"})
+	if err != nil || !slices.Equal(favs, []string{"u/mine", "x/new"}) {
+		t.Fatalf("after add in a project: %v %v", favs, err)
+	}
+	own, _, _ := config.Load(config.LoadOpts{Home: home, NoProject: true})
+	if !slices.Equal(own.Models.Favorites, []string{"u/mine", "x/new"}) {
+		t.Errorf("the user's file holds %v", own.Models.Favorites)
+	}
+}

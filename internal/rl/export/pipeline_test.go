@@ -188,13 +188,13 @@ func TestZeroVarianceGroups(t *testing.T) {
 }
 
 func TestRoleAliasAndFilter(t *testing.T) {
-	src := swarmSource(t, false)
+	src := treeSource(t, false)
 	count := func(roles ...string) export.Stats {
 		_, st := run(t, []export.Source{src}, export.Options{Format: export.FormatSteps, KeepFlat: true, DropFlagged: true, Roles: roles})
 		return st
 	}
-	if st := count("manager"); st.Records != 4 || st.ByRole["manager"] != 4 {
-		t.Errorf("manager: %+v", st)
+	if st := count("manager"); st.Records != 0 {
+		t.Errorf("no agent has the role: %+v", st)
 	}
 	if st := count("compactor"); st.Records != 1 {
 		t.Errorf("compactor: %+v", st)
@@ -202,10 +202,10 @@ func TestRoleAliasAndFilter(t *testing.T) {
 	if st := count("backend"); st.Records != 8 {
 		t.Errorf("backend by exact name: %+v", st)
 	}
-	if st := count("worker"); st.Records != 8 || st.ByRole["backend"] != 8 {
+	if st := count("worker"); st.Records != 12 || st.ByRole["backend"] != 8 || st.ByRole["worker"] != 4 {
 		t.Errorf("worker aliases domain roles: %+v", st)
 	}
-	if st := count("worker", "manager", "compactor"); st.Records != 13 {
+	if st := count("worker", "compactor"); st.Records != 13 {
 		t.Errorf("the documented flag combination: %+v", st)
 	}
 	if st := count(); st.Records != 13 { // reviewer runs on a teacher and is not trainable
@@ -220,7 +220,7 @@ func TestRoleAliasAndFilter(t *testing.T) {
 }
 
 func TestTeacherModelsAreNeverTrainable(t *testing.T) {
-	src := swarmSource(t, false)
+	src := treeSource(t, false)
 	// RL formats: never, even when the model is listed.
 	for _, f := range []export.Format{export.FormatSteps, export.FormatTokens, export.FormatGroups} {
 		out, st := run(t, []export.Source{src}, export.Options{Format: f, KeepFlat: true, DropFlagged: true, TeacherOK: []string{"teacher-x"}})

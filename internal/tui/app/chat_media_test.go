@@ -203,7 +203,7 @@ func TestTheCommittedChatPlaysIntoTheScreensTheRecordingShows(t *testing.T) {
 		{"the fold's record", []string{"◆ compacted", "→", "spine +1 resume"}, true},
 		{"the cache break", []string{"⚠ cache break", "read 0 of"}, true},
 		{"the answer as markdown", []string{"● Fixed", "• the offset is", "│ go"}, false},
-		{"the end of the turn", []string{"── ", "7 steps", "$0.08"}, false},
+		{"the end of the turn", []string{"── ", "6 tool calls", "$0.08"}, false},
 		{"the second goal", []string{"❯ yes, add a test for page 0"}, false},
 		{"the cancel", []string{"(cancelled)"}, false},
 	}

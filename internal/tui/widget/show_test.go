@@ -1,7 +1,6 @@
 package widget_test
 
-// Shared scaffolding of the tests of the signature widgets (stack, spark, ttl, fold, fork, fan, horse, heat, gantt, kanban,
-// merge, mail, agent table, dashboard). The tests live in the external test package so that they depend on the public API only
+// Shared scaffolding of the tests of the signature widgets (stack, spark, ttl, fold). The tests live in the external test package so that they depend on the public API only
 // and cannot collide with the names in the internal tests of the text widgets; every identifier here starts with "show".
 //
 // Golden files are under testdata/show/ and are rewritten with `go test ./internal/tui/widget -update`; read the diff before
@@ -30,25 +29,23 @@ func showPal() widget.Palette {
 	for i := range p.LayerColors {
 		p.LayerColors[i] = cell.RGB(uint8(200+i), 10, 10)
 	}
-	for i := range p.RoleColors {
-		p.RoleColors[i] = cell.RGB(10, uint8(200+i), 10)
+	for i := range p.WorkColors {
+		p.WorkColors[i] = cell.RGB(10, uint8(200+i), 10)
 	}
 	p.Good, p.Bad, p.Warn, p.Info, p.Accent = cell.RGB(10, 10, 201), cell.RGB(10, 10, 202), cell.RGB(10, 10, 203), cell.RGB(10, 10, 204), cell.RGB(10, 10, 205)
 	p.Dim, p.Faint = cell.RGB(120, 120, 121), cell.RGB(60, 60, 61)
-	p.HorseBody, p.HorseHair, p.HorseEye, p.HorseHoof = cell.RGB(250, 250, 240), cell.RGB(250, 250, 241), cell.RGB(250, 250, 242), cell.RGB(250, 250, 243)
 	return p
 }
 
 func showNames(p widget.Palette) map[cell.Color]string {
 	m := map[cell.Color]string{
 		p.Good: "good", p.Bad: "bad", p.Warn: "warn", p.Info: "info", p.Accent: "accent", p.Dim: "dim", p.Faint: "faint",
-		p.HorseBody: "body", p.HorseHair: "hair", p.HorseEye: "eye", p.HorseHoof: "hoof",
 	}
 	for i, c := range p.LayerColors {
 		m[c] = fmt.Sprintf("G%d", i)
 	}
-	for i, c := range p.RoleColors {
-		m[c] = fmt.Sprintf("r%d", i)
+	for i, c := range p.WorkColors {
+		m[c] = fmt.Sprintf("w%d", i)
 	}
 	return m
 }
@@ -62,8 +59,7 @@ func showPalettes() map[string]widget.Palette {
 func showRand(seed int64) *rand.Rand { return rand.New(rand.NewSource(seed)) }
 
 // showWidths are the widths a property test sweeps: every width from 0 to 12, then a spread up to 210 that has a width on
-// each side of every threshold where a widget changes its layout (60, 70 and 96 columns for the cockpit, 20 for the bar's
-// labels, and so on).
+// each side of every threshold where a widget changes its layout (20 for the bar's labels, and so on).
 func showWidths() []int {
 	var ws []int
 	for w := 0; w <= 12; w++ {

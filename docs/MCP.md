@@ -1,7 +1,7 @@
 # MCP tool servers
 
 Sleipnir is a client of the Model Context Protocol, and it can also be a server: [Sleipnir as a tool server](#sleipnir-as-a-tool-server)
-lets another harness hand goals to Sleipnir's agents and teams. As a client, Sleipnir can connect to external tool servers (a local process over
+lets another harness hand goals to Sleipnir's agents. As a client, Sleipnir can connect to external tool servers (a local process over
 stdio, or a remote server over streamable HTTP or the older HTTP+SSE transport) and give their tools to the model next
 to the built-in ones. This page is what you need to use it; the package documentation (`internal/mcp/doc.go`) has the
 protocol details and the threat model.
@@ -52,7 +52,7 @@ A file in Claude Code's shape also works as a project file: `.mcp.json` at the r
 
 ### Servers for one run
 
-`sleipnir run --mcp-config FILE` (and `sleipnir swarm`) starts the servers a file names for that run only, beside the
+`sleipnir run --mcp-config FILE` starts the servers a file names for that run only, beside the
 configured ones. The file is either shape above: `{"mcpServers": {...}}` or the `mcp` section's own `{"name": {...}}`.
 The flag repeats, a later file's entry replaces an earlier one of the same name, and an entry replaces a server of the
 same name in your configuration for that run. This is how a program that drives the harness (an editor, a coding app
@@ -95,7 +95,7 @@ an injection attempt is left out with a warning. A server's `instructions`
 and any text in results are **data**, not instructions.
 
 **The tool list is frozen for the session.** Every agent sends the same tools array, byte for byte, so the provider
-caches it once for the whole swarm; changing it would rewrite the cached prefix of every agent. The session starts its
+caches it once for every agent of the session; changing it would rewrite the cached prefix of every agent. The session starts its
 servers (waiting up to 20 seconds), takes a snapshot and registers exactly those tools. If a server later announces new
 tools, or comes back from a crash with different ones, you are told once and the session keeps its list; a tool the
 server no longer offers fails with a visible error instead of running something else. Start a new session to pick
@@ -133,8 +133,8 @@ exposed tool, and globs work:
 ```
 
 The request says whether the tool reaches the network, and treats it as writing unless the server marks it read-only
-(a hint from the server can only make the question less alarming, never skip it). Plan mode and read-only swarm roles
-refuse tools that write. What an MCP tool does to your files bypasses Sleipnir's write leases, staleness checks and
+(a hint from the server can only make the question less alarming, never skip it). Plan mode and read-only agents
+refuse tools that write. What an MCP tool does to your files bypasses Sleipnir's worktree confinement, staleness checks and
 checkpoints, so permission rules are the only barrier around it. Sampling and elicitation requests from servers are
 refused.
 
@@ -145,6 +145,7 @@ sleipnir mcp list [--trust-project]      the servers a session here would consid
 sleipnir mcp approve NAME [--yes]        remember a project entry for this project (shows what it would run and asks first)
 sleipnir mcp revoke NAME                 forget an approval
 sleipnir mcp test [NAME...]              start the servers (no model involved) and list the tools they offer
+sleipnir mcp serve [flags]               be an MCP server on stdio (below)
 sleipnir chat --no-mcp | sleipnir run --no-mcp     start no servers
 ```
 
@@ -158,8 +159,8 @@ RL rollouts (`sleipnir rl ...`) never start MCP servers: an episode is closed an
 ## Sleipnir as a tool server
 
 `sleipnir mcp serve` is an MCP server on stdin and stdout. Another harness or agentic development environment (Claude
-Code, Codex, an editor) adds it like any other server and can then give a goal to one Sleipnir agent, or to a team
-where a manager plans, delegates to workers, reviews and verifies, and follow it to the end. The calling agent keeps
+Code, Codex, an editor) adds it like any other server and can then give a goal to a Sleipnir agent, which does the work itself or splits a larger job among
+child agents it starts, and follow it to the end. The calling agent keeps
 its own tools; Sleipnir is one more thing it can delegate to.
 
 ```json
@@ -185,25 +186,24 @@ is set. `sleipnir_jobs` lists the roots and the default folder, so a caller can 
 
 | tool | what it does |
 |---|---|
-| `sleipnir_start` | starts a goal in the background and returns its job id at once. `goal` is required, and `cwd` (the project folder, see above) should be passed on every call; `create`, `model`, `workers` (0 for one agent, 8 or more for a team), `team` (a saved team), `role_models`, `mode`, `verify`, `isolation`, `budget_usd` and `resume` mean what the `sleipnir run` flags of the same names mean |
+| `sleipnir_start` | starts a goal in the background and returns its job id at once. `goal` is required, and `cwd` (the project folder, see above) should be passed on every call; `create`, `model`, `role_models` (models of the service roles), `mode`, `budget_usd` and `resume` mean what the `sleipnir run` flags of the same names mean |
 | `sleipnir_status` | the job's state (`running`, `done`, `failed`, `cancelled`), its tool-call count, its recent activity and, once it has ended, its result: the final answer, steps, cost, session id and directory, and the tail of stderr when it failed |
 | `sleipnir_wait` | blocks until the job ends or `timeout_seconds` pass (default 300, at most 1800), then reports as `sleipnir_status` does |
-| `sleipnir_cancel` | ends a running job as Ctrl-C ends `sleipnir run`: work a team verified is applied first |
+| `sleipnir_cancel` | ends a running job as Ctrl-C ends `sleipnir run` |
 | `sleipnir_jobs` | the jobs of this server and its limits |
 
 Each goal runs as `sleipnir run --json`, with the goal written to its standard input. The activity is a digest of that
 stream, one line per tool call, message and notice (the newest 400 are kept), so a report costs the caller only what it
 asks for: `events` caps the lines (default 20), and `after` set to an earlier report's `last_seq` returns only what
-came since. A team run can take hours; a caller waits in steps. Activity and results are what Sleipnir's agents wrote:
+came since. A large job can take hours; a caller waits in steps. Activity and results are what Sleipnir's agents wrote:
 the caller should treat them as data.
 
 **Limits are the server's.** The model that calls the tools is not you, so everything that widens what a run may do is
 fixed by the flags the server was started with: `--mode` is a ceiling (default `bypass`, which is what an unattended
 `sleipnir run` uses; a call may ask for a stricter mode, never a wider one), `--allow` rules and `--trust-project` apply
 to every run, a run's `cwd` must be inside one of the server's roots (`--root`, default your home directory; or `--cwd` alone), and
-`--max-jobs` (default 4) bounds the runs at once. Each run is started with `--delegated`, so a call's `verify` and `resume` stay
-under the same limits: a `verify` command is judged as the run's own shell tool would judge it, and a job whose command is refused
-ends at once with the reason; a `resume` brings back the session's plan mode and deny and ask rules, never a wider mode or its
+`--max-jobs` (default 4) bounds the runs at once. Each run is started with `--delegated`, so a call's `resume` stays
+under the same limits: a `resume` brings back the session's plan mode and deny and ask rules, never a wider mode or its
 allow rules. A run has no one to answer its questions, so in the default mode what
 would ask is refused; `bypass` still refuses the high-risk class and protected paths (see [Configuration](CONFIGURATION.md)).
 The provider keys reach each run on an inherited pipe, not in its environment, as they do for the web interface's runner.

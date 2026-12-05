@@ -214,6 +214,26 @@ func (w *world) sessionEnd() (reason string, ok bool) {
 	return "", false
 }
 
+// loggedMode is the permission mode of the last perm.state of the newest session's log ("" when it has none).
+func (w *world) loggedMode() string {
+	w.t.Helper()
+	dirs, _ := filepath.Glob(filepath.Join(w.state, "sessions", "*"))
+	if len(dirs) == 0 {
+		return ""
+	}
+	sort.Strings(dirs)
+	b, _ := os.ReadFile(filepath.Join(dirs[len(dirs)-1], "events.jsonl"))
+	mode := ""
+	for _, line := range strings.Split(string(b), "\n") {
+		var e events.Event
+		var d struct{ Mode string }
+		if json.Unmarshal([]byte(line), &e) == nil && e.Type == events.TypePermState && json.Unmarshal(e.Data, &d) == nil {
+			mode = d.Mode
+		}
+	}
+	return mode
+}
+
 // ---- the scripted model ----
 
 // turn is what the model does with a goal.
@@ -279,6 +299,7 @@ type scriptedModel struct {
 	stray      []string // goals that came with text in front of them: input that was not the goal's own
 	gates      []*gate
 	efforts    []string // the reasoning_effort member of each request, raw ("" when it was not sent)
+	afterTool  *gate    // when set, the request that brings a tool's result waits on it (holdAfterTool)
 }
 
 func startModel(t *testing.T) *scriptedModel {
@@ -320,6 +341,16 @@ func (m *scriptedModel) on(name string, tr turn) *gate {
 	return tr.gate
 }
 
+// holdAfterTool makes the next request that brings a tool's result wait for the test, as held does for a goal: the tool has
+// run and its result is in the thread when the gate's wait returns.
+func (m *scriptedModel) holdAfterTool() *gate {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.afterTool = &gate{arrived: make(chan struct{}), open: make(chan struct{})}
+	m.gates = append(m.gates, m.afterTool)
+	return m.afterTool
+}
+
 // seen returns the goals the model got, in order.
 func (m *scriptedModel) seen() []string {
 	m.mu.Lock()
@@ -350,7 +381,13 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 		// The second request of a turn that opened with a tool call.
 		m.mu.Lock()
 		m.results = append(m.results, last.Content)
+		g := m.afterTool
+		m.afterTool = nil
 		m.mu.Unlock()
+		if g != nil {
+			g.arriveOnce.Do(func() { close(g.arrived) })
+			<-g.open
+		}
 		return mock.Reply{Text: "the tool said: " + oneLineCLI(last.Content, 200)}
 	}
 	text := strings.TrimSpace(c.LastUser())
@@ -374,10 +411,9 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 	m.goals = append(m.goals, goal)
 	// The first message of a session carries the shared pins in front of the goal; later ones
 	// are the goal alone; a goal whose turn was cancelled (nothing answered it) is still in the
-	// message that the next goal is added to, a blank line between; and a swarm's manager is given the board after
+	// message that the next goal is added to, a blank line between; and the live view may follow
 	// the goal. Anything else around it is input that ended up in the goal by mistake (a
-	// half-typed line that was not discarded, for one). Isolated managers also
-	// carry their private integration instructions in my-notes before the goal.
+	// half-typed line that was not discarded, for one).
 	front := text[:at]
 	for name := range m.turns {
 		front = strings.ReplaceAll(front, name, "")
@@ -386,8 +422,12 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 	// interrupted turn is headed by the note that says so
 	front = strings.TrimRight(front, "\n")
 	front = strings.TrimRight(strings.TrimSuffix(front, strings.TrimSpace(session.InterruptNote)), "\n")
+	// and the first goal after a resume whose conversation lacks work by the note that says what it lacks
+	if i := strings.LastIndex(front, session.ResumedNoteStart); i >= 0 && strings.HasSuffix(front, "]") {
+		front = strings.TrimRight(front[:i], "\n")
+	}
 	after := text[at+len(goal):]
-	if (front != "" && !strings.HasSuffix(front, "</role-context>") && !strings.HasSuffix(front, "</my-notes>")) || (after != "" && !strings.HasPrefix(after, "<live board=")) {
+	if (front != "" && !strings.HasSuffix(front, "</role-context>") && !strings.HasSuffix(front, "</my-notes>")) || (after != "" && !strings.HasPrefix(after, "<live")) {
 		m.stray = append(m.stray, "…"+front[max(0, len(front)-60):]+"⟦"+goal+"⟧"+oneLineCLI(after, 60))
 	}
 	m.mu.Unlock()

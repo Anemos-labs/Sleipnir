@@ -505,7 +505,7 @@ func TestAPageOfHTMLAnswered200IsNamedForWhatItIs(t *testing.T) {
 }
 
 // Arguments the model cut off are not JSON, and an endpoint that checks the history refuses the whole next request for them ("Assistant
-// tool call function.arguments must be valid JSON"): a swarm run ended on that. They are replayed as an empty object; the tool result
+// tool call function.arguments must be valid JSON"): a run ended on that. They are replayed as an empty object; the tool result
 // already says what went wrong.
 func TestInvalidToolArgumentsAreReplayedAsAnEmptyObject(t *testing.T) {
 	var replayed string

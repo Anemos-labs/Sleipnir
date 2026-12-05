@@ -33,7 +33,7 @@ var slugRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 func ValidSlug(slug string) bool { return slugRE.MatchString(slug) }
 
 // Store is the scans of one project, loaded on demand and written back after every change. One session holds one, so every
-// agent of a team writes the same ledger.
+// agent of the session writes the same ledger.
 type Store struct {
 	root   string
 	mu     sync.Mutex

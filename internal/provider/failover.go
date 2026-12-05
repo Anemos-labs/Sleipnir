@@ -14,8 +14,8 @@ import (
 // (a bad request, a refused key) is Primary's answer and is returned as it is, and so is an outage shorter than After: the
 // caller's own retries wait those out.
 //
-// A team's manager whose endpoint answered "No endpoints are currently available" for five minutes failed, and the session
-// ended as an error with every task done and verified.
+// Without it, an agent whose endpoint answers "No endpoints are currently available" for five minutes fails, and the session
+// ends as an error although its work is done and verified.
 //
 // Profile is Primary's: the caller shapes its requests for the model it chose, and Secondary renders them for its own wire
 // format. A fallback model should have at least Primary's context window.

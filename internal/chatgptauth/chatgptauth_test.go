@@ -39,7 +39,8 @@ type issuer struct {
 	expiresIn   int
 	failRefresh string // an error code the refresh grant answers with
 	idClaims    func(map[string]any)
-	listed      atomic.Int32 // requests for the model list
+	listed      atomic.Int32  // requests for the model list
+	slow        time.Duration // how long a renewal takes to be answered
 }
 
 func newIssuer(t *testing.T) *issuer {
@@ -83,6 +84,9 @@ func (is *issuer) token(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, code string) {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(map[string]string{"error": code, "error_description": "the issuer says " + code})
+	}
+	if r.Form.Get("grant_type") == "refresh_token" {
+		time.Sleep(is.slow)
 	}
 	is.mu.Lock()
 	defer is.mu.Unlock()
@@ -306,6 +310,67 @@ func TestAnExpiredTokenIsRenewedOnceAndTheRotatedTokenIsKept(t *testing.T) {
 	}
 }
 
+// Two processes whose token is due at the same moment renew it once between them: the refresh token rotates, and spending it twice can
+// end the sign-in at the issuer. The one that waited takes what the other kept.
+func TestTwoProcessesRenewingAtOnceSpendTheRefreshTokenOnce(t *testing.T) {
+	is := newIssuer(t)
+	is.expiresIn = 30
+	dir := t.TempDir()
+	if _, out, err := login(t, is, dir, is.browser(nil)); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	a, err := Open(is.opts(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Open(is.opts(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	is.expiresIn = 3600
+	is.slow = 300 * time.Millisecond // long enough that both would have asked before either answer is kept
+	var wg sync.WaitGroup
+	var ta, tb string
+	var ea, eb error
+	wg.Add(2)
+	go func() { defer wg.Done(); ta, ea = a.Token(context.Background()) }()
+	go func() { defer wg.Done(); tb, eb = b.Token(context.Background()) }()
+	wg.Wait()
+	if ea != nil || eb != nil || ta != tb || ta == "at-1" {
+		t.Fatalf("both get the renewed token: %q %v, %q %v", ta, ea, tb, eb)
+	}
+	if n := atomic.LoadInt32(&is.refreshes); n != 1 {
+		t.Errorf("%d uses of the refresh token for one renewal", n)
+	}
+}
+
+// A request that is cancelled while its renewal is under way does not lose the renewal: the issuer has already rotated the refresh
+// token, and only the answer carries the new one.
+func TestACancelledRequestKeepsTheRenewalItStarted(t *testing.T) {
+	is := newIssuer(t)
+	is.expiresIn = 30
+	dir := t.TempDir()
+	st, out, err := login(t, is, dir, is.browser(nil))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	is.expiresIn = 3600
+	is.slow = 200 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	st.Token(ctx)
+	for deadline := time.Now().Add(5 * time.Second); atomic.LoadInt32(&is.refreshes) == 0 && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond) // the issuer answers the renewal whether or not anyone still listens
+	}
+	c, _ := readConnection(is.opts(dir).Path)
+	is.mu.Lock()
+	current := is.refresh
+	is.mu.Unlock()
+	if c.RefreshToken != current {
+		t.Fatalf("the file keeps %q, the issuer's current refresh token is %q: the sign-in is lost", c.RefreshToken, current)
+	}
+}
+
 // Another sign-in of the same person (another sleipnir process) renewed first: its refresh token is the one on disk, and the one held
 // here is refused. What is on disk is taken, not an error.
 func TestARefreshTokenSpentByAnotherProcessIsReplacedByWhatIsOnDisk(t *testing.T) {
@@ -445,5 +510,37 @@ func TestAPastedAddressCompletesASignInWhereNoBrowserCanReachThePort(t *testing.
 func TestNotSignedInIsAnError(t *testing.T) {
 	if _, err := Open(Options{Path: filepath.Join(t.TempDir(), "none.json")}); err != ErrNotConnected {
 		t.Errorf("%v", err)
+	}
+}
+
+// A sign-out on this machine ends the sign-in for every process that holds it: one that still has a token in memory does not use it,
+// nor renew the sign-in with the refresh token it kept.
+func TestASignOutElsewhereEndsTheSignInHere(t *testing.T) {
+	is := newIssuer(t)
+	dir := t.TempDir()
+	st, out, err := login(t, is, dir, is.browser(nil))
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := st.Token(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(is.opts(dir)) // the person's sleipnir logout, in another process
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(10 * time.Millisecond) // a file system with a coarse clock still sees the file change
+	if err := other.Logout(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := atomic.LoadInt32(&is.refreshes)
+	if tok, err := st.Token(context.Background()); err == nil || !IsSignInError(err) || !strings.Contains(err.Error(), "logout") {
+		t.Fatalf("after a sign-out elsewhere: token %q, %v", tok, err)
+	}
+	if atomic.LoadInt32(&is.refreshes) != before {
+		t.Error("the sign-in was renewed with the refresh token held in memory")
+	}
+	if Connected(is.opts(dir).Path) {
+		t.Error("the sign-in came back")
 	}
 }

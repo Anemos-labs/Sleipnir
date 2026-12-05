@@ -48,9 +48,10 @@ func backendName(b Backend) string {
 	return fmt.Sprintf("%T", b)
 }
 
-// BackendFromEnv builds a Backend from the environment, or returns nil when none
-// is configured (in which case Register leaves web_search out). BRAVE_API_KEY
-// wins over TAVILY_API_KEY, which wins over SEARXNG_URL.
+// BackendFromEnv builds a Backend from the environment. BRAVE_API_KEY wins over
+// TAVILY_API_KEY, which wins over SEARXNG_URL; with none of them, the keyless
+// DuckDuckGo backend searches, unless SLEIPNIR_WEB_SEARCH=off, which returns nil
+// (and Register leaves web_search out).
 func BackendFromEnv() Backend {
 	// The keys are read with harden.Secret: a harness that moved its API keys out of
 	// the process environment (harden.MoveKeys) still finds them.
@@ -63,7 +64,10 @@ func BackendFromEnv() Backend {
 	if u := strings.TrimSpace(os.Getenv("SEARXNG_URL")); u != "" {
 		return NewSearXNG(u)
 	}
-	return nil
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("SLEIPNIR_WEB_SEARCH")), "off") {
+		return nil
+	}
+	return NewDuckDuckGo()
 }
 
 const (

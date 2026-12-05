@@ -111,17 +111,17 @@ func nativeAllOK(t *testing.T, st []mock.AnthropicStat) {
 	}
 }
 
-// With a board that changes on every request, an agent on a preserved-thinking
+// With a live view that changes on every request, an agent on a preserved-thinking
 // route never has a thinking block rejected, replays every one of them, and
-// re-reads what it sent before, whichever way the route delivers the board.
+// re-reads what it sent before, whichever way the route delivers the live view.
 func TestCacheEcon_NativeAdapterAgentKeepsThinkingAndTheCache(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		turnScoped bool
 		hotMode    string
 	}{
-		{"turn-scoped board (clear_at system messages)", true, "turn-scoped"},
-		{"persisted board (endpoint without clear_at)", false, "persist"},
+		{"turn-scoped live view (clear_at system messages)", true, "turn-scoped"},
+		{"persisted live view (endpoint without clear_at)", false, "persist"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const steps = 8
@@ -197,7 +197,7 @@ func TestCacheEcon_NativeAdapterAgentSurvivesACompactionCommit(t *testing.T) {
 				t.Fatalf("setup: nothing was committed (plans %d, rejects %d)", len(log.OfType(events.TypeCompactPlan)), len(log.OfType(events.TypeCompactReject)))
 			}
 			// The compactor fork itself must be a request the endpoint accepts: on a
-			// turn-scoped route the parent's board view (a system message) sits at the
+			// turn-scoped route the parent's live view (a system message) sits at the
 			// tail of the thread, and the instruction is a user turn.
 			for _, e := range log.OfType(events.TypeCompactReject) {
 				if strings.Contains(string(e.Data), `"stage":"model_patch"`) {
@@ -224,7 +224,7 @@ func TestCacheEcon_NativeAdapterAgentSurvivesACompactionCommit(t *testing.T) {
 // A route that binds signatures without being flagged in the model table (a
 // gateway) is learned from its first rejection: through the real adapter the
 // rejection arrives as provider.ErrThinkingBinding, the agent strips, retries and
-// persists the board from then on.
+// persists the live view from then on.
 func TestCacheEcon_NativeAdapterUnflaggedRouteIsLearnedFromOneRejection(t *testing.T) {
 	const steps = 5
 	c, srv, _ := nativeRig(t, false, steps)
@@ -260,7 +260,7 @@ func TestCacheEcon_NativeAdapterAgentSurvivesASharedEpoch(t *testing.T) {
 	a, log := cxAgent(t, cxOpts{prov: c, hot: cxBoard(), noCompct: true, model: nativeModel, toolOut: func(json.RawMessage) *tools.Result {
 		calls++
 		if calls == 3 {
-			a.SyncShared(newShared, nil, "the project moved") // between two requests, like swarm.SetShared
+			a.SyncShared(newShared, nil, "the project moved") // between two requests
 		}
 		return &tools.Result{Text: strings.Repeat("build output line with some detail\n", 30)}
 	}})

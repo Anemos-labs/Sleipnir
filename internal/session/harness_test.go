@@ -15,6 +15,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/plugin"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
+	"github.com/anemos-labs/sleipnir/internal/sched"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
@@ -48,14 +50,19 @@ func (h *fakeHost) Reload(why string) (string, error) {
 	return "reloading", nil
 }
 
-// harnessSession starts a single-agent session (bypass mode, as opts makes it) and returns it with a caller of its sleipnir tool
-// as the agent the person talks to.
+// approve is a person who says yes to every question.
+func approve(context.Context, perm.Request) perm.Decision { return perm.Decision{Allow: true} }
+
+// harnessSession starts a single-agent session in the default mode with a person who approves what they are asked (the tool's
+// lasting changes ask in every mode), and returns it with a caller of its sleipnir tool as the agent the person talks to.
 func harnessSession(t *testing.T) (*session.Session, func(args map[string]any) *tools.Result) {
 	t.Helper()
 	t.Setenv("SLEIPNIR_HOME", "")
 	repo := newRepo(t)
 	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
-	s, err := session.New(context.Background(), opts(t, repo, client, model))
+	o := opts(t, repo, client, model)
+	o.Mode, o.Prompter = perm.ModeDefault, approve
+	s, err := session.New(context.Background(), o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,9 +118,52 @@ func TestHarnessToolSchedulesGoals(t *testing.T) {
 	}
 }
 
+// A job the session schedules runs no looser than the session: with its git mode and in its sandbox, whatever the configuration
+// says when the job runs.
+func TestHarnessToolSchedulesWithTheSessionsLimits(t *testing.T) {
+	t.Setenv("SLEIPNIR_HOME", "")
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	for _, git := range []string{perm.GitLocal, perm.GitFork} {
+		o := opts(t, repo, client, model)
+		o.Git = git
+		o.Mode, o.Prompter = perm.ModeDefault, approve
+		s, err := session.New(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetSandboxSpec(sandbox.Spec{Engine: "docker", Image: "golang:1.26", Network: true})
+		res := harnessCaller(t, s)(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "tidy " + git})
+		s.Close()
+		if res.IsError {
+			t.Fatalf("add: %s", res.Text)
+		}
+		jobs, err := sched.Store{Path: filepath.Join(s.Home(), ".sleipnir", "schedule.json")}.List()
+		if err != nil || len(jobs) == 0 {
+			t.Fatalf("jobs %v %v", jobs, err)
+		}
+		args := sched.Args(jobs[len(jobs)-1])
+		if i := slices.Index(args, "--git"); i < 0 || args[i+1] != git {
+			t.Errorf("a %s session scheduled %q", git, args)
+		}
+		if i := slices.Index(args, "--sandbox"); i < 0 || args[i+1] != "docker=golang:1.26" || !slices.Contains(args, "--sandbox-network") {
+			t.Errorf("a sandboxed session scheduled %q", args)
+		}
+	}
+}
+
 func TestHarnessToolChangesAskUnderThePermissionMode(t *testing.T) {
-	s, call := harnessSession(t)
-	s.Perm.SetMode(perm.ModePlan)
+	t.Setenv("SLEIPNIR_HOME", "")
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	o := opts(t, repo, client, model)
+	o.Mode = perm.ModePlan // and nobody to ask
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	call := harnessCaller(t, s)
 	res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x"})
 	if !res.IsError || !strings.Contains(res.Text, "permission denied") {
 		t.Fatalf("plan mode changes nothing: %+v", res)
@@ -123,12 +173,12 @@ func TestHarnessToolChangesAskUnderThePermissionMode(t *testing.T) {
 	}
 }
 
-func TestHarnessToolIsTheManagersOnly(t *testing.T) {
+func TestHarnessToolIsTheMainAgentsOnly(t *testing.T) {
 	s, _ := harnessSession(t)
 	tool, _ := s.Registry.Get(session.HarnessToolName)
-	res, _ := tool.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"help"}`), Env: &tools.Env{Agent: "w3", Role: "backend", Perm: perm.AllowAll{}}})
-	if !res.IsError || !strings.Contains(res.Text, "manager") {
-		t.Errorf("a worker = %+v", res)
+	res, _ := tool.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"help"}`), Env: &tools.Env{Agent: "c3-docs", Role: "worker", Perm: perm.AllowAll{}}})
+	if !res.IsError || !strings.Contains(res.Text, "only the agent the person talks to") {
+		t.Errorf("a child agent = %+v", res)
 	}
 }
 
@@ -210,6 +260,7 @@ func TestHarnessToolInstallsAPluginOfItsOwn(t *testing.T) {
 	// The next start of the session (what reload does) has it.
 	o := s.Options()
 	o.Dir = t.TempDir()
+	o.Mode, o.Prompter = perm.ModeDefault, approve
 	s.Close()
 	s2, err := session.New(context.Background(), o)
 	if err != nil {
@@ -263,5 +314,47 @@ func TestHarnessToolChecksAPluginFromGit(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(plugin.UserDir(s.Home()), "later")); err == nil {
 		t.Error("the refused plugin was installed")
+	}
+}
+
+// A job the session schedules may do and spend no more than the session: a mode looser than the session's is refused, and the
+// session's budget caps a run whose budget is larger or not set.
+func TestHarnessToolSchedulesNoLooserThanTheSession(t *testing.T) {
+	s, call := harnessSession(t)
+	s.Perm.SetMode(perm.ModeDefault)
+	if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "mode": "accept-edits"}); !res.IsError || !strings.Contains(res.Text, "allows more than this session's") {
+		t.Fatalf("a default session scheduled an accept-edits run: %+v", res)
+	}
+	s.Perm.SetMode(perm.ModeAcceptEdits)
+	s.SetBudget(2)
+	for _, budget := range []float64{0, 5} {
+		if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x", "budget_usd": budget}); res.IsError {
+			t.Fatalf("add with a budget of %v: %s", budget, res.Text)
+		}
+	}
+	jobs, err := sched.Store{Path: filepath.Join(s.Home(), ".sleipnir", "schedule.json")}.List()
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("jobs %+v %v", jobs, err)
+	}
+	for _, j := range jobs {
+		if j.BudgetUSD != 2 {
+			t.Errorf("a session with a budget of $2 scheduled a run with %v", j.BudgetUSD)
+		}
+	}
+}
+
+// What the tool changes for later sessions (a plugin, whose hooks and tool servers run in every session; a scheduled job) is a write
+// to the state directory: bypass mode, which asks nothing, refuses it, as it refuses installing a cron job; a person does it.
+func TestHarnessToolsLastingChangesAreRefusedInBypass(t *testing.T) {
+	s, call := harnessSession(t)
+	s.Perm.SetMode(perm.ModeBypass)
+	if res := call(map[string]any{"action": "schedule", "op": "add", "cron": "@daily", "goal": "x"}); !res.IsError || !strings.Contains(res.Text, "permission denied") {
+		t.Errorf("a bypass session scheduled a job: %+v", res)
+	}
+	if res := call(map[string]any{"action": "plugins", "op": "disable", "id": "hooks"}); !res.IsError || !strings.Contains(res.Text, "permission denied") {
+		t.Errorf("a bypass session switched the hooks plugin off: %+v", res)
+	}
+	if res := call(map[string]any{"action": "schedule"}); res.IsError {
+		t.Errorf("listing the schedule is refused: %s", res.Text)
 	}
 }

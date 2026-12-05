@@ -1,6 +1,7 @@
 package state
 
 import (
+	"strconv"
 	"time"
 )
 
@@ -9,12 +10,11 @@ type Status string
 
 // The statuses. Starting is an agent that has been spawned or given work and has not yet sent a request; Thinking one whose
 // model request is in flight (or whose tool results are being turned into the next request); Tool and Editing one that runs a
-// tool (Editing for edit, write and apply_patch); Waiting one inside the swarm's wait tool (waiting for the team's mail or
-// tasks); Asking one whose tool call is held at a permission question that nobody has answered yet (perm.ask without its
+// tool (Editing for edit, write and apply_patch); Waiting one inside the agent tool's wait (waiting for its child agents to
+// finish); Asking one whose tool call is held at a permission question that nobody has answered yet (perm.ask without its
 // perm.decide), which is a wait for a person, not work; Idle one whose run ended and can be given more work; Stuck one that the
 // repetition guard has told it is repeating one failing call (until a call succeeds, a person writes to it or its run ends);
-// Done one whose run finished for good (a manager that has answered, or a worker whose task was accepted); Error one that
-// stopped with a failure.
+// Done one whose life ended for good (a child agent that was closed); Error one that stopped with a failure.
 const (
 	StatusStarting Status = "starting"
 	StatusThinking Status = "thinking"
@@ -48,12 +48,8 @@ type Session struct {
 	Root     string `json:"root,omitempty"`
 	// Mode is the permission mode. session.start does not carry it today (internal/session/session.go writes the map), so it is
 	// empty unless a producer adds "mode" (or "permission_mode") to it.
-	Mode     string `json:"mode,omitempty"`
-	Renderer string `json:"renderer,omitempty"` // the prompt layout version (kv.RendererVersion)
-	// Swarm is true for a session with a manager and workers: session.start says so, and so does the first agent.spawn.
-	Swarm       bool   `json:"swarm,omitempty"`
-	Isolation   string `json:"isolation,omitempty"` // "worktree" when every writer has a tree of its own
-	Mailman     bool   `json:"mailman,omitempty"`
+	Mode        string `json:"mode,omitempty"`
+	Renderer    string `json:"renderer,omitempty"` // the prompt layout version (kv.RendererVersion)
 	Resumed     bool   `json:"resumed,omitempty"`
 	Schema      int    `json:"schema,omitempty"`
 	ReconTokens int    `json:"recon_tokens,omitempty"`
@@ -95,19 +91,47 @@ func (t Tokens) HitRatio() float64 {
 	return 0
 }
 
-// Agent is one worker, the manager, or the single agent of a session.
+// Agent is one agent of the session: the main agent the person talks to (no Parent, Depth 0) or a child agent that another agent
+// started with the agent tool (agent.spawn). The tree fields (Name to Merge) come from the tree's events (agent.spawn, agent.state,
+// agent.merge, agent.worktree); the rest from the agent's own requests, responses and tool calls, which the log records under its id.
 type Agent struct {
-	ID      string `json:"id"`
-	Role    string `json:"role,omitempty"`
-	Parent  string `json:"parent,omitempty"` // who spawned it
-	Model   string `json:"model,omitempty"`
-	Task    string `json:"task,omitempty"` // the task it was given or holds (T3)
-	Service bool   `json:"service,omitempty"`
-	// Retired is true once the swarm removed the agent from its roster (an idle worker is retired after 15 minutes).
-	Retired bool `json:"retired,omitempty"`
+	ID string `json:"id"`
+	// Role is the permission role its requests name (model.request role): it groups agents that share a role layer.
+	Role   string `json:"role,omitempty"`
+	Parent string `json:"parent,omitempty"` // the agent that started it; "" for the main agent
+	Model  string `json:"model,omitempty"`
+
+	// Name is the short name its parent gave it, Work the kind of work (plan, code, test, review, research, docs), Depth how far
+	// below the main agent it is (1 for a child of the main agent; 0 for the main agent and any agent that was not spawned).
+	Name  string `json:"name,omitempty"`
+	Work  string `json:"work,omitempty"`
+	Depth int    `json:"depth,omitempty"`
+	// Isolation is where it works: worktree (a git worktree of its own, merged back into its parent's directory), shared (its
+	// parent's directory) or readonly. External says it is an agent of another program, driven over ACP.
+	Isolation string `json:"isolation,omitempty"`
+	External  bool   `json:"external,omitempty"`
+	// Brief and Prompt are what its parent told it at its start (its standing role, and the first thing to do), one line each.
+	Brief  string `json:"brief,omitempty"`
+	Prompt string `json:"prompt,omitempty"`
+	// State is its life in the tree as agent.state says it (TreeQueued, TreeRunning, TreeIdle, TreeFailed, TreeCancelled,
+	// TreeClosed); "" for an agent the tree does not manage (the main agent). Status is what it is doing now, derived from all
+	// its events.
+	State TreeState `json:"state,omitempty"`
+	// Turns counts the turns it was given; Stop, Error and Report are what the last finished turn said: why it stopped, the
+	// failure (when it failed) and its report to its parent (the final message, one line, cut).
+	Turns  int    `json:"turns,omitempty"`
+	Stop   string `json:"stop,omitempty"`
+	Error  string `json:"error,omitempty"`
+	Report string `json:"report,omitempty"`
+	// Worktree is the directory of its worktree and Base the commit it was cut from (agent.worktree), for a worktree child.
+	Worktree string `json:"worktree,omitempty"`
+	Base     string `json:"base,omitempty"`
+	// Merge is the outcome of the last merge of its worktree into its parent's directory (nil: none was recorded).
+	Merge *AgentMerge `json:"merge,omitempty"`
 
 	Status Status `json:"status"`
-	// Line is the harness-derived one-line status that the swarm writes ("running a command"): the kind of tool, never its arguments.
+	// Line is the last thing it was seen doing, one line: its latest tool call ("bash: go test ./..."), else what its last turn
+	// reported, failed with or was told to do.
 	Line string `json:"line,omitempty"`
 	// Tool is the tool running now (the newest, when several run), ToolSummary what it was asked to do ("go test ./...",
 	// a path, a pattern), one line.
@@ -115,17 +139,18 @@ type Agent struct {
 	ToolSummary string    `json:"tool_summary,omitempty"`
 	ToolSince   time.Time `json:"tool_since,omitzero"`
 	// ReqSince is when the oldest main request still unanswered was sent (zero: none): a person is told when an endpoint takes long.
-	ReqSince  time.Time `json:"req_since,omitzero"`
-	OpenTools int       `json:"open_tools,omitempty"`
+	ReqSince time.Time `json:"req_since,omitzero"`
+	// Outage is the request of the agent's that its provider does not answer and that is being repeated (zero: none).
+	Outage    Outage `json:"outage,omitzero"`
+	OpenTools int    `json:"open_tools,omitempty"`
 
 	Spawned    time.Time `json:"spawned,omitzero"`
-	SpawnSeq   uint64    `json:"spawn_seq,omitempty"` // the seq of the agent.spawn, for the fork animation
+	SpawnSeq   uint64    `json:"spawn_seq,omitempty"` // the seq of the agent.spawn: the order of siblings in the tree
 	LastActive time.Time `json:"last_active,omitzero"`
-	EndState   string    `json:"end_state,omitempty"` // the state of the last agent.end: idle, failed
-	Evidence   string    `json:"evidence,omitempty"`  // what the harness observed the worker do (edited files, tests run)
 
 	Tokens Tokens `json:"tokens"`
-	// CostUSD is what the responses reported (model.response cost_usd, the gateway's number when it gave one), compactor calls included.
+	// CostUSD is what the responses reported (model.response cost_usd, the gateway's number when it gave one), compactor calls
+	// included, or what the tree's agent.state reported for it when that is more (an external agent's requests are not in the log).
 	CostUSD  float64 `json:"cost_usd"`
 	SavedUSD float64 `json:"saved_usd,omitempty"` // the saving of this agent's cache reads, at list price where the model's price is known
 	// ListUSD is what the agent's usage that a subscription plan covered comes to at the API list price (model.response list_usd), and
@@ -136,19 +161,14 @@ type Agent struct {
 	// UnpricedReadTokens are the cache-read tokens of this agent's responses whose model price is unknown: SavedUSD does not count
 	// them, so it is a lower bound when this is not zero.
 	UnpricedReadTokens int64 `json:"unpriced_read_tokens,omitempty"`
-	// CtxTokens is the context size the board last showed for it (board.op agent): the input of its latest answered main request,
-	// written when the member publishes its status. A gauge of how full a context is comes from Snapshot.ContextFill, which has the
-	// model's window too.
-	CtxTokens int `json:"ctx_tokens,omitempty"`
-
-	Requests     int `json:"requests"`                // main requests that were answered: the length of the hit-ratio history
-	SideRequests int `json:"side_requests,omitempty"` // compactor forks and the like
-	InFlight     int `json:"in_flight,omitempty"`     // requests sent and not answered
-	Errors       int `json:"errors,omitempty"`        // requests that failed for good
-	Retries      int `json:"retries,omitempty"`       // attempts repeated after a retryable failure
-	ToolCalls    int `json:"tool_calls,omitempty"`
-	ToolErrors   int `json:"tool_errors,omitempty"`
-	Compactions  int `json:"compactions,omitempty"`
+	Requests           int   `json:"requests"`                // main requests that were answered: the length of the hit-ratio history
+	SideRequests       int   `json:"side_requests,omitempty"` // compactor forks and the like
+	InFlight           int   `json:"in_flight,omitempty"`     // requests sent and not answered
+	Errors             int   `json:"errors,omitempty"`        // requests that failed for good
+	Retries            int   `json:"retries,omitempty"`       // attempts repeated after a retryable failure
+	ToolCalls          int   `json:"tool_calls,omitempty"`
+	ToolErrors         int   `json:"tool_errors,omitempty"`
+	Compactions        int   `json:"compactions,omitempty"`
 
 	// Compacting is true while a compaction of its thread is being worked out, from the planner's decision to its commit.
 	Compacting bool  `json:"compacting,omitempty"`
@@ -157,14 +177,38 @@ type Agent struct {
 	Cancel Cancel `json:"cancel,omitzero"`
 	// Asking is how many permission questions of this agent wait for an answer (Snapshot.Perms.Pending says which).
 	Asking int `json:"asking,omitempty"`
-	// Scope is the paths its tasks in progress may touch; Leases the files it holds a write lease on (at most MaxLeasesPerAgent).
-	Scope  []string `json:"scope,omitempty"`
-	Leases []string `json:"leases,omitempty"`
 
 	Stack     Stack        `json:"stack"`
 	Hits      Hits         `json:"hits"`
 	Compacts  []Compaction `json:"compacts,omitempty"`
 	Anomalies []Anomaly    `json:"anomalies,omitempty"`
+}
+
+// Outage is a model request that failed in a way that waiting cures (the endpoint is down, overloaded or rate limiting, or does not
+// answer) and is being sent again: from the first failed attempt until the endpoint answers, the request is given up or its run ends.
+type Outage struct {
+	Req      string    `json:"req,omitempty"`
+	Since    time.Time `json:"since,omitzero"`     // the first failed attempt
+	Next     time.Time `json:"next,omitzero"`      // when it is sent again
+	Attempts int       `json:"attempts,omitempty"` // the attempts that failed
+	Kind     string    `json:"kind,omitempty"`     // provider.ErrKind: server, rate_limit, overloaded, timeout, network
+	Status   int       `json:"status,omitempty"`   // the HTTP status, 0 when nothing answered
+}
+
+// Active reports whether there is an outage.
+func (o Outage) Active() bool { return !o.Since.IsZero() }
+
+// Reason says what the provider does, for a person: "is rate limiting (HTTP 429)", "fails with HTTP 503", "does not answer".
+func (o Outage) Reason() string {
+	switch {
+	case o.Kind == "rate_limit" || o.Status == 429:
+		return "is rate limiting (HTTP 429)"
+	case o.Status != 0:
+		return "fails with HTTP " + strconv.Itoa(o.Status)
+	case o.Kind == "timeout":
+		return "does not answer in time"
+	}
+	return "does not answer"
 }
 
 // Stuck is what agent.stuck said: the repetition guard told the agent it was repeating one failing call (phase "nudge", at the
@@ -191,7 +235,7 @@ const (
 	CancelBetween = "between"
 )
 
-// The causes agent.cancel names: "canceled" (a person's Ctrl-C, the manager finishing, the session ending: the log does not say
+// The causes agent.cancel names: "canceled" (a person's Ctrl-C, a parent cancelling its child, the session ending: the log does not say
 // which) and "deadline" (a time limit of the harness passed).
 const (
 	CauseCanceled = "canceled"
@@ -426,11 +470,11 @@ type Totals struct {
 	Side      int `json:"side,omitempty"`
 	Responses int `json:"responses"`
 	Errors    int `json:"errors,omitempty"`
-	// Cancelled counts the requests that were cancelled because their run was stopped (the manager finished, the session ended):
+	// Cancelled counts the requests that were cancelled because their run was stopped (a person or a parent stopped it, the session ended):
 	// they are not errors and do not count in Errors.
 	Cancelled int `json:"cancelled,omitempty"`
-	// RunsCancelled counts the runs that ended because their context was cancelled (agent.cancel): a person's Ctrl-C, the manager
-	// finishing while a worker still ran, a deadline. One cancelled run usually cancels one request as well (Cancelled).
+	// RunsCancelled counts the runs that ended because their context was cancelled (agent.cancel): a person's Ctrl-C, a parent
+	// cancelling a child, a deadline. One cancelled run usually cancels one request as well (Cancelled).
 	RunsCancelled int `json:"runs_cancelled,omitempty"`
 	Retries       int `json:"retries,omitempty"`
 	RateLimited   int `json:"rate_limited,omitempty"`
@@ -447,11 +491,6 @@ type Totals struct {
 	// Tokens sums every response (main and side); its HitRatio is weighted by tokens.
 	Tokens  Tokens  `json:"tokens"`
 	Savings Savings `json:"savings"`
-	// BudgetUSD and BudgetSpentUSD are set by swarm.budget, which the swarm emits once, when the budget is spent; until then the
-	// budget is not in the log.
-	BudgetUSD      float64 `json:"budget_usd,omitempty"`
-	BudgetSpentUSD float64 `json:"budget_spent_usd,omitempty"`
-	BudgetSpent    bool    `json:"budget_spent,omitempty"`
 }
 
 // HitRatio is the token-weighted hit ratio of every response.
@@ -489,7 +528,7 @@ type Stats struct {
 	TooBig  int    `json:"too_big,omitempty"` // payloads over the decode limit
 	Panics  int    `json:"panics,omitempty"`  // events whose handler panicked (a bug: the tests require zero)
 	Corrupt int    `json:"corrupt,omitempty"` // complete log lines that were not events, as the loader saw them
-	Dropped int    `json:"dropped,omitempty"` // agents, tasks or entries that did not fit under a cap
+	Dropped int    `json:"dropped,omitempty"` // agents or entries that did not fit under a cap
 	Resets  int    `json:"resets,omitempty"`  // times a followed log was truncated or replaced and the State started again
 	LastSeq uint64 `json:"last_seq,omitempty"`
 	// UnknownTypes names the unknown event types by count, at most MaxUnknownTypes of them.

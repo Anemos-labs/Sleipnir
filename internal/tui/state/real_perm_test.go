@@ -85,9 +85,9 @@ func TestTheStateOfARealPromptedPermissionSession(t *testing.T) {
 		}
 	}
 
-	// The agent: one, not a swarm, working again after every answer, finished at the end; two of its five calls were refused.
+	// The agent: one, with no children, working again after every answer, finished at the end; two of its five calls were refused.
 	a := agentOf(t, sn, "main")
-	if sn.Session.Swarm || len(sn.Agents) != 1 || a.Status != StatusIdle || a.Asking != 0 || a.Role != "worker" || a.ToolCalls != 5 || a.ToolErrors != 2 || a.Cancel.Count != 0 {
+	if len(sn.Agents) != 1 || a.Status != StatusIdle || a.Asking != 0 || a.Role != "worker" || a.ToolCalls != 5 || a.ToolErrors != 2 || a.Cancel.Count != 0 {
 		t.Errorf("agent %s status %s asking %d calls %d errors %d", a.ID, a.Status, a.Asking, a.ToolCalls, a.ToolErrors)
 	}
 	// The call that was written as functions.write is shown as the write that ran, and the name as written is nowhere on screen.

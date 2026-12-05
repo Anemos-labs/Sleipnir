@@ -15,15 +15,15 @@
 │ folded into a resume, at the moment the cache is         │ prompt said it should                 │
 │ coldest, so the rewrite costs nothing extra.             │                                       │
 ├─ every agent's cache ────────────────────────────────────┴───────────────────────────────────────┤
-│   AGENT    ROLE       REQ   HIT  LAST    READ    PAID   WRITE    SAVED                           │
+│   AGENT    WORK       REQ   HIT  LAST    READ    PAID   WRITE    SAVED                           │
 │ › mgr      manager      5   77%   98%   20.5k    6.1k       0  $0.0077                           │
-│   dc-1     docs         5   94%   97%   23.3k    1.4k       0  $0.0088                           │
-│   dc-2     docs         5   95%   97%   23.4k    1.3k       0  $0.0088                           │
-│   rv-1     reviewer     3   96%   96%   12.9k     608       0  $0.0048                           │
 │   sc-1     scout        3   95%   97%   13.0k     733       0  $0.0049                           │
 │   sc-2     scout        3   95%   97%   13.1k     633       0  $0.0049                           │
 │   sc-3     scout        3   95%   97%   13.1k     637       0  $0.0049                           │
 │   sc-4     scout        3   95%   97%   13.1k     629       0  $0.0049                           │
+│   dc-1     docs         5   94%   97%   23.3k    1.4k       0  $0.0088                           │
+│   dc-2     docs         5   95%   97%   23.4k    1.3k       0  $0.0088                           │
+│   rv-1     reviewer     3   96%   96%   12.9k     608       0  $0.0048                           │
 ├─ the session ────────────────────────────────────────────────────────────────────────────────────┤
 │ 92% of the session's prompt came from the cache · saved $0.05 (list price)                       │
 │ 0 compactions · 0 anomalies                                                                      │
@@ -32,5 +32,5 @@
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
-│ space pause · o cockpit · c cache · m mail · b board · ↑↓ agent · ? help · q quit                │
+│ space pause · g agents · c cache · ↑↓ agent · ? help · q quit                                    │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────╯

@@ -10,42 +10,42 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
+	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
-// shopScript plays the team of the shop scenario. Like the handbook's script it is the model and nothing else: the harness around
-// it is real, and what it does with the script's calls (the gate, the merge queue, the mail router, the compaction planner, the
-// repetition guard) is the harness's own doing. The script is written so that the session has what the cockpit and the cache view
+// shopScript plays every agent of the shop scenario. Like the handbook's script it is the model and nothing else: the harness around
+// it is real, and what it does with the script's calls (the agent tree, the worktrees and their merges, the compaction planner, the
+// repetition guard) is the harness's own doing. The script is written so that the session has what the agents view and the cache view
 // exist to show:
 //
-//	a fan-out:      three scouts read the same prefix at once
-//	mail:           the backend tells the frontend what it will serve, the tester asks the cart's author a question
-//	a cold cache:   one worker's build takes longer than the cache lifetime, so its next request is at a cold moment and the planner folds its thread
-//	a stuck agent:  one worker runs the same failing check four times until the harness tells it it is repeating itself
+//	a fan-out:      three read-only scouts read the same prefix at once
+//	worktrees:      four writers each work in a git worktree of their own, merged into the checkout when they report
+//	a cold cache:   one writer's build takes longer than the cache lifetime, so its next request is at a cold moment and the planner folds its thread
+//	a stuck agent:  one writer runs the same failing check four times until the harness tells it it is repeating itself
 //	a cache break:  the provider drops its cache in the middle of the run; the next requests find nothing of the prefix they were promised
-//	a merge bounce: two workers each keep a rule in their own tree and break it together; the merge queue sends the second one back
+//	a send-back:    two writers each keep a rule in their own tree and break it together; the main agent's check of the merged result
+//	                fails, and it sends one of them back to fix it
 //
 // Who does what is decided by the agent's id and the number of requests it has made, which the script counts itself (the thread is
-// folded by a compaction, so its length cannot say where an agent is). Cross-agent order is settled with milestones, never with sleeps
-// alone, so that a slow machine changes how long the session takes and not what happens in it.
+// folded by a compaction, so its length cannot say where an agent is). The children's ids follow from the names the main agent gives
+// them (sc-1, sc-2, sc-3; be-1, be-2; fe-1; ts-1; rv-1).
 type shopScript struct {
 	// scale stretches (>1) or squeezes (<1) the time the script takes; the cache lifetime is scaled with it.
 	scale float64
 	srv   *mock.Server
 
-	mu    sync.Mutex
-	step  map[string]int
-	marks map[string]bool
-	// the cart's loop (cart): the checks it has run, and the step at which it heard it was repeating itself (-1 not yet)
+	mu   sync.Mutex
+	step map[string]int
+	// the cart's loop (be-2): the checks it has run, and the step at which it heard it was repeating itself (-1 not yet)
 	cartChecks, cartFixedAt int
 }
 
-// newShopScript initializes independent step and milestone maps, defaulting nonpositive timing
-// scales to one.
+// newShopScript initializes the step map, defaulting nonpositive timing scales to one.
 func newShopScript(scale float64) *shopScript {
 	if scale <= 0 {
 		scale = 1
 	}
-	return &shopScript{scale: scale, step: map[string]int{}, marks: map[string]bool{}, cartFixedAt: -1}
+	return &shopScript{scale: scale, step: map[string]int{}, cartFixedAt: -1}
 }
 
 // sec converts script seconds to a duration using the configured playback scale.
@@ -53,94 +53,41 @@ func (s *shopScript) sec(n float64) time.Duration {
 	return time.Duration(n * s.scale * float64(time.Second))
 }
 
-// begun reports whether the agent has made its first request: it is on the roster by then, which is what mail needs of its recipient. The workers
-// are spawned in one batch, and on a slow machine an early writer could reach its mail before a later one was spawned ("no agent fe-1").
-func (s *shopScript) begun(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.step[id] > 0
-}
+var shopUnitRe = regexp.MustCompile(`(?m)^\s+t(\d+)(?:-t(\d+))? · ([^·]*) · (.*)$`)
 
-// waitFor makes the agent's next request the same step again after a short wait in tool time.
-func (s *shopScript) waitFor(id, why string) mock.Reply {
-	s.again(id)
-	return mock.Reply{Text: why, ToolCalls: []mock.ToolCall{bashCall(fmt.Sprintf("b%d", time.Now().UnixNano()%1000), fmt.Sprintf("sleep %.1f", s.sec(0.5).Seconds()))}}
-}
-
-// mark records completion of a named scripted milestone under the script lock.
-func (s *shopScript) mark(name string) {
-	s.mu.Lock()
-	s.marks[name] = true
-	s.mu.Unlock()
-}
-
-// marked reads a scripted milestone's completion flag under the script lock.
-func (s *shopScript) marked(name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.marks[name]
-}
-
-var (
-	shopWho    = regexp.MustCompile(`you: (\S+) \((\w+)\)`)
-	shopUnitRe = regexp.MustCompile(`(?m)^\s+t(\d+)(?:-t(\d+))? · ([^·]*) · (.*)$`)
-)
-
-// who is the agent that is asking, as it says so in its prompt (and as a model would read it).
-func shopWhoIs(c *mock.Call) (id, role string) {
-	for i := len(c.Messages) - 1; i >= 0; i-- {
-		if m := shopWho.FindStringSubmatch(c.Messages[i].Content); m != nil {
-			return m[1], m[2]
-		}
-	}
-	return "", ""
-}
-
-// respond is the model of every agent of the team.
+// respond is the model of every agent of the session.
 func (s *shopScript) respond(c *mock.Call) mock.Reply {
 	if strings.Contains(c.LastUser(), "<compactor-task>") {
 		return s.compactor(c)
 	}
-	id, role := shopWhoIs(c)
+	id := childID(c)
 	if id == "" {
-		return mock.Reply{Text: "nothing to do"}
-	}
-	if r, ok := mock.Rewait(c); ok && role == "manager" {
-		return r
+		if r, ok := rewait(c); ok {
+			return r
+		}
+		id = session.RootAgent
 	}
 	s.mu.Lock()
 	n := s.step[id]
 	s.step[id]++
 	s.mu.Unlock()
-	var r mock.Reply
-	switch role {
-	case "manager":
-		r = s.manager(n)
-	case "scout":
-		r = s.scout(id, n)
-	case "backend":
-		if id == "be-1" {
-			r = s.catalogue(id, n)
-		} else {
-			r = s.cart(id, n, c.LastUser())
-		}
-	case "frontend":
-		r = s.web(id, n)
-	case "tester":
-		r = s.tester(id, n)
-	case "reviewer":
-		r = s.reviewer(id, n)
-	default:
-		r = mock.Reply{Text: "nothing to do"}
+	switch {
+	case id == session.RootAgent:
+		return s.main(n)
+	case strings.HasPrefix(id, "sc-"):
+		return s.scout(id, n)
+	case id == "be-1":
+		return s.catalogue(n)
+	case id == "be-2":
+		return s.cart(n, c.LastUser())
+	case id == "fe-1":
+		return s.web(n)
+	case id == "ts-1":
+		return s.tester(n)
+	case id == "rv-1":
+		return s.reviewer(n)
 	}
-	return r
-}
-
-// again makes the next request of the agent the same step as this one: a wait, in tool time, for something another agent has to do first.
-func (s *shopScript) again(id string) {
-	s.mu.Lock()
-	s.step[id]--
-	s.mu.Unlock()
+	return mock.Reply{Text: "nothing to do"}
 }
 
 // jsonCall encodes known script arguments into a mock tool call; arguments must be
@@ -165,82 +112,51 @@ func writeCall(id, path, body string) mock.ToolCall {
 	return jsonCall(id, "write", map[string]any{"path": path, "content": body})
 }
 
-// mailCall constructs a scripted mail invocation with recipient, kind, and text.
-func mailCall(id, to, kind, text string) mock.ToolCall {
-	return jsonCall(id, "mail", map[string]any{"to": to, "kind": kind, "text": text})
-}
+// ---- the main agent ----
 
-// doneCall constructs a task-completion invocation with the task identifier and completion text.
-func doneCall(id, task, text string) mock.ToolCall {
-	return jsonCall(id, "task", map[string]any{"action": "done", "id": task, "text": text})
-}
-
-// ---- the manager ----
-
-func (s *shopScript) manager(n int) mock.Reply {
+// main plays the main agent: surveys first, then four writers in worktrees, a check of the merged result that sends one writer
+// back, and a review.
+func (s *shopScript) main(n int) mock.Reply {
 	switch n {
 	case 0:
-		var calls []mock.ToolCall
-		titles := []string{
-			"Survey the API: which endpoints the shop has and what each promises (docs/api.md)",
-			"Survey the data: the items and the rules their fields keep (data/items.json, data/schema.md)",
-			"Survey the design rules: paging, money and where each rule lives (docs/design.md)",
-		}
-		for i, t := range titles {
-			calls = append(calls, jsonCall(fmt.Sprintf("t%d", i+1), "task", map[string]any{"action": "create", "title": t, "role": "scout"}))
-		}
-		for i := range titles {
-			calls = append(calls, jsonCall(fmt.Sprintf("s%d", i+1), "spawn", map[string]any{"role": "scout", "task": fmt.Sprintf("T%d", i+1)}))
-		}
-		calls = append(calls, jsonCall("w1", "wait", map[string]any{"until": []string{"T1", "T2", "T3"}, "timeout_sec": 120}))
-		return mock.Reply{Text: "The shop needs four pieces of work that hardly touch. Before I hand any of it out I want three surveys, read in parallel: the API, the data and the design rules.", ToolCalls: calls}
+		return mock.Reply{Text: "The shop needs four pieces of work that hardly touch. Before I hand any of it out I want three surveys, read in parallel: the API, the data and the design rules.", ToolCalls: []mock.ToolCall{
+			spawn("s1", "sc", "research", "Survey the API: which endpoints the shop has and what each promises (docs/api.md). Report the facts a writer needs."),
+			spawn("s2", "sc", "research", "Survey the data: the items and the rules their fields keep (data/items.json, data/schema.md). Report the facts a writer needs."),
+			spawn("s3", "sc", "research", "Survey the design rules: paging, money and where each rule lives (docs/design.md). Report the facts a writer needs."),
+		}}
 	case 1:
-		var calls []mock.ToolCall
-		for i := 1; i <= 3; i++ {
-			calls = append(calls, jsonCall(fmt.Sprintf("a%d", i), "task", map[string]any{"action": "accept", "id": fmt.Sprintf("T%d", i)}))
-		}
-		ws := []struct {
-			title, role string
-			files       []string
-		}{
-			{"Catalogue: the items, paging by a stable cursor, and the one DefaultPort of the shop", "backend", []string{"shop/catalogue/**"}},
-			{"Cart: lines, and a total in whole cents rounded once at the end", "backend", []string{"shop/cart/**"}},
-			{"Web: the handlers for the catalogue and the cart, JSON with snake_case keys", "frontend", []string{"shop/web/**"}},
-			{"Smoke tests: start the service, fill a cart, read the total, check out", "tester", []string{"tests/**"}},
-			// The reviewer joins the team with the writers, so that all eight workers are on it while the pieces are built (one
-			// leg each in the cockpit); it reads the conventions at once and waits for the merged result (see reviewer).
-			{"Review what was merged against AGENTS.md and run the shop's checks", "reviewer", nil},
-		}
-		for i, w := range ws {
-			args := map[string]any{"action": "create", "title": w.title, "role": w.role}
-			if w.files != nil {
-				args["files"] = w.files
-			}
-			calls = append(calls, jsonCall(fmt.Sprintf("c%d", i+1), "task", args))
-		}
-		for i, w := range ws {
-			calls = append(calls, jsonCall(fmt.Sprintf("sp%d", i+1), "spawn", map[string]any{"role": w.role, "task": fmt.Sprintf("T%d", 4+i)}))
-		}
-		calls = append(calls, jsonCall("w2", "wait", map[string]any{"until": []string{"T4", "T5", "T6", "T7"}, "timeout_sec": 180}))
-		return mock.Reply{Text: "The surveys agree with each other. Four workers, each in a tree of its own: the catalogue, the cart, the web handlers and the smoke tests. The merge queue will say if their pieces disagree. A reviewer joins them now, reads the conventions and waits for what gets merged.", ToolCalls: calls}
+		return mock.Reply{Text: "Waiting for the surveys.", ToolCalls: []mock.ToolCall{wait("w1", 120)}}
 	case 2:
-		var calls []mock.ToolCall
-		s.mark("pieces merged") // the reviewer, already on the team, may read the result now
-		for i := 4; i <= 7; i++ {
-			calls = append(calls, jsonCall(fmt.Sprintf("b%d", i), "task", map[string]any{"action": "accept", "id": fmt.Sprintf("T%d", i)}))
-		}
-		calls = append(calls, jsonCall("w3", "wait", map[string]any{"until": []string{"T8"}, "timeout_sec": 120}))
-		return mock.Reply{Text: "All four pieces are merged and verified. The reviewer reads the result against the conventions.", ToolCalls: calls}
+		return mock.Reply{Text: "The surveys agree with each other. Four writers, each in a worktree of its own: the catalogue, the cart, the web handlers and the smoke tests. Their work is merged into the checkout when each reports, and I check the merged result.", ToolCalls: []mock.ToolCall{
+			spawn("c1", "be", "code", "Catalogue: the items, paging by a stable cursor, and the one DefaultPort of the shop, in shop/catalogue. Run sh verify.sh before you report."),
+			spawn("c2", "be", "code", "Cart: lines, and a total in whole cents rounded once at the end, in shop/cart. Run sh checks.sh until it passes."),
+			spawn("c3", "fe", "code", "Web: the handlers for the catalogue and the cart, JSON with snake_case keys, in shop/web. Run sh verify.sh before you report."),
+			spawn("c4", "ts", "test", "Smoke tests under tests/: start the service, fill a cart, read the total, check out. Run sh verify.sh before you report."),
+		}}
 	case 3:
-		return mock.Reply{Text: "Reviewed.", ToolCalls: []mock.ToolCall{jsonCall("ar", "task", map[string]any{"action": "accept", "id": "T8"})}}
+		return mock.Reply{Text: "Waiting for the four pieces.", ToolCalls: []mock.ToolCall{wait("w2", 180)}}
+	case 4:
+		return mock.Reply{Text: "Every piece is merged. The shop's checks on the merged result, which no single tree had.", ToolCalls: []mock.ToolCall{bashCall("v1", "sh verify.sh")}}
+	case 5:
+		return mock.Reply{Text: "The merged shop has two DefaultPort definitions: the catalogue's and the web's. Each passed in its own tree. The convention is one, in shop/catalogue; the web goes back to use it.", ToolCalls: []mock.ToolCall{
+			jsonCall("b1", "agent", map[string]any{"action": "send", "id": "fe-1", "sync": true,
+				"prompt": "sh verify.sh fails on the merged result: shop/catalogue and shop/web both define DefaultPort. Your tree now has the catalogue's; use catalogue.DefaultPort and define no port of your own, then run sh verify.sh."})}}
+	case 6:
+		return mock.Reply{Text: "Waiting for the web handlers.", ToolCalls: []mock.ToolCall{wait("w3", 120)}}
+	case 7:
+		return mock.Reply{Text: "The checks pass on the merged result. A reviewer reads it against the conventions.", ToolCalls: []mock.ToolCall{
+			bashCall("v2", "sh verify.sh"),
+			spawn("r1", "rv", "review", "Review the shop in its current state against AGENTS.md: one DefaultPort, money in cents, every Go file starts with its package clause. Report what breaks a rule."),
+		}}
+	case 8:
+		return mock.Reply{Text: "Waiting for the review.", ToolCalls: []mock.ToolCall{wait("w4", 120)}}
 	}
-	return mock.Reply{Text: "Done. The shop has a catalogue with paging, a cart that totals in whole cents, the web handlers for both and smoke tests; every piece went through the merge queue and the checks pass on the result."}
+	return mock.Reply{Text: "Done. The shop has a catalogue with paging, a cart that totals in whole cents, the web handlers for both and smoke tests; every piece was merged into the checkout, the checks pass on the result and the review found nothing against the conventions."}
 }
 
 // ---- the scouts ----
 
-// scout returns predetermined shop survey reads and findings for the requested scout ID and script
-// step.
+// scout returns predetermined shop survey reads and findings for the requested scout ID and script step.
 func (s *shopScript) scout(id string, n int) mock.Reply {
 	reads := map[string][]string{"sc-1": {"docs/api.md"}, "sc-2": {"data/items.json", "data/schema.md"}, "sc-3": {"docs/design.md"}}
 	report := map[string]string{
@@ -248,34 +164,26 @@ func (s *shopScript) scout(id string, n int) mock.Reply {
 		"sc-2": "48 items with id, name, price_cents, stock and tags; ids are sku- and three digits; no price is below one cent",
 		"sc-3": "cursor paging, one rounding at the end of a total, one DefaultPort defined in the catalogue, handlers with no rules of their own",
 	}
-	task := map[string]string{"sc-1": "T1", "sc-2": "T2", "sc-3": "T3"}
-	switch n {
-	case 0:
+	if n == 0 {
 		var calls []mock.ToolCall
 		for i, p := range reads[id] {
 			calls = append(calls, readCall(fmt.Sprintf("r%s%d", id, i), p))
 		}
 		return mock.Reply{Text: "Reading the source the survey is about, all of it, before I say anything.", ToolCalls: calls}
-	case 1:
-		return mock.Reply{Text: "Reporting.", ToolCalls: []mock.ToolCall{doneCall("d"+id, task[id], report[id])}}
 	}
-	return mock.Reply{Text: "Done: " + report[id] + "."}
+	return mock.Reply{Text: report[id] + "."}
 }
 
-// ---- the catalogue (be-1): reads a lot, tells the web what it will serve, builds for longer than the cache stays warm ----
+// ---- the catalogue (be-1): reads a lot, builds for longer than the cache stays warm ----
 
-func (s *shopScript) catalogue(id string, n int) mock.Reply {
+// catalogue plays the writer of the catalogue: it reads everything about it, writes it, and its build outlasts the cache.
+func (s *shopScript) catalogue(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The catalogue is the piece the others lean on, so I read everything about it first: the API, the items and their rules.", ToolCalls: []mock.ToolCall{
 			readCall("r1", "docs/api.md"), readCall("r2", "data/items.json"), readCall("r3", "data/schema.md")}}
 	case 1:
-		if !s.begun("fe-1") {
-			return s.waitFor(id, "The web worker is not here yet; I cannot tell it anything.")
-		}
-		return mock.Reply{Text: "Telling the web what I will serve, then the types.", ToolCalls: []mock.ToolCall{
-			mailCall("m1", "fe-1", "contract", "catalogue: GET /items answers {items:[{id,name,price_cents,stock,tags}], next}; the port is catalogue.DefaultPort, defined once in shop/catalogue, so please do not define your own."),
-			writeCall("w1", "shop/catalogue/items.go", catalogueItemsGo)}}
+		return mock.Reply{Text: "The types, and the one DefaultPort of the shop.", ToolCalls: []mock.ToolCall{writeCall("w1", "shop/catalogue/items.go", catalogueItemsGo)}}
 	case 2:
 		return mock.Reply{Text: "The store: a mutex, the list in id order, and the page cut at the cursor.", ToolCalls: []mock.ToolCall{
 			writeCall("w2", "shop/catalogue/store.go", catalogueStoreGo)}}
@@ -283,13 +191,9 @@ func (s *shopScript) catalogue(id string, n int) mock.Reply {
 		return mock.Reply{Text: "A full build and its checks take a while on this machine.", ToolCalls: []mock.ToolCall{
 			bashCall("b1", fmt.Sprintf("sleep %.1f; echo built", s.sec(7).Seconds()))}}
 	case 4:
-		return mock.Reply{Text: "Built. The shop's own checks before I say it is done.", ToolCalls: []mock.ToolCall{bashCall("b2", "sh verify.sh")}}
-	case 5:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{doneCall("d1", "T4", "the catalogue with paging by a stable cursor, and the one DefaultPort")}}
-	case 6:
-		s.mark("T4 merged") // the done above went through the merge queue: the integration branch has DefaultPort now
+		return mock.Reply{Text: "Built. The shop's own checks before I report.", ToolCalls: []mock.ToolCall{bashCall("b2", "sh verify.sh")}}
 	}
-	return mock.Reply{Text: "The catalogue is merged: items, paging by a stable cursor, and the one DefaultPort of the shop."}
+	return mock.Reply{Text: "The catalogue: items, paging by a stable cursor, and the one DefaultPort of the shop in shop/catalogue/items.go; sh verify.sh passes in my tree."}
 }
 
 // ---- the cart (be-2): a check that fails until the harness says it is going round in circles ----
@@ -301,8 +205,8 @@ const repeatNote = "has now failed the same way"
 const cartMaxChecks = 10
 
 // cart runs the cart's check until the harness tells it it is repeating itself, and only then writes the fix. The loop follows what the
-// worker hears, not its step number: a request more or fewer (a retry, a turn spent otherwise on a loaded machine) does not move it.
-func (s *shopScript) cart(id string, n int, last string) mock.Reply {
+// writer hears, not its step number: a request more or fewer (a retry, a turn spent otherwise on a loaded machine) does not move it.
+func (s *shopScript) cart(n int, last string) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "I need the rules for totals before I write them.", ToolCalls: []mock.ToolCall{readCall("r1", "docs/design.md"), readCall("r2", "docs/api.md")}}
@@ -333,78 +237,55 @@ func (s *shopScript) cart(id string, n int, last string) mock.Reply {
 		return mock.Reply{Text: "That is four times the same failure. The message says where: the total is not rounded. I will write the rounding instead of running the check again.", ToolCalls: []mock.ToolCall{writeCall("w2", "shop/cart/cart.go", cartGoFixed)}}
 	case 1:
 		return mock.Reply{Text: "Now the check.", ToolCalls: []mock.ToolCall{bashCall("c-fixed", "sh checks.sh")}}
-	case 2:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{doneCall("d1", "T5", "the cart: lines, and a total in whole cents rounded once at the end")}}
 	}
-	return mock.Reply{Text: "The cart is merged: lines, and a total in whole cents rounded once at the end."}
+	return mock.Reply{Text: "The cart: lines, and a total in whole cents rounded once at the end (shop/cart/cart.go); sh checks.sh passes."}
 }
 
 // ---- the web (fe-1): keeps a rule in its own tree that it breaks together with the catalogue ----
 
-func (s *shopScript) web(id string, n int) mock.Reply {
+// web plays the writer of the web handlers: it defines a port of its own, which passes in its tree; sent back after the merge, it
+// uses the catalogue's.
+func (s *shopScript) web(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The handlers follow the API document to the letter.", ToolCalls: []mock.ToolCall{readCall("r1", "docs/api.md")}}
 	case 1:
 		return mock.Reply{Text: "The handlers, and the port they listen on.", ToolCalls: []mock.ToolCall{writeCall("w1", "shop/web/handlers.go", webHandlersFirst)}}
 	case 2:
-		if !s.marked("T4 merged") {
-			s.again(id)
-			return mock.Reply{Text: "The catalogue is not merged yet; I cannot read what it serves. Waiting for it.", ToolCalls: []mock.ToolCall{bashCall(fmt.Sprintf("b%d", time.Now().UnixNano()%1000), fmt.Sprintf("sleep %.1f", s.sec(2).Seconds()))}}
-		}
-		return mock.Reply{Text: "The catalogue is merged. The checks in my tree.", ToolCalls: []mock.ToolCall{bashCall("v1", "sh verify.sh")}}
+		return mock.Reply{Text: "The checks in my tree.", ToolCalls: []mock.ToolCall{bashCall("v1", "sh verify.sh")}}
 	case 3:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{doneCall("d1", "T6", "the web handlers for the catalogue and the cart")}}
+		return mock.Reply{Text: "The web handlers in shop/web/handlers.go, listening on DefaultPort; sh verify.sh passes in my tree."}
 	case 4:
-		return mock.Reply{Text: "The merge says the shop now has two DefaultPort definitions: mine, and the catalogue's, which was merged while I worked. The convention is one, in shop/catalogue. I take mine out and use the catalogue's.", ToolCalls: []mock.ToolCall{writeCall("w2", "shop/web/handlers.go", webHandlersFixed)}}
+		return mock.Reply{Text: "My tree has the catalogue now, and with it two DefaultPort definitions. The convention is one, in shop/catalogue. I take mine out and use the catalogue's.", ToolCalls: []mock.ToolCall{writeCall("w2", "shop/web/handlers.go", webHandlersFixed)}}
 	case 5:
-		return mock.Reply{Text: "Done again.", ToolCalls: []mock.ToolCall{doneCall("d2", "T6", "the web handlers, using the catalogue's DefaultPort")}}
+		return mock.Reply{Text: "The checks again.", ToolCalls: []mock.ToolCall{bashCall("v2", "sh verify.sh")}}
 	}
-	return mock.Reply{Text: "The web handlers are merged; they listen on the catalogue's DefaultPort."}
+	return mock.Reply{Text: "The web handlers listen on the catalogue's DefaultPort and define none of their own; sh verify.sh passes."}
 }
 
-// ---- the tester (ts-1): asks the cart's author a question ----
+// ---- the tester (ts-1) ----
 
-// tester sequences the scripted shop test worker through reading, coordination, test creation,
-// verification, and task completion.
-func (s *shopScript) tester(id string, n int) mock.Reply {
+// tester sequences the scripted smoke-test writer through reading, writing the script and verification.
+func (s *shopScript) tester(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The smoke tests need the API and the design rules in front of me.", ToolCalls: []mock.ToolCall{readCall("r1", "docs/api.md"), readCall("r2", "docs/design.md")}}
 	case 1:
-		if !s.begun("be-2") {
-			return s.waitFor(id, "The cart's author is not here yet; I cannot ask.")
-		}
-		return mock.Reply{Text: "One thing I cannot take from the documents, so I ask, and write the script meanwhile.", ToolCalls: []mock.ToolCall{
-			mailCall("m1", "be-2", "request", "cart: for a line of 3 at 333 cents, is /cart/total 999 or 1000? I assume the sum is exact and rounding happens once at the end."),
-			writeCall("w1", "tests/smoke.sh", smokeSh)}}
+		return mock.Reply{Text: "The script: one cart of three, its total, a checkout.", ToolCalls: []mock.ToolCall{writeCall("w1", "tests/smoke.sh", smokeSh)}}
 	case 2:
 		return mock.Reply{Text: "The shop's checks on my tree.", ToolCalls: []mock.ToolCall{bashCall("v1", "sh verify.sh")}}
-	case 3:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{doneCall("d1", "T7", "a smoke script: start, add an item, fill a cart, read the total, check out")}}
 	}
-	return mock.Reply{Text: "The smoke script is merged under tests/."}
+	return mock.Reply{Text: "A smoke script in tests/smoke.sh: start, add an item, fill a cart, read the total, check out. It assumes the total of 3 at 333 cents is 999, rounded once at the end."}
 }
 
-// ---- the reviewer ----
+// ---- the reviewer (rv-1) ----
 
-// reviewer returns the scripted shop review sequence: it joins the team with the writers and reads the conventions, waits (in tool
-// time, as the other workers do) until the manager has seen every piece merged, then runs verification before reporting task T8
-// complete.
-func (s *shopScript) reviewer(id string, n int) mock.Reply {
-	switch n {
-	case 0:
-		return mock.Reply{Text: "The pieces are being built; I read the conventions I will hold them to.", ToolCalls: []mock.ToolCall{readCall("r0", "AGENTS.md")}}
-	case 1:
-		if !s.marked("pieces merged") {
-			s.again(id)
-			return mock.Reply{Text: "Nothing is merged yet; I wait for the writers.", ToolCalls: []mock.ToolCall{bashCall(fmt.Sprintf("b%d", time.Now().UnixNano()%1000), fmt.Sprintf("sleep %.1f", s.sec(2).Seconds()))}}
-		}
-		return mock.Reply{Text: "Everything is merged. I look at what was merged and run the shop's checks.", ToolCalls: []mock.ToolCall{bashCall("v1", "git branch --list 'sleipnir/*' | wc -l"), bashCall("v2", "sh verify.sh")}}
-	case 2:
-		return mock.Reply{Text: "Reporting.", ToolCalls: []mock.ToolCall{doneCall("d1", "T8", "the conventions hold: one DefaultPort, money in cents, every Go file starts with its package clause")}}
+// reviewer reads the conventions and the merged handlers, and reports.
+func (s *shopScript) reviewer(n int) mock.Reply {
+	if n == 0 {
+		return mock.Reply{Text: "The conventions, and the file that broke one of them.", ToolCalls: []mock.ToolCall{readCall("r0", "AGENTS.md"), readCall("r1", "shop/web/handlers.go")}}
 	}
-	return mock.Reply{Text: "Reviewed: the conventions hold."}
+	return mock.Reply{Text: "Reviewed: the conventions hold. One DefaultPort, money in cents, every Go file starts with its package clause."}
 }
 
 // ---- the compactor ----
@@ -449,7 +330,7 @@ func (s *shopScript) compactor(c *mock.Call) mock.Reply {
 	return mock.Reply{Text: string(b)}
 }
 
-// ---- the files the workers write ----
+// ---- the files the writers write ----
 
 const catalogueItemsGo = `package catalogue
 

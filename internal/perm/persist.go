@@ -1,6 +1,10 @@
 package perm
 
-import "strings"
+import (
+	"path/filepath"
+	"slices"
+	"strings"
+)
 
 // Persistence is what a model plants to run after its session: a line in a shell's startup file, a cron job, a service, a login item,
 // a global git hook, a Python .pth file, a package index of its choosing. A coding task almost never needs one, and a model that was
@@ -151,6 +155,21 @@ func persistRisk(name string, args []string) *riskInfo {
 		if sub == "enable-linger" {
 			return &riskInfo{why: "loginctl enable-linger keeps the user's services running after logout"}
 		}
+	case "sleipnir":
+		// a job of the harness's own scheduler runs later with no one to ask, in the mode and with the budget and the check
+		// command the command line names; the session's sleipnir tool schedules within the session's own bounds
+		switch {
+		case sub == "daemon":
+			return &riskInfo{why: "sleipnir daemon runs the scheduled jobs after this session"}
+		case sub == "update" && !slices.ContainsFunc(rest, func(a string) bool {
+			return a == "-check" || a == "--check" || a == "-check=true" || a == "--check=true"
+		}):
+			return &riskInfo{why: "sleipnir update replaces the program every later session runs; when to update is the person's"}
+		case sub == "schedule":
+			if s2, _ := firstOperand(rest); s2 == "add" || s2 == "resume" {
+				return &riskInfo{why: "sleipnir schedule " + s2 + " sets a job to run after this session; the sleipnir tool's schedule action keeps it within the session's mode"}
+			}
+		}
 	case "schtasks":
 		if hasLong(args, "/create", "/Create", "/CREATE") {
 			return &riskInfo{why: "schtasks /create schedules a task that runs after this session"}
@@ -221,10 +240,8 @@ func gitPersistRisk(sub string, rest []string) *riskInfo {
 	default:
 		return nil
 	}
-	if !hasLong(rest, "--global", "--system", "--file") && !hasShort(rest, "f") {
-		return nil
-	}
-	key := ""
+	outside := hasLong(rest, "--global", "--system", "--file") || hasShort(rest, "f")
+	key, val := "", ""
 	for i := 0; i < len(rest); i++ {
 		a := rest[i]
 		switch {
@@ -240,10 +257,21 @@ func gitPersistRisk(sub string, rest []string) *riskInfo {
 		case key == "" && a == "set":
 		case key == "":
 			key = strings.ToLower(a)
+		case val == "":
+			val = a
 		}
 	}
 	if !gitExecKey(key) {
 		return nil
+	}
+	if !outside && key == "core.hookspath" && val != "" && !filepath.IsAbs(val) && !strings.HasPrefix(val, "~") &&
+		!slices.Contains(strings.Split(filepath.ToSlash(val), "/"), "..") {
+		return nil // the project's own hooks directory (husky's .husky): its hooks are files of the project, as its other code is
+	}
+	if !outside {
+		// in this repository's own configuration (.git/config, written by git, so the guard on writes to .git does not see it): the
+		// person's own git runs what it names here afterwards (core.fsmonitor on every git status), long after the session
+		return &riskInfo{why: "git config sets " + key + " in this repository: the person's own git runs or fetches what it names here afterwards"}
 	}
 	return &riskInfo{why: "git config sets " + key + " outside this repository: git runs or fetches what it names in every repository afterwards",
 		markers: []string{"--global", "--system", "--file", "-f"}}

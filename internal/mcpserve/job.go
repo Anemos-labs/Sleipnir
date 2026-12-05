@@ -119,13 +119,27 @@ func (j *Job) read(r io.Reader) {
 // readLine returns the next line without its newline. A line longer than max
 // is consumed and returned empty.
 func readLine(br *bufio.Reader, max int) ([]byte, error) {
+	line, _, err := readLineHead(br, max)
+	return line, err
+}
+
+// headBytes is how much of a dropped line readLineHead keeps: enough for the "jsonrpc", "id" and "method" members that come first.
+const headBytes = 4 << 10
+
+// readLineHead is readLine that also returns, for a line it dropped for its length, the first headBytes of it (head is nil for a
+// line that was not dropped): the request's id is there, and a request is answered, not left waiting, when it is too large.
+func readLineHead(br *bufio.Reader, limit int) (line, head []byte, err error) {
 	var buf []byte
 	over := false
 	for {
 		frag, err := br.ReadSlice('\n')
 		if !over {
-			if len(buf)+len(frag) > max {
-				over, buf = true, nil
+			if len(buf)+len(frag) > limit {
+				over = true
+				head = append(buf[:0:0], buf...)
+				head = append(head, frag[:min(len(frag), max(headBytes-len(head), 0))]...)
+				head = head[:min(len(head), headBytes)]
+				buf = nil
 			} else {
 				buf = append(buf, frag...)
 			}
@@ -134,10 +148,76 @@ func readLine(br *bufio.Reader, max int) ([]byte, error) {
 			continue
 		}
 		if over {
-			return nil, err
+			return nil, head, err
 		}
-		return bytes.TrimRight(buf, "\r\n"), err
+		return bytes.TrimRight(buf, "\r\n"), nil, err
 	}
+}
+
+// ReadLineHead is readLineHead for other stdio servers.
+func ReadLineHead(br *bufio.Reader, max int) (line, head []byte, err error) {
+	return readLineHead(br, max)
+}
+
+// RequestID is the id member of a JSON-RPC request read from the start of its text (the head of a line too long to parse), or
+// null when it is not there: only a member of the top-level object counts, not an "id" inside the params.
+func RequestID(head []byte) json.RawMessage {
+	depth, i := 0, 0
+	str := func() (int, bool) { // i at an opening quote: the index after the closing one
+		for j := i + 1; j < len(head); j++ {
+			switch head[j] {
+			case '\\':
+				j++
+			case '"':
+				return j + 1, true
+			}
+		}
+		return 0, false
+	}
+	for i < len(head) {
+		switch c := head[i]; {
+		case c == '"':
+			end, ok := str()
+			if !ok {
+				return json.RawMessage("null")
+			}
+			key := head[i:end]
+			i = end
+			if depth != 1 || string(key) != `"id"` {
+				continue
+			}
+			for i < len(head) && (head[i] == ' ' || head[i] == '\t' || head[i] == '\r' || head[i] == '\n') {
+				i++
+			}
+			if i >= len(head) || head[i] != ':' {
+				continue
+			}
+			i++
+			for i < len(head) && (head[i] == ' ' || head[i] == '\t' || head[i] == '\r' || head[i] == '\n') {
+				i++
+			}
+			if i < len(head) && head[i] == '"' {
+				if end, ok := str(); ok {
+					return json.RawMessage(head[i:end])
+				}
+				return json.RawMessage("null")
+			}
+			j := i
+			for j < len(head) && (head[j] == '-' || head[j] >= '0' && head[j] <= '9') {
+				j++
+			}
+			if j > i && json.Valid(head[i:j]) {
+				return json.RawMessage(head[i:j])
+			}
+			return json.RawMessage("null")
+		case c == '{' || c == '[':
+			depth++
+		case c == '}' || c == ']':
+			depth--
+		}
+		i++
+	}
+	return json.RawMessage("null")
 }
 
 // ReadLine returns the next line without its newline from br, consuming and

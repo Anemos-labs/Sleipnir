@@ -22,8 +22,10 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/anemos-labs/sleipnir/internal/catalog"
 	"github.com/anemos-labs/sleipnir/internal/chatgptauth"
 	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/gitguard"
 	"github.com/anemos-labs/sleipnir/internal/harden"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
@@ -53,6 +55,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == sandbox.ExecCommand {
 		os.Exit(sandbox.ExecMain(os.Args[2:]))
 	}
+	// The git hooks and the gh of a session's commands ask here what they may publish (internal/gitguard).
+	if len(os.Args) > 1 && os.Args[1] == gitguard.Command {
+		os.Exit(gitguard.Main(os.Args[2:]))
+	}
 	// Keys the person stored with `sleipnir login`: held in memory beside the ones moved out of the environment.
 	// A parent that passed this process no keys (sched.DenyKeys) means none: the stored ones are not loaded either.
 	if !sched.StoredKeysDenied() {
@@ -70,9 +76,14 @@ func main() {
 	// (chat: a turn at a time) handles Ctrl-C itself, and its context is cancelled by SIGTERM
 	// only: a signal goes to every channel that asked for it, so registering here as well would
 	// end the whole session when a turn was cancelled.
+	// A hang-up (the terminal closed, the connection lost) ends a command as SIGTERM does, so that what it started stops with it; a
+	// process started with hang-ups ignored (nohup) keeps ignoring them.
 	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
 	if ownsInterrupt[cmd] {
 		sigs = []os.Signal{syscall.SIGTERM}
+	}
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
 	}
 	ctx, caught, stop := interruptContext(sigs...)
 	defer stop()
@@ -137,9 +148,15 @@ func defaultToChat(argv []string, tty bool) (cmd string, args []string) {
 	return argv[0], argv[1:]
 }
 
+// termEcho is how long after a SIGTERM or a hang-up the same signal again is taken as the same request: GNU timeout and a closing
+// terminal deliver it twice (to the process and to its group), and the second must not end the process while it cleans up.
+const termEcho = 2 * time.Second
+
 // interruptContext is the context of a command that does one thing: Ctrl-C and SIGTERM cancel it. caught says which signal did, if
-// one did. After the first signal the system has the signals back, so that a second Ctrl-C ends the process at once, as it does any
-// other (a command that is slow to stop does not hold the terminal). stop gives the signals back without waiting for one.
+// one did. After a first Ctrl-C the system has the signals back, so that a second Ctrl-C ends the process at once, as it does any
+// other (a command that is slow to stop does not hold the terminal). After a first SIGTERM or hang-up, a SIGTERM or hang-up within
+// termEcho is the echo of that one (a closing terminal can send both) and is let go; one after that ends the process at once. stop gives the signals back without
+// waiting for one.
 func interruptContext(sigs ...os.Signal) (ctx context.Context, caught func() os.Signal, stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	ch := make(chan os.Signal, 1)
@@ -157,9 +174,24 @@ func interruptContext(sigs ...os.Signal) (ctx context.Context, caught func() os.
 			got = s
 			mu.Unlock()
 			cancel()
-			signal.Stop(ch)
-			if s == os.Interrupt && term.IsTerminal(int(os.Stderr.Fd())) {
-				fmt.Fprintln(os.Stderr, "\nsleipnir: interrupting (Ctrl-C again to quit at once)")
+			if s == os.Interrupt {
+				signal.Stop(ch)
+				if term.IsTerminal(int(os.Stderr.Fd())) {
+					fmt.Fprintln(os.Stderr, "\nsleipnir: interrupting (Ctrl-C again to quit at once)")
+				}
+				return
+			}
+			// the signals stay caught (giving them back and asking again would leave a moment in which the echo ends the process)
+			first := time.Now()
+			for {
+				select {
+				case s2 := <-ch:
+					if s2 == os.Interrupt || time.Since(first) >= termEcho {
+						os.Exit(interruptStatus(s2))
+					}
+				case <-done:
+					return
+				}
 			}
 		case <-done:
 		}
@@ -204,7 +236,26 @@ func reportError(w io.Writer, err error) int {
 	if errors.As(err, &ee) && ee.code > 0 {
 		return ee.code
 	}
+	if isFlagError(err) {
+		return 2 // usage: an unknown or malformed flag, whichever command's flag set reported it
+	}
 	return 1
+}
+
+// flagErrorPrefixes begin the errors the flag package returns for a command line it cannot parse.
+var flagErrorPrefixes = []string{"flag provided but not defined: ", "flag needs an argument: ", "bad flag syntax: ", "invalid value ", "invalid boolean value ", "invalid boolean flag "}
+
+// isFlagError reports whether err is the flag package's error for an unknown or malformed flag: status 2 (docs/CLI.md, Exit codes)
+// for every command, whether its flag set exits by itself (ExitOnError) or returns the error (ContinueOnError).
+func isFlagError(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		for _, p := range flagErrorPrefixes {
+			if strings.HasPrefix(e.Error(), p) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // providerHint says what to do about an error of the provider that a person can mend. A key it refused: enter it again (how names the way to,
@@ -240,16 +291,18 @@ var extraCommands = map[string]func(context.Context, []string) error{}
 var ownsInterrupt = map[string]bool{}
 
 func usage(w io.Writer) {
-	fmt.Fprint(w, `sleipnir - a manager and eight workers that share one prompt cache
+	fmt.Fprint(w, `sleipnir - a coding agent that delegates to a tree of child agents
+           sharing one prompt cache
 
 Start:
   cd your-project && sleipnir
       The first run asks which provider to use (Heimdallm is the recommended
-      one), takes its key and opens the chat: a manager and eight workers.
-      In the chat, ctrl+g shows the team's cockpit, ctrl+t the stats, /help
-      the rest.
+      one), takes its key and opens the chat with the main agent, which
+      starts child agents for the parts of a job that can run apart.
+      In the chat, ctrl+g shows the agents, ctrl+t the stats, /help the rest.
   sleipnir run "fix the failing test"
-      One goal, no chat (sleipnir swarm 8 "..." runs the whole team).
+      One goal, no chat. --agent-model, --agents-max and --no-agents say
+      which models children may use and how many run at once.
 
 Usage:
   sleipnir <command> [flags]
@@ -257,8 +310,7 @@ Usage:
 Every day:
   chat      interactive session: what "sleipnir" alone opens on a terminal
   web       the same sessions in a browser, on this machine (127.0.0.1:6969)
-  run       run a goal (one agent; --swarm N for a manager and N workers)
-  swarm     shorthand for run --swarm: sleipnir swarm <workers> "<goal>"
+  run       run one goal: the main agent and the children it starts
   login     store a key, or sign in with your ChatGPT plan; logout removes it
   models    list models and prices from a marketplace catalogue
   sessions  list recorded sessions (sessions prune: delete the old ones)
@@ -269,21 +321,21 @@ Set up a project:
   init      write a starter config and AGENTS.md for this project
   config    show the effective configuration and where each value came from
   trust     a project's own instructions and settings: show, remember your yes
-  plugins   switch plugins on and off: tools, skills, the team, the views
+  plugins   switch plugins on and off: tools, skills, child agents, views
   mcp       tool servers (Model Context Protocol): list, approve, revoke, test
   acp       be an ACP agent for editors and other harnesses (acp serve)
-  schedule  goals to run on a schedule (cron): add, list, rm
+  schedule  goals to run on a schedule (cron): add, list, pause, resume, rm
   daemon    run the scheduled goals that are due (--once for a cron job)
 
 Look at a session, or measure:
-  watch     a session as it is written: the swarm cockpit, caches, mail, board
+  watch     a session as it is written: its agent tree and its caches
   replay    play a recorded session back; --record writes an SVG, --final text
   inspect   the cache inspector: a dashboard of a session, live or recorded
   friction  rank what slowed recorded sessions down: refusals, errors, retries
   council   score screenshots with a council of models, round after round
   tooleval  measure how models use the tools, in situations they got wrong
   doctor    probe an endpoint: streaming, tools, prefix cache, warm-up
-  demo      a scripted team on a mock endpoint: the shared cache and the bill
+  demo      scripted agents on a mock endpoint: the shared cache and the bill
   sim       simulate cache policies: what layering buys, and where it stops
   recon     print the project survey that seeds the shared prompt layer
   research  deep research runs: list, status, build the wiki, export it
@@ -477,7 +529,7 @@ func cmdDoctor(ctx context.Context, args []string) error {
 		}
 		client, probeModel = c, ref.Model
 		base, keyEnv, _ := session.ProviderInfo(cfg, ref.Provider)
-		where = fmt.Sprintf("%s (%s, key from %s)", ref.Provider, base, envLabel(providerSpec{keyEnv: keyEnv}))
+		where = fmt.Sprintf("%s (%s, %s)", ref.Provider, base, catalog.KeyOrigin(keyEnv))
 	} else {
 		// Explicit endpoint flags: a one-off custom provider.
 		spec, key, err := pf.resolve()
@@ -494,7 +546,7 @@ func cmdDoctor(ctx context.Context, args []string) error {
 			c.SetProfile(prof)
 		}
 		client = c
-		where = fmt.Sprintf("%s (key from %s)", spec.baseURL, envLabel(spec))
+		where = fmt.Sprintf("%s (%s)", spec.baseURL, envLabel(spec))
 	}
 	// The model and endpoint may come from a project's configuration, and the report quotes what the endpoint said: what is
 	// shown goes through the terminal sanitizer.
@@ -526,13 +578,13 @@ func cmdDoctor(ctx context.Context, args []string) error {
 	return nil
 }
 
-// envLabel formats an API-key environment variable for display, or none when no variable is
+// envLabel says where the key of an endpoint given by flags comes from: its environment variable, or no key when no variable is
 // configured.
 func envLabel(s providerSpec) string {
 	if s.keyEnv == "" {
-		return "none"
+		return "no key"
 	}
-	return "$" + s.keyEnv
+	return "key from $" + s.keyEnv
 }
 
 // cmdMock serves the local mock provider with configured independent cache engines and shuts it

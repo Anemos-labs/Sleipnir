@@ -3,6 +3,7 @@ package perm
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -158,6 +159,12 @@ func (rs *resolver) protectForm(f string, a access) protection {
 		}
 	}
 
+	// A session's git credential helper answers with the person's gh login when run: by git, for a fetch over https; run by hand,
+	// it prints the token (sessions/<id>/git/credential in the harness's state directory, wherever that is).
+	if n := len(segs); n >= 4 && segs[n-1] == "credential" && segs[n-2] == "git" && (segs[n-4] == "sessions" || slices.Contains(segs, ".sleipnir")) {
+		return protection{tierGuarded, shown + " answers with the person's code host login (git runs it; add an allow rule to use it)"}
+	}
+
 	// Other users' homes (/root/.ssh, /home/bob/.aws) and copies of credential
 	// directories elsewhere hold the same secrets. Inside the workspace a
 	// directory that happens to be called .ssh or .aws is project content.
@@ -278,6 +285,10 @@ func (rs *resolver) inStrictWorkspace(f string) bool {
 // ".env.sample", ".env.template", ".env.dist"). Reading those is how a model
 // learns what to set; guarding them only makes it ask for an allow rule every
 // time. The name must match exactly: ".env.example.local" is a real file.
+// IsEnvFile reports whether a file name is an environment file that may hold secrets (.env, .env.production; not .env.example):
+// the guard on reading one, for the tools that read files in bulk.
+func IsEnvFile(base string) bool { return isEnvFile(base) }
+
 func isEnvFile(base string) bool {
 	if base == ".env" {
 		return true
@@ -296,13 +307,22 @@ func isEnvFile(base string) bool {
 // unresolved path text.
 func dynamicSuspect(raw string, write bool) string {
 	segs := splitSegs(fold(raw))
+	// A segment that is a pattern names whatever it may match (a glob that was not expanded: ~/.ss?/id_*). A leading dot is never
+	// matched by a wildcard, so only a pattern that starts with one can stand for these directories.
+	is := func(sg, name string) bool {
+		if sg == name {
+			return true
+		}
+		ok, err := path.Match(sg, name)
+		return err == nil && ok && strings.HasPrefix(sg, ".") && strings.ContainsAny(sg, "*?[")
+	}
 	for i, sg := range segs {
 		switch {
-		case sg == ".ssh" || sg == ".aws" || sg == ".gnupg":
-			return raw + " names a " + sg + " directory (credentials)"
-		case sg == ".config" && i+1 < len(segs) && segs[i+1] == "gcloud":
+		case is(sg, ".ssh") || is(sg, ".aws") || is(sg, ".gnupg"):
+			return raw + " names a credentials directory (" + sg + ")"
+		case is(sg, ".config") && i+1 < len(segs) && (segs[i+1] == "gcloud" || strings.ContainsAny(segs[i+1], "*?[")):
 			return raw + " names a gcloud configuration directory (credentials)"
-		case sg == ".git" && write:
+		case is(sg, ".git") && write:
 			return raw + " writes inside .git"
 		}
 	}

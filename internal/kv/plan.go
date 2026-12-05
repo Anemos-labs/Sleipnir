@@ -56,7 +56,7 @@ type Mark struct {
 //     them a burst of new blocks pushes the previous entry out of reach and the
 //     whole thread is re-written at the write premium;
 //  3. shared  - end of the shared pin, or of the constitution when there is none:
-//     one entry serves the whole swarm. It only needs the cumulative prefix to
+//     one entry serves every agent of the session. It only needs the cumulative prefix to
 //     reach the provider minimum, however small the layer itself is;
 //  4. role    - end of the role pin, when the pin itself reaches the provider
 //     minimum (a smaller pin would spend a slot to save a few hundred tokens);

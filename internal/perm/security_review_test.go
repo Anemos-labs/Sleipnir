@@ -2,11 +2,10 @@ package perm
 
 // Security review check for docs/SECURITY.md (ungated: it passes today).
 //
-// swarm.readOnlyCommand (a prefix allowlist with a metacharacter blacklist) is bypassed by
-// "git status; ...", newline, find -delete/-exec, go test -exec, rg --pre, ... (see
-// internal/swarm TestSecReview_S10*). This engine, used as a plan-mode role profile, denies every
-// one of them while still allowing ordinary read-only commands: it is the recommended
-// replacement, and this table is its acceptance test.
+// A prefix allowlist with a metacharacter blacklist is bypassed by "git status; ...", newline,
+// find -delete/-exec, go test -exec, rg --pre, ... This engine, the plan-mode profile of read-only
+// agents, denies every one of them while still allowing ordinary read-only commands, and this table
+// is its acceptance test.
 
 import (
 	"context"

@@ -21,7 +21,7 @@ import (
 //	agents/<name>.md
 //	hooks.json            (or hooks/hooks.json) the "hooks" key's shape: events to matchers
 //	mcp.json              (or .mcp.json) {"mcpServers": {...}} or the servers directly
-//	web/card.js           a card for the web page (optional web/card.css), shown in a sandboxed frame
+//	web/card.js           a card for the web page (optional web/card.css): listed among the plugin's contributions, not shown by the page
 //
 // The manifest names the plugin (id, or name in the Claude Code layout),
 // says what it is (title, description, version) and may declare requires and
@@ -117,7 +117,7 @@ func LoadDir(dir string) (Manifest, error) {
 	if !ValidID(id) {
 		return Manifest{}, fmt.Errorf("%s: id %q is not valid (lower-case letters, digits, - _ . :)", ManifestFile, id)
 	}
-	if strings.HasPrefix(id, "core:") || strings.HasPrefix(id, ViewPrefix) || strings.HasPrefix(id, RolePrefix) {
+	if strings.HasPrefix(id, "core:") || strings.HasPrefix(id, ViewPrefix) {
 		return Manifest{}, fmt.Errorf("%s: id %q uses a namespace reserved for built-in plugins", ManifestFile, id)
 	}
 	// The manifest is the plugin author's text, and lists and prompts print it: on one line, without terminal controls.
@@ -270,9 +270,7 @@ func MCPServers(m Manifest, settings map[string]any) (map[string]json.RawMessage
 		if err != nil {
 			return nil, err
 		}
-		quoted, _ := json.Marshal(dir)
-		inner := string(quoted[1 : len(quoted)-1])
-		s := strings.NewReplacer("${CLAUDE_PLUGIN_ROOT}", inner, "${SLEIPNIR_PLUGIN_ROOT}", inner).Replace(string(b))
+		s := expand(string(b), dir, m.Config, settings)
 		var doc map[string]json.RawMessage
 		if err := json.Unmarshal([]byte(s), &doc); err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)

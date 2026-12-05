@@ -7,7 +7,7 @@
   "verify": "python3 -m unittest discover -s tests",
   "timeout_s": 180,
   "protected": ["tests/test_example.py"],
-  "team": {"mode": "swarm", "agents": 3},
+  "team": {"mode": "tree", "agents": 3},
   "tags": ["python", "greenfield", "hard", "fixture"],
   "budget": {"steps": 80, "requests": 160, "wall_s": 1800}
 }

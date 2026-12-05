@@ -3,6 +3,7 @@ package translate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,53 +26,63 @@ type feedCase struct {
 	ag         string
 }
 
-// feedCases are the events whose rows are the State's feed lines, in the shapes the producers write (internal/swarm, internal/agent,
-// internal/tools/shell).
+// feedCases are the events whose rows are the State's feed lines, in the shapes the producers write (internal/tree, internal/agent,
+// internal/tools/shell, internal/session).
 var feedCases = []feedCase{
-	{"a hold", "mgr", "swarm.hold", map[string]any{"reason": "Not finished: running: be-1 (T3)"},
-		"⚠", "the manager answered while work was unfinished and was sent back to it · Not finished: running: be-1 (T3)", "mgr"},
-	{"a run that ended with work left", "mgr", "swarm.unfinished", map[string]any{"unfinished": "running: be-1 (T3); waiting: T5"},
-		"⚠", "the run ended with work unfinished · running: be-1 (T3); waiting: T5", "mgr"},
-	{"a run that ended with work left, without the list", "mgr", "swarm.unfinished", map[string]any{},
-		"⚠", "the run ended with work unfinished", "mgr"},
-	{"a wake", "mgr", "swarm.wake", map[string]any{"n": 1, "note": "While you were idle: T1 is in review (be-1)"},
-		"◇", "the idle manager was woken · While you were idle: T1 is in review (be-1)", "mgr"},
-	{"the bound on wakes", "mgr", "swarm.wake.paused", map[string]any{"n": 8},
-		"⚠", "the manager will not be woken again until you write to it", "mgr"},
-	{"the bound on a worker's wakes", "be-1", "swarm.wake_limit", map[string]any{"limit": 40, "task": "T1"},
-		"⚠", "peer mail no longer wakes be-1", "be-1"},
-	{"a shutdown with agents still running", "swarm", "swarm.shutdown", map[string]any{"waited": "10s", "note": "agents still running were left behind"},
-		"⚠", "the swarm shut down with agents still running", ""},
-	{"a panic of an output sink", "swarm", "sink.panic", map[string]any{"agent": "be-1", "panic": "index out of range [3] with length 2"},
-		"✗", "a panic in be-1's output sink was recovered · index out of range [3] with length 2", "be-1"},
-	{"a compaction rejected", "be-1", "compact.reject", map[string]any{"stage": "stale", "reason": "the thread moved while the patch was made"},
-		"⚠", "compaction rejected (stale) · the thread moved while the patch was made", "be-1"},
+	{"a child started", "c1", "agent.spawn", spawn("c1", "main", "code", 1),
+		"+", "started c1 (code, p/m2) · Write shop/catalogue and run its tests.", "c1"},
+	{"a child of a child started", "c2", "agent.spawn", spawn("c2", "c1", "test", 2),
+		"+", "started c2 (test, p/m2) for c1 · Write shop/catalogue and run its tests.", "c2"},
+	{"a child queued", "c1", "agent.state", map[string]any{"id": "c1", "state": "queued"}, "", "", ""},
+	{"a child's turn started", "c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1}, "", "", ""},
+	{"a child finished", "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "report": "the catalogue is done"},
+		"✓", "c1 finished · the catalogue is done", "c1"},
+	{"a child finished a second turn", "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 2, "report": "fixed"},
+		"✓", "c1 finished (turn 2) · fixed", "c1"},
+	{"a child failed", "c1", "agent.state", map[string]any{"id": "c1", "state": "failed", "turn": 1, "error": "provider: 500"},
+		"✗", "c1 failed · provider: 500", "c1"},
+	{"a child cancelled", "c1", "agent.state", map[string]any{"id": "c1", "state": "cancelled", "turn": 1, "stop": "cancelled"},
+		"■", "c1 was cancelled", "c1"},
+	{"a child closed", "c1", "agent.state", map[string]any{"id": "c1", "state": "closed"}, "■", "c1 was closed", "c1"},
+	{"a child's worktree", "c1", "agent.worktree", map[string]any{"id": "c1", "dir": "/state/c1", "base": "abc"}, "", "", ""},
+	{"a merge", "c1", "agent.merge", map[string]any{"id": "c1", "applied": []string{"a.go", "b.go"}, "into": "main"},
+		"▸", "merged 2 files of c1 into main · a.go, b.go", "c1"},
+	{"a merge with a conflict", "c1", "agent.merge", map[string]any{"id": "c1", "applied": []string{"a.go"}, "conflicts": []string{"b.go"}, "into": "main"},
+		"⚠", "c1's merge into main left 1 conflict · b.go", "c1"},
+	{"a merge that did not happen", "c1", "agent.merge", map[string]any{"id": "c1", "error": "the parent's directory is not clean"},
+		"✗", "c1's changes could not be merged into its parent · the parent's directory is not clean", "c1"},
+	{"the budget spent", "", "swarm.budget", map[string]any{"budget_usd": 1.0, "spent_usd": 1.02},
+		"⚠", "the budget of $1.00 is spent: running agents were stopped · $1.02 spent", ""},
+	{"the budget nearly spent", "", "swarm.budget_low", map[string]any{"budget_usd": 1.0, "spent_usd": 0.9, "workers": 2},
+		"⚠", "the budget of $1.00 is nearly spent: nothing new starts and 2 running agent(s) were asked to finish · $0.90 spent", ""},
+	{"a panic of an output sink", "harness", "sink.panic", map[string]any{"agent": "c1", "panic": "index out of range [3] with length 2"},
+		"✗", "a panic in c1's output sink was recovered · index out of range [3] with length 2", "c1"},
+	{"a compaction rejected", "c1", "compact.reject", map[string]any{"stage": "stale", "reason": "the thread moved while the patch was made"},
+		"⚠", "compaction rejected (stale) · the thread moved while the patch was made", "c1"},
 	// routine: the mechanical compaction that follows says why on its own line
-	{"a compactor's patch that was unusable", "be-1", "compact.reject", map[string]any{"stage": "model_patch", "reason": "the patch dropped the last user turn", "fallback": "mechanical"},
+	{"a compactor's patch that was unusable", "c1", "compact.reject", map[string]any{"stage": "model_patch", "reason": "the patch dropped the last user turn", "fallback": "mechanical"},
 		"", "", ""},
-	{"a new epoch of the shared prefix", "swarm", "layer.commit", map[string]any{"scope": "shared-epoch", "reason": "the constitution changed", "hash": "abc123def456"},
+	{"a new epoch of the shared prefix", "harness", "layer.commit", map[string]any{"scope": "shared-epoch", "reason": "the constitution changed", "hash": "abc123def456"},
 		"↻", "the shared prefix was re-written: a new epoch · the constitution changed", ""},
-	{"an agent that took the new prefix", "be-1", "layer.commit", map[string]any{"scope": "shared-sync", "reason": "the agent took the new prefix"}, "", "", ""},
-	{"a background job that finished", "be-1", "tool.job", map[string]any{"id": "j1", "agent": "be-1", "command": "npm run build", "status": "finished", "exit": 0, "duration_ms": 61000},
-		"✓", "background job j1 finished: npm run build · 1m01s", "be-1"},
-	{"a background job that exited with an error", "be-1", "tool.job", map[string]any{"id": "j2", "agent": "be-1", "command": "go test ./...", "status": "finished", "exit": 2, "duration_ms": 4200},
-		"✗", "background job j2 exited 2: go test ./... · 4.2 s", "be-1"},
-	{"a background job that was killed", "be-1", "tool.job", map[string]any{"id": "j3", "agent": "be-1", "command": "sleep 600", "status": "killed", "duration_ms": 12000},
-		"✗", "background job j3 was killed: sleep 600 · 12 s", "be-1"},
-	{"a background job that started", "be-1", "tool.job", map[string]any{"id": "j4", "agent": "be-1", "command": "sleep 600", "status": "started"}, "", "", ""},
+	{"an agent that took the new prefix", "c1", "layer.commit", map[string]any{"scope": "shared-sync", "reason": "the agent took the new prefix"}, "", "", ""},
+	{"a background job that finished", "c1", "tool.job", map[string]any{"id": "j1", "agent": "c1", "command": "npm run build", "status": "finished", "exit": 0, "duration_ms": 61000},
+		"✓", "background job j1 finished: npm run build · 1m01s", "c1"},
+	{"a background job that exited with an error", "c1", "tool.job", map[string]any{"id": "j2", "agent": "c1", "command": "go test ./...", "status": "finished", "exit": 2, "duration_ms": 4200},
+		"✗", "background job j2 exited 2: go test ./... · 4.2 s", "c1"},
+	{"a background job that was killed", "c1", "tool.job", map[string]any{"id": "j3", "agent": "c1", "command": "sleep 600", "status": "killed", "duration_ms": 12000},
+		"✗", "background job j3 was killed: sleep 600 · 12 s", "c1"},
+	{"a background job that started", "c1", "tool.job", map[string]any{"id": "j4", "agent": "c1", "command": "sleep 600", "status": "started"}, "", "", ""},
 }
 
-// feedLog is a small team's log up to the first event of a case, and the case's event.
+// feedLog is the start of a session, and the case's event.
 func feedLog(tc feedCase) []events.Event {
 	b := newLog(t0)
-	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work"})
-	b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"})
-	b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "be-1", "role": "backend", "task": "T1", "model": "m1"})
+	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
 	b.add(time.Second, tc.agent, tc.typ, tc.data)
 	return b.evs
 }
 
-// Each of these events becomes a system row of the manager's channel that says what the terminal's feed says for it, in a hosted
+// Each of these events becomes a system row of the main agent's channel that says what the terminal's feed says for it, in a hosted
 // (followed) log and in a replayed one, with the agent it is about; the events that write no line of the feed write no row. The words are
 // the State's own: the same events folded into a State of their own give the same line.
 func TestFeedLinesBecomeSystemRows(t *testing.T) {
@@ -100,7 +111,7 @@ func TestFeedLinesBecomeSystemRows(t *testing.T) {
 					t.Fatalf("logOnly %v: %d system rows: %v", logOnly, len(rows), rows)
 				}
 				r := rows[0]
-				if r["ch"] != "mgr" || r["glyph"] != tc.glyph || r["text"] != tc.text {
+				if r["ch"] != "main" || r["glyph"] != tc.glyph || r["text"] != tc.text {
 					t.Errorf("logOnly %v: the row is %v, want %s %q", logOnly, r, tc.glyph, tc.text)
 				}
 				if got, _ := r["ag"].(string); got != tc.ag {
@@ -119,11 +130,10 @@ func TestFeedLinesBecomeSystemRows(t *testing.T) {
 // The rows of these events are in the history of a resumed session, at t 0 with their real time, and in a Replay of the recorded log.
 func TestFeedRowsAreInTheHistoryAndTheReplay(t *testing.T) {
 	b := newLog(t0)
-	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work"})
-	b.add(time.Second, "mgr", "agent.spawn", map[string]any{"id": "mgr", "role": "manager", "model": "m1"})
-	b.add(time.Second, "mgr", "swarm.hold", map[string]any{"reason": "T1 is unfinished"})
-	b.add(time.Second, "mgr", "swarm.wake", map[string]any{"n": 1, "note": "be-1 finished"})
-	b.add(time.Second, "mgr", "swarm.unfinished", map[string]any{"unfinished": "waiting: T2"})
+	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+	b.add(time.Second, "c1", "agent.spawn", map[string]any{"id": "c1", "parent": "main", "work": "code", "model": "m1", "depth": 1})
+	b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "report": "done"})
+	b.add(time.Second, "c1", "agent.merge", map[string]any{"id": "c1", "applied": []string{"a.go"}, "into": "main"})
 	b.add(time.Second, "", "session.end", map[string]any{})
 	dir := t.TempDir()
 	var buf []byte
@@ -137,8 +147,7 @@ func TestFeedRowsAreInTheHistoryAndTheReplay(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), buf, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"the manager answered while work was unfinished and was sent back to it · T1 is unfinished",
-		"the idle manager was woken · be-1 finished", "the run ended with work unfinished · waiting: T2"}
+	want := []string{"started c1 (code, m1)", "c1 finished · done", "merged 1 file of c1 into main · a.go"}
 	texts := func(raws []string) (out []string) {
 		for _, r := range raws {
 			var e map[string]any
@@ -188,17 +197,17 @@ func TestFeedRowsAreInTheHistoryAndTheReplay(t *testing.T) {
 func TestFeedRowsPassHostileTextAsData(t *testing.T) {
 	hostile := "<script>window.__pwn=1</script>\x1b[2J\x1b]52;c;ZXZpbA==\x07 ‮gnp.exe key=" + secret + "​\nsecond line " + strings.Repeat("x", 2000)
 	for _, tc := range []feedCase{
-		{agent: "mgr", typ: "swarm.hold", data: map[string]any{"reason": hostile}},
-		{agent: "mgr", typ: "swarm.unfinished", data: map[string]any{"unfinished": hostile}},
-		{agent: "mgr", typ: "swarm.wake", data: map[string]any{"note": hostile}},
-		{agent: "swarm", typ: "sink.panic", data: map[string]any{"agent": "<img src=x onerror=alert(1)>", "panic": hostile}},
-		{agent: "be-1", typ: "compact.reject", data: map[string]any{"stage": "<b>stage</b>", "reason": hostile}},
-		{agent: "swarm", typ: "layer.commit", data: map[string]any{"scope": "shared-epoch", "reason": hostile}},
-		{agent: "be-1", typ: "tool.job", data: map[string]any{"id": "<i>j</i>", "agent": "be-1", "command": hostile, "status": "finished", "exit": 1}},
-		{agent: "be-1", typ: "swarm.wake_limit", data: map[string]any{"limit": 3}},
+		{agent: "c1", typ: "agent.spawn", data: map[string]any{"id": "c1", "parent": "main", "work": "code", "prompt": hostile}},
+		{agent: "c1", typ: "agent.state", data: map[string]any{"id": "c1", "state": "failed", "error": hostile}},
+		{agent: "c1", typ: "agent.merge", data: map[string]any{"id": "c1", "error": hostile}},
+		{agent: "harness", typ: "sink.panic", data: map[string]any{"agent": "<img src=x onerror=alert(1)>", "panic": hostile}},
+		{agent: "c1", typ: "compact.reject", data: map[string]any{"stage": "<b>stage</b>", "reason": hostile}},
+		{agent: "harness", typ: "layer.commit", data: map[string]any{"scope": "shared-epoch", "reason": hostile}},
+		{agent: "c1", typ: "tool.job", data: map[string]any{"id": "<i>j</i>", "agent": "c1", "command": hostile, "status": "finished", "exit": 1}},
+		{agent: "c1", typ: "agent.state", data: map[string]any{"state": "closed"}},
 	} {
 		t.Run(tc.typ, func(t *testing.T) {
-			if tc.typ == "swarm.wake_limit" {
+			if tc.typ == "agent.state" && tc.data["state"] == "closed" {
 				tc.agent = hostile // an agent id is data too
 			}
 			h := translateLog(t, feedLog(tc), "/work", false)
@@ -225,13 +234,56 @@ func TestFeedRowsPassHostileTextAsData(t *testing.T) {
 func TestFeedRowsAreLimited(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
 	b := newLog(t0)
-	h.feed(b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "swarm": true, "root": "/work"}))
+	h.feed(b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"}))
 	for i := 0; i < 500; i++ {
-		h.feed(b.add(5*time.Millisecond, "be-1", "tool.job", map[string]any{"id": "j", "agent": "be-1", "command": "make", "status": "finished", "exit": 0, "duration_ms": 10}))
+		h.feed(b.add(5*time.Millisecond, "c1", "tool.job", map[string]any{"id": "j", "agent": "c1", "command": "make", "status": "finished", "exit": 0, "duration_ms": 10}))
 	}
 	h.advance(11 * time.Second)
 	rows := ofKind(h.decoded(), "sys")
 	if len(rows) != 21 || rows[20]["text"] != "480 more notices" {
 		t.Fatalf("%d rows, the last %v", len(rows), rows[len(rows)-1])
+	}
+	// The row that counts them opens to show them: the first hundred, then how many more the log keeps.
+	more, _ := rows[20]["more"].([]any)
+	if len(more) != heldMax+1 {
+		t.Fatalf("the counting row lists %d lines", len(more))
+	}
+	first, last := more[0].(map[string]any), more[heldMax].(map[string]any)
+	if first["text"] != rows[19]["text"] || first["glyph"] != rows[19]["glyph"] || first["ag"] != "c1" {
+		t.Errorf("the first held line is %v, want the line of the 21st job", first)
+	}
+	if last["text"] != "380 more: the session's log keeps them" {
+		t.Errorf("the last line is %v", last)
+	}
+}
+
+// A child agent's start, end and merge are part of the conversation: a wide fan-out has every one of its rows however fast they come,
+// and they leave the rate limit of notices to the notices.
+func TestChildLifecycleRowsAreNotLimited(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	h.feed(b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"}))
+	const n = 30
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("c%d", i)
+		h.feed(b.add(time.Millisecond, id, "agent.spawn", spawn(id, "main", "code", 1)))
+	}
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("c%d", i)
+		h.feed(b.add(time.Millisecond, id, "agent.state", map[string]any{"id": id, "state": "idle", "turn": 1, "report": "done"}))
+		h.feed(b.add(time.Millisecond, id, "agent.merge", map[string]any{"id": id, "applied": []string{id + ".go"}, "into": "main"}))
+	}
+	for i := 0; i < gateMax; i++ {
+		h.feed(b.add(time.Millisecond, "", "notice", map[string]any{"level": "info", "msg": fmt.Sprintf("mcp: server %d started", i)}))
+	}
+	h.advance(11 * time.Second)
+	rows := ofKind(h.decoded(), "sys")
+	if len(rows) != 3*n+gateMax {
+		t.Fatalf("%d rows, want %d (every child's start, end and merge, and the notices): the last %v", len(rows), 3*n+gateMax, rows[len(rows)-1])
+	}
+	for _, r := range rows {
+		if strings.Contains(r["text"].(string), "more notice") {
+			t.Fatalf("a row counts held-back lines: %v", r)
+		}
 	}
 }

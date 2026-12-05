@@ -189,7 +189,7 @@ func TestLoadLayersAreCopiesOfWhatLoadApplies(t *testing.T) {
 }
 
 func TestValuesSayWhereEachValueCameFromAndWhatItReplaced(t *testing.T) {
-	o := layerFixture(t, `{"cache":{"shared_ttl":"5m"},"swarm":{"max_workers":16}}`, `{"swarm":{"max_workers":12}}`, `{"cache":{"shared_ttl":"1h"}}`,
+	o := layerFixture(t, `{"cache":{"shared_ttl":"5m"},"agents": {"max_depth":16}}`, `{"agents": {"max_depth":12}}`, `{"cache":{"shared_ttl":"1h"}}`,
 		"SLEIPNIR_MODEL=env/model")
 	vals, rep, err := Values(o)
 	if err != nil || rep == nil {
@@ -202,8 +202,8 @@ func TestValuesSayWhereEachValueCameFromAndWhatItReplaced(t *testing.T) {
 	if v := by["cache.shared_ttl"]; v.Value != "1h" || v.Layer != "local" || !strings.HasSuffix(v.File, "config.local.json") || v.Below["user"] != "5m" {
 		t.Errorf("cache.shared_ttl: %+v", v)
 	}
-	if v := by["swarm.max_workers"]; v.Value != float64(12) || v.Layer != "project" || v.Below["user"] != float64(16) {
-		t.Errorf("swarm.max_workers: %+v", v)
+	if v := by["agents.max_depth"]; v.Value != float64(12) || v.Layer != "project" || v.Below["user"] != float64(16) {
+		t.Errorf("agents.max_depth: %+v", v)
 	}
 	if v := by["models.default"]; v.Value != "env/model" || v.Layer != "env" || v.File != "env:SLEIPNIR_MODEL" {
 		t.Errorf("models.default: %+v", v)
@@ -298,7 +298,7 @@ func TestEnumsAndTheTestsPreset(t *testing.T) {
 	if Dialects()[0] == "changed" {
 		t.Error("the lists are copies")
 	}
-	if len(Isolations()) == 0 || len(CacheTTLs()) != 2 {
+	if len(CacheTTLs()) != 2 {
 		t.Error("enum lists are empty")
 	}
 	got := ExpandAllow([]string{"Edit(docs/**)", " tests ", "testsX"})

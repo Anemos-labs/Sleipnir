@@ -25,7 +25,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/webtest"
 )
 
-// Sessions start goroutines (agents, the swarm, the mock provider's server); a test that
+// Sessions start goroutines (agents, the agent tree, the mock provider's server); a test that
 // leaves one behind fails the package.
 func TestMain(m *testing.M) { os.Exit(testutil.CheckLeaks(m)) }
 
@@ -109,17 +109,6 @@ func startMock(t *testing.T, r mock.Responder) (*openaichat.Client, cost.Model) 
 func call(id, name string, args any) mock.ToolCall {
 	b, _ := json.Marshal(args)
 	return mock.ToolCall{ID: id, Name: name, Args: string(b)}
-}
-
-// turns counts the assistant messages a call carries (the step of a conversation).
-func turns(c *mock.Call) int {
-	n := 0
-	for _, m := range c.Messages {
-		if m.Role == "assistant" {
-			n++
-		}
-	}
-	return n
 }
 
 // options are the session options of a test: bypass mode (no questions), its own home

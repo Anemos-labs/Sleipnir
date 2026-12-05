@@ -392,8 +392,9 @@ func TestGrepGitignoreAndHiddenFiles(t *testing.T) {
 		got := grep(t, g, env, map[string]any{"pattern": "needle", "output_mode": "files_with_matches"})
 		// "build/" is unanchored, so src/build is ignored too; "/root_only.txt" is
 		// anchored, so sub/root_only.txt is not.
+		// .env is not searched below the root: reading one is guarded (TestASearchDoesNotReadEnvFiles)
 		want := strings.Join([]string{
-			".env", ".hidden/h.txt", "a.txt", "deep/er/public.txt", "deep/secret_other.txt", "important.log",
+			".hidden/h.txt", "a.txt", "deep/er/public.txt", "deep/secret_other.txt", "important.log",
 			"node_modules/x/y.js", "sub/keep.tmp", "sub/root_only.txt",
 		}, "\n")
 		if got != want {
@@ -1003,4 +1004,16 @@ func TestRipgrepIsKeptOutOfCredentialDirectories(t *testing.T) {
 	if strings.Contains(got, "id_rsa") || !strings.Contains(got, "notes.txt") {
 		t.Errorf("results:\n%s", got)
 	}
+}
+
+// read and edit hide a byte-order mark, so the model sees "package main" as the first line; a pattern anchored there finds it, and
+// the line shown has no mark either.
+func TestGrepLooksPastAByteOrderMark(t *testing.T) {
+	forEachEngine(t, func(t *testing.T, g *Grep) {
+		env := testEnv(t)
+		tree(t, env.Cwd, map[string]string{"m.go": "\xEF\xBB\xBFpackage main\n\nfunc main() {}\n"})
+		if got, want := grep(t, g, env, map[string]any{"pattern": "^package"}), "m.go:1:package main"; got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
 }

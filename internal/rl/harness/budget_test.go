@@ -67,8 +67,7 @@ func TestAnsweredRequestsStillSpendTheRequestBudget(t *testing.T) {
 	}
 }
 
-// A rollout's spend is capped too: the budget of requests says nothing about dollars, and a single agent had no
-// limit at all (only swarms had the session's default).
+// A rollout's spend is capped too: the budget of requests says nothing about dollars.
 func TestSpendBudgetEndsTheRunAsABudgetOutcome(t *testing.T) {
 	repo := newRepo(t)
 	pol := startPolicy(t, func(c *mock.Call) mock.Reply {
@@ -126,22 +125,22 @@ func proxyTo(t *testing.T, base string, w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// --mode single runs a swarm task as one agent: the baseline a swarm is compared with.
-func TestASwarmTaskRunsAsOneAgentWhenAskedTo(t *testing.T) {
+// A task of several parts is given to one agent like any other: nothing but the agent the task was given to runs
+// unless it starts children itself.
+func TestATaskOfSeveralPartsRunsAsOneAgent(t *testing.T) {
 	repo := newRepo(t)
 	pol := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "done on my own"} })
 	h := &harness.Harness{NewProvider: injected(pol.url)}
 	sp := spec(t, repo, "fix it")
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 3}
-	sp.Single = true
+	sp.Task.Kind = rl.TaskTree
+	sp.Task.Team = rl.Team{Mode: rl.ModeTree, Agents: 3}
 	res, err := h.Run(context.Background(), sp)
 	if err != nil || res.Claimed != "done" {
 		t.Fatalf("%+v %v", res, err)
 	}
 	for _, e := range readEvents(t, sp.RunDir) {
-		if e.Agent == "mgr" {
-			t.Fatalf("a manager ran in a single-agent rollout: %s %s", e.Agent, e.Type)
+		if e.Agent != "" && e.Agent != "main" {
+			t.Fatalf("an agent other than the root ran: %s %s", e.Agent, e.Type)
 		}
 	}
 }

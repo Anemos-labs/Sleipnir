@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -24,8 +25,10 @@ const snapshotVersion = 1
 // Snapshot is what a later process needs to resume this agent: its thread, notes
 // and spine, and the counters that keep request ids and cost totals continuous.
 // It is written as a blob at the end of every Run, after every compaction commit,
-// and before requests when SnapshotEachStep is set. An agent.snapshot event
-// references each distinct snapshot.
+// before requests when SnapshotEachStep is set, and otherwise between a turn's tool
+// batches (midTurnSnapshotDue): after the first batch of an agent that has none,
+// then at most once a minute, so a process killed mid-turn resumes from the work
+// done. An agent.snapshot event references each distinct snapshot.
 //
 // The cached prefix is not part of it. A resumed agent renders the shared layers
 // from the project as it is now, which may differ from the session's, so
@@ -56,8 +59,7 @@ type Snapshot struct {
 	ListUSD  float64 `json:"list_usd,omitempty"`
 	PlanUsed bool    `json:"plan_used,omitempty"`
 	// PendingRequests have reserved IDs but their usage is not included above.
-	PendingRequests   []string `json:"pending_requests,omitempty"`
-	PendingAssignment string   `json:"pending_assignment,omitempty"`
+	PendingRequests []string `json:"pending_requests,omitempty"`
 	// blob is the blob LatestSnapshot read it from: the agent restored from it drops it once a newer snapshot replaces it.
 	blob core.Hash
 }
@@ -87,6 +89,9 @@ func (s *LayerState) layer() *kv.Layer {
 	return kv.NewLayer(s.ID, s.Kind, s.Version, s.Segments)
 }
 
+// EmptySnapshot is the snapshot of an agent that has not run: restored, its conversation is empty.
+func EmptySnapshot(id string) Snapshot { return Snapshot{Version: snapshotVersion, Agent: id} }
+
 // Snapshot captures the agent at a quiescent point (between runs, or at a turn
 // boundary).
 func (a *Agent) Snapshot() Snapshot {
@@ -99,8 +104,7 @@ func (a *Agent) Snapshot() Snapshot {
 		Spine: layerState(a.stack.Spine), Notes: layerState(a.stack.Notes),
 		Epoch: a.epoch, Requests: a.reqN, Forks: a.forkN, Compactions: a.comp.count,
 		Usage: a.usage, CostUSD: a.costUSD, ListUSD: a.listUSD, PlanUsed: a.planUsed,
-		PendingRequests:   slices.Sorted(maps.Keys(a.pendingRequests)),
-		PendingAssignment: a.pendingAssignment,
+		PendingRequests: slices.Sorted(maps.Keys(a.pendingRequests)),
 	}
 }
 
@@ -125,9 +129,9 @@ func (a *Agent) noteRecoverable() {
 }
 
 // InterruptedCall is the result a recoverable snapshot gives a call of a batch
-// that was still running when the snapshot was taken (a team's wait).
+// that was still running when the snapshot was taken (a wait for child agents).
 const InterruptedCall = "Interrupted: the run stopped while this call was running and was resumed from a savepoint, so " +
-	"its result is unknown. Check the state it was about (the board, the files) and call it again if you still need it."
+	"its result is unknown. Check the state it was about (a child agent, the files) and call it again if you still need it."
 
 // pendingBatch is a batch of calls that cannot write the work tree (reads,
 // coordination) while it runs: a savepoint does not wait for it, and the
@@ -216,14 +220,14 @@ func (a *Agent) WriteRecoverable() (core.Hash, error) {
 			return "", err
 		}
 		a.mu.Lock()
-		a.lastSnap = h
+		a.lastSnap, a.lastSnapAt = h, time.Now()
 		a.mu.Unlock()
 	}
 	return h, nil
 }
 
 // dropSnapshot removes the agent's superseded snapshot blob prev once the log holds the snapshot that replaces it. A resume
-// reads only an agent's newest snapshot, and a team that snapshots every step wrote gigabytes of old ones. Training logs keep
+// reads only an agent's newest snapshot, and many agents that snapshot every step write gigabytes of old ones. Training logs keep
 // every snapshot, and so do savepoints (Barrier), whose resume may go back to an earlier one. The log is flushed first, so a
 // crash never leaves it naming a snapshot whose blob is gone. A failure costs disk, never the run.
 func (a *Agent) dropSnapshot(prev core.Hash) {
@@ -274,8 +278,7 @@ func (a *Agent) Restore(s Snapshot) error {
 	a.epoch = s.Epoch + 1
 	a.reqN, a.forkN, a.comp.count = s.Requests, s.Forks, s.Compactions
 	a.usage, a.costUSD, a.listUSD, a.planUsed = s.Usage, s.CostUSD, s.ListUSD, s.PlanUsed
-	a.pendingAssignment = s.PendingAssignment
-	a.lastSnap = s.blob
+	a.lastSnap, a.lastSnapAt = s.blob, time.Now()
 	a.man = core.ManifestState{} // the next request is encoded in full: a new segment of the log
 	if a.cfg.Provider.Profile().ReplayThinking && a.cfg.ApplyPolicy.StripThinking {
 		a.thread.Rewrite(func(t core.Turn) (core.Turn, bool) { return kv.StripThinkingTurn(t) })
@@ -285,6 +288,28 @@ func (a *Agent) Restore(s Snapshot) error {
 		"turns": len(s.Turns), "requests": s.Requests, "spine": s.Spine != nil, "notes": s.Notes != nil, "model": a.cfg.Model.ID,
 	})
 	return nil
+}
+
+// midTurnSnapshotEvery is how often a long turn saves a snapshot between its tool batches.
+const midTurnSnapshotEvery = time.Minute
+
+// midTurnSnapshotDue says whether a turn should save a snapshot before its next request: before the first request when the agent has
+// none yet (its first tool batch may change files, and a session killed during it must still be resumable, told what it lacks), then
+// at most once a minute. Training logs keep every snapshot, so a rollout saves none here.
+func (a *Agent) midTurnSnapshotDue() bool {
+	if a.cfg.TrainingLogs {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastSnap == "" || time.Since(a.lastSnapAt) >= midTurnSnapshotEvery
+}
+
+// noSnapshot reports whether the agent has saved no snapshot yet.
+func (a *Agent) noSnapshot() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastSnap == ""
 }
 
 // saveSnapshot records a snapshot in the blob store and the log, unless nothing
@@ -304,7 +329,15 @@ func (a *Agent) writeSnapshot(flush bool) error {
 	if err != nil {
 		return err
 	}
-	h, err := a.cfg.Blobs.Put(b)
+	// The blob is synced before the log names it and the previous one is removed: after a power loss the newest snapshot the log
+	// names is whole, or the log does not name it.
+	put := a.cfg.Blobs.Put
+	if d, ok := a.cfg.Blobs.(interface {
+		PutDurable([]byte) (core.Hash, error)
+	}); ok {
+		put = d.PutDurable
+	}
+	h, err := put(b)
 	if err != nil {
 		return err
 	}
@@ -316,7 +349,7 @@ func (a *Agent) writeSnapshot(flush bool) error {
 			return err
 		}
 		a.mu.Lock()
-		a.lastSnap = h
+		a.lastSnap, a.lastSnapAt = h, time.Now()
 		a.mu.Unlock()
 		a.dropSnapshot(prev)
 	}
@@ -452,33 +485,53 @@ func (a *Agent) clearPending(id string) {
 // recall keeps working after a resume for the turns compaction folded away before
 // it: the archive's index lives in memory, the turns themselves in the blob store.
 // It returns how many turns it indexed. A damaged tail of the log is not an error
-// (the same rule as LatestSnapshot).
+// (the same rule as LatestSnapshot). An agent that was forked (Fork) also holds the
+// turns it inherited, which the agent it was forked from appended: they are indexed
+// under agentID too, up to the fork, and so on up its ancestors.
 func RebuildArchive(dir, agentID string, ar *kv.Archive) (int, error) {
-	return RebuildArchiveFrom(dir, agentID, agentID, ar)
-}
-
-// RebuildArchiveFrom is RebuildArchive for turns that one agent appended and another now holds: a session of a team resumed as one agent,
-// or the other way round. The turns of from in the log are indexed under to.
-func RebuildArchiveFrom(dir, from, to string, ar *kv.Archive) (int, error) {
+	from, to := agentID, agentID
 	n := 0
-	err := events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
-		if e.Type != events.TypeTurnAppend || e.Agent != from {
-			return nil
-		}
-		var t core.Turn
-		if json.Unmarshal(e.Data, &t) == nil && t.ID > 0 {
-			if ar.Put(to, t) == nil {
-				n++
+	below := core.TurnID(math.MaxInt64)
+	for range maxForkDepth {
+		var parent string
+		var next core.TurnID
+		err := events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+			if e.Agent != from {
+				return nil
 			}
+			switch e.Type {
+			case events.TypeTurnAppend:
+				var t core.Turn
+				if json.Unmarshal(e.Data, &t) == nil && t.ID > 0 && t.ID < below {
+					if ar.Put(to, t) == nil {
+						n++
+					}
+				}
+			case TypeFork:
+				var f struct {
+					From string      `json:"from"`
+					Next core.TurnID `json:"next"`
+				}
+				if json.Unmarshal(e.Data, &f) == nil {
+					parent, next = f.From, f.Next
+				}
+			}
+			return nil
+		})
+		var ce *events.CorruptError
+		if err != nil && !errors.As(err, &ce) {
+			return n, err
 		}
-		return nil
-	})
-	var ce *events.CorruptError
-	if err != nil && !errors.As(err, &ce) {
-		return n, err
+		if parent == "" || parent == from || next <= 0 {
+			break
+		}
+		from, below = parent, min(below, next)
 	}
 	return n, nil
 }
+
+// maxForkDepth bounds how many ancestors RebuildArchive follows.
+const maxForkDepth = 16
 
 // RebuildHandles mints again the recall handles (out_...) that earlier runs of the
 // session issued for truncated and spilled tool output, from the log, in the order
@@ -514,3 +567,107 @@ func RebuildHandles(dir string, h *tools.Handles) (int, error) {
 	}
 	return n, nil
 }
+
+// Fork makes an empty agent continue from another agent's snapshot: the same notes, history and conversation, so that it knows
+// what the other knew, while its own accounting starts at zero. A conversation that ends with tool calls still running (the call
+// that started this agent among them) gets their results now, each saying note, so that it stays valid for every provider. When
+// this agent runs on the same model with the same stable layers as the other, its first request repeats the other's prompt
+// byte for byte up to that point, and a provider serves that part from its cache.
+func (a *Agent) Fork(s Snapshot, note string) error { return a.ForkAt(s, "", note) }
+
+// ForkAt is Fork for a child that one of the snapshot's pending calls started: that call (by its id) gets note as its result, and
+// the other pending calls, whose results the child never sees, say so. An empty call gives every pending call note.
+func (a *Agent) ForkAt(s Snapshot, call, note string) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.reqN != 0 || len(a.thread.Snapshot().Turns) != 0 {
+		return ErrNotEmpty
+	}
+	turns := append([]core.Turn(nil), s.Turns...)
+	next := s.NextTurn
+	if n := len(turns); n > 0 && turns[n-1].Role == core.RoleAssistant {
+		if calls := turns[n-1].ToolCalls(); len(calls) > 0 {
+			var results []core.Block
+			for _, c := range calls {
+				text := note
+				if call != "" && c.ToolID != call {
+					text = forkOtherCall
+				}
+				results = append(results, core.ToolResult(c.ToolID, false, core.Text(text)))
+			}
+			turns = append(turns, core.Turn{ID: next, Role: core.RoleUser, Origin: core.OriginTool, Blocks: results})
+			next++
+		}
+	}
+	if err := kv.Validate(turns); err != nil {
+		return fmt.Errorf("agent: the conversation to fork is not valid: %w", err)
+	}
+	if err := a.thread.Restore(turns, next, s.ThreadEpoch); err != nil {
+		return err
+	}
+	if sp := s.Spine.layer(); sp != nil {
+		a.stack.Spine = sp
+	}
+	if n := s.Notes.layer(); n != nil {
+		a.stack.Notes = n
+	}
+	a.epoch = s.Epoch + 1
+	a.man = core.ManifestState{}
+	if a.cfg.Provider.Profile().ReplayThinking && a.cfg.ApplyPolicy.StripThinking {
+		a.thread.Rewrite(func(t core.Turn) (core.Turn, bool) { return kv.StripThinkingTurn(t) })
+	}
+	a.resyncHotLocked()
+	a.hotAge = a.cfg.HotMinRequests // the persisted view in the thread is the parent's: this agent's own is due at its first turn
+	a.inheritArchiveLocked(s.Agent, turns, s.NextTurn)
+	a.forked = true
+	if s.Model == a.cfg.Model.ID {
+		a.lastStart = a.cfg.Now() // the prompt it repeats is in the provider's cache: its parent has just sent it
+	}
+	// The parent's images are the child's current run: its first request keeps what the parent's last one attached, rather
+	// than retiring every inherited image and rewriting the shared prefix there.
+	a.imgs.mu.Lock()
+	a.imgs.forked = true
+	a.imgs.mu.Unlock()
+	a.emit(TypeFork, map[string]any{"from": s.Agent, "next": s.NextTurn, "turns": len(turns), "notes": s.Notes != nil, "spine": s.Spine != nil, "model": a.cfg.Model.ID})
+	return nil
+}
+
+// inheritArchiveLocked copies the parent's archived turns under this agent's id, with the turns the fork restored, so that the
+// recall placeholders and spine lines it inherited ("recall t12") find their turns when this agent recalls them.
+func (a *Agent) inheritArchiveLocked(parent string, live []core.Turn, parentNext core.TurnID) {
+	if a.cfg.Archive == nil {
+		return
+	}
+	if parent != "" && parent != a.cfg.ID {
+		from := core.TurnID(0)
+		for {
+			got, more, err := a.cfg.Archive.RangeLimit(parent, from, core.TurnID(math.MaxInt64), 0, 0)
+			if err != nil || len(got) == 0 {
+				break
+			}
+			for _, t := range got {
+				_ = a.cfg.Archive.Put(a.cfg.ID, t)
+			}
+			if !more {
+				break
+			}
+			from = got[len(got)-1].ID + 1
+		}
+	}
+	if n := len(live); n > 0 && live[n-1].ID >= parentNext {
+		_ = a.cfg.Archive.Put(a.cfg.ID, live[n-1]) // the answers to the parent's pending calls, when the fork added them
+	}
+}
+
+// forkOtherCall is the result a forked child sees of a call its parent made together with the one that started it.
+const forkOtherCall = "[harness] Your parent made this call in the same response that started you; its result is not part of your context."
+
+// Forked reports whether the agent's conversation was forked from another's (Fork).
+func (a *Agent) Forked() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.forked
+}
+
+// TypeFork is the event of an agent that continues from another's snapshot (Fork).
+const TypeFork = "agent.fork"

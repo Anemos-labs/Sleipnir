@@ -13,7 +13,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/tools/shell"
-	"github.com/anemos-labs/sleipnir/internal/workspace"
 )
 
 func TestWindowsWorkspaceGoCommands(t *testing.T) {
@@ -70,18 +69,6 @@ func TestWindowsQuotedCommandsAcrossRunners(t *testing.T) {
 	command := `"` + path + `"`
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	t.Run("task verification", func(t *testing.T) {
-		out, code, err := runVerify(ctx, dir, command)
-		if err != nil || code != 0 || !strings.Contains(out, marker) {
-			t.Fatalf("quoted verifier: code=%d err=%v output=%q", code, err, out)
-		}
-	})
-	t.Run("integration verification", func(t *testing.T) {
-		res := workspace.RunShell(ctx, workspace.VerifyRequest{Dir: dir, Cmd: command})
-		if !res.OK() || !strings.Contains(res.Output, marker) {
-			t.Fatalf("quoted integration verifier: %+v", res)
-		}
-	})
 	t.Run("hook", func(t *testing.T) {
 		raw, err := json.Marshal([]map[string]any{{"hooks": []map[string]any{{"type": "command", "command": command}}}})
 		if err != nil {

@@ -51,12 +51,15 @@ func TestRemoveCleanAndMerged(t *testing.T) {
 		t.Fatal("re-create")
 	}
 
-	// A tree whose work was merged by the queue is removable without force.
+	// A tree whose work is on the integration branch an older release's merge queue left is removable without force.
 	c := mustCreate(t, m, "c")
 	edit(t, c, "README.md", "# merged work\n")
-	q := mustQueue(t, m, QueueOptions{})
-	if r := mustSubmit(t, q, Submission{Tree: c}); !r.Merged() {
-		t.Fatalf("submit: %+v", r)
+	merged, err := c.Commit(tctx(t), "merged work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.UpdateBranch(tctx(t), "sleipnir/s1/"+integrationName, merged, "", "integration"); err != nil {
+		t.Fatal(err)
 	}
 	if err := c.Remove(tctx(t), false); err != nil {
 		t.Fatalf("Remove of a merged tree: %v", err)
@@ -65,7 +68,7 @@ func TestRemoveCleanAndMerged(t *testing.T) {
 		t.Fatalf("merged tree's branch survived: %+v", br)
 	}
 	// ... and the integration branch still has the work
-	if got, _ := repo.Show(tctx(t), q.Branch(), "README.md"); string(got) != "# merged work\n" {
+	if got, _ := repo.Show(tctx(t), "sleipnir/s1/"+integrationName, "README.md"); string(got) != "# merged work\n" {
 		t.Fatalf("integration branch lost the work: %q", got)
 	}
 }
@@ -282,7 +285,7 @@ type crashedSession struct {
 	handmade                               string
 	other                                  *Manager
 	otherTree                              *Tree
-	q                                      *Queue
+	integration                            *Tree
 }
 
 func newCrashedSession(t *testing.T) *crashedSession {
@@ -302,10 +305,11 @@ func newCrashedSession(t *testing.T) *crashedSession {
 	}
 	s.merged = mustCreate(t, s.m, "merged-1")
 	edit(t, s.merged, "internal/util/util.go", "package util\n\nfunc Add(a, b int) int { return a + b + 0 }\n")
-	s.q = mustQueue(t, s.m, QueueOptions{})
-	if r := mustSubmit(t, s.q, Submission{Tree: s.merged}); !r.Merged() {
-		t.Fatalf("submit: %+v", r)
+	merged, err := s.merged.Commit(tctx(t), "merged work")
+	if err != nil {
+		t.Fatal(err)
 	}
+	s.integration = oldIntegration(t, s.m, merged)
 	s.gone = mustCreate(t, s.m, "gone-1")
 	s.live = mustCreate(t, s.m, "live-1")
 
@@ -317,7 +321,7 @@ func newCrashedSession(t *testing.T) *crashedSession {
 	s.otherTree = mustCreate(t, s.other, "o-1")
 
 	// the session "crashes": every owner except live-1 becomes a dead pid
-	for _, tr := range []*Tree{s.clean, s.dirty, s.work, s.merged, s.gone, s.q.tree, s.otherTree} {
+	for _, tr := range []*Tree{s.clean, s.dirty, s.work, s.merged, s.gone, s.integration, s.otherTree} {
 		orphan(t, tr)
 	}
 	if err := os.RemoveAll(s.gone.Path); err != nil { // a directory that vanished
@@ -382,7 +386,7 @@ func TestPruneAfterACrash(t *testing.T) {
 			t.Errorf("%s still exists", tr.Path)
 		}
 	}
-	if exists(s.q.tree.Path) {
+	if exists(s.integration.Path) {
 		t.Error("the dead queue's integration tree still exists")
 	}
 	// uncommitted work is never destroyed by default
@@ -632,20 +636,74 @@ func TestCrashRecoveryEndToEnd(t *testing.T) {
 	if _, err := fresh.Create(ctx, "work-1", CreateOptions{}); !errors.Is(err, ErrExists) || !strings.Contains(err.Error(), "exist nowhere else") {
 		t.Fatalf("work-1 must not clobber a branch with unmerged work: %v", err)
 	}
-	// A new queue for the same session refuses the dead one's integration branch
-	// unless told to resume it, and reclaims the dead one's tree when it does.
-	if _, err := NewQueue(ctx, fresh, QueueOptions{}); !errors.Is(err, ErrExists) {
-		t.Fatalf("NewQueue over an integration branch with work: %v", err)
+}
+
+// oldIntegration makes what the merge queue of an older release left for m's session: the branch <prefix>/_integration at tip
+// and the queue's detached integration tree, marked as such.
+func oldIntegration(t testing.TB, m *Manager, tip string) *Tree {
+	t.Helper()
+	ctx := tctx(t)
+	if err := m.ensure(ctx); err != nil {
+		t.Fatal(err)
 	}
-	q2, err := NewQueue(ctx, fresh, QueueOptions{Resume: true})
+	branch := m.st.prefix + "/" + integrationName
+	if err := m.st.base.UpdateBranch(ctx, branch, tip, "", "sleipnir: integration branch"); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(m.st.dirReal, integrationName)
+	if err := m.st.base.WorktreeAdd(ctx, gitx.WorktreeAddOptions{Path: dest, Detach: true, Commit: tip}); err != nil {
+		t.Fatal(err)
+	}
+	repo, err := m.st.base.Reopen(ctx, dest)
 	if err != nil {
-		t.Fatalf("NewQueue(Resume): %v", err)
+		t.Fatal(err)
 	}
-	if q2.Tip() == fresh.BaseSHA() {
-		t.Fatal("resume did not pick up the integration tip")
+	mk := marker{Prefix: m.st.prefix, Agent: integrationName, Path: dest, Base: tip, Mode: m.st.mode.String(), Integration: true,
+		Ref: "refs/heads/" + branch, PID: m.st.self.pid, Start: m.st.self.start, BootID: m.st.self.bootID, PIDNS: m.st.self.pidns,
+		Created: m.now().UTC()}
+	if err := writeMarker(repo.GitDir(), mk); err != nil {
+		t.Fatal(err)
 	}
-	patch, err := q2.Finish(ctx)
-	if err != nil || !strings.Contains(patch, "util.go") {
-		t.Fatalf("Finish after resume: %v\n%s", err, patch)
+	return &Tree{Path: dest, Base: tip, Agent: integrationName, Mode: m.st.mode, m: m, repo: repo}
+}
+
+// Commits made with HEAD detached from the tree's branch are on no branch: a Remove that is not forced keeps the tree, as Prune does,
+// instead of deleting the only copy of them.
+func TestRemoveKeepsCommitsMadeOnADetachedHead(t *testing.T) {
+	dir := newRepo(t)
+	m := newManager(t, openRepo(t, dir))
+	tr := mustCreate(t, m, "a1")
+	rawGit(t, tr.Path, "checkout", "-q", "--detach")
+	writeFile(t, filepath.Join(tr.Path, "work.txt"), "precious\n")
+	rawGit(t, tr.Path, "add", "-A")
+	rawGit(t, tr.Path, "commit", "-q", "-m", "detached work")
+	if err := tr.Remove(tctx(t), false); !errors.Is(err, ErrUnmerged) {
+		t.Fatalf("Remove(false) = %v, want ErrUnmerged", err)
+	}
+	if !exists(filepath.Join(tr.Path, "work.txt")) {
+		t.Fatal("the tree holding the only copy of a commit was deleted")
+	}
+	if err := tr.Remove(tctx(t), true); err != nil {
+		t.Fatalf("a forced Remove: %v", err)
+	}
+}
+
+// Reset rewinds the tree's own branch only: with one of the person's branches checked out in the tree, resetting would rewind that
+// branch to Base, so it is refused and the branch keeps its commits.
+func TestResetDoesNotRewindAnotherBranch(t *testing.T) {
+	dir := newRepo(t)
+	rawGit(t, dir, "branch", "feature")
+	m := newManager(t, openRepo(t, dir))
+	tr := mustCreate(t, m, "a1")
+	rawGit(t, tr.Path, "checkout", "-q", "feature")
+	writeFile(t, filepath.Join(tr.Path, "f.txt"), "person's work\n")
+	rawGit(t, tr.Path, "add", "-A")
+	rawGit(t, tr.Path, "commit", "-q", "-m", "feature work")
+	tip := rawGit(t, dir, "rev-parse", "feature")
+	if err := tr.Reset(tctx(t)); err == nil {
+		t.Fatal("Reset with another branch checked out was not refused")
+	}
+	if got := rawGit(t, dir, "rev-parse", "feature"); got != tip {
+		t.Fatalf("feature moved from %s to %s", tip, got)
 	}
 }

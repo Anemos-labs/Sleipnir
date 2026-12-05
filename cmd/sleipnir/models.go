@@ -84,10 +84,11 @@ search (all must appear, any case). Favorites, marked *, come first.
 	fs.Float64Var(&f.MaxOut, "max-price", 0, "only models with an output price of at most this many dollars per million tokens (a ChatGPT plan's model: the API list price of the same model)")
 	minCtx := fs.String("min-context", "", "only models with at least this context window (128k, 1m)")
 	fs.BoolVar(&f.OnlyFavorite, "fav", false, "only favorites")
-	if err := fs.Parse(args); err != nil {
+	words, err := parseInterspersed(fs, args) // the usage puts the words first: `models qwen --tools` is not a search for "--tools"
+	if err != nil {
 		return err
 	}
-	f.Words = fs.Args()
+	f.Words = words
 	if *filter != "" {
 		f.Words = append(f.Words, *filter)
 	}
@@ -386,6 +387,14 @@ func cmdFavorites(w io.Writer, args []string) error {
 		return err
 	}
 	favs := slices.Clone(cfg.Models.Favorites)
+	if len(args) > 0 && args[0] != "list" {
+		// a change is written to the user's own file: it starts from that file's list, not from the project's that replaces it
+		own, _, err := config.Load(config.LoadOpts{NoProject: true})
+		if err != nil {
+			return err
+		}
+		favs = slices.Clone(own.Models.Favorites)
+	}
 	if len(args) == 0 || args[0] == "list" {
 		for _, r := range favs {
 			fmt.Fprintln(w, oneLineSafe(r)) // a project's configuration may list them
@@ -422,7 +431,7 @@ func cmdFavorites(w io.Writer, args []string) error {
 func cmdDefaultModel(w, ew io.Writer, args []string) error {
 	fs := newFlagSet("models default", flag.ContinueOnError)
 	fs.SetOutput(ew)
-	role := fs.String("role", "", "the role whose default to show or keep (manager, backend, judge...); without it, models.default")
+	role := fs.String("role", "", "the role whose default to show or keep (judge, compactor, fallback...); without it, models.default")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

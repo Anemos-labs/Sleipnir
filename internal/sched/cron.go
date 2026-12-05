@@ -17,6 +17,9 @@ import (
 type Cron struct {
 	min, hour, dom, mon, dow uint64 // bit sets
 	domStar, dowStar         bool
+	// fixed is a job at fixed times of day (neither the minute nor the hour field starts with "*"): across a clock change it runs as
+	// cron runs one, once on the night the clocks go back and right after the change when they go forward over its time
+	fixed bool
 }
 
 var shorthand = map[string]string{"@hourly": "0 * * * *", "@daily": "0 0 * * *", "@weekly": "0 0 * * 0"}
@@ -45,6 +48,7 @@ func ParseCron(expr string) (Cron, error) {
 		c.dow = c.dow&^(1<<7) | 1
 	}
 	c.domStar, c.dowStar = f[2][0] == '*', f[4][0] == '*'
+	c.fixed = f[0][0] != '*' && f[1][0] != '*'
 	return c, nil
 }
 
@@ -97,6 +101,40 @@ func (c Cron) dayMatches(t time.Time) bool {
 	return dom && dow
 }
 
+// repeated reports whether the wall-clock minute of t came round once already, earlier the same night: the hour the clocks go back
+// (by an hour, or by half an hour where that is the rule).
+func repeated(t time.Time) bool {
+	for _, d := range []time.Duration{30 * time.Minute, time.Hour} {
+		u := t.Add(-d)
+		if u.Year() == t.Year() && u.YearDay() == t.YearDay() && u.Hour() == t.Hour() && u.Minute() == t.Minute() {
+			return true
+		}
+	}
+	return false
+}
+
+// skippedBetween reports whether the clocks went forward between the instants from and to (to > from) over a minute the expression
+// names: a wall-clock time of that day that never happened.
+func (c Cron) skippedBetween(from, to time.Time) bool {
+	wall := func(t time.Time) time.Time {
+		return time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute(), 0, 0, time.UTC)
+	}
+	wf, wt := wall(from), wall(to)
+	if wt.Sub(wf) <= to.Sub(from) {
+		return false // no wall-clock time went missing
+	}
+	for w := wf.Add(time.Minute); w.Before(wt); w = w.Add(time.Minute) {
+		at := time.Date(w.Year(), w.Month(), w.Day(), w.Hour(), w.Minute(), 0, 0, from.Location())
+		if at.Hour() == w.Hour() && at.Minute() == w.Minute() {
+			continue // it happened: the search passed it because it does not match
+		}
+		if c.mon&(1<<int(w.Month())) != 0 && c.dayMatches(w) && c.hour&(1<<w.Hour()) != 0 && c.min&(1<<w.Minute()) != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Next is the first minute after t that the expression names, in t's location; false when there is none within five years
 // (an expression such as "0 0 31 2 *").
 func (c Cron) Next(t time.Time) (time.Time, bool) {
@@ -117,10 +155,17 @@ func (c Cron) Next(t time.Time) (time.Time, bool) {
 		case c.min&(1<<t.Minute()) == 0:
 			n = t.Add(time.Minute)
 		default:
+			if c.fixed && repeated(t) {
+				n = t.Add(time.Minute) // the second time this wall clock comes round tonight: it ran the first time
+				break
+			}
 			return t, true
 		}
 		if !n.After(t) {
 			n = t.Add(time.Minute)
+		}
+		if c.fixed && c.skippedBetween(t, n) {
+			return n, true // the clocks went forward over one of its times: it runs at once, as cron runs it
 		}
 		t = n
 	}

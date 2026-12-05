@@ -11,14 +11,14 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/rl/traj/trajtest"
 )
 
-// buildLongRun is a manager and five workers, each taking steps steps, with a compaction every sixty.
+// buildLongRun is a root agent and five children, each taking steps steps, with a compaction every sixty.
 func buildLongRun(steps int) *trajtest.Run {
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "m")
-	mgr.User("go")
-	agents := []*trajtest.Agent{mgr}
+	root := b.Agent("main", "worker", "m")
+	root.User("go")
+	agents := []*trajtest.Agent{root}
 	for i := 0; i < 5; i++ {
-		agents = append(agents, b.Spawn("mgr", fmt.Sprintf("w-%d", i), "backend", "m", fmt.Sprintf("T%d", i)))
+		agents = append(agents, b.Spawn("main", fmt.Sprintf("w-%d", i), "worker", "m", fmt.Sprintf("part-%d", i)))
 		agents[len(agents)-1].User("work")
 	}
 	turnID := make([]int, len(agents))

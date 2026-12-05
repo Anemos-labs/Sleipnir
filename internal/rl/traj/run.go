@@ -403,7 +403,7 @@ func (r *Run) Torn() bool { return r.torn }
 func (r *Run) Events() []events.Event { return r.evs }
 
 // WorkspaceRoots lists the directories the run worked in, as its log recorded them: where each session ran (session.start:
-// cwd and root) and every tree a worker was given (workspace.create). Only absolute paths count, each once, in log order.
+// cwd and root) and every tree a child agent was given (workspace.create). Only absolute paths count, each once, in log order.
 // Scoring hands them to the hack detector, which cannot otherwise tell a workspace below a hidden directory of the home
 // (~/.sleipnir-bench/work/ws/...) from the agent writing into the home's dotfiles.
 func (r *Run) WorkspaceRoots() []string {

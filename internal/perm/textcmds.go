@@ -6,7 +6,7 @@ import (
 )
 
 // awk and jq are how models pick fields out of text and JSON (`awk '{print $1}'`, `jq .scripts package.json`), and both were off the
-// read-only allowlist, so a reviewer or a pool member was refused them and a session with no one to ask could not run them. awk can
+// read-only allowlist, so a read-only agent was refused them and a session with no one to ask could not run them. awk can
 // write files (print > "f"), run programs (system, print | "cmd", "cmd" | getline), read any file (getline < f, ARGV rewritten in
 // BEGIN) and dump the environment (ENVIRON); jq can read files named in its options and dump the environment (env, $ENV). The
 // allowlist takes back the shapes that can do none of that, judged from the program text alone and refusing whatever it cannot

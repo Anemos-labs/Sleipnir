@@ -1,11 +1,12 @@
 // Package harness runs RL rollouts through the assembly a person uses
-// (internal/session): one agent or a swarm, the real tools, the real permission
-// engine, the real cache layers and compactors, against a policy endpoint.
+// (internal/session): the agent and the child agents it starts, the real tools,
+// the real permission engine, the real cache layers and compactors, against a
+// policy endpoint.
 //
 // It implements env.Harness. The policy therefore learns the harness it will be
 // deployed in, not a simplified stand-in: the same constitution, the same tool
-// list, the same shared and role layers, the same compaction and mail protocol,
-// and the same refusals from the permission engine.
+// list, the same shared and role layers, the same compaction and delegation, and
+// the same refusals from the permission engine.
 //
 // What differs from an interactive session is only what a rollout needs to be a
 // clean experiment:
@@ -16,6 +17,9 @@
 //   - The agent's commands run in the scrubbed environment the runner prepared
 //     (private HOME, no credentials) and, when the host can isolate, without a
 //     network. The policy's API key lives in this process only.
+//   - Every child agent runs on the policy endpoint: the delegation policy names
+//     no other model, whatever the configuration says. A task's team.agents bounds
+//     the children running at once.
 //   - Nobody answers permission prompts: a request that would ask is refused,
 //     the way an unattended session would refuse it. The default rules let the
 //     agent edit inside its workspace and run the usual build and test tooling.
@@ -40,6 +44,7 @@ import (
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/config"
@@ -47,10 +52,9 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider"
-	"github.com/anemos-labs/sleipnir/internal/rl"
 	"github.com/anemos-labs/sleipnir/internal/rl/env"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // PolicyProvider is the name the policy endpoint has inside a rollout's
@@ -95,6 +99,9 @@ type Harness struct {
 	// ContextTokens is the policy's context window when a task does not set one.
 	// Zero keeps the model table's or the fallback's.
 	ContextTokens int
+	// CatalogDir is where the model lists of endpoints are kept; the policy's window, output limit and prices are read from its
+	// endpoint's. Empty reads none.
+	CatalogDir string
 	// ThreadSoftLimit is the size of an agent's thread, in tokens, at which compaction is
 	// considered (config cache.thread_soft_limit_tokens). Zero keeps the default. A rollout is
 	// short, so whether it is compacted at all is a setting worth comparing.
@@ -124,7 +131,7 @@ func (h *Harness) Run(ctx context.Context, spec env.RunSpec) (env.RunResult, err
 	if err != nil {
 		return env.RunResult{}, env.Infra("policy", err)
 	}
-	// Every model of the rollout, the policy's and the roles', reports its outages to the runner's clock.
+	// Every model of the rollout, the policy's and the service roles', reports its outages to the runner's clock.
 	watch := &outageWatch{clock: spec.Clock}
 	wrap := func(p provider.Provider) provider.Provider {
 		p = watch.wrap(p)
@@ -138,11 +145,8 @@ func (h *Harness) Run(ctx context.Context, spec env.RunSpec) (env.RunResult, err
 	if err != nil {
 		return env.RunResult{}, env.Infra("config", err)
 	}
-	opts, err := h.options(spec, cfg, lim, model)
-	if err != nil {
-		return env.RunResult{}, env.Infra("task", err)
-	}
-	// The roles' models are the policy's too (env routes them to it): they share its pacing and its request budget.
+	opts := h.options(spec, cfg, lim, model)
+	// The service roles' models are the policy's too (env routes them to it): they share its pacing and its request budget.
 	opts.WrapProvider = func(p provider.Provider) provider.Provider { return &budgeted{Provider: wrap(p), l: lim} }
 	sess, err := session.New(ctx, opts)
 	if err != nil {
@@ -164,10 +168,7 @@ func (h *Harness) Run(ctx context.Context, spec env.RunSpec) (env.RunResult, err
 	}
 	// A resumed session has the task in its thread already: it is told to go on.
 	prompt := spec.Task.Prompt
-	switch {
-	case spec.Resume && opts.Swarm:
-		prompt = env.ResumeNoteTeam
-	case spec.Resume:
+	if spec.Resume {
 		prompt = env.ResumeNote
 	}
 	if spec.Resume && spec.CompactFirst {
@@ -240,7 +241,7 @@ func isInfra(err error) bool {
 func isStepLimit(err error) bool { return strings.Contains(err.Error(), "step limit") }
 
 // options translates a RunSpec into session options.
-func (h *Harness) options(spec env.RunSpec, cfg *config.Config, p provider.Provider, model cost.Model) (session.Options, error) {
+func (h *Harness) options(spec env.RunSpec, cfg *config.Config, p provider.Provider, model cost.Model) session.Options {
 	task := spec.Task
 	o := session.Options{
 		Cwd: spec.Workspace, Root: spec.Workspace, Home: homeOf(spec.Env, spec.RunDir),
@@ -254,19 +255,11 @@ func (h *Harness) options(spec env.RunSpec, cfg *config.Config, p provider.Provi
 		FixedSteps:    true, // the step budget is part of the task
 		ContextWindow: firstPositive(spec.Budget.ContextWindow, h.ContextTokens),
 		TrustProject:  !h.IgnoreRepoInstructions,
-		// The task's repository may bring agent definitions; a model one names runs on the policy endpoint, never on a
-		// provider of the operator's configuration with the operator's credential (a "vendor/model" id is taken whole).
-		// With an injected policy client there is no endpoint to name, and the role runs on that client.
-		DefinitionModel: func(m string) string {
-			if h.NewProvider != nil {
-				return ""
-			}
-			if strings.HasPrefix(m, PolicyProvider+"/") {
-				return m
-			}
-			return PolicyProvider + "/" + m
-		},
-		NoWeb: !task.Network, Offline: true,
+		// Child agents run on the policy, never on a provider of the operator's configuration with the operator's
+		// credential: the policy names no other model.
+		Agents:     &tree.Policy{MaxConcurrent: max(task.Team.Agents, 0), Off: spec.NoAgents, Models: spec.AgentModels, Review: spec.Review},
+		RoleModels: spec.RoleModels,
+		NoWeb:      !task.Network, Offline: true, CatalogDir: h.CatalogDir,
 		// A rollout is a closed, reproducible episode: no tool servers, whatever the
 		// task's repository or the user's configuration says.
 		NoMCP:    true,
@@ -301,52 +294,7 @@ func (h *Harness) options(spec env.RunSpec, cfg *config.Config, p provider.Provi
 	} else {
 		o.OutagePatience = -1
 	}
-	if !spec.Single && (spec.Swarm || task.Team.Mode == "swarm") {
-		o.Swarm = true
-		// A team size counts workers (`--swarm N` and `--mode swarm:N` are N workers and a manager, and a composite
-		// task's team is one worker per part).
-		if n := firstPositive(spec.Agents, task.Team.Agents); n > 0 {
-			o.Workers = n
-		}
-		o.RoleModels = spec.RoleModels
-		roles, err := rolesFor(task.Team)
-		if err != nil {
-			return o, err
-		}
-		o.Roles = roles
-		own, err := ownersFor(task.Team, roles)
-		if err != nil {
-			return o, err
-		}
-		if own != nil {
-			o.Owners = own
-		}
-		o.Verify = visibleVerify(task)
-	}
-	return o, nil
-}
-
-// ownersFor compiles the task's team.owns for the swarm (nil when it owns
-// nothing). Every owning role must be one of the team's roles: roles, or every
-// built-in role when roles is nil.
-func ownersFor(t rl.Team, roles swarm.Roles) (*env.Ownership, error) {
-	own, err := env.CompileOwnership(t.Owns)
-	if err != nil || own == nil {
-		return nil, err
-	}
-	if roles == nil {
-		roles = swarm.BuiltinRoles()
-	}
-	for _, r := range own.Roles() {
-		role, ok := roles[r]
-		switch {
-		case !ok:
-			return nil, fmt.Errorf("task team.owns names role %q, which is not in the team (%s)", r, strings.Join(roles.Names(), ", "))
-		case r == "manager" || role.ReadOnly:
-			return nil, fmt.Errorf("task team.owns names role %q, which does not write files", r)
-		}
-	}
-	return own, nil
+	return o
 }
 
 // hostOf is the host of a URL, never its credentials or path.
@@ -433,6 +381,13 @@ func (h *Harness) policy(spec env.RunSpec) (provider.Provider, cost.Model, error
 	cfg := &config.Config{Providers: map[string]config.Provider{PolicyProvider: pc}}
 	p, m, err := session.BuildProvider(cfg, session.ModelRef{Provider: PolicyProvider, Model: spec.Policy.Model},
 		session.ProviderOptions{CaptureTokens: spec.Capture, HTTPClient: h.HTTPClient})
+	if err == nil && h.CatalogDir != "" {
+		// What the endpoint says about the model: without its window and output limit a request asks for 16,000 tokens at most, and the
+		// run of a model that thinks for longer ends with its answers cut off.
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		m = session.EnrichModel(ctx, h.CatalogDir, pc.BaseURL, m)
+		cancel()
+	}
 	var refused *provider.EndpointError
 	if errors.As(err, &refused) {
 		// The refusal names the user's configuration file, which chat and run read; a policy
@@ -533,40 +488,6 @@ func number(v any) (float64, bool) {
 	return f, ok
 }
 
-// rolesFor restricts the swarm to the roles the task names (the manager is
-// always present). An empty list means every built-in role.
-func rolesFor(t rl.Team) (swarm.Roles, error) {
-	if len(t.Roles) == 0 {
-		return nil, nil
-	}
-	all := swarm.BuiltinRoles()
-
-	out := swarm.Roles{}
-	if m, ok := all["manager"]; ok {
-		out["manager"] = m
-	}
-	for _, name := range t.Roles {
-		r, ok := all[name]
-		if !ok {
-			return nil, fmt.Errorf("task names unknown role %q", name)
-		}
-		out[name] = r
-	}
-	return out, nil
-}
-
-// visibleVerify is the command a swarm's harness-owned "done" gate runs. It is
-// the task's verifier command only when that verifier hides nothing: a command
-// that depends on hidden files must not be visible to, or runnable by, the
-// policy. The clean-checkout verification after the episode stays the ground
-// truth either way.
-func visibleVerify(t rl.Task) string {
-	if len(t.Verifier.Hidden) > 0 || t.Verifier.Pass == "json-score" || strings.HasPrefix(t.Verifier.Pass, "regex:") {
-		return ""
-	}
-	return t.Verifier.Cmd
-}
-
 var unsafeID = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 
 // sessionID sanitizes the task ID and combines it with sample and one-based attempt numbers.
@@ -643,7 +564,7 @@ func (l *limited) do(ctx context.Context, p provider.Provider, req *provider.Req
 	return resp, err
 }
 
-// budgeted is another client of the rollout (a role's model), counted against the budget of the policy's client l.
+// budgeted is another client of the rollout (a service role's model), counted against the budget of the policy's client l.
 type budgeted struct {
 	provider.Provider
 	l *limited

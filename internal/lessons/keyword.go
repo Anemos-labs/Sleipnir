@@ -1,7 +1,9 @@
 package lessons
 
 import (
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -18,33 +20,46 @@ const (
 	KeywordMergeSimilarity = 0.8
 )
 
-// stopwords are words that say nothing about what a lesson is about: function words, and the words every task and lesson of a
-// coding agent uses.
-var stopwords = func() map[string]bool {
-	m := map[string]bool{}
-	for _, w := range strings.Fields(`a about above after again against all also always an and any are as at be because been before
+// functionWords are words that say nothing about what a text is about.
+var functionWords = wordSet(`a about above after again against all also always an and any are as at be because been before
 		being below between both but by can could did do does doing done down during each either else even every few for from further
 		had has have having here how if in into is it its itself just less like may might more most much must never no nor not now of
 		off on once one only or other our out over own same should since so some such than that the their them then there these they
 		this those through to too under until up upon use used using very via was we were what when where whether which while who whom
-		why will with within without would yet you your
-		add added adding agent agents build building built change changes check code done ensure file files first fix get goal goals
+		why will with within without would yet you your`)
+
+// stopwords are functionWords and the words every task and lesson of a coding agent uses: in a lesson they tell nothing apart.
+var stopwords = func() map[string]bool {
+	m := wordSet(`add added adding agent agents build building built change changes check code done ensure file files first fix get goal goals
 		keep let lesson lessons make makes making new run runs running see set task tasks test tests tested testing thing things time
-		try work works working write writes writing`) {
+		try work works working write writes writing`)
+	for w := range functionWords {
 		m[w] = true
 	}
 	return m
 }()
 
+// wordSet is the set of the words of s.
+func wordSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
 // terms returns the distinct content words of s: lowercased runs of letters and digits of two runes or more, with a trailing
 // plural or third-person "s" taken off, without stopwords and numbers alone.
-func terms(s string) map[string]bool {
+func terms(s string) map[string]bool { return termsWithout(s, stopwords) }
+
+// termsWithout is terms with the words of stop left out.
+func termsWithout(s string, stop map[string]bool) map[string]bool {
 	out := map[string]bool{}
 	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		if len(w) > 3 && strings.HasSuffix(w, "s") && !strings.HasSuffix(w, "ss") {
 			w = w[:len(w)-1]
 		}
-		if len([]rune(w)) < 2 || stopwords[w] || strings.IndexFunc(w, func(r rune) bool { return !unicode.IsDigit(r) }) < 0 {
+		if len([]rune(w)) < 2 || stop[w] || strings.IndexFunc(w, func(r rune) bool { return !unicode.IsDigit(r) }) < 0 {
 			continue
 		}
 		out[w] = true
@@ -92,7 +107,9 @@ func (ix *keywordIndex) relevance(i int, q map[string]bool) float64 {
 func (ix *keywordIndex) cover(doc, q map[string]bool) float64 {
 	var hit, all float64
 	n := 0
-	for t := range doc {
+	// summed in one order: a float sum taken in map order can differ in its last bits from run to run, and a lesson at the
+	// similarity bound would be listed in one run and not the next
+	for _, t := range slices.Sorted(maps.Keys(doc)) {
 		w := ix.idf[t]
 		all += w
 		if q[t] {

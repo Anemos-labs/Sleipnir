@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Draws the design sketches of the terminal UI (docs/UX.md): HTML files next to this script, rendered to PNG by render.mjs.
-   python3 make_sketches.py && node render.mjs chat.html swarm.html story.html"""
+   python3 make_sketches.py && node render.mjs chat.html"""
 import os, sys
 from sketchlib import *
-import swarm_sketch, story_sketch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INK = {"a": "#d6336c", "b": "#1c7ed6", "c": "#2b8a3e", "d": "#e8590c", "e": "#7048e8"}  # marker colours for the notes
@@ -121,7 +120,3 @@ if __name__ == "__main__":
     want = sys.argv[1:] or ["chat"]
     if "chat" in want or "all" in want:
         write("chat", chat())
-    if "story" in want or "all" in want:
-        write("story", story_sketch.story())
-    if "swarm" in want or "all" in want:
-        write("swarm", swarm_sketch.swarm())

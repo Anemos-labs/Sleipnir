@@ -41,15 +41,15 @@ const (
 
 // Refusals of a run with nobody to ask count together, whatever was asked, among the last repeatWindow calls: a model that is refused and
 // tries another command each time makes no call twice, but every one of them hits the same wall. Five of twenty is told so, once; ten of
-// twenty ends the run. A worker that is refused now and then in a long run of other work never gets there.
+// twenty ends the run. An agent that is refused now and then in a long run of other work never gets there.
 const (
 	refusalNudge = 5
 	refusalStop  = 10
 )
 
 // Refusals by a fixed policy (perm.IsPolicyRefusal: confinement to the agent's tree, a built-in protection, a deny rule, plan mode or a
-// read-only role) count the same way in every run, attended or not: nobody can approve them, so a person being there changes nothing. A
-// manager refused sixteen times in three minutes, each time the same directory spelled another way, was never told to stop, since no
+// read-only role) count the same way in every run, attended or not: nobody can approve them, so a person being there changes nothing. An
+// agent refused sixteen times in three minutes, each time the same directory spelled another way, was never told to stop, since no
 // call was repeated exactly and its run had a person to ask; a reviewer asked to run the program it reviewed tried twenty-eight ways
 // to run it in half an hour. Three of twenty is told so, once per burst; ten of twenty ends the run.
 const policyNudge = 3

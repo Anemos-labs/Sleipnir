@@ -163,3 +163,30 @@ func TestApplyHunkReversesOneHunkOnly(t *testing.T) {
 		t.Fatal("b.txt must be untouched")
 	}
 }
+
+// A path with pattern characters in it (a Next.js route, app/[id]/page.tsx) is the file the hunk applies to: as a --include pattern
+// it would not match itself, and git would skip the patch and say it succeeded.
+func TestApplyHunkToAPathWithPatternCharacters(t *testing.T) {
+	dir := newRepo(t)
+	r := openRepo(t, dir)
+	ctx := ctxT(t)
+	name := "app/[id]/page*.tsx"
+	writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "one\ntwo\nthree\n")
+	rawGit(t, dir, "add", "-A")
+	rawGit(t, dir, "commit", "-q", "-m", "route")
+	writeFile(t, filepath.Join(dir, filepath.FromSlash(name)), "one\nTWO\nthree\n")
+	d, err := r.Diff(ctx, "HEAD", DiffOptions{Paths: []string{name}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(d.Patch, "\n@@ ")
+	if i < 0 {
+		t.Fatalf("no hunk:\n%s", d.Patch)
+	}
+	if err := r.ApplyHunk(ctx, name, d.Patch[i+1:], true); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, filepath.Join(dir, filepath.FromSlash(name))); got != "one\ntwo\nthree\n" {
+		t.Fatalf("the hunk was not reverted: %q", got)
+	}
+}

@@ -1,9 +1,9 @@
 // Package trajtest builds synthetic recorded runs for tests of the RL pipeline.
 //
-// A Run writes events the way internal/agent and internal/swarm write them:
+// A Run writes events the way internal/agent and internal/tree write them:
 // model.request events carry a core.Manifest delta-encoded against the agent's
 // previous main request, responses carry completion and token-trace blobs, and
-// tool, mail, spawn, compaction and outcome events use the production payloads.
+// tool, spawn, agent state, compaction and outcome events use the production payloads.
 // Time is a fake clock, so runs are byte-for-byte reproducible, and the fake
 // tokenizer is consistent by construction (a step's prompt ids start with the
 // previous prompt ids, completion ids and observation ids) unless a test asks
@@ -33,7 +33,6 @@ type Run struct {
 	now     time.Time
 	tick    time.Duration
 	agents  map[string]*Agent
-	mails   int
 	tools   []core.ToolSpec
 	system  string
 	renderV string
@@ -99,7 +98,7 @@ type Agent struct {
 	// Tokens turns token capture on: every response records a token trace.
 	Tokens bool
 	// Hot, when set, is appended (as an ephemeral block) to the last user message
-	// of every main request, like the swarm's board view.
+	// of every main request, like the live block listing an agent's children.
 	Hot string
 }
 
@@ -112,39 +111,25 @@ func (r *Run) Agent(id, role, model string) *Agent {
 	return a
 }
 
-// Spawn registers a worker and emits agent.spawn the way swarm.Spawn does.
-func (r *Run) Spawn(parent, id, role, model, task string) *Agent {
+// Spawn registers a child agent and emits agent.spawn the way the agent tree
+// does (attributed to the child, naming its parent). role is the tag of the
+// child's requests.
+func (r *Run) Spawn(parent, id, role, model, name string) *Agent {
 	a := r.Agent(id, role, model)
-	r.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": id, "role": role, "task": task, "by": parent, "parent": parent, "model": model})
+	r.Emit(id, events.TypeAgentSpawn, map[string]any{"id": id, "parent": parent, "name": name, "work": "code", "model": model, "depth": 1,
+		"isolation": "worktree"})
 	return a
 }
 
-// SpawnRoot registers the manager, which is spawned without a parent.
-func (r *Run) SpawnRoot(id, role, model string) *Agent {
-	a := r.Agent(id, role, model)
-	r.Emit("swarm", events.TypeAgentSpawn, map[string]any{"id": id, "role": role, "model": model})
-	return a
+// State emits agent.state for a child agent the way the agent tree does
+// (queued, running, idle, failed, cancelled, closed).
+func (r *Run) State(a *Agent, state string) {
+	r.Emit(a.ID, events.TypeAgentState, map[string]any{"id": a.ID, "state": state})
 }
 
-// End emits agent.end.
-func (r *Run) End(a *Agent, state string) {
-	r.Emit("swarm", events.TypeAgentEnd, map[string]any{"id": a.ID, "state": state, "evidence": ""})
-}
-
-// Mail sends a message the way the swarm router does (mail.send from the sender,
-// then mail.deliver attributed to the recipient) and returns its id. The text is
-// also queued into the recipient's next user turn by DeliverMail.
-func (r *Run) Mail(from, to, kind, text string) string {
-	r.mails++
-	id := fmt.Sprintf("m%d", r.mails)
-	r.Emit(from, events.TypeMailSend, map[string]any{"id": id, "from": from, "to": to, "kind": kind, "text": text})
-	r.Emit(to, events.TypeMailDeliver, map[string]any{"id": id, "from": from})
-	return id
-}
-
-// EpochCommit emits the swarm's shared-layer epoch.
+// EpochCommit emits a shared-layer epoch.
 func (r *Run) EpochCommit(reason string) {
-	r.Emit("swarm", events.TypeLayerCommit, map[string]any{"scope": "shared-epoch", "reason": reason, "hash": "abc123def456"})
+	r.Emit("", events.TypeLayerCommit, map[string]any{"scope": "shared-epoch", "reason": reason, "hash": "abc123def456"})
 }
 
 // Outcome emits an outcome event.
@@ -206,9 +191,9 @@ type Call struct {
 	NoTokens bool
 	// BadTokens records a token trace that is not internally consistent.
 	BadTokens bool
-	// Mail texts are appended as text blocks to the tool-result turn, as the
-	// swarm delivers mail.
-	Mail []string
+	// Notes are appended as text blocks to the tool-result turn, as a message
+	// for the agent (a child's report, a steer) arrives with its next tool result.
+	Notes []string
 	// Thinking adds a reasoning block before the text; ReasoningWire, when set, is
 	// its provider-native JSON (what the wire replays as reasoning_details).
 	Thinking      string
@@ -321,12 +306,12 @@ func (a *Agent) Step(c Call) string {
 		r.Emit(a.ID, events.TypeToolCall, map[string]any{"id": id, "name": c.Tool, "input": blocks[len(blocks)-1].Input})
 		r.Emit(a.ID, events.TypeToolResult, map[string]any{"id": id, "name": c.Tool, "error": c.IsError, "chars": len(c.Result), "truncated": false, "handle": "", "ms": 5, "meta": c.Meta})
 		res := []core.Block{core.ToolResult(id, c.IsError, core.Text(c.Result))}
-		for _, m := range c.Mail {
+		for _, m := range c.Notes {
 			res = append(res, core.Text(m))
 		}
 		a.push(core.Turn{Role: core.RoleUser, Origin: core.OriginTool, Blocks: res})
 		a.stream = append(a.stream, Tokenize(c.Result)...)
-		for _, m := range c.Mail {
+		for _, m := range c.Notes {
 			a.stream = append(a.stream, Tokenize(m)...)
 		}
 	}

@@ -80,7 +80,7 @@ func (s *service) handleWatch(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	wt := &watch{
-		tab:    wire.TabSummary{ID: watchTab(sid), SID: sid, Name: name, Cwd: sum.Cwd, Headless: true, CreatedAt: s.o.Now().UnixMilli(), Order: 1000 + len(s.watches)},
+		tab:    wire.TabSummary{ID: watchTab(sid), SID: sid, Name: name, Cwd: sum.Cwd, Model: sum.Model, Mode: sum.Mode, Headless: true, CreatedAt: s.o.Now().UnixMilli(), Order: 1000 + len(s.watches)},
 		cancel: cancel, done: make(chan struct{}),
 	}
 	s.watches[sid] = wt

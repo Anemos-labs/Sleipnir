@@ -70,8 +70,8 @@ If a request crosses these lines, say which part you will not do and continue wi
    same flows, side by side, and for a web interface `reverse-engineering-ui`'s `compare.mjs`. A part that was never
    compared has not passed.
 
-When a team is available, split independent questions between workers, each pointed at the ledger and asked to
-return sources, conclusions and gaps.
+When child agents can be started, split independent questions between them (the agent tool, kind of work `research`),
+each pointed at the ledger and asked to report sources, conclusions and gaps.
 
 ## Routes by target
 

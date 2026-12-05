@@ -5,14 +5,12 @@ package main
 // JSON bodies within a cap); a route that raises privilege also asks for its confirmation here.
 
 import (
-	"context"
 	"errors"
 	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -20,6 +18,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/seam"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
@@ -69,8 +68,7 @@ func (h *webHostImpl) routes(srv *web.Server) {
 	srv.HandleFunc("GET /api/sandbox", h.sandboxStatus, web.RouteOpts{})
 	srv.HandleFunc("POST /api/sessions", h.newSession, web.RouteOpts{MaxBody: goalBodyMax})
 	srv.HandleFunc("POST /api/sessions/resume", h.resume, web.RouteOpts{})
-	h.teamsRoutes(srv) // the saved teams (web_teams.go)
-	h.pinRoutes(srv)   // pinning a tab's session (web_pins.go)
+	h.pinRoutes(srv) // pinning a tab's session (web_pins.go)
 	h.tabRoute(srv, "GET /api/sessions/{id}/snapshot", web.RouteOpts{WriteTimeout: snapshotWrite}, func(w http.ResponseWriter, r *http.Request, t *webTab) {
 		snap, err := t.snapshot(r.Context())
 		if err != nil {
@@ -113,23 +111,22 @@ func (h *webHostImpl) routes(srv *web.Server) {
 		ok(w, map[string]any{"ok": true, "line": line})
 	})
 	h.tabRoute(srv, "DELETE /api/sessions/{id}", web.RouteOpts{NoBody: true, WriteTimeout: closeLimit + time.Minute}, func(w http.ResponseWriter, r *http.Request, t *webTab) {
-		h.mu.Lock()
-		last := len(h.tabs) <= 1
-		h.mu.Unlock()
-		if last {
+		i, allowed := h.detachTab(t)
+		switch {
+		case !allowed:
 			writeErr(w, werr(http.StatusConflict, "last", "the last session cannot be closed: start another first"))
+			return
+		case i < 0: // another close of it is under way
+			ok(w, map[string]any{"ok": true})
 			return
 		}
 		if err := t.unpinClosed(); err != nil { // a pinned tab the person closes does not come back
+			h.reattachTab(t, i)
 			writeErr(w, err)
 			return
 		}
-		rep := h.removeTab(t, "closed")
-		body := map[string]any{"ok": true}
-		if rep != nil {
-			body["integration"] = session.Integration{Applied: rep.Applied, Committed: rep.Committed, Branch: rep.Branch, Message: rep.Message, Hint: rep.Hint}
-		}
-		ok(w, body)
+		h.removeTab(t, "closed")
+		ok(w, map[string]any{"ok": true})
 	})
 	h.tabRoute(srv, "POST /api/sessions/{id}/restart", web.RouteOpts{}, func(w http.ResponseWriter, r *http.Request, t *webTab) {
 		var body wire.RestartRequest
@@ -142,6 +139,7 @@ func (h *webHostImpl) routes(srv *web.Server) {
 		}
 		_ = web.WriteJSON(w, http.StatusAccepted, map[string]any{"gen": t.Summary().Gen})
 	})
+	h.rewindRoute(srv)
 
 	// 8. Chat.
 	h.tabRoute(srv, "POST /api/sessions/{id}/messages", web.RouteOpts{MaxBody: maxMessage}, func(w http.ResponseWriter, r *http.Request, t *webTab) {
@@ -522,7 +520,7 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 	if listed {
 		dir = proj.Dir // the listed project's own spelling, the one the server named: the request's is not used past this point
 	}
-	plan, err := planDir(dir, !listed, body.CreateDir, body.GitInit)
+	plan, err := planDir(dir, !listed, body.CreateDir, body.CreateParents, body.GitInit)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -544,17 +542,17 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	team := len(body.Team) > 0 || body.Swarm != nil && *body.Swarm > 0 || body.Swarm == nil && h.d.Workers > 0
-	if body.Isolation == "" && body.Resume == "" && team && h.d.Isolation == "" && !h.configIsolation(dir) {
-		body.Isolation = defaultIsolation(r.Context(), dir, plan.git) // a team in a repository works in trees of its own
+	var agents *tree.Policy
+	if body.Agents != nil {
+		p := treePolicyOf(*body.Agents)
+		if err := p.Validate(); err != nil {
+			writeErr(w, werr(http.StatusBadRequest, "bad_agents", clip(err.Error(), 400)))
+			return
+		}
+		agents = &p
 	}
 	args := argsFor(body.NewSessionRequest)
-	if body.Swarm == nil && len(body.Team) == 0 {
-		args = append(args, "--swarm", strconv.Itoa(h.d.Workers))
-	}
-	if !body.Mailman && h.defaults().Mailman {
-		args = append(args, "--mailman=false") // unchecked against a default of on
-	}
+	args = append(args, h.d.Agents.Flags()...) // sleipnir web's own --agents-* flags, over the policy the page sends
 	if body.Resume != "" {
 		if !session.ValidID(body.Resume) {
 			writeErr(w, werr(http.StatusNotFound, "no_session", "there is no such recorded session"))
@@ -587,23 +585,15 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Model == "" && body.Resume == "" && body.RoleModels["manager"] == "" && h.base.RoleModels["manager"] == "" && h.base.Model == "" && h.base.Provider == nil && noModelFor(h.base.Config, dir, h.base.Home, body.TrustProject) {
+	if body.Model == "" && body.Resume == "" && h.base.Model == "" && h.base.Provider == nil && noModelFor(h.base.Config, dir, h.base.Home, body.TrustProject) {
 		// the session would fail as it starts and leave a tab that can do nothing: say so before one opens
 		writeErr(w, werr(http.StatusUnprocessableEntity, "model", "choose a model: none is configured (sleipnir login stores a provider's key, and the Model list names what it serves)"))
 		return
 	}
-	if body.Resume == "" {
-		// a combination the session would refuse as it starts (commit without worktree isolation, isolation for a single agent, a
-		// folder that is not a repository's root with a commit, a checkout that commit cannot move) is refused now, before a tab opens
-		if err := h.preflightIsolation(r.Context(), f, dir, plan); err != nil {
-			writeErr(w, err)
-			return
-		}
-	}
 	// What the session raises above the server's own command line needs the person's confirmation (web_authorize.go); trusting the
 	// project's files shows them first (409 trust_required with the challenge).
 	p := raised(f, h.serverBaseline(), dir)
-	p.NewDir, p.Create, p.Git = plan.unlisted && !plan.create, plan.create, plan.git
+	p.NewDir, p.Create, p.Parents, p.Git = plan.unlisted && !plan.create, plan.create, plan.parents, plan.git
 	if plan.create {
 		p.Trust = "" // a folder that does not exist yet has no files to trust
 	}
@@ -615,14 +605,15 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	base := h.base
-	if body.Budget != nil && *body.Budget == 0 {
-		base.NoBudget = true // off, said in the request: no cap, not even the one a team has where nobody chose a budget
-	}
-	t, err := h.addTab(strings.TrimSpace(body.Name), dir, base)
+	t, err := h.addTab(strings.TrimSpace(body.Name), dir, h.base)
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if agents != nil {
+		t.mu.Lock()
+		t.agents = agents
+		t.mu.Unlock()
 	}
 	spec := startSpec{args: args, name: strings.TrimSpace(body.Name), goalText: body.GoalText, effort: strings.TrimSpace(body.Effort), note: note,
 		trusted: trusted}
@@ -630,43 +621,6 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 	res := map[string]any{"tab": t.Summary()}
 	h.idemDone(key, true, http.StatusCreated, res)
 	_ = web.WriteJSON(w, http.StatusCreated, res)
-}
-
-// configIsolation reports whether the configuration that a session in dir reads names an isolation (swarm.isolation).
-func (h *webHostImpl) configIsolation(dir string) bool {
-	cfg, report, _ := config.Load(config.LoadOpts{Cwd: dir, Home: h.base.Home, UntrustedProject: true})
-	kind := report.KindOf("swarm.isolation")
-	if cfg == nil || cfg.Swarm.Isolation == "" || kind == "" || kind == "defaults" {
-		return false
-	}
-	// Untrusted repository files cannot turn off the team's worktree fallback.
-	return !((kind == "project" || kind == "local") && cfg.Swarm.IsolationMode() == config.IsolationNone)
-}
-
-// preflightIsolation checks the isolation settings of a new session in dir (session.PreflightIsolation) before it starts: 409
-// isolation with the session's own reason when they cannot work there. A folder the request makes a repository (plan.git) gets one
-// with a first commit on a branch, so only the combination of the settings is checked for it.
-func (h *webHostImpl) preflightIsolation(ctx context.Context, f chatFlags, dir string, plan dirPlan) error {
-	o := f.options()
-	home := h.base.Home
-	if home == "" {
-		home, _ = os.UserHomeDir()
-	}
-	cfg := h.base.Config
-	if cfg == nil {
-		// Isolation is not trust-sensitive; drop dangerous project settings before the trust gate.
-		loaded, _, err := config.Load(config.LoadOpts{Cwd: dir, Home: home, UntrustedProject: true})
-		if err != nil {
-			return werr(http.StatusConflict, "isolation", clip(err.Error(), 400))
-		}
-		cfg = loaded
-	}
-	err := session.PreflightIsolation(ctx, session.IsolationPreflight{Cwd: dir, Home: home, Swarm: o.Swarm, Isolation: o.Isolation, ConfigIsolation: cfg.Swarm.IsolationMode(),
-		Commit: o.Commit, NewRepo: plan.git})
-	if err != nil {
-		return werr(http.StatusConflict, "isolation", clip(err.Error(), 400))
-	}
-	return nil
 }
 
 // resumeRequest is the body of POST /api/sessions/resume: wire.ResumeRequest and the page's idempotency key.
@@ -763,15 +717,6 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 	}
 	d := h.d
 	d.Cwd = cwd
-	// What the session last ran with comes back with it: its verify command (raised below, and confirmed, when the server's own flags
-	// do not run it) and its team as its last start left it.
-	last := session.LatestStart(dir)
-	if last.Verify != "" {
-		d.Verify = last.Verify
-	}
-	if len(last.Team) > 0 {
-		d.Team, d.Workers = last.Team, len(last.Team) // the team's size is its slots, whatever size the server's own flags give
-	}
 	args := chatArgsOf(d, sid)
 	f, err := parseChatFlags(args)
 	if err != nil {
@@ -795,10 +740,11 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 	_ = web.WriteJSON(w, http.StatusCreated, res)
 }
 
-// serverBaseline is what the server's own command line grants a session: its mode, its allow rules, its verify command, and trust
-// in --cwd's files when --trust-project was given.
+// serverBaseline is what the server's own command line grants a session: its mode (without --mode, the default mode of the person's
+// configuration, which Settings › Defaults keeps behind a confirmation of its own), its allow rules, and trust in --cwd's files when
+// --trust-project was given.
 func (h *webHostImpl) serverBaseline() baseline {
-	base := baselineOfFlags(chatFlags{mode: h.d.Mode, verify: h.d.Verify, allow: h.d.Allow}, cleanDir(h.d.Cwd))
+	base := baselineOfFlags(chatFlags{mode: h.savedMode(), allow: h.d.Allow}, cleanDir(h.d.Cwd))
 	base.trusted = h.d.TrustProject
 	return base
 }
@@ -826,6 +772,9 @@ func (h *webHostImpl) checkModel(ref string) error {
 	if len(ref) > 300 {
 		return werr(http.StatusUnprocessableEntity, "model", "the model name is too long")
 	}
+	if h.fixture != nil {
+		return nil // the fixture runs every session on its own mock provider, whatever model is named
+	}
 	for _, t := range h.tabList() {
 		if s := t.session(); s != nil {
 			if _, err := s.CheckModel(ref); err != nil {
@@ -848,4 +797,17 @@ func (t *webTab) noteTestsPreset() {
 			}
 		}
 	}
+}
+
+// savedMode is the permission mode a new session of the page starts in: sleipnir web's --mode, else permissions.mode of the
+// configuration (a project's own only once trusted, as config.Load reads it), else "".
+func (h *webHostImpl) savedMode() string {
+	if h.d.Mode != "" {
+		return h.d.Mode
+	}
+	cfg, _, err := config.Load(config.LoadOpts{Cwd: h.d.Cwd, UntrustedProject: true})
+	if err != nil || cfg == nil {
+		return ""
+	}
+	return cfg.Permissions.Mode
 }

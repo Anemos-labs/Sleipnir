@@ -11,7 +11,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 )
 
-// TestBuiltinCasesFitTheBuild plays every shipped case on its base prompt: its turns' calls are ones the harness accepts, and
+// TestBuiltinCasesFitTheBuild plays every shipped case (the suite may be empty) on its base prompt: its turns' calls are ones the harness accepts, and
 // its rules name tools of the prompt and arguments of their schemas, so a renamed tool or argument fails here, not as a
 // pass rate that quietly holds.
 func TestBuiltinCasesFitTheBuild(t *testing.T) {
@@ -19,23 +19,17 @@ func TestBuiltinCasesFitTheBuild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cs) < 8 {
-		t.Fatalf("%d builtin cases", len(cs))
-	}
-	bases := map[string]*core.Prompt{}
+	var base *core.Prompt
 	for _, c := range cs {
 		if c.Source == "" || c.Failure == "" {
 			t.Errorf("%s: say where the failure was seen and what it was", c.ID)
 		}
-		k := baseKey(c)
-		if bases[k] == nil {
-			b, err := Base(context.Background(), roleOf(c), c.Team)
-			if err != nil {
+		if base == nil && c.Prompt == nil {
+			if base, err = Base(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			bases[k] = b
 		}
-		p, err := Build(bases[k], c, Variant{Name: Current})
+		p, err := Build(base, c, Variant{Name: Current})
 		if err != nil {
 			t.Errorf("%s: %v", c.ID, err)
 			continue
@@ -56,8 +50,8 @@ func TestBuiltinCasesFitTheBuild(t *testing.T) {
 		if c.Goal != "" && !promptHas(p, c.Goal) {
 			t.Errorf("%s: the goal is not in the prompt", c.ID)
 		}
-		if c.Board != "" && !promptHas(p, c.Board) {
-			t.Errorf("%s: the board is not in the prompt", c.ID)
+		if c.Live != "" && !promptHas(p, c.Live) {
+			t.Errorf("%s: the live view is not in the prompt", c.ID)
 		}
 		for _, r := range append(append(append([]Rule{}, c.Expect.Any...), c.Expect.All...), c.Expect.None...) {
 			tl, ok := tools[r.Tool]

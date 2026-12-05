@@ -448,8 +448,8 @@ func TestVerifierReferenceParsing(t *testing.T) {
 
 func TestRoleHelpers(t *testing.T) {
 	for in, want := range map[string]string{
-		"worker": "worker", "backend": "worker", "": "worker", "Manager": "manager", "orchestrator": "manager", "lead": "manager",
-		"reviewer": "reviewer", "compactor": "compactor", "mailman": "mailman", "mail": "mailman", " manager ": "manager",
+		"worker": "worker", "backend": "worker", "": "worker", "readonly": "worker", "manager": "worker",
+		"reviewer": "reviewer", " Reviewer ": "reviewer", "compactor": "compactor",
 	} {
 		if got := RoleClass(in); got != want {
 			t.Errorf("RoleClass(%q) = %q, want %q", in, got, want)
@@ -462,7 +462,6 @@ func TestRoleHelpers(t *testing.T) {
 	}{
 		{rl.Step{Kind: rl.KindMain}, "worker"},
 		{rl.Step{Kind: rl.KindCompactor}, "compactor"},
-		{rl.Step{Kind: rl.KindMailman}, "mailman"},
 		{rl.Step{Kind: rl.KindMain, Role: "reviewer"}, "reviewer"},
 		{rl.Step{Kind: rl.KindCompactor, Role: "worker"}, "worker"},
 		{rl.Step{Kind: rl.KindRecon}, "worker"},

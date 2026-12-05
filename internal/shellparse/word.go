@@ -204,6 +204,20 @@ func (l *lexer) dollar(w *wbuf, nested *[]Simple, dq bool) {
 		return
 	}
 	n := l.src[i+1]
+	if n == '\\' && i+2 < l.end && l.src[i+2] == '\n' {
+		// bash removes a line continuation before it reads the expansion: "$\<newline>(cmd)" is $(cmd), "$\<newline>{x}" is ${x}.
+		// Nobody writes that but to hide what it expands, so the input is not taken as parsed. Anything else after it ($"..."
+		// is a string) is the literal $ it was taken for.
+		j := i + 1
+		for j+1 < l.end && l.src[j] == '\\' && l.src[j+1] == '\n' {
+			j += 2
+		}
+		if j < l.end && (l.src[j] == '(' || l.src[j] == '{') {
+			l.st.hide("a line continuation right after $")
+			l.pos = l.end
+			return
+		}
+	}
 	switch {
 	case n == '(':
 		if i+2 < l.end && l.src[i+2] == '(' && l.arith(w, nested) {

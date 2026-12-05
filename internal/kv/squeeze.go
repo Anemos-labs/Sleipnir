@@ -35,7 +35,9 @@ func squeeze(out []core.Turn, target int, est core.Estimator, pol ApplyPolicy, z
 			if b.Kind != core.BlockToolResult {
 				continue
 			}
-			if tok := z.Block(b); tok >= pol.SqueezeMinTokens && !isMasked(b) && b.PlainText() != "" {
+			// an excerpt shortens the text and nothing else, so a result qualifies by its text: an image with a caption is not
+			// "big" for the image's price, and excerpting it would save nothing
+			if tok := z.Block(b); est.Tokens(b.PlainText()) >= pol.SqueezeMinTokens && !isMasked(b) {
 				cs = append(cs, cand{ti, bi, idx, tok})
 			}
 			idx++
@@ -60,8 +62,9 @@ func squeeze(out []core.Turn, target int, est core.Estimator, pol ApplyPolicy, z
 	return out
 }
 
-// excerptBlock replaces a tool result by its head and tail around a marker that says how
-// much is missing and how to get it back.
+// excerptBlock replaces a tool result's text by its head and tail around a marker that says how
+// much is missing and how to get it back. Its images stay: recall returns text only, so an
+// image dropped here could not be had back.
 func excerptBlock(b core.Block, turn core.TurnID, idx int, label string, keep int, est core.Estimator) core.Block {
 	if label == "" {
 		label = "tool result"
@@ -71,7 +74,13 @@ func excerptBlock(b core.Block, turn core.TurnID, idx int, label string, keep in
 	all, shown := est.Tokens(text), est.Tokens(head)+est.Tokens(tail)
 	body := fmt.Sprintf("%s: %s · ~%d of ~%d tokens shown · full result: recall t%d.%d⟧\n%s\n… [~%d tokens elided] …\n%s",
 		excerptPrefix, label, shown, all, turn, idx, head, max(all-shown, 0), tail)
-	return core.Block{Kind: core.BlockToolResult, ToolID: b.ToolID, IsError: b.IsError, Result: []core.Block{core.Text(body)}}
+	result := []core.Block{core.Text(body)}
+	for _, c := range b.Result {
+		if c.Kind == core.BlockImage {
+			result = append(result, c)
+		}
+	}
+	return core.Block{Kind: core.BlockToolResult, ToolID: b.ToolID, IsError: b.IsError, Result: result}
 }
 
 // SqueezeOnly is the emergency compaction for a thread that has nothing older to fold

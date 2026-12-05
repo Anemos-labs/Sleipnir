@@ -1,7 +1,7 @@
 #!/bin/sh
 # The recordings of docs/media, made from recorded sessions and nothing else.
 #
-#   scripts/record-demo.sh               draw docs/media/*.svg (and the PNG stills, when Chromium is there): the swarm's from
+#   scripts/record-demo.sh               draw docs/media/*.svg (and the PNG stills, when Chromium is there): the agent tree's from
 #                                        docs/media/showcase/events.jsonl, the chat's from docs/media/chat/transcript.jsonl,
 #                                        as docs/media/gallery.json lists them
 #   scripts/record-demo.sh --new-session run the shop demo (about 20 seconds, no key, no network), keep its event log as
@@ -15,8 +15,8 @@
 #   --bin PATH                           use an existing binary (or set SLEIPNIR=PATH)
 #
 # The pictures are the program's own screens, drawn by `sleipnir replay --gallery` and nothing else: nothing is typed, edited or
-# photographed, so a change to a screen or to a widget shows up here as a diff to read and commit. The swarm is drawn from the
-# events of a session, a scripted team against a mock endpoint (`sleipnir demo --scenario shop`). The chat is the chat program
+# photographed, so a change to a screen or to a widget shows up here as a diff to read and commit. The agent tree is drawn from
+# the events of a session, a scripted main agent and its children against a mock endpoint (`sleipnir demo --scenario shop`). The chat is the chat program
 # itself, run on a virtual clock and a terminal emulator, and given what a recorded session gave it (`sleipnir chat-record`: the keys,
 # what the session said, its events); the screens are the same on every run. In both the harness around the model is real, the model
 # is a script, and the README says so.

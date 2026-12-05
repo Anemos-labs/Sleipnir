@@ -1,20 +1,17 @@
 package web
 
 import (
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 )
 
-// The shipped page is wired to the live API: the sample data of the reference page (internal/web/uidev/mock), its simulation and its
-// test hooks stay under internal/web/uidev (outside the embed) and must not be reachable from index.html. These tests fail when one
-// of those files is embedded again, when index.html loads one, when a shipped script touches the sample pack or the simulation, or
-// when a sentence of the sample data shows up in a shipped file.
+// The shipped page is wired to the live API: the test hooks of the node tests stay under internal/web/uidev (outside the embed), and no
+// file of a page made of sample data or a simulation (the retired reference page) may come back into it. This test fails when one of
+// those files is embedded, when index.html loads one, or when a shipped script touches a sample pack, a simulation or the test hooks.
 
-// mockOnly are the files of the reference page that only exist for its simulation and sample data.
+// mockOnly are the files of a page made of sample data and a simulation, and the test hooks: none of them is shipped.
 var mockOnly = []string{"data.js", "outputs.js", "cli-spec.js", "10-fixtures.js", "11-data-adapter.js", "40-scripts.js", "95-kit.js", "zz-test-hooks.js", "hooks-real.js"}
 
 func TestSampleDataAndTheSimulationAreNotShipped(t *testing.T) {
@@ -60,78 +57,5 @@ func TestSampleDataAndTheSimulationAreNotShipped(t *testing.T) {
 		if loc := reach.FindStringIndex(src); loc != nil {
 			t.Errorf("%s:%d reaches the sample pack, the simulation or the test hooks: %q", name, strings.Count(src[:loc[0]], "\n")+1, src[loc[0]:loc[1]])
 		}
-	}
-}
-
-// literals returns the string literals of at least n characters in a JavaScript source (quotes of the three kinds, escapes kept).
-func literals(src string, n int) []string {
-	var out []string
-	for _, re := range []*regexp.Regexp{regexp.MustCompile(`'((?:[^'\\\n]|\\.)*)'`), regexp.MustCompile(`"((?:[^"\\\n]|\\.)*)"`), regexp.MustCompile("`((?:[^`\\\\]|\\\\.)*)`")} {
-		for _, m := range re.FindAllStringSubmatch(src, -1) {
-			if s := strings.TrimSpace(m[1]); len(s) >= n && !strings.ContainsAny(s, "<>{}") {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
-}
-
-func TestNoSentenceOfTheSampleDataIsShipped(t *testing.T) {
-	dir := filepath.Join("uidev", "mock", "js")
-	if _, err := os.Stat(dir); err != nil {
-		t.Skip("internal/web/uidev/mock/js is not part of this checkout")
-	}
-	read := func(p string) string {
-		b, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	sample := map[string]bool{}
-	for _, f := range []string{"10-fixtures.js", "40-scripts.js", "data.js", "outputs.js"} {
-		for _, s := range literals(read(filepath.Join(dir, f)), 20) {
-			sample[s] = true
-		}
-	}
-	// The UI's own copy: what the modules of the reference page that the UI keeps and its shell markup already said (any text of
-	// them), and the four tables 11-data-live.js keeps as the page's copy (the modes, the built-in roles, the layer notes and the keys
-	// list).
-	var own strings.Builder
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pack := map[string]bool{"10-fixtures.js": true, "40-scripts.js": true, "data.js": true, "outputs.js": true, "cli-spec.js": true, "11-data-adapter.js": true, "95-kit.js": true, "zz-test-hooks.js": true}
-	for _, e := range entries {
-		if !pack[e.Name()] {
-			own.WriteString(read(filepath.Join(dir, e.Name())))
-		}
-	}
-	own.WriteString(read(filepath.Join("uidev", "mock", "index-mock.html")))
-	files := embeddedFiles(t)
-	live := files["js/11-data-live.js"]
-	for _, table := range []string{"MODES", "ROLES", "LAYERS", "SHORTCUTS"} {
-		m := regexp.MustCompile(`(?s)const ` + table + ` = [\[{](.*?)\n  [\]}];`).FindStringSubmatch(live)
-		if m == nil {
-			t.Fatalf("11-data-live.js has no %s table", table)
-		}
-		own.WriteString(m[1])
-	}
-	ownText := own.String()
-	n := 0
-	for s := range sample {
-		if strings.Contains(ownText, s) {
-			continue
-		}
-		n++
-		for name, src := range files {
-			if strings.Contains(src, s) {
-				t.Errorf("%s ships a sentence of the sample data: %.80q", name, s)
-			}
-		}
-	}
-	if n < 100 {
-		t.Fatalf("only %d sample sentences to look for: the scan is not looking at the sample data", n)
 	}
 }

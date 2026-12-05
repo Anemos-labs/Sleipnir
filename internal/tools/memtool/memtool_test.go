@@ -342,7 +342,7 @@ func TestProjectScopeRefusalSaysWhyAndWhatToDo(t *testing.T) {
 		t.Error("a refused project note was saved to the user's notes")
 	}
 	r = run(t, NewScoped(user, ""), &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "x"})
-	if !r.IsError || !strings.Contains(r.Text, "no project, or the project is not trusted") {
+	if !r.IsError || !strings.Contains(r.Text, "it has no project") {
 		t.Fatalf("generic refusal = %+v", r)
 	}
 }

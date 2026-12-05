@@ -348,8 +348,8 @@ func (s *streamState) messageStart(e sseEvent) error {
 		s.ttfb = time.Since(s.start)
 		s.res.id, s.res.model = provider.SanitizeText(m.ID, 256), provider.SanitizeText(m.Model, 256)
 		// EvStart marks the API beginning to respond, which is the moment cache
-		// entries written by this request become readable: the swarm's warm gate
-		// releases the followers on it.
+		// entries written by this request become readable: the start of the
+		// reply, which the caller's events record.
 		s.on(provider.Event{Kind: provider.EvStart, RequestID: s.res.id, Elapsed: s.ttfb})
 	}
 	s.ext = append(s.ext, m.extras)

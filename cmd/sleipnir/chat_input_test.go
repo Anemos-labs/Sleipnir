@@ -308,7 +308,7 @@ func TestLinesTypedAheadStayInOrder(t *testing.T) {
 }
 
 // A read that is cancelled has taken nothing: the next line goes to the next read, whichever
-// kind either is. (The turn's Ctrl-C cancels a question; a swarm's workers can ask while the
+// kind either is. (The turn's Ctrl-C cancels a question; child agents can ask while the
 // prompt waits.)
 func TestCancelledReadsTakeNothing(t *testing.T) {
 	for _, first := range []string{"goal", "question"} {

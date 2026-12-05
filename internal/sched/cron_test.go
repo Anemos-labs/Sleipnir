@@ -1,6 +1,7 @@
 package sched
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -48,5 +49,42 @@ func TestCronRefusesWhatItCannotRead(t *testing.T) {
 		if _, err := ParseCron(bad); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// Across a clock change a job at fixed times runs as cron runs it: once on the night the clocks go back, and right after the change on
+// the night they go forward over its time. A job on every hour keeps running every hour as the clock reads it.
+func TestAJobAtAFixedTimeRunsOnceAcrossAClockChange(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	daily, _ := ParseCron("30 1 * * *")
+	first, _ := daily.Next(time.Date(2026, 11, 1, 0, 0, 0, 0, ny)) // 02:00 EDT becomes 01:00 EST that night
+	second, _ := daily.Next(first)
+	if want := time.Date(2026, 11, 2, 1, 30, 0, 0, ny); !second.Equal(want) {
+		t.Errorf("fall back: %v then %v, want the next run at %v", first, second, want)
+	}
+	early, _ := ParseCron("30 2 * * *")
+	got, _ := early.Next(time.Date(2026, 3, 8, 0, 0, 0, 0, ny)) // 02:00 EST becomes 03:00 EDT: 02:30 never happens
+	if want := time.Date(2026, 3, 8, 3, 0, 0, 0, ny); !got.Equal(want) {
+		t.Errorf("spring forward: next %v, want %v (right after the change)", got, want)
+	}
+	if after, _ := early.Next(got); !after.Equal(time.Date(2026, 3, 9, 2, 30, 0, 0, ny)) {
+		t.Errorf("the day after: %v", after)
+	}
+	hourly, _ := ParseCron("0 * * * *")
+	h := time.Date(2026, 11, 1, 0, 30, 0, 0, ny)
+	var runs []string
+	for i := 0; i < 4; i++ {
+		h, _ = hourly.Next(h)
+		runs = append(runs, h.Format("15:04 MST"))
+	}
+	if fmt.Sprint(runs) != "[01:00 EDT 01:00 EST 02:00 EST 03:00 EST]" {
+		t.Errorf("hourly across fall back: %v", runs)
+	}
+	quarter, _ := ParseCron("*/15 * * * *")
+	if q, _ := quarter.Next(time.Date(2026, 3, 8, 1, 50, 0, 0, ny)); !q.Equal(time.Date(2026, 3, 8, 3, 0, 0, 0, ny)) {
+		t.Errorf("every 15 minutes across spring forward: %v", q)
 	}
 }

@@ -18,6 +18,9 @@ import (
 // JobTimeout bounds one run: a stuck run must not hold the daemon, and so every job after it, for ever.
 const JobTimeout = time.Hour
 
+// errNotDue is a job that stopped being due between the listing of a pass and its start.
+var errNotDue = errors.New("no longer due")
+
 // Tick starts every job that is due at now, one after another, recording each start before the run so that a crash cannot start it
 // twice, and how it ended after. A job with a change check (Job.Check) runs only when the check printed something new; otherwise its
 // slot is recorded as "no change" (or "check failed: ...") and nothing is launched. launch runs one job and says how it ended (an exit text, and the log file it wrote); logw receives
@@ -27,11 +30,24 @@ func Tick(ctx context.Context, st Store, now time.Time, launch func(context.Cont
 	if err != nil {
 		return err
 	}
-	for _, j := range Due(jobs, now) {
+	for _, listed := range Due(jobs, now) {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if err := record(st, j.ID, func(x *Job) { x.LastRun, x.LastExit = now, "running" }); err != nil {
+		// the list is as it was when the pass began, and a run before this one can take an hour: the job is claimed as it is in the
+		// file now. One paused, removed or started elsewhere since (Run now on the page, another daemon) is not started, and an
+		// edited one runs with what it says now.
+		j, err := st.update(listed.ID, func(x *Job) error {
+			if len(Due([]Job{*x}, now)) == 0 {
+				return errNotDue
+			}
+			x.LastRun, x.LastExit = now, "running"
+			return nil
+		})
+		if errors.Is(err, ErrNoJob) || errors.Is(err, errNotDue) {
+			continue
+		}
+		if err != nil {
 			return err
 		}
 		run, sum, skipped := gate(ctx, j)
@@ -52,7 +68,10 @@ func Tick(ctx context.Context, st Store, now time.Time, launch func(context.Cont
 				x.CheckSum = sum
 			}
 		}); err != nil {
-			return err
+			// the run is over whatever the file says: the jobs after it still start, and a "running" left in the file goes stale
+			// (Due) once no run could still be going
+			fmt.Fprintf(logw, "sleipnir daemon: %s ended: %s (not recorded: %v)\n", j.ID, exit, err)
+			continue
 		}
 		fmt.Fprintf(logw, "sleipnir daemon: %s ended: %s\n", j.ID, exit)
 	}
@@ -82,10 +101,11 @@ func JobEnv(env []string) []string {
 	return env
 }
 
-// Args is the argument list of a job's run, after the program's name: a quiet headless `run` with the job's model, directory, mode
-// and budget, and the goal after "--".
+// Args is the argument list of a job's run, after the program's name: a headless `run` with the job's model, directory, mode, git
+// mode, sandbox and budget, and the goal after "--". A job with no git mode runs with the configuration's. It is not --quiet: the
+// run's log keeps what it did (each tool call), its answer, and the closing line with its cost and the session it can be resumed from.
 func Args(j Job) []string {
-	args := []string{"run", "--quiet"}
+	args := []string{"run"}
 	if j.Model != "" {
 		args = append(args, "--model", j.Model)
 	}
@@ -99,6 +119,15 @@ func Args(j Job) []string {
 		mode = "default"
 	}
 	args = append(args, "--mode", mode)
+	if j.Git != "" {
+		args = append(args, "--git", j.Git)
+	}
+	if j.Sandbox != "" {
+		args = append(args, "--sandbox", j.Sandbox)
+		if j.SandboxNetwork {
+			args = append(args, "--sandbox-network")
+		}
+	}
 	if j.BudgetUSD > 0 {
 		args = append(args, "--budget-usd", fmt.Sprint(j.BudgetUSD))
 	}

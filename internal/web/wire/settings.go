@@ -26,7 +26,11 @@ type ModelsView struct {
 	Favs   []string   `json:"favs"`
 	Errors []string   `json:"errors,omitempty"`
 	// Suggested is the model a picker starts on when nothing chose one (its provider's suggested_model), "" when no listed model is.
-	Suggested  string            `json:"suggested,omitempty"`
+	Suggested string `json:"suggested,omitempty"`
+	// Roles are the session's service roles (compactor, judge, fallback, embedder, reranker, vision: models that serve the session
+	// rather than an agent), RoleOrder their names in the order the page lists them, and RoleModels the model of each in the tab's
+	// session (or the configuration's, with no tab), with "default" for the session's own model. The models child agents may run on
+	// are the delegation policy's (AgentsView).
 	Roles      []RoleInfo        `json:"roles"`
 	RoleOrder  []string          `json:"roleOrder"`
 	RoleModels map[string]string `json:"roleModels"`
@@ -35,11 +39,14 @@ type ModelsView struct {
 	Embedders []string `json:"embedders"`
 	Efforts   []string `json:"efforts"`
 	FetchedAt int64    `json:"fetchedAt"`
-	// Saved are the default models a new session reads, by role ("default" for models.default, then the manager and each role of
+	// Saved are the default models a new session reads, by role ("default" for models.default, then each service role of
 	// RoleOrder), each with the file or variable it comes from. A model chosen for a running session is not among them.
 	Saved map[string]SavedModel `json:"saved"`
 	// SaveFile is the file a default chosen on the page is kept in: the user's own configuration, as the page shows paths.
 	SaveFile string `json:"saveFile"`
+	// MemorySemantic is memory.semantic as a new session reads it (roles, provider or off): whether the embedder and reranker
+	// search memory, and whether the provider's catalogue fills a role left unset.
+	MemorySemantic string `json:"memorySemantic"`
 }
 
 // SavedModel is the default model of a role as the configuration holds it, and where it comes from.
@@ -54,8 +61,8 @@ type SavedModel struct {
 	Layer string `json:"layer,omitempty"`
 }
 
-// DefaultRequest keeps Ref as the default model of Role in the user's configuration: "" (or "default", "manager") is models.default,
-// any other role models.roles.ROLE.
+// DefaultRequest keeps Ref as the default model of Role in the user's configuration: "" (or "default") is models.default, a service
+// role models.roles.ROLE.
 type DefaultRequest struct {
 	Ref  string `json:"ref"`
 	Role string `json:"role,omitempty"`
@@ -73,11 +80,9 @@ type DefaultReply struct {
 	Note string `json:"note,omitempty"`
 }
 
-// RoleInfo is a role of the swarm: its name, short code, whether it is read-only, and what it is for.
+// RoleInfo is a service role: its name and what it is for.
 type RoleInfo struct {
 	Name string `json:"name"`
-	Code string `json:"code"`
-	RO   bool   `json:"ro"`
 	Desc string `json:"desc"`
 }
 
@@ -247,22 +252,46 @@ type PermMode struct {
 	Text   string `json:"text"`
 }
 
-// PermissionsView is the Permissions page: modes, the order rules are judged in, the manager's rule, the tests preset and the
-// rules in force grouped by effect, each with its origin.
+// PermissionsView is the Permissions page: modes, the order rules are judged in, the tests preset and the rules in force grouped by
+// effect, each with its origin. Children is how child agents' permissions relate to the session's.
 type PermissionsView struct {
-	Mode          string            `json:"mode"`
-	Modes         []PermMode        `json:"modes"`
-	Order         []string          `json:"order"`
-	ManagerWrites ManagerWrites     `json:"managerWrites"`
-	TestsPreset   TestsPreset       `json:"testsPreset"`
-	Rules         map[string][]Rule `json:"rules"`
-	Session       []Rule            `json:"session"`
+	Mode        string            `json:"mode"`
+	Modes       []PermMode        `json:"modes"`
+	Order       []string          `json:"order"`
+	Children    string            `json:"children"`
+	TestsPreset TestsPreset       `json:"testsPreset"`
+	Rules       map[string][]Rule `json:"rules"`
+	Session     []Rule            `json:"session"`
+	// Git is the git mode the session runs with (local, fork, github); GitSaved the one a new session reads (the configuration's
+	// permissions.git, else local) and GitFile the file or layer that sets it ("" when nothing does).
+	Git      string `json:"git"`
+	GitSaved string `json:"gitSaved"`
+	GitFile  string `json:"gitFile,omitempty"`
+	// ModeSaved is the permission mode a new session starts in (the configuration's permissions.mode, else default) and ModeFile
+	// the file or layer that sets it ("" when nothing does).
+	ModeSaved string `json:"modeSaved"`
+	ModeFile  string `json:"modeFile,omitempty"`
 }
 
-// ManagerWrites describes the manager's authority under session permissions.
-type ManagerWrites struct {
-	Text string `json:"text"`
-	Note string `json:"note"`
+// GitSave is the body of POST /api/permissions/git: the git mode to keep as permissions.git in the user's configuration.
+type GitSave struct {
+	Mode string `json:"mode"`
+}
+
+// ModeSave is the body of POST /api/permissions/mode: the permission mode a new session starts in, kept as permissions.mode in the
+// user's configuration: default, accept-edits, plan, or, confirmed (mode.default:<mode>), bypass or yolo.
+type ModeSave struct {
+	Mode string `json:"mode"`
+}
+
+// GitSaved is the answer of POST /api/permissions/git and of POST /api/permissions/mode: the file written, the mode a new session
+// now reads and, when a layer above the user's file still sets another, a sentence that says so.
+type GitSaved struct {
+	OK    bool   `json:"ok"`
+	File  string `json:"file"`
+	Saved string `json:"saved"`
+	Over  string `json:"over,omitempty"`
+	Note  string `json:"note,omitempty"`
 }
 
 // TestsPreset is the tests preset.
@@ -324,6 +353,11 @@ type ScheduleJob struct {
 	Next      string  `json:"next"`
 	Paused    bool    `json:"paused,omitempty"`
 	Check     string  `json:"check,omitempty"` // the change check run before each due run (sched.Job.Check)
+	// Git is the git mode of the runs ("" is the configuration's); Sandbox the container their commands run in ("" none), with
+	// the network when SandboxNetwork is set.
+	Git            string `json:"git,omitempty"`
+	Sandbox        string `json:"sandbox,omitempty"`
+	SandboxNetwork bool   `json:"sandboxNetwork,omitempty"`
 }
 
 // DaemonState is the schedule daemon: running here, running elsewhere (another process holds the lock), or stopped.
@@ -332,7 +366,7 @@ type DaemonState struct {
 	Once    bool   `json:"once,omitempty"` // a single pass (--once), not the loop
 	Owner   string `json:"owner"`
 	PID     int    `json:"pid,omitempty"`
-	Every   string `json:"every"`
+	Every   string `json:"every"` // how often it looks for due jobs; empty when another process runs it, whose interval is not known
 	Timeout string `json:"timeout"`
 	Line    string `json:"line"`
 }
@@ -352,15 +386,19 @@ type ScheduleView struct {
 	Logs   []JobLog      `json:"logs"`
 }
 
-// JobRequest adds or edits a job (bypass and yolo are refused).
+// JobRequest adds or edits a job (bypass and yolo are refused). Git, Sandbox and SandboxNetwork left out are none for a new job
+// (the configuration's git mode, no sandbox) and the job's own for an edit.
 type JobRequest struct {
-	Cron      string  `json:"cron"`
-	Goal      string  `json:"goal"`
-	Dir       string  `json:"dir"`
-	Model     string  `json:"model,omitempty"`
-	Mode      string  `json:"mode,omitempty"`
-	BudgetUSD float64 `json:"budgetUsd"`
-	Check     string  `json:"check,omitempty"`
+	Cron           string  `json:"cron"`
+	Goal           string  `json:"goal"`
+	Dir            string  `json:"dir"`
+	Model          string  `json:"model,omitempty"`
+	Mode           string  `json:"mode,omitempty"`
+	BudgetUSD      float64 `json:"budgetUsd"`
+	Check          string  `json:"check,omitempty"`
+	Git            *string `json:"git,omitempty"`
+	Sandbox        *string `json:"sandbox,omitempty"`
+	SandboxNetwork *bool   `json:"sandboxNetwork,omitempty"`
 }
 
 // CronCheck is the validation of a cron expression and its next run.
@@ -388,9 +426,18 @@ type UpdateStatus struct {
 // the lesson memory. Text is the files' own, sent as JSON for the page to escape.
 type MemoryView struct {
 	Notes MemoryNotes `json:"notes"`
-	// Project are the notes the agents saved for this project (.sleipnir/MEMORY.local.md, scope project); absent with no project.
+	// Project are the notes the agents saved for this project (scope project), kept under the state directory outside the
+	// repository and read whether or not the project is trusted; absent with no project.
 	Project *MemoryNotes `json:"project,omitempty"`
-	// Lore is what each role of a team learned in this project; absent with no project.
+	// Legacy are the project's notes an earlier version kept in the repository (.sleipnir/MEMORY.local.md), read only while the
+	// project is trusted; absent when there is no such file.
+	Legacy *MemoryNotes `json:"legacy,omitempty"`
+	// Session are the notes of the tab's session (scope session), kept in its directory and shown again when it is resumed; absent
+	// with no session.
+	Session *MemoryNotes `json:"session,omitempty"`
+	// Semantic says how memory searches rank what they find.
+	Semantic MemorySemantic `json:"semantic"`
+	// Lore is what the agents of each role learned in this project under an earlier version; absent with no project.
 	Lore    *MemoryLore   `json:"lore,omitempty"`
 	Files   []MemoryFile  `json:"files"`
 	Lessons MemoryLessons `json:"lessons"`
@@ -398,16 +445,51 @@ type MemoryView struct {
 	Root string `json:"root,omitempty"`
 	// Trusted says whether the project's own files are read by its sessions (a project that is not trusted has them listed, unread).
 	Trusted bool `json:"trusted"`
+	// Notice, in the answer of a write of notes, says the notes were saved without the lock that keeps another Sleipnir process
+	// from saving the same file at that moment (it held the lock too long); "" otherwise.
+	Notice string `json:"notice,omitempty"`
 }
 
 // MemoryNotes are the notes the agents saved with the memory tool (~/.sleipnir/MEMORY.md), shown at the start of every session.
 type MemoryNotes struct {
+	// Scope is user, project, legacy (the project's file in the repository) or session: what PUT .../memory/notes names; Label
+	// says in words where the notes are shown.
+	Scope   string   `json:"scope"`
+	Label   string   `json:"label"`
 	Path    string   `json:"path"`
 	Notes   []string `json:"notes"`
 	Version string   `json:"version"` // of the file as read; a write names it and is refused when the file changed since
 	On      bool     `json:"on"`      // the memory plugin is on, so sessions read and write the notes
 	Max     int      `json:"max"`     // notes the file holds
 	MaxLen  int      `json:"maxLen"`  // characters of one note
+}
+
+// MemorySemantic is how memory searches (the memory tool's search, the lessons a goal starts with) rank: the mode of
+// memory.semantic and the models a search by meaning uses.
+type MemorySemantic struct {
+	// Mode is memory.semantic as a new session reads it: roles, provider or off; Modes lists the three.
+	Mode  string   `json:"mode"`
+	Modes []string `json:"modes"`
+	// Embedder and Reranker are the models the tab's session searches with ("" for none: by keyword, or with no second stage);
+	// with no session, the roles the configuration names.
+	Embedder string `json:"embedder,omitempty"`
+	Reranker string `json:"reranker,omitempty"`
+	// File is where the page saves the mode (the user's configuration).
+	File string `json:"file"`
+}
+
+// MemorySemanticSave is the body of POST /api/memory/semantic: the mode to keep as memory.semantic in the user's configuration.
+type MemorySemanticSave struct {
+	Mode string `json:"mode"`
+}
+
+// MemorySemanticSaved is the answer of POST /api/memory/semantic: the file written, the mode a new session now reads and, when a
+// layer above the user's file still sets another, a sentence that says so.
+type MemorySemanticSaved struct {
+	OK    bool   `json:"ok"`
+	File  string `json:"file"`
+	Saved string `json:"saved"`
+	Over  string `json:"over,omitempty"`
 }
 
 // MemoryFile is one place an instruction file is read from, whether a file is there or not.
@@ -448,18 +530,19 @@ type MemoryLesson struct {
 }
 
 // MemoryNotesWrite replaces the agent's notes: the whole list, and the version it was edited from. Scope is "" or "user" for the
-// user's notes, "project" for the project's.
+// user's notes, "project" for the project's (under the state directory), "legacy" for the project's file in the repository an
+// earlier version kept, "session" for the tab's session's.
 type MemoryNotesWrite struct {
 	Notes   []string `json:"notes"`
 	Version string   `json:"version"`
 	Scope   string   `json:"scope,omitempty"`
 }
 
-// MemoryLore is the project's memory by role (internal/lore): one file per role under the state directory, saved from the role
-// notes of the workers whose task the manager accepted, and put in that role's prompt in later team sessions of the project.
+// MemoryLore is the project's memory by role (internal/lore): one file per role under the state directory, saved by an earlier
+// version from the role notes of agents whose task was accepted. Sessions no longer read or save it; the page shows it read-only.
 type MemoryLore struct {
 	Dir   string           `json:"dir"`
-	On    bool             `json:"on"` // the memory plugin is on, so team sessions read and save it
+	On    bool             `json:"on"` // the memory plugin is on
 	Roles []MemoryLoreRole `json:"roles"`
 	Error string           `json:"error,omitempty"`
 }
@@ -485,4 +568,90 @@ type MemoryFileWrite struct {
 	Path    string `json:"path"`
 	Text    string `json:"text"`
 	Version string `json:"version"`
+}
+
+// AgentPolicy is a delegation policy: which models agents may start child agents on, for which kinds of work, and the caps of the
+// agent tree (the configuration's agents section; internal/tree Policy). A zero cap means the built-in default (AgentsView.Defaults).
+// Models are in order of preference for each kind of work; empty means every child runs on the session's own model, for every kind.
+// MaxConcurrent bounds the child agents running at once in a session, MaxTotal the children created over a session, MaxDepth how deep
+// delegation goes (the main agent is depth 0; an agent at MaxDepth starts no child) and MaxChildren the open children of one agent.
+// Off turns delegation off: the agent tool refuses to start children. Review is the review an agent's changed code needs before the
+// agent answers: "cross-family" (a child on a model of another family; empty is this default), "any" or "off".
+type AgentPolicy struct {
+	Models        []AgentModel `json:"models"`
+	MaxConcurrent int          `json:"maxConcurrent,omitempty"`
+	MaxTotal      int          `json:"maxTotal,omitempty"`
+	MaxDepth      int          `json:"maxDepth,omitempty"`
+	MaxChildren   int          `json:"maxChildren,omitempty"`
+	Off           bool         `json:"off,omitempty"`
+	Review        string       `json:"review,omitempty"`
+}
+
+// AgentModel allows one model, or an external agent, some kinds of work. Model is a model reference (provider/model) or "acp:" and the
+// name of an external agent that speaks the Agent Client Protocol, which Command and Args start (only for an "acp:" model). Work lists
+// plan, code, test, review, research, docs or any; empty is any. MaxConcurrent bounds the agents on this model running at once (0:
+// only the tree's cap). Family is who made the model, which a cross-family review compares; empty infers it from Model.
+type AgentModel struct {
+	Model         string   `json:"model"`
+	Work          []string `json:"work,omitempty"`
+	MaxConcurrent int      `json:"maxConcurrent,omitempty"`
+	Family        string   `json:"family,omitempty"`
+	Command       string   `json:"command,omitempty"`
+	Args          []string `json:"args,omitempty"`
+}
+
+// AgentsView is the Agents settings page (GET /api/agents): the delegation policy every new session starts with (Saved: the user's
+// configuration and the environment; a project's own file may change it for that project's sessions, which Project says), the policy the tab's running session has (Session; absent with no session), the built-in caps a zero
+// cap stands for (Defaults), the kinds of work a rule may name (Kinds), the file a policy saved on the page is written to (File, the
+// user's own configuration) and, per configuration key (agents.models, agents.max_concurrent, ...), the file or variable the saved
+// value comes from (Sources). Ignored lists the agents settings a project file makes that the session does not use because the project
+// is not trusted (agents.models, agents.max_concurrent and agents.max_total need trust; a command for an external agent comes only from
+// the user's own file).
+type AgentsView struct {
+	Saved    AgentPolicy       `json:"saved"`
+	Session  *AgentPolicy      `json:"session,omitempty"`
+	Defaults AgentPolicy       `json:"defaults"`
+	Kinds    []string          `json:"kinds"`
+	File     string            `json:"file"`
+	Sources  map[string]string `json:"sources"`
+	Ignored  []string          `json:"ignored,omitempty"`
+	// Project names the keys of the policy that the open session's project sets for the sessions of that project, with the file.
+	Project map[string]string `json:"project,omitempty"`
+	// Note says that saving rewrites the configuration file without the comments it has.
+	Note string `json:"note,omitempty"`
+}
+
+// AgentRegistry is the public ACP registry as this machine sees it (GET /api/agents/registry).
+type AgentRegistry struct {
+	Agents []RegistryAgent `json:"agents"`
+}
+
+// RegistryAgent is an agent of the ACP registry: a child agent may run on it as the model acp:ID. How says how it would start here:
+// "installed" (its program is on PATH), "npx" or "uvx" (which fetches the pinned package on first use), each with the Command, or "no",
+// with Why.
+type RegistryAgent struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Website     string `json:"website,omitempty"`
+	How         string `json:"how"`
+	Command     string `json:"command,omitempty"`
+	Why         string `json:"why,omitempty"`
+}
+
+// AgentsSave is the body of POST /api/agents: the policy to keep in the user's configuration (it replaces the agents section of that
+// file). A policy that adds or changes the command of an external agent needs a confirmation of the scope the refusal names.
+type AgentsSave struct {
+	Policy AgentPolicy `json:"policy"`
+}
+
+// AgentsSaved is the answer of POST /api/agents: the file written and the policy a new session now reads (which a project file may
+// still change: Over names it).
+type AgentsSaved struct {
+	OK    bool        `json:"ok"`
+	File  string      `json:"file"`
+	Saved AgentPolicy `json:"saved"`
+	Over  string      `json:"over,omitempty"`
+	Note  string      `json:"note,omitempty"`
 }

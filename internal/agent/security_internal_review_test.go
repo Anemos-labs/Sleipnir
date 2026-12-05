@@ -6,7 +6,7 @@ import (
 )
 
 // S26c (fixed): backoff used to honour the server's Retry-After without a ceiling, so one
-// hostile or buggy 429 parked the agent (and, via swarm.Governor, every other agent) for as
+// hostile or buggy 429 parked the agent (and every agent that shared its endpoint) for as
 // long as the header said. docs/SECURITY.md.
 func TestSec_S26c_BackoffBoundsRetryAfter(t *testing.T) {
 	if d := backoff(0, 95*365*24*time.Hour); d > MaxRetryAfter {

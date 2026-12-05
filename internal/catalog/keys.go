@@ -85,6 +85,22 @@ func StatusOf(home string, kp KeyProvider) KeyStatus {
 	return st
 }
 
+// KeyOrigin says, in words for a person, which key a request to a provider whose key is in the variable env carries: none when the
+// provider takes no key, the environment variable's when it is set (it wins), the key `sleipnir login` stored otherwise, and that
+// there is none when neither holds one. It names where the key is, never the key.
+func KeyOrigin(env string) string {
+	if env == "" {
+		return "no key"
+	}
+	switch harden.SourceOf(env) {
+	case harden.SourceEnvironment:
+		return "key from $" + env
+	case harden.SourceStored:
+		return "key stored by sleipnir login as " + env
+	}
+	return "no key: $" + env + " is not set and sleipnir login stored none"
+}
+
 // Statuses reports the key of every provider that takes one, in KeyProviders' order.
 func Statuses(cfg *config.Config, home string) []KeyStatus {
 	kps := KeyProviders(cfg)

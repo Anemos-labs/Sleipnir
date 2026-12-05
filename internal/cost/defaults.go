@@ -61,9 +61,9 @@ func openai(id string, in, cached, write, out float64) Model {
 	}
 }
 
-// Defaults is the built-in price table. Prices are per the providers' public
-// list at the time of writing and can be overridden by configuration; treat
-// reported dollars as estimates unless the gateway returns its own cost.
+// Defaults is the built-in table: each model's cache behaviour, and prices for when nothing live is at hand. A session prices a
+// model from its provider's catalogue, else from the public price list (gateway.PriceListURL, kept for a day), and only offline with
+// neither from these figures; treat reported dollars as estimates unless the gateway returns its own cost.
 //
 // The OpenAI entries are the API's standard tier for short context (at most
 // 272k input tokens), in US dollars per million tokens, from

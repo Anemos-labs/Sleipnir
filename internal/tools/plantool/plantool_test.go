@@ -31,7 +31,7 @@ func TestThePlanToolKeepsOnePlanPerAgentAndSaysWhatIsWrong(t *testing.T) {
 	if st.Open("a1") != 2 || st.Open("a2") != 0 {
 		t.Errorf("per agent: %d %d", st.Open("a1"), st.Open("a2"))
 	}
-	for _, bad := range []string{`{}`, `{"items":[]}`, `not json`, `{"items":[{"step":"a","status":"doing"},{"step":"b","status":"doing"}]}`} {
+	for _, bad := range []string{`{}`, `{"items":[]}`, `not json`, `{"items":[{"step":""}]}`} {
 		if r := run(t, tool, "a1", bad); !r.IsError {
 			t.Errorf("%s was accepted: %+v", bad, r)
 		}
@@ -60,25 +60,64 @@ func TestThePlanToolAddsTheCheckAndWeighsTheEstimates(t *testing.T) {
 	}
 }
 
-// A team's manager hands its steps to workers, several at once: its plan may have a step doing for each, which anyone else's may not.
-func TestAManagersPlanMayHaveSeveralStepsDoing(t *testing.T) {
+// Any agent may hand its steps to child agents, several at once: its plan may have a step doing for each.
+func TestAPlanMayHaveSeveralStepsDoing(t *testing.T) {
 	st := plan.NewStore()
 	tool := New(st)
 	in := `{"items":[{"step":"store","status":"doing"},{"step":"web ui","status":"doing"},{"step":"ci","status":"doing"},{"step":"review"}]}`
-	call := func(agent, role string) *tools.Result {
-		res, err := tool.Run(context.Background(), &tools.Call{Name: "plan", Input: []byte(in), Env: &tools.Env{Agent: agent, Role: role}})
+	for _, agent := range []string{"main", "auth-1"} {
+		res, err := tool.Run(context.Background(), &tools.Call{Name: "plan", Input: []byte(in), Env: &tools.Env{Agent: agent, Role: "worker"}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		return res
+		if res.IsError || st.Open(agent) != 4 {
+			t.Fatalf("%s's plan of three steps in hand: %+v", agent, res)
+		}
 	}
-	if r := call("mgr", ManagerRole); r.IsError || st.Open("mgr") != 4 {
-		t.Fatalf("the manager's plan of three steps in hand: %+v", r)
-	}
-	if r := call("be-1", "backend"); !r.IsError || !strings.Contains(r.Text, "3 steps are doing") {
-		t.Fatalf("a worker's plan of three steps in hand: %+v", r)
-	}
-	if items, err := plan.NormalizeDelegated(st.Get("mgr")); err != nil || len(items) != 4 {
+	if items, err := plan.NormalizeDelegated(st.Get("main")); err != nil || len(items) != 4 {
 		t.Fatalf("the saved plan does not replay: %v %v", items, err)
+	}
+}
+
+// An estimate written at the end of a step's text is its effort; other numbers in the text are not. A plan sent again unchanged gets
+// no advice a second time, which would have a model send it over and over; a changed one does.
+func TestAnEstimateInTheTextCountsAndAnUnchangedPlanGetsNoAdviceAgain(t *testing.T) {
+	st := plan.NewStore()
+	tool := New(st).WithCheck(func(string, []plan.Item) string { return "ADVICE" })
+	in := `{"items":[{"step":"write the page. ~0.5h"},{"step":"check it (30 min)"},{"step":"wait 5 minutes"},{"step":"ship M3 (2h)","effort":4}]}`
+	if r := run(t, tool, "a", in); r.IsError || !strings.Contains(r.Text, "ADVICE") {
+		t.Fatalf("first: %+v", r)
+	}
+	got := st.Get("a")
+	for i, w := range []plan.Item{{Step: "write the page.", Effort: 0.5}, {Step: "check it", Effort: 0.5}, {Step: "wait 5 minutes"}, {Step: "ship M3 (2h)", Effort: 4}} {
+		if got[i].Step != w.Step || got[i].Effort != w.Effort {
+			t.Errorf("step %d: %+v, want %+v", i+1, got[i], w)
+		}
+	}
+	if r := run(t, tool, "a", in); r.IsError || strings.Contains(r.Text, "ADVICE") || !strings.Contains(r.Text, "nothing changed") {
+		t.Errorf("the same plan again: %+v", r)
+	}
+	if r := run(t, tool, "a", strings.Replace(in, `"step":"wait 5 minutes"`, `"step":"wait 5 minutes","status":"done"`, 1)); !strings.Contains(r.Text, "ADVICE") {
+		t.Errorf("a changed plan: %+v", r)
+	}
+}
+
+// A model that leaves the status field out writes it into the text: the plan moves all the same. A status it gives wins, and the word in
+// the middle of a sentence is no status.
+func TestAStatusInTheTextCounts(t *testing.T) {
+	st := plan.NewStore()
+	r := run(t, New(st), "a", `{"items":[{"step":"inspect the folder — done: it is empty"},{"step":"[x] write it"},{"step":"run the tests - in progress"},
+		{"step":"say when it is done"},{"step":"ship (done)","status":"pending"},{"step":"confirm the folder exists', 'step': "}]}`)
+	if r.IsError {
+		t.Fatal(r.Text)
+	}
+	got := st.Get("a")
+	for i, want := range []string{plan.Done, plan.Done, plan.Doing, plan.Pending, plan.Pending, plan.Pending} {
+		if got[i].Status != want {
+			t.Errorf("step %d %q: %s, want %s", i+1, got[i].Step, got[i].Status, want)
+		}
+	}
+	if got[5].Step != "confirm the folder exists" {
+		t.Errorf("the broken tail stays: %q", got[5].Step)
 	}
 }

@@ -12,7 +12,7 @@ cannot establish production hit rates.
    files independently.
 3. Inspect request and response events. Record total input, cached input, cache
    writes when reported, output, latency, and configured prices.
-4. Repeat with a team, then with compaction and session resume. Change one
+4. Repeat with child agents, then with compaction and session resume. Change one
    variable at a time.
 5. Compare task success and total resource use, not only cache percentage.
 
@@ -28,7 +28,7 @@ provider behavior.
   boundaries, or explicit cache markers.
 - Preserve the boundary written by a preceding request. Removing or extending
   that message can prevent reuse without changing the earlier text.
-- Test sequential requests before concurrent workers. Separate cold starts,
+- Test sequential requests before concurrent child agents. Separate cold starts,
   compaction, idle expiry, and model changes.
 - Treat routing keys as hints. A stable key does not guarantee placement.
 - Use provider diagnostics where supported. Feature support can differ between
@@ -43,6 +43,20 @@ messages intact and appends each response and follow-up. It does not infer a
 cache-write block size from these usage counts. Its concurrent warm-up bursts
 repeat the same complete message prefix. Token-prefix providers retain
 the uneven text-growth probe used to estimate their reported token increment.
+
+## Search by meaning
+
+1. Call the provider's `POST /embeddings` and `POST /rerank` with the models its
+   catalogue lists (modality ending in `->embeddings` or `->rerank`). An answer
+   Sleipnir reads has `data[].embedding`, or `results[].index` with
+   `relevance_score`, and preferably `usage.cost`.
+2. Run a short `sleipnir run` with `SLEIPNIR_MEMORY_SEMANTIC=provider`. The start
+   notice names the embedder and reranker taken from the catalogue; a memory search
+   of scope `code` says it was ranked by meaning and a reranker; the run's closing
+   line and its `session.end` record show the same spend, searches included.
+3. Compare rankings on a fixed set of questions whose answer files are known:
+   keyword only, reranker only, embedder only, and both. Time the first search,
+   which embeds the tree, apart from later ones, which reuse the kept vectors.
 
 ## Reporting
 
@@ -67,11 +81,10 @@ and number of request slots. An OpenAI-compatible API does not establish which
 cache behavior its server implements.
 
 Compare a cold request, an identical repeat, appended conversation and tool
-history, a concurrent worker batch, and a second batch with the same worker
+history, a concurrent batch of child agents, and a second batch with the same
 prefixes. A server with independent slot caches may reuse a sequential prefix
-while other slots still require cold prefills. The warm gate does not guarantee
-reuse across every slot or replica; routing and cache sharing belong to the
-server. Confirm reuse with reported usage and server prefill diagnostics.
+while other slots still require cold prefills. Nothing guarantees reuse
+across every slot or replica; routing and cache sharing belong to the server. Confirm reuse with reported usage and server prefill diagnostics.
 
 Compare compaction with `cache.compaction_mode` set to `background` and
 `blocking`. Use a fresh server for each run and keep the model, workload,

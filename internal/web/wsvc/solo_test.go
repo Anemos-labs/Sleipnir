@@ -73,8 +73,8 @@ func TestIndexListsCheckpointsTheTreeAndItsMarkers(t *testing.T) {
 	var idx wire.WsIndex
 	w := e.get("/ws/index", &idx)
 	expect(t, w, http.StatusOK, "")
-	if idx.Isolation != "none" || idx.Root != e.root || len(idx.Cps) < 2 {
-		t.Fatalf("index: isolation %q root %q cps %d", idx.Isolation, idx.Root, len(idx.Cps))
+	if idx.Root != e.root || len(idx.Cps) < 2 {
+		t.Fatalf("index: root %q cps %d", idx.Root, len(idx.Cps))
 	}
 	byID := map[string]wire.WsCheckpoint{}
 	for _, c := range idx.Cps {
@@ -576,7 +576,6 @@ func TestTheEnvelopeGuardsEveryRoute(t *testing.T) {
 	}{
 		{"/ws/revert", wire.RevertRequest{Path: "main.go", Key: "1:1"}},
 		{"/ws/restore", wire.RestoreRequest{ID: "c01", DryRun: true}},
-		{"/ws/accept", wire.AcceptRequest{DryRun: true}},
 		{"/permissions/check", wire.PermCheckRequest{Tool: "Read", Arg: "x"}},
 	}
 	for _, p := range posts {
@@ -600,11 +599,7 @@ func TestTheEnvelopeGuardsEveryRoute(t *testing.T) {
 	// tab ids are checked before any lookup
 	expect(t, e.do(request{method: http.MethodGet, path: "/api/sessions/BAD_ID/ws/index"}), http.StatusBadRequest, "bad_request")
 	expect(t, e.do(request{method: http.MethodGet, path: "/api/sessions/nobody/ws/index"}), http.StatusNotFound, "not_found")
-	// the isolated team's routes on a shared tree
-	expect(t, e.get("/ws/worktrees", nil), http.StatusConflict, "not_isolated")
-	expect(t, e.get("/ws/queue", nil), http.StatusConflict, "not_isolated")
-	expect(t, e.get("/ws/verify/T1", nil), http.StatusNotFound, "not_found")
-	expect(t, e.get("/ws/verify/T%20x", nil), http.StatusBadRequest, "bad_request")
-	expect(t, e.post("/ws/accept", wire.AcceptRequest{DryRun: true}, "", nil), http.StatusConflict, "not_isolated")
-	expect(t, e.post("/ws/accept", wire.AcceptRequest{Mode: "squash", DryRun: true}, "", nil), http.StatusBadRequest, "bad_request")
+	// the routes of an older release's merge queue are gone
+	expect(t, e.get("/ws/worktrees", nil), http.StatusNotFound, "")
+	expect(t, e.get("/ws/queue", nil), http.StatusNotFound, "")
 }

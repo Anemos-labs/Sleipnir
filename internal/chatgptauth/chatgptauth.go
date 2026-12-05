@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
@@ -164,6 +165,7 @@ type Store struct {
 	c        connection
 	endpoint *discovery // the issuer's endpoints, once asked
 	refused  map[string]bool
+	seen     time.Time // the file's modification time when it was last read: a change is read again before a token is used
 }
 
 // Open reads the connection: ErrNotConnected when there is no sign-in.
@@ -176,7 +178,36 @@ func Open(opts Options) (*Store, error) {
 	if !c.signedIn() {
 		return nil, ErrNotConnected
 	}
-	return &Store{opts: opts, c: c, refused: map[string]bool{}}, nil
+	s := &Store{opts: opts, c: c, refused: map[string]bool{}}
+	if fi, err := os.Stat(opts.Path); err == nil {
+		s.seen = fi.ModTime()
+	}
+	return s, nil
+}
+
+// signedOutLocked reads the file again when it changed since it was last read, takes a newer sign-in from it, and reports
+// whether the person signed out there (sleipnir logout): a token held in memory is then not used either.
+func (s *Store) signedOutLocked() bool {
+	fi, err := os.Stat(s.opts.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		s.c = connection{}
+		return true
+	}
+	if err != nil || fi.ModTime().Equal(s.seen) {
+		return false
+	}
+	s.seen = fi.ModTime()
+	disk, err := readConnection(s.opts.Path)
+	switch {
+	case err != nil:
+		return false
+	case disk.RefreshToken == "":
+		s.c = disk
+		return true
+	case disk.signedIn():
+		s.c = disk
+	}
+	return false
 }
 
 // Connected reports whether there is a sign-in at path, without reading a token into memory.
@@ -221,9 +252,17 @@ func IsSignInError(err error) bool {
 func (s *Store) Token(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.signedOutLocked() {
+		return "", &refreshError{msg: "the ChatGPT sign-in was ended on this machine (sleipnir logout): run `sleipnir login chatgpt` (/login chatgpt in the chat)"}
+	}
 	if s.usable(s.c) {
 		return s.c.AccessToken, nil
 	}
+	// the refresh token rotates: two processes that renew at once would spend it twice, and the issuer may end the sign-in for
+	// that. The renewal holds the file's lock across processes; one that waited finds the other's renewal in the file (refreshLocked
+	// reads it first) and uses it. A lock that cannot be had in time is gone on without, as before.
+	unlock, _ := config.SharedWriteLock(filepath.Dir(s.opts.Path), s.opts.Path)
+	defer unlock()
 	if err := s.refreshLocked(ctx); err != nil {
 		// a token that has not expired yet still works while the renewal is not possible for now
 		var re *refreshError
@@ -250,13 +289,28 @@ func (s *Store) Refused(token string) {
 // refreshLocked renews the tokens. Another process of this person's may have done it already (the refresh token rotates, so the one
 // held here would be refused): the file is read first and again if the renewal is refused, and what is there wins when it is newer.
 func (s *Store) refreshLocked(ctx context.Context) error {
-	if disk, err := readConnection(s.opts.Path); err == nil && disk.signedIn() && disk.RefreshToken != s.c.RefreshToken && s.usable(disk) {
+	disk, derr := readConnection(s.opts.Path)
+	if s.c.RefreshToken != "" && (errors.Is(derr, os.ErrNotExist) || derr == nil && disk.RefreshToken == "") {
+		// the person signed out on this machine since this process read the sign-in: the refresh token it still holds is not
+		// used to sign in again
+		if derr == nil {
+			s.c = disk
+		} else {
+			s.c = connection{}
+		}
+		return &refreshError{msg: "the ChatGPT sign-in was ended on this machine (sleipnir logout): run `sleipnir login chatgpt` (/login chatgpt in the chat)"}
+	}
+	if derr == nil && disk.signedIn() && disk.RefreshToken != s.c.RefreshToken && s.usable(disk) {
 		s.c = disk
 		return nil
 	}
 	if s.c.RefreshToken == "" || s.c.ClientID == "" {
 		return &refreshError{msg: "the ChatGPT sign-in has no refresh token: run `sleipnir login chatgpt` (/login chatgpt in the chat)"}
 	}
+	// a renewal is not cut off by the request that needed it (an interrupt, a watchdog): the issuer may already have rotated the
+	// refresh token, and an answer dropped midway would lose the new one
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
 	d, err := s.discover(ctx)
 	if err != nil {
 		return &refreshError{msg: "ChatGPT sign-in: " + err.Error(), temporary: true}
@@ -465,9 +519,23 @@ func hostOf(u string) string {
 func (s *Store) Logout(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// under the renewal's lock: a renewal in another process that finished first left the refresh token that is current in the file,
+	// and that one is revoked; one that starts after finds the file signed out
+	unlock, _ := config.SharedWriteLock(filepath.Dir(s.opts.Path), s.opts.Path)
+	defer unlock()
+	if disk, err := readConnection(s.opts.Path); err == nil && disk.RefreshToken != "" {
+		s.c = disk
+	}
 	var revokeErr error
 	if s.c.RefreshToken != "" && s.c.ClientID != "" {
-		if d, err := s.discover(ctx); err == nil && d.RevocationEndpoint != "" {
+		d, err := s.discover(ctx)
+		switch {
+		case err != nil:
+			revokeErr = err
+		case d.RevocationEndpoint == "":
+			revokeErr = errors.New("the issuer names no revocation endpoint")
+		}
+		if err == nil && d.RevocationEndpoint != "" {
 			form := url.Values{"token": {s.c.RefreshToken}, "token_type_hint": {"refresh_token"}, "client_id": {s.c.ClientID}}
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, d.RevocationEndpoint, strings.NewReader(form.Encode()))
 			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")

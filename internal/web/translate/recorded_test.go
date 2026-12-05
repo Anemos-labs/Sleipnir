@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/demo"
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/tui/state/statetest"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -139,7 +140,7 @@ func TestReplayBoundsMaskingAndCancel(t *testing.T) {
 	b.add(time.Second, "be-1", "tool.call", map[string]any{"id": "c1", "name": "bash", "input": map[string]any{"command": "echo key=" + secret}})
 	b.add(time.Second, "be-1", "tool.result", map[string]any{"id": "c1", "name": "bash", "error": false})
 	b.add(time.Second, "be-1", "turn.append", map[string]any{"role": "user", "blocks": []map[string]any{{"kind": "tool_result", "tool_id": "c1", "result": []map[string]any{{"kind": "text", "text": "\x1b[31m" + secret + "\u202e"}}}}})
-	b.add(time.Second, "be-1", "mail.send", map[string]any{"id": "m1", "from": "be-1", "to": "mgr", "text": "<script>x</script> " + secret})
+	b.add(time.Second, "be-1", "mail.send", map[string]any{"id": "m1", "from": "be-1", "to": "main", "text": "<script>x</script> " + secret})
 	var lb bytes.Buffer
 	for _, e := range b.evs {
 		raw, _ := json.Marshal(e)
@@ -218,7 +219,7 @@ func TestFollowDirEndsWithTheSession(t *testing.T) {
 	case <-time.After(20 * time.Second):
 		t.Fatal("following did not end after the session ended")
 	}
-	for _, s := range []string{`"k":"final"`, `"who":"mgr"`, `"k":"tool"`} {
+	for _, s := range []string{`"k":"final"`, `"who":"main"`, `"k":"tool"`} {
 		if !fl.has("w-1", s) {
 			t.Errorf("no %s published for the tab", s)
 		}
@@ -230,12 +231,12 @@ func TestFollowDirEndsWithTheSession(t *testing.T) {
 	done2 := make(chan error, 1)
 	go func() { done2 <- FollowDir(ctx2, Config{Tab: "w-2", Publish: fl.publish}, open) }()
 	b := newLog(time.Now())
-	e := b.add(0, "be-1", "mail.send", map[string]any{"id": "m1", "from": "be-1", "to": "mgr", "text": "hello"})
+	e := b.add(0, "be-1", "agent.state", map[string]any{"id": "be-1", "state": "idle", "turn": 1, "report": "hello"})
 	raw, _ := json.Marshal(e)
 	if err := os.WriteFile(filepath.Join(open, "events.jsonl"), append(raw, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return fl.has("w-2", `"text":"hello"`) })
+	waitFor(t, func() bool { return fl.has("w-2", `"report":"hello"`) })
 	select {
 	case err := <-done2:
 		t.Fatalf("following ended early: %v", err)
@@ -249,5 +250,51 @@ func TestFollowDirEndsWithTheSession(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("following did not end with its context")
+	}
+}
+
+// A watched session says what it runs on and how far it may go: the model its log started with and the permission mode it holds,
+// as a tab the page runs says them (a session in bypass is marked as one).
+func TestFollowDirPublishesTheModelAndTheMode(t *testing.T) {
+	b := newLog(time.Now())
+	var log []byte
+	for _, e := range []events.Event{
+		b.add(0, "", "session.start", map[string]any{"provider": "mock", "model": "mock-small", "root": "/p", "git": "local"}),
+		b.add(time.Millisecond, "", "perm.state", map[string]any{"mode": "bypass", "git": "local"}),
+	} {
+		raw, _ := json.Marshal(e)
+		log = append(append(log, raw...), '\n')
+	}
+	dir := recordedDir(t, log)
+	fl := &frameLog{}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- FollowDir(ctx, Config{Tab: "w-3", Publish: fl.publish}, dir) }()
+	meta := func() (model, mode string) {
+		fl.mu.Lock()
+		defer fl.mu.Unlock()
+		for _, fr := range fl.frames {
+			if m, ok := fr.Data.(wire.MetaFrame); ok && fr.Type == "meta" && m.Tab == "w-3" {
+				if m.Patch.Model != nil {
+					model = *m.Patch.Model
+				}
+				if m.Patch.Mode != nil {
+					mode = *m.Patch.Mode
+				}
+			}
+		}
+		return model, mode
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for model, mode := meta(); model == "" || mode == ""; model, mode = meta() {
+		if time.Now().After(deadline) {
+			t.Fatalf("the tab was told model %q and mode %q", model, mode)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if model, mode := meta(); model != "mock-small" || mode != "bypass" {
+		t.Fatalf("the tab was told model %q and mode %q", model, mode)
 	}
 }

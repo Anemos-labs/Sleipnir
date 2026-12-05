@@ -48,13 +48,13 @@ type ModelInfo struct {
 	Efforts []string
 	// PreservedThinking: a thinking block is valid only while everything before it
 	// is unchanged (Fable 5.1, Opus 5.5, Sonnet 5.5). Editing an earlier message,
-	// which is what an inline board view does on the next request, voids every
+	// which is what an inline live view does on the next request, voids every
 	// later thinking block: a 400 by default, a dropped block with drop_block.
 	PreservedThinking bool
 	// MidSystem: the family accepts role:system messages inside the conversation
 	// (permanent ones, and turn-scoped ones with clear_at). Elsewhere the API
 	// answers a 400, which would kill a request that only wanted to deliver a
-	// board view; such a message is folded into user text instead.
+	// live view; such a message is folded into user text instead.
 	MidSystem bool
 }
 

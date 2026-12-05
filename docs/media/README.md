@@ -32,7 +32,18 @@ it with `outline_text.py` when changing the font or text, then regenerate assets
 `gallery.json` lists the scripted interface recordings. `showcase/events.jsonl`
 and `chat/transcript.jsonl` supply their events and input. Regenerate with
 `scripts/record-demo.sh`; `--check` verifies that the SVGs match those fixtures.
-Provider recordings use `scripts/record-real.sh`.
+
+## Web screenshots
+
+`web/*.png` are screenshots of `sleipnir web --fixture`, a mock model that plays
+the same sessions every time. Regenerate with `node scripts/web-shots.mjs`
+(Playwright and its Chromium).
+
+## Real recordings
+
+`scripts/record-real.sh` records a real session with a real model (scenarios
+`chat`, `first-run` and `agents`). No real recording is kept here until one is
+taken with the current interface.
 
 See [Gallery](../GALLERY.md) for recording provenance. Fixture cache events,
 prices, and timing do not establish live endpoint performance.

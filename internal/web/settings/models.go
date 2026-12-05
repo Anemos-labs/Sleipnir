@@ -12,22 +12,35 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/session"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// builtinRoleText is the one line the Roles page shows of each built-in role (swarm.RoleSummaries: the team card says the same).
-var builtinRoleText = swarm.RoleSummaries
+// serviceRoles are the session's service roles (session.ServiceRole) in the order the Models page lists them, each with the one line
+// it shows of the role.
+var serviceRoles = []wire.RoleInfo{
+	{Name: session.CompactorRole, Desc: "folds an agent's thread when it grows long (default: each agent's own model)"},
+	{Name: session.JudgeRole, Desc: "judges a standing goal's evidence after each turn (default: the session's model)"},
+	{Name: session.FallbackRole, Desc: "answers when the session's model fails for good (default: none)"},
+	{Name: session.EmbedderRole, Desc: "embeds notes and lessons, so a memory search finds them by meaning (default: keywords only)"},
+	{Name: session.RerankerRole, Desc: "orders what a memory search found by relevance (default: none)"},
+	{Name: session.VisionRole, Desc: "describes pictures for a model that cannot see them (default: none)"},
+}
 
-// roleOrder is the order the built-in worker roles are shown in (swarm.WorkerRoleOrder); roles from agent definitions follow, by name.
-var roleOrder = swarm.WorkerRoleOrder
+// serviceRoleOrder is the names of serviceRoles, in order.
+func serviceRoleOrder() []string {
+	out := make([]string, len(serviceRoles))
+	for i, r := range serviceRoles {
+		out[i] = r.Name
+	}
+	return out
+}
 
 // effortLevels are the reasoning efforts a session accepts, "default" first (provider.NormalizeEffort's levels).
 var effortLevels = []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
-// handleModels is GET /api/models: the catalogue (cached 6 h; refresh=1 asks every provider again), with the favourites, the roles of
-// the active tab (or the tab named by tab=) and its model's effort levels. all=1 also lists models that do not chat; the optional
+// handleModels is GET /api/models: the catalogue (cached 6 h; refresh=1 asks every provider again), with the favourites, the models of
+// the service roles of the active tab (or the tab named by tab=) and its model's effort levels. all=1 also lists models that do not chat; the optional
 // filters of `sleipnir models` narrow the rows: q (words), tools=1, reasoning=1, fav=1, max_price (output $/M), min_context (128k).
 func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -83,6 +96,7 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	}
 	v := s.modelsView(res, f, cfg, tc)
 	v.Saved, v.SaveFile = s.savedModels(tc, v.RoleOrder), s.display(config.UserConfigPath(s.o.Home))
+	v.MemorySemantic = s.semanticMode(tc)
 	reply(w, modelsReply{ModelsView: v, ConfigNote: s.commentsNote()}, nil)
 }
 
@@ -95,21 +109,19 @@ func (s *service) savedLoad(tc *tabCtx) (*config.Config, *config.Report, error) 
 	return config.Load(config.LoadOpts{Home: s.o.Home, UntrustedProject: true})
 }
 
-// savedModels are the default models a new session reads (models.default, then the manager and each role of order), with where each
-// comes from; nil when the configuration does not load (the page then shows nothing rather than a guess).
+// savedModels are the default models a new session reads (models.default, then each service role of order), with where each comes
+// from; nil when the configuration does not load (the page then shows nothing rather than a guess).
 func (s *service) savedModels(tc *tabCtx, order []string) map[string]wire.SavedModel {
 	cfg, rep, err := s.savedLoad(tc)
 	if err != nil {
 		return nil
 	}
 	out := map[string]wire.SavedModel{}
-	for _, role := range append([]string{"default", "manager"}, order...) {
+	for _, role := range append([]string{"default"}, order...) {
 		out[role] = s.savedOf(catalog.DefaultOf(cfg, rep, role))
 	}
-	for _, role := range []string{"default", "manager"} {
-		if d := out[role]; s.o.Model != "" && d.Key == "models.default" {
-			out[role] = wire.SavedModel{Key: d.Key, Ref: s.o.Model, From: "--model", Layer: "flag"}
-		}
+	if d := out["default"]; s.o.Model != "" {
+		out["default"] = wire.SavedModel{Key: d.Key, Ref: s.o.Model, From: "--model", Layer: "flag"}
 	}
 	return out
 }
@@ -123,8 +135,8 @@ func (s *service) savedOf(d catalog.SavedDefault) wire.SavedModel {
 	return wire.SavedModel{Key: d.Key, Ref: d.Ref, From: from, Layer: d.Kind}
 }
 
-// handleDefault is POST /api/models/default: keep a model as the default of a role in the user's configuration, so that a start of
-// the harness, a restarted team and a new session read it. It answers with the default the next start reads for that role and, when a
+// handleDefault is POST /api/models/default: keep a model as the default of the session (role "" or "default") or of a service role in
+// the user's configuration, so that a start of the harness, a restarted session and a new session read it. It answers with the default the next start reads for that role and, when a
 // layer above the user's file (a project's file, SLEIPNIR_MODEL) still outranks it, a sentence that says so. Repeating it changes nothing.
 func (s *service) handleDefault(w http.ResponseWriter, r *http.Request) {
 	var req wire.DefaultRequest
@@ -136,12 +148,12 @@ func (s *service) handleDefault(w http.ResponseWriter, r *http.Request) {
 		web.WriteError(w, fail(http.StatusBadRequest, "bad_request", "a model is named provider/model (see the catalogue)"))
 		return
 	}
-	if !catalog.ValidRole(req.Role) {
-		web.WriteError(w, fail(http.StatusBadRequest, "bad_request", "a role is named in lower case: manager, backend, judge..."))
-		return
-	}
 	if req.Role == "" {
 		req.Role = "default"
+	}
+	if req.Role != "default" && !session.ServiceRole(req.Role) {
+		web.WriteError(w, fail(http.StatusBadRequest, "bad_request", "a role is default or a service role: "+strings.Join(serviceRoleOrder(), ", ")))
+		return
 	}
 	var tc *tabCtx
 	if s.host != nil && s.host.Active() != "" {
@@ -189,7 +201,7 @@ func (s *service) commentsNote() string {
 }
 
 // modelsView builds the page's view of a catalogue read: the rows the filter keeps (favourites first, then by reference), the
-// favourites, why some catalogues could not be read, and the roles, role models and effort levels of the tab.
+// favourites, why some catalogues could not be read, and the service roles, their models and the effort levels of the tab.
 func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.Config, tc *tabCtx) wire.ModelsView {
 	fav := catalog.Favorites(cfg)
 	v := wire.ModelsView{Models: []wire.ModelRow{}, Favs: []string{}, RoleModels: map[string]string{}, Embedders: []string{}, FetchedAt: res.AsOf.UnixMilli()}
@@ -233,27 +245,21 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 			v.Errors = append(v.Errors, name+": no key, so its models are not offered; add one in Settings › Providers")
 		}
 	}
-	roles := swarm.BuiltinRoles()
-	if tc != nil && tc.sess != nil && len(tc.sess.Roles) > 0 {
-		roles = tc.sess.Roles
-	}
-	v.Roles, v.RoleOrder = roleInfos(roles)
+	v.Roles, v.RoleOrder = append([]wire.RoleInfo(nil), serviceRoles...), serviceRoleOrder()
 	model := ""
 	if tc != nil && tc.sess != nil {
 		for _, rm := range tc.sess.RoleModels() {
 			v.RoleModels[rm.Role] = rm.Model
 		}
 		model = tc.sess.ModelRef()
-		if def, ok := v.RoleModels["default"]; ok {
-			v.RoleModels["manager"] = firstNonEmpty(v.RoleModels["manager"], def)
-		}
 	} else if cfg != nil {
 		for role, m := range cfg.Models.Roles {
-			v.RoleModels[role] = m
+			if session.ServiceRole(role) {
+				v.RoleModels[role] = m
+			}
 		}
 		if cfg.Models.Default != "" {
 			v.RoleModels["default"] = cfg.Models.Default
-			v.RoleModels["manager"] = firstNonEmpty(v.RoleModels["manager"], cfg.Models.Default)
 		}
 		model = cfg.Models.Default
 	}
@@ -308,46 +314,6 @@ func effortsFor(ref string) []string {
 		return append([]string{"default"}, lv...)
 	}
 	return append([]string(nil), effortLevels...)
-}
-
-// roleInfos describes the roles: their name, short code, whether they are read-only, and a line; the order is the built-in roles in
-// roleOrder, then the others by name (the manager and the mailman are not in the order: the page adds the manager first, and the
-// mailman is a service).
-func roleInfos(rs swarm.Roles) ([]wire.RoleInfo, []string) {
-	names := rs.Names()
-	sort.Strings(names)
-	var infos []wire.RoleInfo
-	for _, n := range names {
-		role := rs[n]
-		desc := builtinRoleText[n]
-		if desc == "" {
-			desc = firstSentence(role.Pin)
-		}
-		infos = append(infos, wire.RoleInfo{Name: n, Code: role.Short, RO: role.ReadOnly, Desc: desc})
-	}
-	var order []string
-	seen := map[string]bool{}
-	for _, n := range roleOrder {
-		if _, ok := rs[n]; ok {
-			order = append(order, n)
-			seen[n] = true
-		}
-	}
-	for _, n := range names {
-		if !seen[n] && n != "manager" && n != swarm.MailmanRoleName {
-			order = append(order, n)
-		}
-	}
-	return infos, order
-}
-
-// firstSentence is the first sentence of a text, on one line and at most 80 characters, sanitized.
-func firstSentence(s string) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if i := strings.Index(s, ". "); i >= 0 {
-		s = s[:i+1]
-	}
-	return provider.SanitizeText(s, 80)
 }
 
 // cleanError is an error of a catalogue or a server as one line the page can show: credentials withheld, control characters removed,

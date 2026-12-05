@@ -65,8 +65,8 @@ type modelRecord struct {
 
 // describe refines the harness's description of a model of p from what its provider reports,
 // unless the session is offline, and notes the answer for session.start. Every model a session
-// can call goes through it: the main one, the roles', the team slots', the compactor's and the
-// one /model switches to.
+// can call goes through it: the main one, the children's, the service roles' and the one /model
+// switches to.
 //
 //   - A model the built-in table does not know takes the endpoint's catalogue entry (exact
 //     prices and window).
@@ -119,6 +119,22 @@ func (s *Session) describe(ctx context.Context, p provider.Provider, m cost.Mode
 		if unknown && configured == 0 && win != sourceCatalogue && localBase(base) {
 			if n := s.servedWindow(ctx, base, m.ID); n > 0 {
 				m.ContextTokens, m.WindowGuessed, win = n, false, sourceServer
+			}
+		}
+	}
+	if s.opts.Offline && s.opts.CatalogDir != "" && m.Provider == "unknown" {
+		// Nothing is asked offline, but what the endpoint said before is kept.
+		if e, ok := enrichFrom(keptCatalog(s.opts.CatalogDir, p.Profile().BaseURL), m); ok {
+			m, src, win = e, sourceCatalogue, sourceCatalogue
+		}
+	}
+	if !m.Plan && src != sourceCatalogue && !localBase(p.Profile().BaseURL) {
+		// Neither the provider's catalogue nor anything else priced the model live: the public price list does, before the
+		// built-in table's or the fallback's figures.
+		if pm, ok := fromPriceList(s.priceList(ctx), p.Profile().Name, m); ok {
+			m, src = pm, sourcePriceList
+			if win == sourceFallback && !pm.WindowGuessed {
+				win = sourcePriceList
 			}
 		}
 	}
@@ -181,7 +197,7 @@ func (s *Session) cacheDir() string { return filepath.Join(stateRoot(s.opts.Home
 // (catalogueReadable), when it could not be, and when it could not be earlier in this session.
 func (s *Session) catalogue(ctx context.Context, base, id string) []gateway.Entry {
 	key := "catalogue " + base
-	if !catalogueReadable(base) || s.unlisted[key] {
+	if !catalogueReadable(base) || s.isUnlisted(key) {
 		return nil
 	}
 	es := loadCatalog(ctx, s.cacheDir(), base, id)
@@ -195,7 +211,7 @@ func (s *Session) catalogue(ctx context.Context, base, id string) []gateway.Entr
 // 0 when it gives none (or there is no list to read; see planList).
 func (s *Session) planWindow(ctx context.Context, base, id string) int {
 	key := "plan " + base
-	if !catalogueReadable(base) || s.unlisted[key] {
+	if !catalogueReadable(base) || s.isUnlisted(key) {
 		return 0
 	}
 	ms := planList(ctx, s.cacheDir(), base)
@@ -210,8 +226,17 @@ func (s *Session) planWindow(ctx context.Context, base, id string) int {
 	return m.ContextWindow
 }
 
+// isUnlisted reports whether the list named key could not be read earlier in this session.
+func (s *Session) isUnlisted(key string) bool {
+	s.unlistedMu.Lock()
+	defer s.unlistedMu.Unlock()
+	return s.unlisted[key]
+}
+
 // markUnlisted notes that the list named key could not be read.
 func (s *Session) markUnlisted(key string) {
+	s.unlistedMu.Lock()
+	defer s.unlistedMu.Unlock()
 	if s.unlisted == nil {
 		s.unlisted = map[string]bool{}
 	}

@@ -13,7 +13,7 @@ import (
 // outageWatch tells the runner's clock (env.WallClock) when the endpoints of a rollout go down and come back, and records both in
 // the session's log (events.TypeRLOutage). An outage begins at the first failure that is one (provider.Error.Outage: a status of
 // 500 or more or 429, or nothing answered) and ends at the next answer from any model of the rollout. One watch serves every
-// provider of the rollout, the policy's and the roles' alike: a team's requests share one clock.
+// provider of the rollout, the policy's and the service roles' alike: the requests of all its agents share one clock.
 type outageWatch struct {
 	clock *env.WallClock
 

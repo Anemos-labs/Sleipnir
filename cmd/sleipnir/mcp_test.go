@@ -161,3 +161,48 @@ func TestConfigJSONRedactsMCPCredentials(t *testing.T) {
 		}
 	}
 }
+
+// /mcp reconnect with a name the session has no server of says so once, and how to see the names; a known one says where its state
+// will show.
+func TestMCPReconnectSaysWhatItDid(t *testing.T) {
+	entry := map[string]any{"command": os.Args[0], "args": []string{"-test.run=^$"},
+		"env": map[string]string{mcptest.EnvHelper: "1", "GORACE": "atexit_sleep_ms=0"}}
+	cfg, _ := json.Marshal(map[string]any{"mcp": map[string]any{"mine": entry}})
+	s := chatSession(t, false, map[string]string{"~/.sleipnir/config.json": string(cfg)})
+	var out strings.Builder
+	slashTo(context.Background(), s, "/mcp", &out, &out)
+	if !strings.Contains(out.String(), "mine") {
+		t.Fatalf("the session has no server mine: %q", out.String())
+	}
+	out.Reset()
+	slashTo(context.Background(), s, "/mcp reconnect nosuch", &out, &out)
+	if got := out.String(); got != "mcp: no server named \"nosuch\" in this session; /mcp lists them\n" {
+		t.Errorf("an unknown server: %q", got)
+	}
+	out.Reset()
+	slashTo(context.Background(), s, "/mcp reconnect mine", &out, &out)
+	if got := out.String(); got != "reconnecting mine: /mcp shows its state when it answers\n" {
+		t.Errorf("a known server: %q", got)
+	}
+}
+
+// `mcp test` names a server that did not start with its error once, in its own line, and does not tell the person to run `mcp test`.
+func TestMCPTestSaysOnceWhyAServerDidNotStart(t *testing.T) {
+	home, repo := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(home, ".sleipnir"))
+	cfg, _ := json.Marshal(map[string]any{"mcp": map[string]any{"gone": map[string]any{"command": filepath.Join(t.TempDir(), "no-such-server")}}})
+	if err := os.MkdirAll(filepath.Join(home, ".sleipnir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".sleipnir", "config.json"), cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errw bytes.Buffer
+	if err := mcpTest(context.Background(), &out, &errw, repo, []string{"gone"}, false); err == nil {
+		t.Fatalf("a server that did not start passed the test:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "gone: ") || strings.Contains(errw.String(), "did not start") {
+		t.Errorf("out:\n%s\nerr:\n%s", out.String(), errw.String())
+	}
+}

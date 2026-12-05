@@ -27,10 +27,10 @@ func writePastSession(t *testing.T, home, id, root string) {
 		b.Write(append(e, '\n'))
 	}
 	line(events.TypeSessionStart, "", map[string]any{"root": root})
-	line(events.TypeTurnAppend, soloAgent, core.Turn{ID: 1, Role: core.RoleUser, Blocks: []core.Block{core.Text("why did we pick sqlite for the cache")}})
-	line(events.TypeTurnAppend, soloAgent, core.Turn{ID: 2, Role: core.RoleAssistant, Blocks: []core.Block{core.Text("sqlite was chosen because the cache must survive restarts")}})
+	line(events.TypeTurnAppend, RootAgent, core.Turn{ID: 1, Role: core.RoleUser, Blocks: []core.Block{core.Text("why did we pick sqlite for the cache")}})
+	line(events.TypeTurnAppend, RootAgent, core.Turn{ID: 2, Role: core.RoleAssistant, Blocks: []core.Block{core.Text("sqlite was chosen because the cache must survive restarts")}})
 	line(events.TypeTurnAppend, "bk-1", core.Turn{ID: 1, Role: core.RoleAssistant, Blocks: []core.Block{core.Text("the migration needs a lock")}})
-	line(events.TypeAgentSnapshot, soloAgent, map[string]any{})
+	line(events.TypeAgentSnapshot, RootAgent, map[string]any{})
 	if err := os.WriteFile(filepath.Join(dir, "events.jsonl"), []byte(b.String()), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestPastArchiveReadsEarlierSessionsOfThisProject(t *testing.T) {
 	s := &Session{ID: "20260103-000000-cccc", opts: Options{Home: home, Root: root}}
 
 	ar, who, err := s.pastArchive("last", "")
-	if err != nil || who != soloAgent {
+	if err != nil || who != RootAgent {
 		t.Fatalf("last: %v %q", err, who)
 	}
 	if hits := ar.Search(who, "sqlite restarts", 4); len(hits) == 0 || hits[0].Turn != 2 {

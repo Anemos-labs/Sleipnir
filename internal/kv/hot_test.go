@@ -38,14 +38,14 @@ func TestResolveHotPicksTheMechanismForTheRoute(t *testing.T) {
 func cxNoticeThread(tasks int) *Thread {
 	th := NewThread()
 	th.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginUser, Blocks: []core.Block{
-		core.Text("implement pagination"), Notice(`<live board="v1">first board</live>`)}})
+		core.Text("implement pagination"), Notice(`<live agents="v1">first board</live>`)}})
 	for i := 0; i < tasks; i++ {
 		id := fmt.Sprint("n", i)
 		th.Append(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{
 			core.Text("step " + id), core.ToolUse("c"+id, "bash", json.RawMessage(`{}`))}})
 		blocks := []core.Block{core.ToolResult("c"+id, false, core.Text(cxText("out ", 200)))}
 		if i%2 == 1 { // a persisted notice every other turn
-			blocks = append(blocks, Notice(fmt.Sprintf(`<live board="v%d">board %d</live>`, i+2, i)))
+			blocks = append(blocks, Notice(fmt.Sprintf(`<live agents="v%d">board %d</live>`, i+2, i)))
 		}
 		th.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginTool, Blocks: blocks})
 	}
@@ -81,6 +81,38 @@ func TestApplyKeepsOnlyTheNewestPersistedNoticeAndNeverCopiesOneIntoInstructions
 	}
 	if !IsNotice(Notice("x")) || IsNotice(core.Text("x")) || IsSteer(Notice("x")) || !IsSteer(Steer("x")) {
 		t.Fatal("marker helpers")
+	}
+}
+
+// A hot view of several blocks (the plan and the agent tree) is persisted as several notices in one turn: a commit keeps all of them,
+// or the agent works without its plan until the next notice is due.
+func TestApplyKeepsEveryBlockOfTheNewestPersistedNotice(t *testing.T) {
+	e := cxEst()
+	th := cxNoticeThread(8)
+	last := th.Snapshot().Turns[len(th.Snapshot().Turns)-1]
+	th2 := NewThread()
+	turns := th.Snapshot().Turns
+	for _, tr := range turns[:len(turns)-1] {
+		th2.Append(tr)
+	}
+	last.Blocks = append(last.Blocks[:1:1], Notice("<plan>the plan</plan>"), Notice("<live>the tree</live>"))
+	th2.Append(last)
+	s := cxStack(t, "be-1", cxSizes{constT: 300})
+	s.Thread = th2.Snapshot()
+	res, err := Apply(s, &Patch{KeepFrom: s.Thread.Turns[5].ID}, e, DefaultApplyPolicy())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, tr := range res.Replacement {
+		for _, b := range tr.Blocks {
+			if IsNotice(b) {
+				kept = append(kept, b.Text)
+			}
+		}
+	}
+	if len(kept) != 2 || !strings.Contains(kept[0], "the plan") || !strings.Contains(kept[1], "the tree") {
+		t.Fatalf("every block of the newest notice survives a commit, got %v", kept)
 	}
 }
 
@@ -459,7 +491,7 @@ func tsTurn(role core.Role, text string) core.Turn {
 }
 
 // A turn-scoped system message is only sent as one where the API accepts it. A
-// board view followed by a user turn (a retry after a failed request, mail behind
+// live view followed by a user turn (a retry after a failed request, mail behind
 // a tool result) folds into the user text instead of becoming a 400.
 func TestTurnScopedSystemMessagesObeyThePlacementRules(t *testing.T) {
 	roles := map[string]core.Role{"u": core.RoleUser, "a": core.RoleAssistant, "s": core.RoleSystem}
@@ -560,7 +592,7 @@ func TestSizerCountsFoldedBoardViewsAndSkipsClearedOnes(t *testing.T) {
 }
 
 // The compactor fork appends its instruction as a user turn. On a turn-scoped
-// route the parent's thread ends with the board view (a system message), and a
+// route the parent's thread ends with the live view (a system message), and a
 // system message followed by a user message is a 400: the fork drops the view and
 // puts the instruction in the last user message, after the rolling marker.
 func TestForkPromptOnATurnScopedThreadEndsInTheInstruction(t *testing.T) {
@@ -578,7 +610,7 @@ func TestForkPromptOnATurnScopedThreadEndsInTheInstruction(t *testing.T) {
 	opts := RenderOpts{Caps: tsCaps(), Policy: DefaultPolicy(), Est: e}
 	parent := Render(s, opts)
 	if last := parent.Prompt.Messages[len(parent.Prompt.Messages)-1]; last.Role != core.RoleSystem {
-		t.Fatalf("setup: the parent's prompt must end with the board view, ends with %s", last.Role)
+		t.Fatalf("setup: the parent's prompt must end with the live view, ends with %s", last.Role)
 	}
 
 	fork := ForkPrompt(s, opts, "INSTRUCTION")

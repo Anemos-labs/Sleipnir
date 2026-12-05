@@ -2,7 +2,6 @@ package session
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -11,49 +10,19 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/checkpoint"
 	"github.com/anemos-labs/sleipnir/internal/perm"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
-	"github.com/anemos-labs/sleipnir/internal/workspace"
 )
 
 // What the web workspace (`sleipnir web`) reads of a session beside its exported fields:
-// the isolated team's merge queue and trees, who last wrote a file, the change a pending
-// file tool call asks for, what the permission engine would do with a request without
-// asking, and the manual application of the team's verified work.
-
-// MergeQueue is the isolated team's merge queue (nil without isolation).
-func (s *Session) MergeQueue() *workspace.Queue {
-	if s.Swarm == nil {
-		return nil
-	}
-	_, q := s.Swarm.Workspace()
-	return q
-}
-
-// Worktrees is the isolated team's worktree manager (nil without isolation).
-func (s *Session) Worktrees() *workspace.Manager {
-	if s.Swarm == nil {
-		return nil
-	}
-	m, _ := s.Swarm.Workspace()
-	return m
-}
+// who last wrote a file, the change a pending file tool call asks for, and what the
+// permission engine would do with a request without asking.
 
 // LastWriter names the agent that last wrote path through a file tool in this session:
-// the newest entry of the checkpoint store's write journal (it survives a resume), else
-// the team's file tracker. path is relative to the project root or absolute.
+// the newest entry of the checkpoint store's write journal (it survives a resume). path
+// is relative to the project root or absolute.
 func (s *Session) LastWriter(path string) (agent string, ok bool) {
 	if s.Ckpt != nil {
 		if a, _, ok := s.Ckpt.LastWriter(path); ok {
 			return a, true
-		}
-	}
-	if s.Swarm != nil {
-		if f := s.Swarm.Files(); f != nil {
-			abs := path
-			if !filepath.IsAbs(abs) {
-				abs = filepath.Join(s.opts.Root, filepath.FromSlash(path))
-			}
-			return f.LastWriter(filepath.Clean(abs))
 		}
 	}
 	return "", false
@@ -61,42 +30,12 @@ func (s *Session) LastWriter(path string) (agent string, ok bool) {
 
 // EnableWriteJournal turns on the checkpoint store's write journal for this session (checkpoint.Store.EnableJournal, with its
 // default budget): the web workspace's per-line authorship needs it. A host that shows the session calls it when it starts the
-// session; the terminal chat, run and swarm never do, and keep only the pre-images. Writes made before the call are reported
+// session; the terminal chat and run never do, and keep only the pre-images. Writes made before the call are reported
 // with approximate authorship.
 func (s *Session) EnableWriteJournal() {
 	if s.Ckpt != nil {
 		s.Ckpt.EnableJournal(0)
 	}
-}
-
-// ErrNotIsolated is returned for an operation of an isolated team asked of a session
-// whose workers share the checkout (or that has no team).
-var ErrNotIsolated = swarm.ErrNotIsolated
-
-// AcceptVerified commits the verified, merged result onto the person's branch now (a
-// clean checkout and an unmoved branch are required), deferring the automatic apply at
-// close for what it committed. With a clean checkout the branch moves to the integration
-// tip (the agents' commits); when the checkout holds the result applied as uncommitted
-// edits already, those files alone are committed as one commit with msg. Errors:
-// ErrNotIsolated, swarm.ErrNothingToAccept, swarm.ErrCheckoutDirty, swarm.ErrBranchMoved,
-// or a failure of the application itself.
-func (s *Session) AcceptVerified(ctx context.Context, msg string) (commit string, files []string, err error) {
-	rep, err := s.ApplyVerified(ctx, swarm.AcceptOptions{Commits: true, Message: msg})
-	if rep != nil {
-		files = rep.Files
-		commit = rep.Commit
-	}
-	return commit, files, err
-}
-
-// ApplyVerified applies the isolated team's verified work to the person's checkout now
-// (swarm.Swarm.Accept): as uncommitted edits, or as commits; DryRun reports what it would
-// do and whether commits are possible.
-func (s *Session) ApplyVerified(ctx context.Context, o swarm.AcceptOptions) (*swarm.AcceptReport, error) {
-	if s.Swarm == nil || s.iso == nil {
-		return nil, ErrNotIsolated
-	}
-	return s.Swarm.Accept(ctx, o)
 }
 
 // PendingChange is the change a file tool call that waits for approval would make:

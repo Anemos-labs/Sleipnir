@@ -48,7 +48,7 @@ type Policy struct {
 	// smaller than this: the slot is worth more elsewhere and the entry would
 	// save less than it costs. The shared and role markers do not use it: they
 	// only need the prefix before them to reach the provider's minimum (and the
-	// role pin itself to reach it), because they serve every agent of the swarm.
+	// role pin itself to reach it), because they serve every agent of the session.
 	MinLayerForBreakpoint int
 }
 
@@ -153,6 +153,35 @@ func PromptBytes(p *core.Prompt) int {
 			n += blockBytes(*b)
 		case b != nil:
 			n += blockBytes(*b) // ephemeral blocks are billed too
+		}
+	})
+	return n
+}
+
+// ImageTokens is what an image is estimated to cost (BlockTokens), however it is sized.
+const ImageTokens = 1500
+
+// PromptImageTokens is the estimated cost of the prompt's images, inside tool results too. PromptBytes counts none of their bytes,
+// so a calibration of bytes against the provider's count of tokens takes these out of the count first.
+func PromptImageTokens(p *core.Prompt) int {
+	var count func(b core.Block) int
+	count = func(b core.Block) int {
+		switch b.Kind {
+		case core.BlockImage:
+			return ImageTokens
+		case core.BlockToolResult:
+			n := 0
+			for _, c := range b.Result {
+				n += count(c)
+			}
+			return n
+		}
+		return 0
+	}
+	n := 0
+	p.WalkBlocks(func(_ core.BlockRef, tool *core.ToolSpec, b *core.Block) {
+		if tool == nil && b != nil {
+			n += count(*b)
 		}
 	})
 	return n

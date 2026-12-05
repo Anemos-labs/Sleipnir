@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -50,8 +51,12 @@ func Run(ctx context.Context, out io.Writer, o Options, version, commit, exe str
 	return nil
 }
 
-// FromSource reports whether a build cannot update itself from a release: one built from source (version "dev") or one that `go run`
-// built (its executable is in Go's build cache).
+// FromSource reports whether a build cannot update itself from a release: one built from source (version "dev", or any version
+// that is not a release's vX.Y.Z: a module pseudo-version, a +dirty checkout) or one that `go run` built (its executable is in Go's
+// build cache). Such a build is the person's own: a release would replace it.
 func FromSource(version, exe string) bool {
-	return version == "dev" || strings.Contains(filepath.ToSlash(exe), "/go-build")
+	return !releaseVersionRE.MatchString(version) || strings.Contains(filepath.ToSlash(exe), "/go-build")
 }
+
+// releaseVersionRE is a release's version, as its tag names it.
+var releaseVersionRE = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)

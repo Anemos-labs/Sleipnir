@@ -9,9 +9,9 @@ import (
 // allEvents has one value of every event type of the vocabulary.
 func allEvents() []Event {
 	return []Event{
-		&Say{}, &Sys{}, &Tool{}, &Note{}, &State{}, &Task{}, &Plan{}, &Verdict{}, &Req{}, &Use{}, &Warm{}, &Gov{}, &Mail{}, &Ckpt{},
-		&Ask{}, &Answer{}, &Queue{}, &Merge{}, &Break{}, &Compact{}, &Stream{}, &Diff{}, &Goal{}, &Final{}, &Steer{}, &Interrupt{},
-		&Refuse{}, &More{}, &Turn{}, &Stall{}, &Handover{}, &Layers{},
+		&Say{}, &Sys{}, &Tool{}, &State{}, &Plan{}, &Verdict{}, &Req{}, &Use{}, &Warm{}, &Gov{}, &Ckpt{},
+		&Ask{}, &Answer{}, &Break{}, &Compact{}, &Stream{}, &Diff{}, &Goal{}, &Final{}, &Steer{}, &Interrupt{},
+		&Refuse{}, &More{}, &Turn{}, &Layers{}, &Agent{},
 	}
 }
 
@@ -28,26 +28,23 @@ func TestEveryEventTypeHasADistinctKind(t *testing.T) {
 			t.Errorf("%T: head %+v after Stamp", e, h)
 		}
 	}
-	// 30 kinds of the reference page minus the three the server does not produce (local, reply, digest), plus the five additive ones.
-	if len(seen) != 32 {
+	if len(seen) != 26 {
 		t.Errorf("%d kinds: %v", len(seen), seen)
 	}
 }
 
 func TestEventsEncodeFlatWithTheirHeadFirst(t *testing.T) {
-	task := "T5"
-	head := "T4"
 	for _, c := range []struct {
 		e    Event
 		want string
 	}{
-		{&Say{Who: "mgr", Text: "hi", Stream: true, Rate: 240, Mid: "m12"}, `{"t":4,"k":"say","seq":12,"who":"mgr","text":"hi","stream":true,"rate":240,"mid":"m12"}`},
-		{&State{ID: "be-1", S: "work", Doing: "Edit a.go", Task: &task}, `{"t":4,"k":"state","seq":12,"id":"be-1","s":"work","doing":"Edit a.go","task":"T5"}`},
-		{&State{ID: "be-1", S: "idle", Doing: "waits"}, `{"t":4,"k":"state","seq":12,"id":"be-1","s":"idle","doing":"waits","task":null}`},
-		{&Queue{QHead: &head, Conflicts: 1}, `{"t":4,"k":"queue","seq":12,"head":"T4","conflicts":1,"bounced":0}`},
-		{&Queue{}, `{"t":4,"k":"queue","seq":12,"head":null,"conflicts":0,"bounced":0}`},
+		{&Say{Who: "main", Text: "hi", Stream: true, Rate: 240, Mid: "m12"}, `{"t":4,"k":"say","seq":12,"who":"main","text":"hi","stream":true,"rate":240,"mid":"m12"}`},
+		{&State{ID: "tests", S: "tool", Doing: "Edit a.go"}, `{"t":4,"k":"state","seq":12,"id":"tests","s":"tool","doing":"Edit a.go"}`},
+		{&Agent{ID: "tests", S: "idle", Turns: 1, Report: "done", Merge: &AgentMerge{Into: "main", At: 3, Applied: []string{"a.go"}, Files: 1}},
+			`{"t":4,"k":"agent","seq":12,"id":"tests","s":"idle","turns":1,"report":"done","merge":{"into":"main","at":3,"applied":["a.go"],"files":1}}`},
+		{&Agent{ID: "tests", S: "queued"}, `{"t":4,"k":"agent","seq":12,"id":"tests","s":"queued"}`},
 		{&Final{}, `{"t":4,"k":"final","seq":12}`},
-		{&Layers{ID: "mgr", Toks: [6]int{1, 2, 3, 4, 5, 6}}, `{"t":4,"k":"layers","seq":12,"id":"mgr","toks":[1,2,3,4,5,6]}`},
+		{&Layers{ID: "main", Toks: [6]int{1, 2, 3, 4, 5, 6}}, `{"t":4,"k":"layers","seq":12,"id":"main","toks":[1,2,3,4,5,6]}`},
 		{&More{Mid: "m12", Text: "x", End: true}, `{"t":4,"k":"more","seq":12,"mid":"m12","text":"x","end":true}`},
 	} {
 		Stamp(c.e, 4, 12)
@@ -79,9 +76,9 @@ func TestMetaPatchSendsOnlyWhatIsSet(t *testing.T) {
 	zero := 0.0
 	off := false
 	q := []QueuedLine{}
-	p := MetaPatch{Rules: &none, Budget: &zero, Mailman: &off, Queued: &q}
+	p := MetaPatch{Rules: &none, Budget: &zero, NoMcp: &off, Queued: &q, Agents: &AgentPolicy{Models: []AgentModel{}}}
 	b, _ = json.Marshal(p)
-	if string(b) != `{"budget":0,"mailman":false,"rules":[],"queued":[]}` {
+	if string(b) != `{"budget":0,"agents":{"models":[]},"noMcp":false,"rules":[],"queued":[]}` {
 		t.Errorf("a zero is a value, not an absence: %s", b)
 	}
 	var back MetaPatch

@@ -1,11 +1,11 @@
 # Plugins
 
 Everything Sleipnir does beyond a small core is a plugin you can switch on and off: each tool family, skills, custom
-commands, hooks, instruction files, the team and each of its roles, standing goals, GitHub delivery, the project survey,
+commands, hooks, instruction files, child agents, standing goals, GitHub delivery, the project survey,
 the update check, and every view of the web page. The core (the agent loop, the session log, the configuration, the
 providers, the page's shell and the checkpoints every edit is recorded through) is listed too, with the reason it stays on.
 
-The model comes from the dsh harness's design: a plugin is a manifest that says what it is, what it needs and what it
+A plugin is a manifest that says what it is, what it needs and what it
 adds; a small kernel turns plugins on in dependency order and turns them off again by undoing exactly what each added.
 Nothing outside the kernel decides whether a feature exists.
 
@@ -15,11 +15,11 @@ Three ways, all writing the same configuration key:
 
 | Where | How |
 |---|---|
-| Terminal | `sleipnir plugins` lists them; `sleipnir plugins disable web`, `enable mailman`, `reset web`, `info goal` |
+| Terminal | `sleipnir plugins` lists them; `sleipnir plugins disable web`, `enable scan`, `reset web`, `info goal` |
 | Any chat | `/plugins` lists what is off, pending or changed; `/plugins disable web` |
-| Web page | the **Plugins** view (`g u`): a switch per plugin, a profile picker, and *Just me* or *This project* |
+| Web page | the **Plugins** view: a switch per plugin, a profile picker, and *Just me* or *This project* |
 
-A running session keeps the plugins it started with. A change applies when its team starts again (`/restart`, or *Apply*
+A running session keeps the plugins it started with. A change applies when the session starts again (`/restart`, or *Apply*
 on the Plugins page); until then the page shows the row as *applies on restart*.
 
 ```json
@@ -27,7 +27,7 @@ on the Plugins page); until then the page shows the row as *applies on restart*.
 {
   "plugins": {
     "profile": "standard",
-    "enabled": {"web": false, "mailman": true},
+    "enabled": {"web": false, "scan": true},
     "settings": {"hello": {"greeting": "Hi"}}
   }
 }
@@ -35,7 +35,8 @@ on the Plugins page); until then the page shows the row as *applies on restart*.
 
 Writes are minimal: a choice equal to what the profile already gives removes the row instead of writing it, so the file
 holds only what you changed. Switching a plugin on in the project's file needs the project to be trusted
-(`--trust-project`); switching one off never does.
+(`--trust-project`). Without trust the project's file may switch a built-in plugin off, except `hooks`; it cannot switch off
+`hooks` or an installed plugin, either of which may run your own guards.
 
 ### Layers
 
@@ -48,10 +49,6 @@ plugin that now owns them:
 
 | Older setting or flag | Plugin |
 |---|---|
-| `swarm.mailman`, `--mailman` | `mailman` |
-| `swarm.auto_docs`, `--auto-docs` | `auto-docs` |
-| `swarm.push_progress` | `push-progress` |
-| `permissions.manager_approves` | `manager-approves` |
 | `tools.builtin_skills` | `builtin-skills` |
 | `--no-web` | `web` |
 | `--no-mcp` | `mcp` |
@@ -66,9 +63,8 @@ A profile is a starting point; your own choices sit on top of it.
 
 | Profile | What it is |
 |---|---|
-| `standard` | everything Sleipnir does by default (the mailman is off) |
+| `standard` | everything Sleipnir does by default |
 | `minimal` | one agent with the file, shell and plan tools, and the Workspace, Sessions, Tools and Plugins views: nothing else in the prompt |
-| `team` | standard, with the mailman digesting worker mail |
 | `headless` | standard without the web views, for scripts and CI |
 
 `sleipnir plugins profile minimal`, or the picker on the Plugins page.
@@ -79,7 +75,7 @@ A profile is a starting point; your own choices sit on top of it.
 |---|---|
 | `on` | running |
 | `off` | switched off, or off by default |
-| `pending` | switched on, but something it needs is off (`needs swarm, which is off`) |
+| `pending` | switched on, but something it needs is off (`needs goal, which is off`) |
 | `error` | it failed to start; plugins that need it are pending. The session goes on without it |
 | `restart` | the configuration changed and the running session has not taken it yet |
 
@@ -89,27 +85,29 @@ A slash command that belongs to a plugin that is off answers with the plugin and
 
 | Category | Plugins |
 |---|---|
-| Tools | `fs`, `shell`, `web`, `recall`, `skill`, `memory`, `plan`, `harness`, `mcp` |
-| Extensions | `skills`, `builtin-skills`, `commands`, `agents`, `hooks`, `instructions` |
-| Team | `swarm`, `mailman`, `auto-docs`, `manager-approves`, `push-progress`, `goal`, `lessons`, `delivery`, `recon`, `research`, `update-check`, and `role:architect` … `role:reviewer` (one per worker role) |
-| Interface | `view:cockpit`, `view:workspace`, `view:cache`, `view:mail`, `view:board`, `view:replay`, `view:sessions`, `view:tools`, `view:plugins`, `view:memory` |
+| Tools | `fs`, `shell`, `web`, `browser`, `recall`, `skill`, `memory`, `plan`, `harness`, `mcp` |
+| Extensions | `skills`, `builtin-skills`, `commands`, `hooks`, `instructions` |
+| Agents | `agents` (child agents: the `agent` tool, agent definitions and `/agents`), `goal`, `lessons`, `delivery`, `recon`, `research`, `scan`, `pentest`, `update-check` |
+| Interface | `view:workspace`, `view:cache`, `view:sessions`, `view:tools`, `view:plugins`, `view:memory`, `view:pentest` |
 | Core | `core:kernel`, `core:config`, `core:session-log`, `core:agent-loop`, `core:providers`, `core:web-shell`, `checkpoints` |
+
+Installed plugins are listed under External, after Interface.
 
 `sleipnir plugins list` prints each with its one-line description; `--json` gives the full catalogue (the same rows
 `GET /api/plugins` returns, docs/WEB-API.md).
 
 Turning `view:plugins` off hides the view from the rail, but a view that is off still opens a note with *Turn it on*, so
-the page cannot lock you out. Turning `swarm` off makes every session a single agent; the roles and team plugins then
-show as pending.
+the page cannot lock you out. Turning `agents` off makes every session a single agent: the `agent` tool refuses to start
+children.
 
 **Prompt bytes.** Tool plugins change the tool list sent to the model, and `skills`, `instructions`, `recon` and
 `research` change the shared prompt layer. Both are part of the cache key, so switching one costs one cache write on the next turn; that
-is why a change waits for the team to start again rather than landing mid-conversation.
+is why a change waits for the session to start again rather than landing mid-conversation.
 
 ## Programs a plugin needs
 
 Some plugins use programs or tool servers that are not part of Sleipnir: the built-in skills use Blender, uv, Node.js,
-REA and the Blender and REA tool servers, and GitHub delivery uses the GitHub CLI. A plugin declares each one (a *need*)
+REA and the Blender and REA tool servers, GitHub delivery uses the GitHub CLI, and the browser uses Chrome or Chromium. A plugin declares each one (a *need*)
 with the program's name, where its installers usually put it, and the commands that install it. A need is found, in this
 order, at a file you located, on `PATH`, or in one of its usual places; a tool server is found when your configuration
 lists it. Nothing is run to find one.
@@ -137,7 +135,7 @@ shell command of a session has at the front of its `PATH`, so agents call it by 
 program located or installed while a session runs is on that session's `PATH` at once. A
 plugin whose *required* need is missing says so on its row; optional ones only limit what it can do.
 
-A plugin that a flag of the running session decided (`--mailman`, `--no-web`) shows the session's state and the `flag`
+A plugin that a flag of the running session decided (`--no-web`, `--no-mcp`) shows the session's state and the `flag`
 layer on the Plugins page: a restart parses the same flags again, so a file's row alone does not change it.
 
 ## Writing a plugin
@@ -151,7 +149,7 @@ hello/
   plugin.json             the manifest (or .claude-plugin/plugin.json, the Claude Code layout)
   skills/<name>/SKILL.md  skills, as in docs/EXTENDING.md
   commands/<name>.md      custom slash commands
-  agents/<name>.md        agent (role) definitions
+  agents/<name>.md        agent definitions
   hooks.json              hooks, in the shape of the "hooks" key (or hooks/hooks.json)
   mcp.json                MCP servers: {"mcpServers": {...}} (or .mcp.json)
 ```
@@ -175,7 +173,7 @@ hello/
 }
 ```
 
-- `id` (or `name`): lower-case letters, digits and `- _ . :`, at most 64 characters. `core:`, `view:` and `role:` are
+- `id` (or `name`): lower-case letters, digits and `- _ . :`, at most 64 characters. `core:` and `view:` are
   reserved, and a built-in id cannot be taken.
 - `api`: the plugin API the plugin is written for ([below](#updates-and-the-plugin-api)); 1 when it is left out.
 - `requires`: plugin ids that must be on; otherwise the plugin is pending.
@@ -215,8 +213,7 @@ a hooks or MCP file that does not parse, a skill without a description) and warn
 
 ## Plugins the agents write
 
-The `sleipnir` tool (plugin `harness`, on by default) lets the agent the person talks to (a single agent, or a team's manager)
-do what the person would do with slash commands, the Plugins page and the schedule, when the person asks for it:
+The `sleipnir` tool (plugin `harness`, on by default) lets the agent the person talks to do what the person would do with slash commands, the Plugins page and the schedule, when the person asks for it:
 
 | Action | What it does |
 |---|---|
@@ -225,28 +222,31 @@ do what the person would do with slash commands, the Plugins page and the schedu
 | `schedule` | `list`, `add` (cron, goal, and optionally model, mode, budget and folder), `pause`, `resume`, `remove`: the jobs of `sleipnir schedule` |
 | `plugins` | `list`, `check`, `install` (a directory or git URL; `replace` installs a new version over the old), `enable`, `disable`, `reset`, `remove` |
 | `reload` | the session starts again when the turn ends, with its conversation, so plugin and configuration changes apply |
-| `sessions` | the other sessions running beside this one (the tabs of `sleipnir web`): `list`, `read` (`id`, `n` rows), `send` (`id`, `text`), `wait` (`id`, `timeout_sec`), `spawn` (`text` and/or `goal`, and `dir`, `name`, `model`, `workers`) |
+| `sessions` | the other sessions running beside this one (the tabs of `sleipnir web`): `list`, `read` (`id`, `n` rows), `send` (`id`, `text`), `wait` (`id`, `timeout_sec`), `spawn` (`text` and/or `goal`, and `dir`, `name`, `model`) |
 
 The built-in skill `sleipnir-plugin` gives the agent the loop: write the plugin in its own directory, check it, install it,
 reload, try it. On the web page and in the terminal chat the reload starts the session again and sends the agent on, naming any
 plugin that did not start. Every change is a change of state to the permission
-engine: it asks in the default mode, passes in bypass and yolo, and is refused in plan mode. The permission mode and rules,
-models and roles, the team's shape, the budget, sign-in, project trust and starting the conversation over stay the person's. A
+engine: it asks in the default mode and is refused in plan mode. A change that outlives the session (installing, enabling,
+disabling, setting or removing a plugin, adding or resuming a scheduled job) is a write to the state directory: it asks in
+every mode, and bypass, which asks nothing, refuses it, as it refuses installing a cron job; the person makes it with
+`/plugins`, `sleipnir plugins` or `sleipnir schedule`. The other changes pass in bypass and yolo. The permission mode and rules,
+models, the delegation policy, the budget, sign-in, project trust and starting the conversation over stay the person's. A
 scheduled job the tool adds runs in `default`, `accept-edits` or `plan` mode, never bypass or yolo. A headless run has no chat,
 so `run` and `reload` are refused there.
 
 ### Sessions that talk to each other
 
 The sessions of one `sleipnir web` server see each other through the `sessions` action, each through the agent the person talks
-to in it (a single agent, or a team's manager), so the managers of several teams can coordinate.
+to in it, so the agents of several sessions can coordinate.
 
-- `list` names every session of the server with its folder, model, mode, team size, state (`starting`, `working`, `waiting` on
+- `list` names every session of the server with its folder, model, mode, state (`starting`, `working`, `waiting` on
   a question for the person, `idle`, `failed`), its standing goal, the session that started it, and the start of what it said
   last. `read` returns the newest rows of a session's transcript: the person's messages and steers, its agent's answers, the
   messages of other sessions and the host's status lines.
 - `send` delivers a message to a session. Its agent reads it as mail from a peer (it starts with `[mail from session `), never
   as the person's words: it is not kept as the person's instructions through a compaction, runs no prompt hook, does not lift a
-  stop the person asked for, and words that would stop a team when the person writes them stop nothing. The receiver's page shows
+  stop the person asked for. The receiver's page shows
   it as a `✉` row. A session that is idle runs a turn on the message, and the final answer of that turn goes back to the sender
   as mail; an answer asks for none, so two sessions cannot keep each other busy by answering answers. A session that is working
   reads the message with its next step, and answers with `send` if it does. A session writes to one other session at most 25
@@ -258,9 +258,8 @@ to in it (a single agent, or a team's manager), so the managers of several teams
   An answer a wait returns starts no turn of its own. An agent that can go on does not wait: the answer reaches it with its next
   step, or starts a turn of its own after its turn has ended.
 - `spawn` opens a new tab and sends it a first message (whose answer comes back the same way) or a standing goal. The new
-  session has the spawning session's permission mode and allow rules and its model unless `model` names another, and is a team
-  of as many workers unless `workers` says otherwise (a team in a repository works in trees of its own, as the New session
-  dialog's). It works in the spawning session's project or a folder in it, or in another of the server's projects; it trusts
+  session has the spawning session's permission mode and allow rules, its model unless `model` names another, and the
+  spawning session's delegation policy. It works in the spawning session's project or a folder in it, or in another of the server's projects; it trusts
   the project's own files only in the folder where the spawning session does. A new session that would need more than that is
   refused: the person starts it from the New session dialog.
 

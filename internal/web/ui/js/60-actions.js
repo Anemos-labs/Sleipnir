@@ -15,6 +15,7 @@
 
   /* ---------------- per-viewer settings (localStorage is a convenience: the page works without it) ---------------- */
   const settings = SL.settings = {
+    theme: 'auto',            // 'auto' (follow the system) | 'light' | 'dark'
     motion: 'auto',           // 'auto' (follow the system) | 'reduce' | 'full'
     density: 'comfortable',   // 'comfortable' | 'compact'
     cache: 'quiet',           // 'quiet' (the default: no savings figures, no hit-% on cards, a small warm clock) | 'full' (every cache figure)
@@ -22,8 +23,8 @@
     notify: 'off',            // a browser notification of a question that waits: 'off' (the default) or 'on' (the browser's permission given)
     notifyAfter: '30',        // ... once it has waited this many seconds while the page is out of sight
     ver: 0,
-    load() { try { const o = JSON.parse(localStorage.getItem('sleipnir.web.settings') || '{}'); ['motion', 'density', 'cache', 'title', 'notify', 'notifyAfter'].forEach(k => { if (typeof o[k] === 'string') settings[k] = o[k]; }); } catch (e) { /* no storage: defaults */ } },
-    save() { try { localStorage.setItem('sleipnir.web.settings', JSON.stringify({ motion: settings.motion, density: settings.density, cache: settings.cache, title: settings.title, notify: settings.notify, notifyAfter: settings.notifyAfter })); } catch (e) { /* ignore */ } },
+    load() { try { const o = JSON.parse(localStorage.getItem('sleipnir.web.settings') || '{}'); ['theme', 'motion', 'density', 'cache', 'title', 'notify', 'notifyAfter'].forEach(k => { if (typeof o[k] === 'string') settings[k] = o[k]; }); } catch (e) { /* no storage: defaults */ } },
+    save() { try { localStorage.setItem('sleipnir.web.settings', JSON.stringify({ theme: settings.theme, motion: settings.motion, density: settings.density, cache: settings.cache, title: settings.title, notify: settings.notify, notifyAfter: settings.notifyAfter })); } catch (e) { /* ignore */ } },
   };
   const OK = (v, list) => list.includes(v);
 
@@ -58,6 +59,8 @@
   const refuse = S => ({ ok: false, why: why(S) });
 
   /* ---------------- settings actions ---------------- */
+  /** The colour theme of the page: auto follows the system's light or dark setting (ui.applyTheme puts it on the document). */
+  act('setTheme', v => { if (OK(v, ['auto', 'light', 'dark'])) { settings.theme = v; settings.ver++; settings.save(); if (SL.ui && SL.ui.applyTheme) SL.ui.applyTheme(); SL.bus.emit('theme'); } });
   act('setMotion', v => { if (OK(v, ['auto', 'reduce', 'full'])) { settings.motion = v; settings.ver++; SL.bus.emit('motion'); settings.save(); } });
   act('setCache', v => { if (OK(v, ['quiet', 'full'])) { settings.cache = v; settings.ver++; document.body.classList.toggle('cq', v === 'quiet'); settings.save(); SL.bus.emit('cache-detail', v); } });
   act('setDensity', v => { if (OK(v, ['comfortable', 'compact'])) { settings.density = v; settings.ver++; document.body.classList.toggle('compact', v === 'compact'); settings.save(); } });
@@ -69,16 +72,16 @@
   /* ---------------- per-session actions ---------------- */
   const CYCLE = ['default', 'accept-edits', 'plan'];
   act('setMode', (mode, opt, sid) => {
-    const S = ses(sid), m = D.modes.find(x => x.id === mode); if (!S || !m) return { ok: false, why: 'unknown mode ' + mode }; if (why(S)) return refuse(S);
+    const S = ses(sid), m = D.modes.find(x => x.id === mode); if (!S || !m) return { ok: false, why: 'unknown mode ' + mode + '; use ' + D.modes.map(x => x.id).join(', ').replace(/, ([^,]*)$/, ' or $1') }; if (why(S)) return refuse(S);
     if (m.danger && !(opt && opt.confirm === mode)) return { ok: false, why: mode + ' is set only by typing its name to confirm' };
     return send(api().post(tab(S) + '/mode', { mode }, m.danger ? { confirm: 'mode:' + mode + ':' + S.id } : undefined));
   });
   /** shift+tab: default → accept-edits → plan → default. Never bypass, never yolo; from either of those it returns to default. */
   act('cycleMode', sid => { const S = ses(sid); if (!S) return; const i = CYCLE.indexOf(S.meta.mode), nx = CYCLE[(i + 1) % CYCLE.length]; return ACT.setMode(i < 0 ? 'default' : nx, null, sid); });
-  act('setModel', (ref, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', { ref })); });
-  /** several models at once (role → model; manager is the team's model): one request, so a team starts again once for them all */
-  act('setModels', (roles, sid, team) => { const S = ses(sid); if (!S) return { ok: false }; const hasTeam = Array.isArray(team) && team.length; if ((!roles || !Object.keys(roles).length) && !hasTeam) return { ok: false, why: 'no model change to apply' }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', hasTeam ? { roles: roles || {}, team } : { roles })); });
-  act('setRoleModel', (role, ref, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (role === 'manager') return ACT.setModel(ref, sid); if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', { ref, role })); });
+  act('setModel', (ref, sid, now) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', now ? { ref, now: true } : { ref })); });
+  /** several models at once (role → model; `default` is the session's own): one request, so the session starts again once for them all */
+  act('setModels', (roles, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (!roles || !Object.keys(roles).length) return { ok: false, why: 'no model change to apply' }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', { roles })); });
+  act('setRoleModel', (role, ref, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (role === 'default' || role === 'main') return ACT.setModel(ref, sid); if (why(S)) return refuse(S); return send(api().post(tab(S) + '/model', { ref, role })); });
   act('setEffort', (lv, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/effort', { level: lv })); });
   act('setBudget', (usd, sid) => {
     const S = ses(sid); if (!S) return { ok: false }; const v = usd === 'off' || usd === null || usd === 0 ? 0 : parseFloat(usd); if (isNaN(v) || v < 0) return { ok: false, why: 'a budget is a number of dollars, or off' };
@@ -86,9 +89,11 @@
     return send(api().post(tab(S) + '/budget', v ? { usd: v } : { off: true }));
   });
   const launch = (S, patch) => why(S) ? refuse(S) : send(api().patch(tab(S) + '/launch', patch));
-  act('setIsolation', (v, sid) => { const S = ses(sid); if (S && OK(v, ['none', 'worktree'])) return launch(S, { isolation: v }); });
-  act('setVerify', (v, sid) => { const S = ses(sid); if (S) return launch(S, { verify: String(v == null ? '' : v) }); });
-  act('setFlag', (flag, on, sid) => { const S = ses(sid); if (S && OK(flag, ['commit', 'mailman', 'autoDocs', 'managerApproves', 'noMcp', 'trustProject'])) return launch(S, { [flag]: !!on }); });
+      /** The delegation policy of the session's next start (wire.AgentPolicy; null goes back to the configuration's). */
+  act('setAgents', (policy, sid) => { const S = ses(sid); if (S) return launch(S, { agents: policy }); });
+  /** The git mode of the session's next start (--git: local, fork, github). */
+  act('setGit', (mode, sid) => { const S = ses(sid); if (S && OK(mode, ['local', 'fork', 'github'])) return launch(S, { git: mode }); });
+  act('setFlag', (flag, on, sid) => { const S = ses(sid); if (S && OK(flag, ['noMcp', 'trustProject'])) return launch(S, { [flag]: !!on }); });
   /* rules: effect allow | deny | ask; the origin is shown on the Permissions page */
   act('allowRule', (rule, origin, sid) => addRule(ses(sid), 'allow', rule, origin || 'this session'));
   act('denyRule', (rule, origin, sid) => addRule(ses(sid), 'deny', rule, origin || 'this session'));
@@ -121,16 +126,19 @@
   act('resumeGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'paused') return { ok: false, why: 'the goal is not paused' }; return goal(S, { action: 'resume' }); });
   act('clearGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; return goal(S, { action: 'clear' }); });
 
-  /* the question: the quiet-period rule lives in 85-ui-approvals.js; the server enforces its own floor (409 too_soon) */
+  /* the question: the quiet-period rule lives in 85-ui-approvals.js; the server enforces its own floor (409 too_soon), after which the answer is sent again */
   act('answerQuestion', (qid, choice, note, sid) => {
     const S = ses(sid) || SL.sessions.active; if (!S) return { ok: false };
     const q = S.wm.qs.find(x => x.id === qid && !x.answered); if (!q) return { ok: false, why: 'that question is not open' };
     if (S.recorded) return refuse(S);
     const body = { choice }; if (choice === 3 && note) body.note = String(note).slice(0, 2000);
-    return send(api().post('/api/questions/' + api().seg(qid) + '/answer', body), null, r => {
+    /* the server's floor (409 too_soon, a few hundred ms after the question was asked): the answer is sent again once it has passed */
+    const post = () => api().post('/api/questions/' + api().seg(qid) + '/answer', body);
+    const p = post().then(r => r.code !== 'too_soon' ? r : new Promise(res => setTimeout(res, Math.min(2000, Math.max(50, (r.detail && r.detail.retryAfterMs) || 350)))).then(post));
+    return send(p, null, r => {
       if (r.code === 'answered') return true;                 // another page answered it first: the answer event closes it here too
       if (r.code === 'no_question') return true;              // it was closed meanwhile (canceled, timed out, the session closed): its answer event says how
-      if (r.code === 'too_soon') { if (SL.ui && SL.ui.approvals) SL.ui.approvals.shown[qid] = SL.time.T.wall; toast('the buttons wake up when the keyboard has been quiet for a moment', 'warm'); return true; }
+      if (r.code === 'too_soon') { if (SL.ui && SL.ui.approvals) SL.ui.approvals.shown[qid] = SL.time.T.wall; toast('the answer was not taken yet: the question had only just appeared. Answer again', 'warm'); return true; }
       return false;
     });
   });
@@ -140,41 +148,32 @@
   /** What Stop the run says: the goal is named only when one was running. */
   SL.stopText = S => 'stopped' + (goalRuns(S) ? ': the goal is paused' : '');
   /** What the Stop the run confirmation says will happen. */
-  SL.stopAsk = S => (isTeam(S) ? 'Every agent stops, the manager included, the open tasks are canceled, and nothing starts until you write again' : 'Its turn is interrupted') + (goalRuns(S) ? '; the goal is paused' : '') + '.';
-  /** Is S a team (a manager with workers, or slots for them)? */
-  const isTeam = S => !!(S && ((S.meta && S.meta.swarm > 0) || (S.roster && S.roster.length > 1)));
-  /** Stop the run of S (POST /stop): a team stops as a whole, whether or not its manager has a turn running (the workers of an idle
-   *  manager are a run too): every worker, the manager's turn and the open tasks, and nothing starts until the person writes again.
-   *  The server's line says what was stopped; it is toasted. A single agent's turn is interrupted. */
+  SL.stopAsk = S => (hasChildren(S) ? 'Every agent stops, the main agent and its child agents, and nothing starts until you write again' : 'Its turn is interrupted') + (goalRuns(S) ? '; the goal is paused' : '') + '.';
+  /** Does S have child agents (the main agent started some)? */
+  const hasChildren = S => !!(S && S.roster && S.roster.length > 1);
+  /** Stop the run of S (POST /stop): the main agent's turn and every child agent stop, and nothing starts until the person writes again.
+   *  The server's line says what was stopped; it is toasted. */
   act('stopAll', sid => {
     const S = ses(sid); if (!S) return { ok: false };
     if (S.replay) return { ok: false, why: 'go live first: a replay never changes the session' };
     if (why(S)) return refuse(S);
     return send(whenStarted(() => api().post(tab(S) + '/stop')), d => toast(String((d && d.line) || SL.stopText(S)), 'warm'), r => { if (r && r.code === 'idle') { toast(r.message || 'nothing was running', 'warm'); return true; } return false; });
   });
-  /** Interrupt the running turn (Esc): the manager's turn stops, the workers with it, and the goal is paused. The person talks to the manager only, so no single worker can be interrupted. */
+  /** Interrupt the running turn (Esc): the main agent's turn stops, its child agents with it, and the goal is paused. The person talks
+   *  to the main agent only: a child agent is observed, never interrupted on its own. */
   act('interrupt', (target, sid) => {
     const S = ses(sid); if (!S) return { ok: false };
-    if (target !== 'turn' && target !== 'mgr') return { ok: false, why: 'you talk to the manager only: interrupt the turn, and the manager stops the team' };
+    if (target !== 'turn' && target !== 'main') return { ok: false, why: 'you talk to the main agent only: interrupt the turn, and its child agents stop with it' };
     if (why(S)) return refuse(S);
     if (!SL.calc.turnRunning(S.wm) && !S.meta.running) return { ok: false, why: 'no turn is running' };
     return send(api().post(tab(S) + '/interrupt', { target: 'turn' }));
   });
-  /** Steer (`/steer TEXT`): guidance for the running turn of the MANAGER, without stopping it. The manager's answer is its next message. */
+  /** Steer (`/steer TEXT`): guidance for the running turn of the main agent, without stopping it. Its answer is its next message. */
   act('steer', (agent, text, sid) => {
-    const S = ses(sid); if (!S) return { ok: false }; text = String(text || '').trim(); if (!text) return { ok: false, why: 'write what to tell the manager' };
-    if (agent !== 'mgr') return { ok: false, why: 'you talk to the manager only: tell it, and it tells the worker' };
+    const S = ses(sid); if (!S) return { ok: false }; text = String(text || '').trim(); if (!text) return { ok: false, why: 'write what to tell the agent' };
+    if (agent !== 'main') return { ok: false, why: 'you talk to the main agent only: tell it, and it tells its child agents' };
     if (why(S)) return refuse(S);
     return send(api().post(tab(S) + '/steer', { text }));
-  });
-  /** Stop a worker that is stuck (`/agents stop ID`): its run ends, its task goes back to todo and the manager is told. The server's
-   *  line says what happened (or why nothing could be stopped); it is toasted. The manager's own turn is interrupted instead. */
-  act('stopAgent', (agent, sid) => {
-    const S = ses(sid); if (!S) return { ok: false }; agent = String(agent || '');
-    if (!agent || agent === 'mgr') return { ok: false, why: 'the manager is not stopped this way: interrupt its turn (Esc, or Stop)' };
-    if (S.replay) return { ok: false, why: 'go live first: a replay never changes the session' };
-    if (why(S)) return refuse(S);
-    return send(whenStarted(() => api().post(tab(S) + '/command', { line: '/agents stop ' + agent })), d => { const out = String((d && d.output) || '').trim(); if (out) toast(out, /^agents:/.test(out) ? 'warm' : 'ok'); });
   });
   /** A line that waits for the turn (meta.queued) is taken out of the queue; the answer carries its whole text, which an edit puts back
    *  in the composer. A line still on its way to the server has no id yet. */
@@ -222,11 +221,11 @@
     const busy = SL.calc.turnRunning(S.wm) || S.meta.running === true, local = busy ? { id: '', text: display, local: true } : null;
     if (local) { S.ui.queued.push(local); S.touch(); }
     const body = { text: full, clientId: api().cid() }; if (opt && opt.autoFix) body.autoFix = true; if (opt && opt.autoMerge) body.autoMerge = true; if (full !== display) body.display = display;
-    return send(whenStarted(() => api().post(tab(S) + '/messages', body)), res => { if (res && res.stopped) toast(String(res.stopped), 'warm'); /* the message asked the team to stop: the harness stopped it */ if (local && !(res && res.queued)) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } },
+    return send(whenStarted(() => api().post(tab(S) + '/messages', body)), res => { if (res && res.stopped) toast(String(res.stopped), 'warm'); /* the message asked the agents to stop: the harness stopped it */ if (local && !(res && res.queued)) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } },
       () => { if (local) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } return false; });
   });
   /** A slash line the page has no handler for (custom commands, skills, MCP prompts, /mcp reconnect): the server runs it. */
-  act('command', (line, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(whenStarted(() => api().post(tab(S) + '/command', { line: String(line) })), null, () => false); });
+  act('command', (line, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(whenStarted(() => api().post(tab(S) + '/command', { line: String(line) })), null, () => true); });   /* each caller says what went wrong itself: a toast here would say it twice */
 
   /* sessions */
   act('switchSession', id => { const S = SL.sessions.activate(id); if (S && SL.data) SL.data.onSwitch(); return S; });
@@ -234,8 +233,11 @@
   /** Activate the tab the person just created as soon as the server answers: with its summary (tab) the page makes it a tab at once
    *  (SL.live.placeTab: its snapshot fills it when it lands); without one, once the page has it (the tab frame and the response can
    *  come in either order). */
-  function activateWhenReady(id, tab) {
-    if (!id) return; if (!SL.sessions.get(id) && tab && SL.live && SL.live.placeTab) SL.live.placeTab(tab);
+  function activateWhenReady(id, tab, resumed) {
+    if (!id) return;
+    /* a recorded session opened read-only and now resumed in a tab of its own: its replay leaves the sidebar, so that it is listed once */
+    const old = resumed && SL.sessions.list.find(x => x.recorded && !x.follow && x.sid === resumed);
+    if (old) SL.sessions.drop(old.id); if (!SL.sessions.get(id) && tab && SL.live && SL.live.placeTab) SL.live.placeTab(tab);
     if (SL.sessions.get(id)) { want.id = null; ACT.switchSession(id); } else want.id = id;
   }
   SL.bus.on('sessions-changed', () => { if (want.id && SL.sessions.get(want.id)) { const id = want.id; want.id = null; ACT.switchSession(id); } });
@@ -266,10 +268,18 @@
     if (!body.clientId) body.clientId = api().cid();
     const name = spec.name || slug((spec.cwd || '').split('/').filter(Boolean).pop());
     const p = trusting(id => api().post('/api/sessions', body, id ? { confirmId: id } : undefined), opt.confirmId, raisesOf(spec).concat(opt.raises || [])).then(r => {
-      if (r.ok) { activateWhenReady(r.data && r.data.tab && r.data.tab.id, r.data && r.data.tab); return r; }
+      if (r.ok) { activateWhenReady(r.data && r.data.tab && r.data.tab.id, r.data && r.data.tab, body.resume); return r; }
       if (!r.declined) fail(r); return r;
     });
     return { ok: true, name, done: p };
+  });
+  /** Rewind the conversation or fork from a person's message (its point in the log, wire.Say.Point; the files go back only through the Workspace's restore): what is plan (resolves {ckpt, fresh}),
+   *  conversation (the tab starts again on the conversation as it was before the message) or fork (a new tab from there, which is
+   *  then in front). Returns {ok, done}. */
+  act('fromMessage', (point, what, sid) => {
+    const S = ses(sid); if (why(S)) return refuse(S); if (S.follow) return { ok: false, why: 'a watched session belongs to another process' };
+    if (!(point > 0)) return { ok: false, why: 'that message has no place in the log' };
+    return send(api().post(tab(S) + '/rewind', { point, gen: S.gen, what }), d => { if (what === 'fork' && d && d.tab) activateWhenReady(d.tab.id, d.tab); });
   });
   act('closeSession', id => {
     const S = SL.sessions.get(id); if (!S) return { ok: false, why: 'no such session' };
@@ -287,17 +297,10 @@
     r.done.then(() => { if (S.pinWant === pinned) delete S.pinWant; }); return r; });
   act('resumeSession', (recId, opt) => {
     const rec = recId === 'latest' ? SL.sessions.recorded.find(r => r.resumable) : SL.sessions.recorded.find(r => r.id === recId);
-    if (!rec) return { ok: false, why: 'no recorded session to resume' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
+    if (!rec) return { ok: false, why: recId === 'latest' ? 'no recorded session to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
     const body = Object.assign({ from: recId === 'latest' ? 'latest' : rec.id }, opt && opt.name ? { name: opt.name } : {});
     /* a resume asks for trust as a new session does (the same challenge): the same trust step */
-    return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab), r => { if (r.declined) return true; if (r.code === 'hosted' && r.detail && r.detail.tab) { ACT.switchSession(r.detail.tab.id || r.detail.tab); toast(r.message, 'warm'); return true; } return false; });
-  });
-  /** /swarm N, Run settings Apply, "run it again": the team starts again and the manager's conversation carries over (/new and /clear start empty). */
-  act('restartTeam', (patch, sid) => {
-    const S = ses(sid); if (!S) return { ok: false }; patch = Object.assign({}, patch); const force = patch.force; delete patch.force; const n = patch.swarm == null ? S.meta.swarm : Math.max(0, parseInt(patch.swarm, 10) || 0);
-    if (!force && n === S.meta.swarm && !Object.keys(patch).some(k => k !== 'swarm')) return { ok: false, why: 'already manager + ' + n + ' workers' };
-    if (why(S)) return refuse(S);
-    return send(api().post(tab(S) + '/restart', { kind: 'swarm', swarm: n, fresh: false }));
+    return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => { if (r.declined) return true; if (r.code === 'hosted' && r.detail && r.detail.tab) { ACT.switchSession(r.detail.tab.id || r.detail.tab); toast(r.message, 'warm'); return true; } return false; });
   });
   /** /restart [flags]: start again with other flags, the conversation carried. */
   /** A restart that the server refuses because another tab hosts that session (409 hosted, detail.tab) brings that tab forward. */

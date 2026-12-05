@@ -4,8 +4,8 @@
 // The event log is the source of truth (docs/ARCHITECTURE.md), so the inspector
 // never talks to a running agent. It streams events.jsonl into an in-memory
 // model (Load, then Tail while the session is still writing), derives what the
-// cache design promises (hit ratios, layer sizes, rebases, compactions, swarm
-// coordination) and serves it over a GET-only HTTP API and a single-page UI
+// cache design promises (hit ratios, layer sizes, rebases, compactions, the
+// agent tree) and serves it over a GET-only HTTP API and a single-page UI
 // embedded in the binary.
 //
 // Design rules that shape the code:

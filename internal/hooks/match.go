@@ -107,7 +107,7 @@ var toolNames = map[string][]string{
 	"ls":         {"LS"},
 	"webfetch":   {"WebFetch"},
 	"websearch":  {"WebSearch"},
-	"spawn":      {"spawn", "Task", "Agent"},
+	"agent":      {"agent", "Task", "Agent"},
 }
 
 // claudeToolName is the tool_name a hook sees for a Sleipnir tool.

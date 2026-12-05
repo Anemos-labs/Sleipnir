@@ -43,6 +43,10 @@
     {
       "item": "acp serve --trust-project",
       "reason": "the page refuses to launch an ACP agent, which needs its client's stdio; the limits belong in the client's launch command"
+    },
+    {
+      "item": "watch --view",
+      "reason": "chooses between the two views of sleipnir watch (agents, cache); the page shows both at once, the agent tree in its side panel and the Cache page beside it"
     }
   ],
   "gaps": []

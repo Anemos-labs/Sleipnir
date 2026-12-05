@@ -77,11 +77,11 @@ type pending struct {
 // ask puts a request to the tab's prompter in a goroutine and waits until the bridge has reported the question.
 func (r *rig) ask(ctx context.Context, tab string, req perm.Request) pending {
 	r.t.Helper()
-	p := r.b.Prompter(tab, "/proj", func(agent string) (string, string) {
+	p := r.b.Prompter(tab, "/proj", func(agent string) string {
 		if agent == "fe-1" {
-			return "T6", "web/**"
+			return "~/.sleipnir/worktrees/s1/fe-1"
 		}
-		return "", ""
+		return ""
 	}, func() bool { return false })
 	d := make(chan perm.Decision, 1)
 	go func() { d <- p(ctx, req) }()
@@ -241,18 +241,18 @@ func TestDecisionTable(t *testing.T) {
 	}
 }
 
-// An interrupt refuses the questions of the agent the person talks to and keeps the workers'.
+// An interrupt refuses the questions of the agent the person talks to and keeps the child agents'.
 func TestInterruptRefusesMainQuestionsOnly(t *testing.T) {
 	r := newRig(t, Config{})
-	main := r.ask(context.Background(), "shop", perm.Request{Agent: "mgr", Tool: "bash", Command: "rm -rf build"})
-	worker := r.ask(context.Background(), "shop", bash)
-	other := r.ask(context.Background(), "docs", perm.Request{Agent: "mgr", Tool: "bash", Command: "make docs"})
-	r.b.CancelAgent("shop", "mgr", ByCanceled)
+	main := r.ask(context.Background(), "shop", perm.Request{Agent: "main", Tool: "bash", Command: "rm -rf build"})
+	child := r.ask(context.Background(), "shop", bash)
+	other := r.ask(context.Background(), "docs", perm.Request{Agent: "main", Tool: "bash", Command: "make docs"})
+	r.b.CancelAgent("shop", "main", ByCanceled)
 	if d := main.decided(t); d.Allow || d.Reason != "no answer" {
-		t.Errorf("the manager's question: %+v", d)
+		t.Errorf("the main agent's question: %+v", d)
 	}
 	open := r.b.Open()
-	if len(open) != 2 || open[0].Q.ID != worker.q.ID || open[1].Q.ID != other.q.ID {
+	if len(open) != 2 || open[0].Q.ID != child.q.ID || open[1].Q.ID != other.q.ID {
 		t.Fatalf("open after the interrupt: %+v", open)
 	}
 	a := r.answersCopy()
@@ -260,7 +260,7 @@ func TestInterruptRefusesMainQuestionsOnly(t *testing.T) {
 		t.Errorf("answers %+v", a)
 	}
 	r.b.CancelTab("shop", ByClosed)
-	worker.decided(t)
+	child.decided(t)
 	if open := r.b.OpenFor("docs"); len(open) != 1 {
 		t.Errorf("closing one tab touched another: %+v", open)
 	}
@@ -311,7 +311,7 @@ func TestStartRefusesTrustAndMCPQuestions(t *testing.T) {
 	}
 	starting = false
 	q := r.ask(context.Background(), "shop", perm.Request{Tool: perm.ToolMCPServer, Summary: "start the MCP server x"})
-	if q.q.Kind != "mcp" || q.q.Agent != "mgr" {
+	if q.q.Kind != "mcp" || q.q.Agent != "main" {
 		t.Errorf("a later tool server question: %+v", q.q)
 	}
 	r.b.CancelTab("shop", ByClosed)
@@ -341,7 +341,7 @@ func TestTimeoutAndCancelAreReported(t *testing.T) {
 }
 
 // What the page is shown hides nothing: terminal controls and characters that reorder text are shown as escapes, never removed;
-// the directory is relative to the project, the engine's reason is the why, the agent's lease is the scope, and every rule that a
+// the directory is relative to the project, the engine's reason is the why, the agent's worktree is in the scope, and every rule that a
 // "don't ask again" would add is named.
 func TestQuestionsShowEverythingThatWillRun(t *testing.T) {
 	r := newRig(t, Config{})
@@ -351,17 +351,24 @@ func TestQuestionsShowEverythingThatWillRun(t *testing.T) {
 	if q.Cmd != `echo hi \x1b]0;x\x07; echo \u202eevil` {
 		t.Errorf("cmd %q: a control was hidden", q.Cmd)
 	}
-	if q.Cwd != "web/" || q.Why != "reaches the network" || q.Task != "T6" || q.Scope != "cwd web/ (inside fe-1's lease web/**)" || q.Kind != "command" ||
+	if q.Cwd != "web/" || q.Why != "reaches the network" || q.Scope != "cwd web/ (in fe-1's worktree ~/.sleipnir/worktrees/s1/fe-1)" || q.Kind != "command" ||
 		q.What != "this command" || q.Rule != "Bash(echo:*), Bash(rm:*)" {
 		t.Errorf("question %+v", q)
 	}
 	edit := r.ask(context.Background(), "shop", perm.Request{Agent: "main", Tool: "write", Paths: []string{"/proj/api/cart.go"}, Summary: "write api/cart.go"})
-	if edit.q.Kind != "edit" || edit.q.Agent != "mgr" || edit.q.What != "this change" || edit.q.Cmd != "write api/cart.go" || edit.q.Path != "api/cart.go" {
+	if edit.q.Kind != "edit" || edit.q.Agent != "main" || edit.q.What != "this change" || edit.q.Cmd != "write api/cart.go" || edit.q.Path != "api/cart.go" {
 		t.Errorf("edit question %+v", edit.q)
+	}
+	// a write named by its whole path (a child's, in its own worktree) shows the path as the rest of the question does
+	abs := r.ask(context.Background(), "shop", perm.Request{Agent: "main", Tool: "write", Paths: []string{"/proj/api/cart.go"},
+		Summary: "write /proj/api/cart.go [default mode: writing /proj/api/cart.go needs approval]"})
+	if abs.q.Cmd != "write api/cart.go" || abs.q.Path != "api/cart.go" || abs.q.Why != "default mode: writing api/cart.go needs approval" {
+		t.Errorf("a write named by its whole path, in the request and in the reason: %+v", abs.q)
 	}
 	r.b.CancelTab("shop", ByClosed)
 	p.decided(t)
 	edit.decided(t)
+	abs.decided(t)
 }
 
 // refusedRig is a bridge that records the requests it refused without asking.
@@ -545,7 +552,7 @@ func TestWebRequestsAreShownWithTheirWholeInput(t *testing.T) {
 func TestRememberIsOfferedOnlyWhenTheEngineStoresARule(t *testing.T) {
 	dir := t.TempDir()
 	r := newRig(t, Config{})
-	e, err := perm.NewEngine(perm.Config{Root: dir, Home: t.TempDir(), Ask: []string{"Bash(git push:*)"}, Prompter: r.b.Prompter("shop", dir, nil, nil)})
+	e, err := perm.NewEngine(perm.Config{Root: dir, Home: t.TempDir(), Git: perm.GitHub, Ask: []string{"Bash(git push:*)"}, Prompter: r.b.Prompter("shop", dir, nil, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}

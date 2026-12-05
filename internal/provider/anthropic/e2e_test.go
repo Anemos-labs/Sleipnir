@@ -142,7 +142,7 @@ func routeMode(c *anthropic.Client, preservedThinking bool) kv.HotMode {
 // e2eAgent is the smallest agent loop that goes through the same seams as
 // internal/agent: render a stack snapshot with the route's capabilities, send the
 // prompt through the adapter, append the reply, answer its tool calls, and deliver
-// the per-turn board view the way the resolved hot mode says.
+// the per-turn live view the way the resolved hot mode says.
 type e2eAgent struct {
 	t       *testing.T
 	c       *anthropic.Client
@@ -155,7 +155,7 @@ type e2eAgent struct {
 
 	rendered []*kv.Rendered
 	resps    []*provider.Response
-	hot      []int // tokens of the board view delivered with each user turn
+	hot      []int // tokens of the live view delivered with each user turn
 	grew     []int // estimated tokens each step appended to the thread
 }
 
@@ -165,7 +165,7 @@ func newE2EAgent(t *testing.T, c *anthropic.Client, s kv.Stack, mode kv.HotMode)
 	caps.HotMode = mode
 	a := &e2eAgent{
 		t: t, c: c, caps: caps, stack: s, thread: kv.NewThread(),
-		// The swarm configuration: shared and role markers live an hour, so they
+		// The long-lived configuration: shared and role markers live an hour, so they
 		// outlast the idle gaps an agent has between turns.
 		policy: kv.Policy{SharedTTL: time.Hour, MinLayerForBreakpoint: 1500},
 		est:    core.NewBytesEstimator().WithRatio(4),
@@ -174,7 +174,7 @@ func newE2EAgent(t *testing.T, c *anthropic.Client, s kv.Stack, mode kv.HotMode)
 	return a
 }
 
-// pushUser appends a user turn and delivers the board view with it: as a system
+// pushUser appends a user turn and delivers the live view with it: as a system
 // message that clears after the turn (turn-scoped), as a frozen notice block in the
 // turn itself (persisted), or not at all here (inline: Render appends it per request).
 func (a *e2eAgent) pushUser(origin core.Origin, blocks []core.Block) {
@@ -299,7 +299,7 @@ func TestEndToEndKVStackSixAgentRounds(t *testing.T) {
 	c, srv := newMockClient(t, enforced, scripted, anthropic.Config{Model: e2eModel, OnWarnings: w.collect})
 	mode := routeMode(c, true)
 	if mode != kv.HotTurnScoped {
-		t.Fatalf("this route delivers the board view as %v, want turn-scoped", mode)
+		t.Fatalf("this route delivers the live view as %v, want turn-scoped", mode)
 	}
 	a := newE2EAgent(t, c, e2eStack(t, "be-1", "backend"), mode)
 	a.run(6)
@@ -323,7 +323,7 @@ func TestEndToEndKVStackSixAgentRounds(t *testing.T) {
 	}
 
 	// Round 1 is cold. The planner spends its four markers on the layers and the
-	// thread; the shared and role markers carry the swarm TTL, so the prefix through
+	// thread; the shared and role markers carry the hour TTL, so the prefix through
 	// the role pin is written as a 1h entry and the agent-specific rest as 5m.
 	if got := breakpointLabels(a.rendered[0].Prompt); got != "shared,role,notes,thread" {
 		t.Fatalf("planned markers = %s", got)
@@ -343,9 +343,9 @@ func TestEndToEndKVStackSixAgentRounds(t *testing.T) {
 	if want := notesTok + tokensOf(e2eTask); first.Write5m != want {
 		t.Errorf("round 1 wrote %d tokens at 5m, want notes+task = %d", first.Write5m, want)
 	}
-	// The board view follows the last marker, so it is billed once, uncached, while active.
+	// The live view follows the last marker, so it is billed once, uncached, while active.
 	if first.Uncached != a.hot[0] {
-		t.Errorf("round 1 uncached %d, want the active board view (%d)", first.Uncached, a.hot[0])
+		t.Errorf("round 1 uncached %d, want the active live view (%d)", first.Uncached, a.hot[0])
 	}
 
 	for i := 1; i < len(st); i++ {
@@ -364,18 +364,18 @@ func TestEndToEndKVStackSixAgentRounds(t *testing.T) {
 		if cur.WriteTiers.Tools != 0 || cur.WriteTiers.System != 0 || cur.Write1h != 0 {
 			t.Errorf("round %d rewrote stable tiers: write tiers %+v, 1h %d", round, cur.WriteTiers, cur.Write1h)
 		}
-		// Only the last exchange is new, and the board view of the previous round has
+		// Only the last exchange is new, and the live view of the previous round has
 		// cleared: it costs nothing and did not move the prefix.
 		if cur.Write5m == 0 || cur.Write5m+cur.Uncached > a.grew[i-1] {
 			t.Errorf("round %d wrote %d and left %d uncached; the last step appended about %d tokens", round, cur.Write5m, cur.Uncached, a.grew[i-1])
 		}
 		if cur.Uncached != a.hot[i] {
-			t.Errorf("round %d uncached %d, want only the active board view (%d)", round, cur.Uncached, a.hot[i])
+			t.Errorf("round %d uncached %d, want only the active live view (%d)", round, cur.Uncached, a.hot[i])
 		}
 		if ratio := a.resps[i].Usage.HitRatio(); ratio < 0.8 {
 			t.Errorf("round %d hit ratio %.2f", round, ratio)
 		}
-		// The prompt is append-only: every earlier board view is still in the array
+		// The prompt is append-only: every earlier live view is still in the array
 		// (rendering nothing), and every earlier thinking block is replayed.
 		p := a.rendered[i].Prompt
 		if n := countMessages(p, func(m core.Message) bool { return m.ClearAt != "" }); n != round {
@@ -391,7 +391,7 @@ func TestEndToEndKVStackSixAgentRounds(t *testing.T) {
 	}
 }
 
-// The swarm view: the shared and role markers carry a 1h lifetime, so other agents
+// The view of many agents: the shared and role markers carry a 1h lifetime, so other agents
 // and a resumed agent read them long after the 5m thread entries are gone.
 func TestEndToEndKVSharedLayersServeOtherAgentsAcrossAnIdleGap(t *testing.T) {
 	clock := newClock()
@@ -452,7 +452,7 @@ func TestEndToEndKVSharedLayersServeOtherAgentsAcrossAnIdleGap(t *testing.T) {
 		t.Errorf("resumed agent A wrote 5m %d 1h %d; its notes and thread are re-written at 5m", sa.Write5m, sa.Write1h)
 	}
 
-	// Left alone for over an hour the swarm entries expire too.
+	// Left alone for over an hour the hour entries expire too.
 	clock.advance(2 * time.Hour)
 	late := newE2EAgent(t, c, e2eStack(t, "be-3", "backend"), mode)
 	late.run(1)
@@ -463,7 +463,7 @@ func TestEndToEndKVSharedLayersServeOtherAgentsAcrossAnIdleGap(t *testing.T) {
 }
 
 // Endpoints without turn-scoped system messages: kv resolves the persisted mode,
-// the board view becomes a notice block in the user turn and stays, and the run is
+// the live view becomes a notice block in the user turn and stays, and the run is
 // as append-only as the native one (the price is the growth, not a cache miss).
 func TestEndToEndKVPersistedBoardViewWithoutTurnScopedSystem(t *testing.T) {
 	prof := anthropic.DefaultProfile("gateway", "", e2eModel)
@@ -504,7 +504,7 @@ func TestEndToEndKVPersistedBoardViewWithoutTurnScopedSystem(t *testing.T) {
 	}
 }
 
-// What ResolveHot exists to prevent: an inline board view on a route that enforces
+// What ResolveHot exists to prevent: an inline live view on a route that enforces
 // preserved thinking rewrites the message an earlier thinking block was produced
 // against. The adapter must surface that as the recoverable ErrThinkingBinding.
 func TestEndToEndKVInlineBoardViewOnAnEnforcingRouteFails(t *testing.T) {
@@ -551,7 +551,7 @@ func TestEndToEndKVOnAModelWithoutMidConversationSystem(t *testing.T) {
 		return s
 	}
 
-	t.Run("the model's profile leaves the board view inline", func(t *testing.T) {
+	t.Run("the model's profile leaves the live view inline", func(t *testing.T) {
 		var w warned
 		c, srv := newMockClient(t, mock.AnthropicConfig{}, scripted, anthropic.Config{Model: model, OnWarnings: w.collect})
 		if mode := routeMode(c, false); mode != kv.HotInline {
@@ -566,7 +566,7 @@ func TestEndToEndKVOnAModelWithoutMidConversationSystem(t *testing.T) {
 				t.Errorf("request %d: status %d betas %v", i+1, s.Status, s.Betas)
 			}
 		}
-		// The inline board view is the only thing after the rolling marker, and it
+		// The inline live view is the only thing after the rolling marker, and it
 		// is rebuilt every request: the cache still reads everything before it.
 		for i := 1; i < len(st); i++ {
 			if st[i].Read != cached(st[i-1]) || st[i].Uncached != a.hot[i] {
@@ -594,7 +594,7 @@ func TestEndToEndKVOnAModelWithoutMidConversationSystem(t *testing.T) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		if len(w.got) == 0 {
-			t.Fatal("folding the board view must be reported")
+			t.Fatal("folding the live view must be reported")
 		}
 		for _, x := range w.got {
 			if x.Code != "system_folded" || !strings.Contains(x.Message, model) {

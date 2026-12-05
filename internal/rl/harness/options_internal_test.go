@@ -2,8 +2,6 @@ package harness
 
 import (
 	"context"
-	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,39 +12,43 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
-func optionsOf(t *testing.T, sp env.RunSpec) (workers int, budgetUSD float64) {
+func optionsOf(t *testing.T, sp env.RunSpec) session.Options {
 	t.Helper()
 	h := &Harness{NewProvider: func(env.RunSpec) (provider.Provider, cost.Model, error) { return nil, cost.Model{}, nil }}
 	cfg, err := h.config(sp)
 	if err != nil {
 		t.Fatal(err)
 	}
-	o, err := h.options(sp, cfg, nil, cost.Model{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return o.Workers, o.BudgetUSD
+	return h.options(sp, cfg, nil, cost.Model{})
 }
 
-// A team size counts workers: `--swarm 3` is three workers and a manager, and a composite task of three parts
-// has three workers. The session is asked for that many workers, as it stands.
-func TestATeamOfNWorkersIsNWorkers(t *testing.T) {
+// Every rollout runs one agent with delegation on: its children run on the policy (the delegation policy names no other
+// model), and a task's team.agents bounds how many run at once.
+func TestChildAgentsRunOnThePolicy(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		spec env.RunSpec
+		team rl.Team
 		want int
 	}{
-		{"from the task's team", env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm", Agents: 3}}}, 3},
-		{"from the command line", env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm", Agents: 3}}, Swarm: true, Agents: 5}, 5},
-		{"one worker", env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm", Agents: 1}}}, 1},
-		{"no size: the session's own limit", env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm"}}}, 0},
-		{"not a swarm", env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p"}, Agents: 3}, 0},
+		{"a task of several parts", rl.Team{Mode: rl.ModeTree, Agents: 3}, 3},
+		{"no size: the tree's own limit", rl.Team{Mode: rl.ModeTree}, 0},
+		{"a single task", rl.Team{Mode: "single"}, 0},
+		{"roles and owns configure nothing", rl.Team{Mode: rl.ModeTree, Agents: 2, Roles: []string{"backend"}, Owns: map[string][]string{"frontend": {"*.css"}}}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got, _ := optionsOf(t, tc.spec); got != tc.want {
-				t.Fatalf("Workers = %d, want %d", got, tc.want)
+			o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: tc.team}})
+			if o.Agents == nil || o.Agents.Off || len(o.Agents.Models) != 0 || o.Agents.MaxConcurrent != tc.want {
+				t.Fatalf("Agents = %+v, want delegation on the policy with at most %d at once", o.Agents, tc.want)
 			}
 		})
+	}
+}
+
+// The service roles' models reach the session.
+func TestServiceRoleModelsReachTheSession(t *testing.T) {
+	o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p"}, RoleModels: map[string]string{"compactor": "rl-policy/small"}})
+	if o.RoleModels["compactor"] != "rl-policy/small" {
+		t.Fatalf("RoleModels = %v", o.RoleModels)
 	}
 }
 
@@ -68,10 +70,7 @@ func TestTheRunnersPatienceReachesTheAgents(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		o, err := h.options(sp, cfg, nil, cost.Model{})
-		if err != nil {
-			t.Fatal(err)
-		}
+		o := h.options(sp, cfg, nil, cost.Model{})
 		if o.OutagePatience != tc.want || o.WaitUnreachable != tc.unreachable {
 			t.Errorf("patience %v: session patience %v unreachable %v, want %v %v", tc.patience, o.OutagePatience, o.WaitUnreachable, tc.want, tc.unreachable)
 		}
@@ -130,7 +129,7 @@ func (f fakeProvider) Do(context.Context, *provider.Request, func(provider.Event
 
 func TestTheBudgetInDollarsReachesTheSession(t *testing.T) {
 	sp := env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p"}, Budget: rl.Budget{USD: 0.25}}
-	if _, got := optionsOf(t, sp); got != 0.25 {
+	if got := optionsOf(t, sp).BudgetUSD; got != 0.25 {
 		t.Fatalf("BudgetUSD = %v, want 0.25", got)
 	}
 }
@@ -156,49 +155,10 @@ func TestTheThreadSoftLimitReachesTheConfig(t *testing.T) {
 	}
 }
 
-// A swarm task's team.owns reaches the session as the swarm's path owners; an owner
-// that is not a writing role of the team stops the rollout before it starts, and a
-// single agent has no owners.
-func TestTeamOwnsReachesTheSwarm(t *testing.T) {
-	h := &Harness{NewProvider: func(env.RunSpec) (provider.Provider, cost.Model, error) { return nil, cost.Model{}, nil }}
-	opts := func(sp env.RunSpec) (session.Options, error) {
-		cfg, err := h.config(sp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h.options(sp, cfg, nil, cost.Model{})
-	}
-	owns := map[string][]string{"frontend": {"*.css", "/web/"}}
-	task := rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm", Agents: 2, Owns: owns}}
-
-	o, err := opts(env.RunSpec{Task: task})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if o.Owners == nil {
-		t.Fatal("no owners reached the session")
-	}
-	if got := o.Owners.OwnersOf("web/index.html"); !reflect.DeepEqual(got, []string{"frontend"}) {
-		t.Errorf("web/index.html is owned by %v", got)
-	}
-	if got := o.Owners.OwnersOf("api/server.go"); got != nil {
-		t.Errorf("api/server.go is owned by %v", got)
-	}
-
-	if o, err := opts(env.RunSpec{Task: task, Single: true}); err != nil || o.Owners != nil {
-		t.Errorf("a single agent: owners %v, error %v", o.Owners, err)
-	}
-	if o, err := opts(env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: "swarm"}}}); err != nil || o.Owners != nil {
-		t.Errorf("a team that owns nothing: owners %v, error %v", o.Owners, err)
-	}
-
-	for name, team := range map[string]rl.Team{
-		"a role the team does not have": {Mode: "swarm", Roles: []string{"backend"}, Owns: owns},
-		"an unknown role":               {Mode: "swarm", Owns: map[string][]string{"designer": {"*.css"}}},
-		"the manager":                   {Mode: "swarm", Owns: map[string][]string{"manager": {"*.css"}}},
-	} {
-		if _, err := opts(env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: team}}); err == nil || !strings.Contains(err.Error(), "team.owns") {
-			t.Errorf("%s: %v", name, err)
-		}
+// --no-agents runs each rollout's agent alone: the baseline a run with child agents is compared with.
+func TestNoAgentsTurnsDelegationOff(t *testing.T) {
+	o := optionsOf(t, env.RunSpec{Task: rl.Task{ID: "t", Prompt: "p", Team: rl.Team{Mode: rl.ModeTree, Agents: 3}}, NoAgents: true})
+	if o.Agents == nil || !o.Agents.Off {
+		t.Fatalf("delegation still on: %+v", o.Agents)
 	}
 }

@@ -1,18 +1,17 @@
-/* 96b-ws-data.js: SL.ws, the data layer of the Workspace (Files / Changes / Checkpoints / Merge) on the server's workspace API
+/* 96b-ws-data.js: SL.ws, the data layer of the Workspace (Files / Changes / Checkpoints) on the server's workspace API
  * (internal/web/wire/ws.go). It keeps the shape the screen draws from (a base, then one change set per checkpoint, turned into what the screen
  * needs at any point in time) and fills it from the API:
  *
  *   info(S)                      the checkpoints of the session (arrival order), the scrubber positions and the tree; null while loading
  *   setAt(I, k) / pointId(I, k)  the change sets applied at scrubber position k, and the API point ("base", a checkpoint id, "live") it names
- *   rows(S, I, steps)            the tree at a point in time with ownership, leases, protected paths and `ask` markers
+ *   rows(S, I, steps)            the tree at a point in time with ownership (the agent that wrote last), protected paths and `ask` markers
  *   touches / statusOf / counts  from the index (no request)
  *   fileAt / diffAt              a file's text and per-line authorship, and a diff, fetched once and cached (an empty shape until they arrive)
  *   marks(S)                     the person's marks, as the server keeps them (S.ws mirrors the index; SL.act edits it ahead of the server): reviewed
  *                                files, reverted hunks, the latest restore
  *   ops                          what the Workspace asks of the server itself: restore and hunk revert (each confirmed with the scope the server issued for exactly
- *                                what the person saw), and accept (apply verified work)
+ *                                what the person saw)
  *   rangeOf / revertId / hasRestore / refresh   the hooks SL.act (60-actions.js) calls for the reviewed marks and the undo of a revert or a restore
- *   merge                        the worktrees, the merge queue and the verify output (the Merge tab)
  *
  * A "step" is the id of a change set (a checkpoint with files); the id a person sees is the server's. Values not fetched yet return the
  * empty shape and schedule the fetch; their arrival bumps SL.G.ver so that the screen draws again through its own update hook.
@@ -22,13 +21,12 @@
   'use strict';
   const U = SL.u, esc = U.esc, ws = SL.ws = {};
   const cfg = ws.cfg = {
-    debounceMs: 350, maxWaitMs: 1500,           // the index is fetched again this long after the model said a checkpoint or merge moved
+    debounceMs: 350, maxWaitMs: 1500,           // the index is fetched again this long after the model said a checkpoint or a write moved
     cacheChars: 24e6, cacheEntries: 96,          // the file and diff cache: characters of text kept, entries kept
     retryMs: 8000,                               // a failed file or diff is asked again after this long, when something asks
-    maxLine: 2000,                               // characters of a line the page draws (the rest is counted)
-    mergeTtlMs: 1500                             // the Merge tab's answers are asked again after this long when the model moved
+    maxLine: 2000                                // characters of a line the page draws (the rest is counted)
   };
-  const NOBODY = Object.freeze({ ag: '-', id: '', task: '' });
+  const NOBODY = Object.freeze({ ag: '-', id: '' });
   const bump = () => { try { if (SL.G) SL.G.ver = (SL.G.ver || 0) + 1; if (SL.loop) SL.loop.dirty = true; } catch (e) { /* no page */ } };
   const toast = (m, k) => { try { if (SL.ui && SL.ui.toast) SL.ui.toast(m, k); } catch (e) { /* no page */ } };
   const tabUrl = S => SL.api.tab(S.id);
@@ -140,23 +138,23 @@
     if (D && D.sid !== sidOf(S)) { dropTimers(D); D = null; }
     if (!D) {
       D = S._wsd = { tab: S.id, sid: sidOf(S), state: 'idle', I: null, error: null, stamp: '', mver: -1, mref: null, wantStamp: '', timer: 0, firstDirty: 0, inflight: false, again: false,
-        lru: new Map(), chars: 0, merge: {}, epoch: 0, toasted: false, acceptedLanded: 0 };
+        lru: new Map(), chars: 0, epoch: 0, toasted: false };
       D.epoch = (dataOf.n = (dataOf.n || 0) + 1);
     }
     return D;
   }
   function dropTimers(D) { if (D.timer) { clearTimeout(D.timer); D.timer = 0; } D.epoch = -1; }
 
-  /** The model's own signal that the history moved: checkpoints (count of files, skipped, safety), the diffs and merges seen. Cheap, memoised on the model. */
+  /** The model's own signal that the history moved: checkpoints (count of files, skipped, safety) and the diffs seen. Cheap, memoised on the model. */
   function stampOf(m) {
     if (!m) return '';
     let s = ''; arr(m.ckpts).forEach(c => { s += c.id + ':' + c.files + (c.skipped ? 's' : '') + (c.safety ? 'x' : '') + ','; });
     let dn = 0, dt = 0; const df = m.diff || {}; for (const k in df) { dn++; if (df[k] && df[k].t > dt) dt = df[k].t; }
-    return s + '|' + dn + ':' + dt + '|' + arr(m.merged).length;
+    return s + '|' + dn + ':' + dt;
   }
 
   /** The workspace index of a session in the screen's shape, or null while it loads (or could not be read: ws.status says which). It asks the
-   *  server the first time and again, debounced, whenever the model's checkpoints, diffs or merges moved. */
+   *  server the first time and again, debounced, whenever the model's checkpoints or diffs moved. */
   function info(S) {
     if (noTab(S) || !SL.api) return null;   // no live tab: nothing to ask
     const D = dataOf(S), m = S.m || S.wm;
@@ -210,9 +208,9 @@
   /* ================================================================ the index in the screen's shape ====================================== */
 
   function normCp(c) {
-    const changes = arr(c.changes).map(x => ({ path: str(x.path), status: stat(x.status), added: num(x.added), removed: num(x.removed), agents: arr(x.agents).map(str), task: str(x.task), binary: !!x.binary }));
+    const changes = arr(c.changes).map(x => ({ path: str(x.path), status: stat(x.status), added: num(x.added), removed: num(x.removed), agents: arr(x.agents).map(str), binary: !!x.binary }));
     const files = arr(c.files).map(str);
-    return { id: str(c.id), time: str(c.time), at: num(c.at), label: str(c.label), skipped: !!c.skipped, safety: !!c.safety, files, agents: arr(c.agents).map(str), tasks: arr(c.tasks).map(str),
+    return { id: str(c.id), time: str(c.time), at: num(c.at), label: str(c.label), skipped: !!c.skipped, safety: !!c.safety, files, agents: arr(c.agents).map(str),
       added: num(c.added), removed: num(c.removed), nfiles: typeof c.nfiles === 'number' ? c.nfiles : files.length, unsaved: arr(c.unsaved).map(str), changes };
   }
   function build(S, D, data) {
@@ -221,10 +219,10 @@
     pos.forEach(c => { c.step = c.id; });
     const posOf = dict(); pos.forEach((c, i) => { posOf[c.id] = i + 1; });
     const tl = Object.create(null);                                // path -> its touches, in arrival order, with the scrubber position of the checkpoint (0: not one)
-    cps.forEach(c => c.changes.forEach(x => { (tl[x.path] || (tl[x.path] = [])).push({ pi: posOf[c.id] || 0, step: c.id, id: c.id, ag: x.agents[0] || '', agents: x.agents, task: x.task, status: x.status, added: x.added, removed: x.removed, binary: x.binary }); }));
+    cps.forEach(c => c.changes.forEach(x => { (tl[x.path] || (tl[x.path] = [])).push({ pi: posOf[c.id] || 0, step: c.id, id: c.id, ag: x.agents[0] || '', agents: x.agents, status: x.status, added: x.added, removed: x.removed, binary: x.binary }); }));
     const tree = arr(data.tree).map(f => normFile(f)), byPath = new Map(); tree.forEach(f => byPath.set(f.path, f));
     const base = data.base || {};
-    const I = { D, tab: S.id, version: str(data.version), root: str(data.root), isolation: str(data.isolation), key: S.id + '|' + sidOf(S) + '|' + str(data.version),
+    const I = { D, tab: S.id, version: str(data.version), root: str(data.root), key: S.id + '|' + sidOf(S) + '|' + str(data.version),
       cps, pos, stepOfId: dict(), posOf, tl, tree, byPath, raw: { tree }, cache: {},
       base: { id: str(base.id) || 'start', label: str(base.label) || 'before the session', time: str(base.time) },
       reviewed: dictFrom(data.reviewed), reverted: arr(data.reverted).map(r => ({ id: str(r.id), path: str(r.path), key: str(r.key), t: num(r.t) })),
@@ -235,7 +233,7 @@
   function normFile(f) {
     const path = str(f.path), cut = path.lastIndexOf('/');
     return { path, dir: typeof f.dir === 'string' ? f.dir : cut < 0 ? '' : path.slice(0, cut), name: typeof f.name === 'string' && f.name ? f.name : path.slice(cut + 1), kind: str(f.kind) || 'text',
-      status: str(f.status), owner: f.owner ? str(f.owner) : null, task: f.task ? str(f.task) : null, cp: f.cp ? str(f.cp) : null, lease: f.lease || null, protected: f.protected || null, ask: f.ask || null,
+      status: str(f.status), owner: f.owner ? str(f.owner) : null, cp: f.cp ? str(f.cp) : null, protected: f.protected || null, ask: f.ask || null,
       add: num(f.add), del: num(f.del), size: num(f.size), exists: f.exists !== false, ignored: !!f.ignored };
   }
 
@@ -247,7 +245,7 @@
   const pointId = (I, k) => (k <= 0 ? 'base' : k >= I.pos.length ? 'live' : I.pos[k].id);
   /** The position a list of applied change sets (a prefix of the positions) stands for. */
   const pointOf = (I, steps) => Math.max(0, Math.min(I.pos.length, steps.length));
-  /** Touches of a file by the applied change sets, in order: [{step, id, ag, task, status, added, removed}]. */
+  /** Touches of a file by the applied change sets, in order: [{step, id, ag, status, added, removed}]. */
   function touches(I, path, steps) {
     const tl = I.tl[path]; if (!tl) return []; const k = pointOf(I, steps);
     return tl.filter(t => t.pi >= 1 && t.pi <= k);
@@ -281,20 +279,18 @@
   }
   const dirOf = p => (p.indexOf('/') < 0 ? '' : p.slice(0, p.lastIndexOf('/')));
 
-  /** The tree at a point in time: one row per file that exists (or was deleted by then), with ownership (last writer), lease (until its task
-   *  merges), protection and ask markers. Memoised per point and per set of merged tasks. */
+  /** The tree at a point in time: one row per file that exists (or was deleted by then), with ownership (the agent that wrote last),
+   *  protection and ask markers. Memoised per point. */
   function rows(S, I, steps) {
-    const m = S.m || S.wm, k = pointOf(I, steps), n = I.pos.length;
-    const lease = m ? arr(m.merged).length + ':' + Object.keys(m.tasks || {}).length : '';
-    const ck = 'rows|' + k + '|' + lease; if (I.cache[ck]) return I.cache[ck];
+    const k = pointOf(I, steps), n = I.pos.length;
+    const ck = 'rows|' + k; if (I.cache[ck]) return I.cache[ck];
     const out = [];
     I.tree.forEach(f => {
       const st = statusOf(I, f.path, steps), ex = existsAt(I, f.path, k); if (!ex && st === '-') return;
       const tch = touches(I, f.path, steps), last = tch[tch.length - 1], live = k >= n;
-      const T = f.lease && m && m.tasks ? own(m.tasks, f.lease.task) : null, leased = !!(f.lease && !(T && T.st === 'merged'));
       let add = 0, del = 0; if (st !== '-') { if (live && (f.add || f.del)) { add = f.add; del = f.del; } else { tch.forEach(t => { add += t.added; del += t.removed; }); } }
-      out.push({ path: f.path, dir: f.dir == null ? dirOf(f.path) : f.dir, name: f.name, status: st, owner: last ? last.ag || null : live ? f.owner : null, task: last ? last.task || null : live ? f.task : null, cp: last ? last.id : live ? f.cp : null,
-        lease: leased ? f.lease : null, protected: f.protected, ask: f.ask, size: f.size, add, del, kind: f.kind, ignored: f.ignored });
+      out.push({ path: f.path, dir: f.dir == null ? dirOf(f.path) : f.dir, name: f.name, status: st, owner: last ? last.ag || null : live ? f.owner : null, cp: last ? last.id : live ? f.cp : null,
+        protected: f.protected, ask: f.ask, size: f.size, add, del, kind: f.kind, ignored: f.ignored });
     });
     return (I.cache[ck] = out);
   }
@@ -346,11 +342,11 @@
   const diffAt = (I, path, a, b) => diffEntry(I, path, pointId(I, pointOf(I, a)), pointId(I, pointOf(I, b)));
   /** A file's text after the change sets `steps`; null while it loads, when it does not exist there, or when it has no text. */
   function textAt(I, path, steps) { const e = fileAt(I, path, steps); return e.state === 'ready' && e.c.exists && !e.c.binary ? str(e.c.text) : null; }
-  /** Who wrote each line of a file's content: [{ag, id, task}] (the runs of the server expanded; '-' = not known or there before the session). */
+  /** Who wrote each line of a file's content: [{ag, id}] (the runs of the server expanded; '-' = not known or there before the session). */
   function blameOf(e) {
     if (!e || e.state !== 'ready') return [];
     if (e.bl) return e.bl; const c = e.c, n = c.exists && !c.binary ? lines(c.text).length : 0, out = new Array(n).fill(NOBODY);
-    arr(c.blame).forEach(r => { const o = { ag: str(r.ag) || '-', id: str(r.id), task: str(r.task) }, a = Math.max(1, num(r.line)), b = Math.min(n, a + num(r.count) - 1); for (let i = a; i <= b; i++) out[i - 1] = o; });
+    arr(c.blame).forEach(r => { const o = { ag: str(r.ag) || '-', id: str(r.id) }, a = Math.max(1, num(r.line)), b = Math.min(n, a + num(r.count) - 1); for (let i = a; i <= b; i++) out[i - 1] = o; });
     return (e.bl = out);
   }
   /** blame of the file after the change sets `steps` */
@@ -368,22 +364,22 @@
   function liveFile(S, I) {
     const m = S.m; if (!m || !I) return null; let out = null;
     m.order.forEach(id => {
-      const A = own(m.ag, id); if (!A || id === 'mgr' || A.state !== 'edit' || !A.doing) return;
-      String(A.doing).split(/[\s`'"]+/).forEach(w => { if (w && I.byPath.has(w)) out = { path: w, ag: id, task: A.task, since: A.stateT }; });
+      const A = own(m.ag, id); if (!A || A.state !== 'edit' || !A.doing) return;
+      String(A.doing).split(/[\s`'"]+/).forEach(w => { if (w && I.byPath.has(w)) out = { path: w, ag: id, since: A.stateT }; });
     });
     return out;
   }
   /** Is the edit of `path` still going on (no diff event after the agent began it)? */
   function editing(m, live, path) { if (!live || live.path !== path) return false; const d = m.diff && m.diff[path]; return !(d && d.done && (live.since == null || d.t >= live.since)); }
-  /** The not-yet-recorded content of the files workers are writing: typed over each stream's own time from the content the write call carries.
-   *  [{path, text, done, ag, task}] */
+  /** The not-yet-recorded content of the files agents are writing: typed over each stream's own time from the content the write call carries.
+   *  [{path, text, done, ag}] */
   function pendingAll(S, I, vt) {
     const m = S.m, out = []; if (!m || !m.streams) return out;
     Object.keys(m.streams).forEach(id => {
       const st = m.streams[id]; if (!st || !st.code || !st.file || !st.rate) return;
       const full = str(st.text), dur = full.length / st.rate, n = Math.max(0, Math.floor(full.length * Math.min(1, (vt - st.t0) / dur)));
-      if (vt - st.t0 > dur + 1.5) return; const A = own(m.ag, id);
-      out.push({ path: st.file, text: full.slice(0, n), done: n >= full.length, ag: id, task: A ? A.task : null });
+      if (vt - st.t0 > dur + 1.5) return;
+      out.push({ path: st.file, text: full.slice(0, n), done: n >= full.length, ag: id });
     });
     return out;
   }
@@ -440,79 +436,20 @@
         refresh(S); return { ok: false, code: 'changed', message: r.message, diff: r.detail && r.detail.hunks ? r.detail : null };
       }
       toast(r.message, r.status === 409 ? 'warm' : 'err'); return { ok: false, code: r.code, message: r.message };
-    },
-    /** Apply the verified, merged work of an isolated team to the person's checkout now. o = {mode: 'commits' (default) | 'edits', message, dryRun, scope}:
-     *  a dry run says what would happen and gives the scope that confirms exactly that (nothing is written, no confirmation); the real call confirms the
-     *  scope and sends it back, and when what would be applied changed since (409 changed) nothing was written and the new dry run comes back as `result`.
-     *  Resolves {ok, result} (see normAccept) or {ok: false, code, message, detail, result?}; the caller shows the sentence (it may carry a hint). */
-    async accept(S, o) {
-      if (noTab(S)) return { ok: false, code: 'no_session', message: noTabWhy(S) };
-      o = typeof o === 'string' ? { message: o } : (o || {}); const D = dataOf(S), body = {};
-      if (o.mode) body.mode = o.mode; if (o.message) body.message = str(o.message).slice(0, 200); if (o.dryRun) body.dryRun = true; if (o.scope && !o.dryRun) body.scope = o.scope;
-      const r = await SL.api.post(tabUrl(S) + '/ws/accept', body, o.dryRun ? undefined : { confirm: o.scope || 'accept:' + S.id });
-      if (!r.ok) return { ok: false, code: r.code, message: r.message, detail: r.detail, result: r.code === 'changed' && r.detail ? normAccept(r.detail) : undefined };
-      const result = normAccept(r.data);
-      if (!o.dryRun) { const q = D.merge.queue; D.acceptedLanded = q && q.data ? arr(q.data.landed).length : 0; delete D.merge.queue; delete D.merge.worktrees; refresh(S); changed(S); }
-      return { ok: true, result };
     }
   };
-  /** The workspace changed under an action of the person: the page's other readers (the rail's badges, the drawer) look again. */
+  /** The workspace changed under an action of the person: the page's other readers (the side panel's badges) look again. */
   function changed(S) { bump(); try { SL.bus.emit('ws-changed', S); } catch (e) { /* no bus */ } }
   /** Put a diff the server sent (the new one that came with a 409 changed) in the cache in place of what was there. */
   function putDiff(I, path, from, to, d) {
     const D = I.D, key = dkey(path, from, to), old = D.lru.get(key); if (old) D.chars -= old.size || 0;
     const e = { key, state: 'ready', c: d, at: Date.now(), live: from === 'live' || to === 'live', stale: false, busy: false, size: diffSize(d) }; D.lru.set(key, e); D.chars += e.size; bump(); return e;
   }
-  /** The answer of the accept route: what was applied (or, for a dry run, would be), as optional fields with their empty values. canCommit is false only when the server says so. */
-  function normAccept(d) {
-    d = d || {};
-    return { commit: str(d.commit), files: arr(d.files).map(str), branch: str(d.branch), applied: !!d.applied, committed: !!d.committed, waiting: !!d.waiting, dryRun: !!d.dryRun,
-      commitBlocked: str(d.commitBlocked), canCommit: d.canCommit !== false && !d.commitBlocked, message: str(d.message), tasks: arr(d.tasks).map(str), scope: str(d.scope) };
-  }
-  /** Is verified work waiting to be applied? The merge queue landed more submissions than the last apply covered. */
-  function acceptWaiting(S) { const D = dataOf(S), q = D.merge.queue; if (!q || !q.data) return false; return arr(q.data.landed).length > (D.acceptedLanded || 0); }
   function normPlan(p) {
     p = p || {};
     return { id: str(p.id), label: str(p.label), time: str(p.time), applied: !!p.applied, safety: str(p.safety), summary: str(p.summary),
       files: arr(p.files).map(f => ({ path: str(f.path), action: str(f.action), outcome: str(f.outcome), added: num(f.added), removed: num(f.removed), to: str(f.to), reason: str(f.reason) })), scope: str(p.scope) };
   }
-
-  /* ================================================================ the Merge tab: worktrees, queue, verify output ======================== */
-
-  /** One answer of the Merge tab: {state: 'loading' | 'ready' | 'none' | 'error', data, message}. `none` is the 409 not_isolated answer
-   *  (the team writes to the checkout directly). Asked again, in the background, when the model's merges moved or the answer is old. */
-  function remote(S, key, path) {
-    if (noTab(S)) return { state: 'none', data: null, message: noTabWhy(S), at: 0 };
-    const D = dataOf(S), m = S.m || S.wm, st = m ? arr(m.merged).length + ':' + (m.qHead ? m.qHead.task + m.qHead.step : '') + ':' + m.conflicts + ':' + m.bounced : '', now = Date.now();
-    let e = D.merge[key]; if (!e) e = D.merge[key] = { state: 'loading', data: null, message: '', st: null, at: 0, busy: false };
-    const due = e.at === 0 || (e.state === 'error' ? now - e.at > cfg.retryMs : (e.st !== st && now - e.at > cfg.mergeTtlMs) || now - e.at > 30000);
-    if (!e.busy && due) {
-      e.busy = true; e.st = st; const epoch = D.epoch;
-      SL.api.get(tabUrl(S) + path).then(r => {
-        e.busy = false; if (D.epoch !== epoch) return; e.at = Date.now();
-        if (r.ok) { e.state = 'ready'; e.data = r.data; e.message = ''; }
-        else if (r.code === 'not_isolated' || r.status === 404) { e.state = 'none'; e.message = r.message; e.data = null; }
-        else { e.state = e.data ? 'ready' : 'error'; e.message = r.message; }
-        bump();
-      });
-    }
-    return e;
-  }
-  const merge = ws.merge = {
-    /** [{agent, path, branch, base, head, dirty, files}] */
-    worktrees: S => remote(S, 'worktrees', '/ws/worktrees'),
-    /** {branch, tip, healthy, active, phase, waiting, landed, verify} */
-    queue: S => remote(S, 'queue', '/ws/queue'),
-    /** The output of the last verification of a task: {task, cmd, runs: [{attempt, exit, ms, at, out, truncated, timedOut}]}. A server that sends one
-     *  run (cmd, exitCode, output) is read as a list of one. */
-    verify(S, task) { const e = remote(S, 'verify:' + task, '/ws/verify/' + SL.api.seg(task)); return Object.assign({}, e, { data: e.data ? normVerify(e.data) : null }); }
-  };
-  function normVerify(v) {
-    const runs = Array.isArray(v.runs) ? v.runs.map((r, i) => ({ attempt: num(r.attempt) || i + 1, exit: num(r.exit != null ? r.exit : r.exitCode), ms: num(r.ms), at: str(r.at), out: str(r.out != null ? r.out : r.output), truncated: !!r.truncated, timedOut: !!r.timedOut }))
-      : [{ attempt: 1, exit: num(v.exitCode), ms: num(v.ms), at: str(v.at), out: str(v.output), truncated: !!v.truncated, timedOut: !!v.timedOut }];
-    return { task: str(v.task), cmd: str(v.cmd), runs };
-  }
-  merge.normVerify = normVerify;
 
   /* ================================================================ exports ============================================================= */
 
@@ -521,7 +458,7 @@
   /** The files an agent owns at the live edge (the drawer's "files owned"): [{path, st, add, del}]. */
   function filesOf(S, id) { const I = info(S); if (!I) return []; return rows(S, I, setAt(I, I.pos.length)).filter(r => r.owner === id).map(r => ({ path: r.path, st: r.status, add: r.add, del: r.del })); }
   Object.assign(ws, { info, status, refresh, setAt, pointId, pointOf, kOf, touches, touchesIn, existsAt, statusOf, counts, rows, filesFrom, lastId, fileAt, diffAt, fileEntry, diffEntry, textAt, blame, blameOf, linesOf, hunks, liveFile, editing, pending, pendingAll,
-    marks, revertId, hasRestore, filesOf, lines, stat, dataOf, normPlan, normAccept, acceptWaiting, stampOf, forget });
+    marks, revertId, hasRestore, filesOf, lines, stat, dataOf, normPlan, stampOf, forget });
   /** hover linking: the owner of a file at the live edge (the engine asks through SL.fileOwner) */
   SL.fileOwner = f => { const S = SL.sessions && SL.sessions.active, I = S && S._wsd && S._wsd.I; if (!I) return null; const t = touches(I, f, setAt(I, I.pos.length)); if (t.length) return t[t.length - 1].ag || null; const r = I.byPath.get(f); return r ? r.owner : null; };
 })(SL);

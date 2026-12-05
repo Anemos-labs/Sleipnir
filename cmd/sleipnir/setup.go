@@ -8,8 +8,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -97,7 +99,6 @@ func cmdInit(ctx context.Context, args []string) error {
 	} else {
 		patch = map[string]any{
 			"permissions": map[string]any{"deny": []string{"Read(./.env)", "Read(./secrets/**)"}},
-			"swarm":       map[string]any{"max_workers": 12, "isolation": "none"},
 		}
 		// A project shares a model only when asked to: the detected default depends on
 		// whose keys are in this shell.
@@ -143,7 +144,12 @@ func cmdInit(ctx context.Context, args []string) error {
 	if !*user {
 		fmt.Fprintln(os.Stderr, wrapFor(os.Stderr, "providers and the permission mode live in your user config: `sleipnir init --user` (project files cannot set them unless trusted)"))
 	}
-	fmt.Fprintln(os.Stderr, "next: sleipnir doctor --model <model> --deep, then sleipnir chat")
+	if def != "" {
+		fmt.Fprintln(os.Stderr, wrapFor(os.Stderr, "next: sleipnir doctor --model "+def+" --deep, then sleipnir chat"))
+	} else {
+		// No model named: the probe would have nothing to try, and the person may have no key yet. The chat's first run asks for both.
+		fmt.Fprintln(os.Stderr, wrapFor(os.Stderr, "next: run sleipnir in your project: when no model is set it asks for a provider's key if none is stored, lists the provider's models and keeps your choice"))
+	}
 	return nil
 }
 
@@ -178,37 +184,26 @@ func cmdConfig(_ context.Context, args []string) error {
 	} else {
 		fmt.Fprintf(os.Stderr, "configuration is valid, with %d warning(s) listed above\n", warnings)
 	}
-	for _, line := range swarmSettings(cfg, rep) {
-		fmt.Fprintln(os.Stderr, wrapBlockFor(os.Stderr, line))
-	}
+	fmt.Fprintln(os.Stderr, wrapBlockFor(os.Stderr, agentsSetting(cfg, rep)))
 	return nil
 }
 
-// swarmSettings are the effective swarm switches that change what a run does to the
-// person's files or how its agents talk, each with where its value came from: the
-// keys are easy to set in one layer and forget in another.
-func swarmSettings(cfg *config.Config, rep *config.Report) []string {
-	origin := func(key string) string {
-		if rep != nil {
-			if o := rep.Origins[key]; o != "" {
-				return o
+// agentsSetting is the effective delegation policy in a line, with where its settings came from: the agents section is easy to set in
+// one layer and forget in another.
+func agentsSetting(cfg *config.Config, rep *config.Report) string {
+	var from []string
+	if rep != nil {
+		for _, k := range slices.Sorted(maps.Keys(rep.Origins)) {
+			if strings.HasPrefix(k, "agents.") && !slices.Contains(from, rep.Origins[k]) {
+				from = append(from, rep.Origins[k])
 			}
 		}
-		return "default"
 	}
-	iso := cfg.Swarm.IsolationMode()
-	note := "every agent edits the one checkout"
-	if iso == config.IsolationWorktree {
-		note = "every writer gets its own git worktree; finished work is merged and verified, and applied to the checkout at the end"
+	src := "default"
+	if len(from) > 0 {
+		src = strings.Join(from, ", ")
 	}
-	mail, mailNote := "off", "worker mail is delivered at once"
-	if cfg.Swarm.Mailman {
-		mail, mailNote = "on", "worker mail goes through a mailman agent that digests bursts (its model: --role-model mailman=<model>)"
-	}
-	return []string{
-		fmt.Sprintf("swarm.isolation: %s (%s): %s", iso, origin("swarm.isolation"), note),
-		fmt.Sprintf("swarm.mailman: %s (%s): %s", mail, origin("swarm.mailman"), mailNote),
-	}
+	return fmt.Sprintf("agents (%s): %s", src, policyLine(session.AgentPolicy(cfg.Agents)))
 }
 
 // redactedConfig is cfg as `config --json` prints it: the output ends up in bug reports, so it is the configuration-wide redaction
@@ -225,6 +220,9 @@ func cmdSessions(_ context.Context, args []string) error {
 	n := fs.Int("n", 20, "how many to list")
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *n < 1 {
+		return usageError(fs, fmt.Sprintf("sessions: -n %d lists nothing; give 1 or more", *n))
 	}
 	return printSessions(os.Stdout, os.Stderr, *dir, *n)
 }
@@ -273,6 +271,9 @@ func printSessions(out, errw io.Writer, dir string, n int) error {
 		summarize(filepath.Join(d, "events.jsonl"), &r.model, &r.prompt, &r.cost, &r.plan)
 		if r.prompt == "" {
 			continue
+		}
+		if m, err := session.LoadMeta(d); err == nil && strings.TrimSpace(m.Name) != "" {
+			r.prompt = oneLineCLI(m.Name, 60) + " · " + r.prompt // the name given on the web, as its Sessions page shows it
 		}
 		r.resumable = session.Resumable(d)
 		shown = append(shown, r)

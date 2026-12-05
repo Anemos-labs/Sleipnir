@@ -29,7 +29,8 @@ type marker struct {
 	Branch string `json:"branch,omitempty"`
 	Base   string `json:"base"`
 	Mode   string `json:"mode"`
-	// Integration marks the merge queue's tree; Ref is the branch it publishes to.
+	// Integration marks the integration tree of an older release's merge queue; Ref is the branch it published to. Nothing
+	// writes them now; they are read so that such a tree is never taken for an agent's.
 	Integration bool   `json:"integration,omitempty"`
 	Ref         string `json:"ref,omitempty"`
 	// Owner identifies the creating process so a later run can tell a crashed

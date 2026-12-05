@@ -137,11 +137,11 @@ const (
 	OriginMail   Origin = "mail"   // delivered mailbox message
 	OriginSystem Origin = "system" // harness-generated notice
 	OriginDigest Origin = "digest" // synthesized by compaction
-	// OriginTask is work the harness hands to an agent: a swarm's kickoff or a reused
-	// worker's next assignment. It says what to do, on the harness's authority, and it
+	// OriginTask is work the harness hands to an agent: a child agent's prompt and
+	// task card from its parent. It says what to do, on the harness's authority, and it
 	// is not the user's word: compaction never pins it as an instruction. The task
-	// text is written from a board that models fill in, so it is data with a job, not
-	// a person's instruction.
+	// text is written by another model, so it is data with a job, not a person's
+	// instruction.
 	OriginTask Origin = "task"
 )
 
@@ -196,7 +196,7 @@ type ToolSpec struct {
 
 	// Scheduling hints for the harness; never rendered to the model. ReadOnly:
 	// the tool changes nothing. NoTreeWrites: the tool changes no file of the
-	// work tree, though it may change other state (a team's board, its mail).
+	// work tree, though it may change other state (child agents, a browser tab).
 	ReadOnly     bool `json:"-"`
 	NoTreeWrites bool `json:"-"`
 }

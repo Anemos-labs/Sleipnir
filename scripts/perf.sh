@@ -15,7 +15,7 @@ LC_ALL=C
 export LC_ALL
 cd "$(dirname "$0")/.."
 
-PKGS="./internal/kv ./internal/core ./internal/events ./internal/provider ./internal/perm ./internal/swarm ./internal/tools/fs ./internal/session ./internal/tui/state ./internal/tui/widget ./internal/tui/render ./internal/tui/input"
+PKGS="./internal/kv ./internal/core ./internal/events ./internal/provider ./internal/perm ./internal/tools/fs ./internal/session ./internal/tui/state ./internal/tui/widget ./internal/tui/render ./internal/tui/input"
 
 case "${1:-}" in
   run)

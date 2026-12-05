@@ -181,7 +181,7 @@ func TestFromFixtureRefusesWhatIsNotAFixture(t *testing.T) {
 }
 
 // A fixture over the default limits is refused, and builds once the limits are raised: a large project fixture (a long
-// team task over many packages) says so explicitly.
+// tree task over many packages) says so explicitly.
 func TestFixtureLimitsCanBeRaised(t *testing.T) {
 	root := t.TempDir()
 	dir := writeFixture(t, root, "demo-add", nil)

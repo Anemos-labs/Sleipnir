@@ -13,7 +13,7 @@ import (
 )
 
 // TestRLTaskgenChainThroughCheck: `rl taskgen chain` makes a chain of three merged changes, each adding a function and
-// its test in a Go package of its own, into a swarm task scored per milestone, and `rl tasks check` accepts it: the
+// its test in a Go package of its own, into a tree task scored per milestone, and `rl tasks check` accepts it: the
 // start scores 0 and the reference solution exactly 1.
 func TestRLTaskgenChainThroughCheck(t *testing.T) {
 	if testing.Short() {
@@ -82,7 +82,7 @@ func TestRLTaskgenChainThroughCheck(t *testing.T) {
 	if err != nil || len(tasks) != 1 {
 		t.Fatalf("%v %+v", err, tasks)
 	}
-	if tk := tasks[0]; tk.ID != "demo-arith" || tk.Team.Mode != "swarm" || !strings.Contains(tk.Prompt, "Milestone 1:\nSubtraction is missing.\n\nMilestone 2:\nAdd Mul") {
+	if tk := tasks[0]; tk.ID != "demo-arith" || tk.Team.Mode != "tree" || !strings.Contains(tk.Prompt, "Milestone 1:\nSubtraction is missing.\n\nMilestone 2:\nAdd Mul") {
 		t.Fatalf("task: %s %+v\n%s", tk.ID, tk.Team, tk.Prompt)
 	}
 

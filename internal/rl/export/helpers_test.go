@@ -131,7 +131,7 @@ func rollout(t testing.TB, v variant) export.Source {
 	}
 	if v.stuck {
 		b.Emit("solo", events.TypeAgentStuck, map[string]any{"phase": "stop", "error": "agent solo: agent stuck"})
-		b.Emit("swarm", events.TypeAgentEnd, map[string]any{"id": "solo", "state": "failed"})
+		b.Emit("solo", events.TypeSessionEnd, map[string]any{})
 	} else {
 		a.Step(trajtest.Call{Text: "fixed: " + v.plan})
 	}
@@ -161,46 +161,45 @@ func group(t testing.TB, n int) []export.Source {
 	return out
 }
 
-// swarmSource records the manager + worker + reviewer swarm used by the traj
-// tests, with a compaction, a hot tail, mail and an epoch.
-func swarmSource(t testing.TB, tokens bool) export.Source {
+// treeSource records the root agent + backend child + reviewer child run used by
+// the traj tests, with a compaction, a hot tail and an epoch.
+func treeSource(t testing.TB, tokens bool) export.Source {
 	t.Helper()
 	b := trajtest.New()
-	mgr := b.SpawnRoot("mgr", "manager", "policy-1")
-	mgr.Tokens = tokens
-	mgr.User("Ship the API")
-	mgr.Step(trajtest.Call{Text: "plan it", Tool: "task", Input: `{"action":"create","title":"api"}`, Result: "created T1"})
-	mgr.Step(trajtest.Call{Text: "spawn a worker", Tool: "spawn", Input: `{"role":"backend","task":"T1"}`, Result: "started be-1"})
-	wk := b.Spawn("mgr", "be-1", "backend", "policy-1", "T1")
+	root := b.Agent("main", "worker", "policy-1")
+	root.Tokens = tokens
+	root.User("Ship the API")
+	root.Step(trajtest.Call{Text: "look around", Tool: "read", Input: `{"path":"README.md"}`, Result: "the api"})
+	root.Step(trajtest.Call{Text: "delegate", Tool: "agent", Input: `{"action":"spawn","name":"api","prompt":"Build the API"}`, Result: "Started be-1"})
+	wk := b.Spawn("main", "be-1", "backend", "policy-1", "api")
 	wk.Tokens = tokens
-	wk.User("Begin task T1")
+	wk.User("Build the API")
 	wk.Step(trajtest.Call{Text: "look", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"})
 	wk.Step(trajtest.Call{Text: "edit", Tool: "edit", Input: `{"path":"api/a.go","old_string":"x","new_string":"y"}`, Result: "ok"})
 	wk.Step(trajtest.Call{Text: "edit again", Tool: "edit", Input: `{"path":"api/a.go","old_string":"y","new_string":"z"}`, Result: "changed since you last read it", IsError: true})
 	wk.Fork(`{"keep_from":"t5"}`, "")
 	wk.Commit(5, false, "pays back within 3 turns")
 	wk.Step(trajtest.Call{Text: "read again", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"})
-	wk.Hot = "<live>board v3</live>"
+	wk.Hot = "<live>children: none</live>"
 	wk.Step(trajtest.Call{Text: "test", Tool: "bash", Input: `{"command":"go test ./..."}`, Result: "ok"})
 	wk.Step(trajtest.Call{Text: "test again", Tool: "bash", Input: `{"command":"go test ./..."}`, Result: "ok"})
-	b.Mail("be-1", "mgr", "info", "api done")
 	wk.Hot = ""
-	wk.Step(trajtest.Call{Text: "wrap up", Tool: "task", Input: `{"action":"done","id":"T1","text":"done"}`, Result: "T1 is now in review"})
+	wk.Step(trajtest.Call{Text: "format", Tool: "bash", Input: `{"command":"gofmt -l ."}`, Result: ""})
 	wk.Step(trajtest.Call{Text: "all done"})
-	b.End(wk, "idle")
-	rev := b.Spawn("mgr", "rv-1", "reviewer", "teacher-x", "T1")
+	b.State(wk, "idle")
+	rev := b.Spawn("main", "rv-1", "reviewer", "teacher-x", "review")
 	rev.Tokens = tokens
-	rev.User("Review T1")
+	rev.User("Review the API")
 	rev.Step(trajtest.Call{Text: "review", Tool: "read", Input: `{"path":"api/b.go"}`, Result: "package api"})
 	rev.Step(trajtest.Call{Text: "lgtm"})
-	b.End(rev, "idle")
+	b.State(rev, "idle")
 	b.EpochCommit("promote")
-	mgr.SyncShared("shared v2")
-	mgr.Step(trajtest.Call{Text: "accept", Tool: "task", Input: `{"action":"accept","id":"T1"}`, Result: "T1 accepted"})
-	mgr.Step(trajtest.Call{Text: "shipped"})
+	root.SyncShared("shared v2")
+	root.Step(trajtest.Call{Text: "collect", Tool: "agent", Input: `{"action":"wait"}`, Result: "## be-1 (code) idle"})
+	root.Step(trajtest.Call{Text: "shipped"})
 	b.Outcome("verifier", true, 1)
 	run := traj.OpenWith(b.Events(), b.Blobs)
-	ep, err := run.Episode(traj.Options{TaskID: "swarm-1", Policy: rl.PolicyRef{Model: "policy-1", Checkpoint: "ckpt-7"},
+	ep, err := run.Episode(traj.Options{TaskID: "tree-1", Policy: rl.PolicyRef{Model: "policy-1", Checkpoint: "ckpt-7"},
 		Harness: rl.HarnessRef{Version: "0.1.0"}})
 	if err != nil {
 		t.Fatal(err)

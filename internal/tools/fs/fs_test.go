@@ -66,7 +66,7 @@ func TestRegisterRegistersAllToolsWithStableSpecs(t *testing.T) {
 	}
 
 	// The tool list is byte-identical between registries: it is what the
-	// provider caches once for the whole swarm.
+	// provider caches once for every agent.
 	r2 := tools.NewRegistry()
 	Register(r2)
 	specs2, _ := r2.Specs()

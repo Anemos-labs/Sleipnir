@@ -20,7 +20,7 @@
   /** Defaults a test may change (SL.api.cfg): request timeout, the longer one for snapshots and diffs, the 429 retry cap, the
    *  stream's reopen delay, and what a 401 does (the server answers the reloaded page with its sign-in page). */
   const cfg = {
-    timeoutMs: 30000, longMs: 60000, retryCapMs: 5000, reopenMs: 2000,
+    timeoutMs: 30000, longMs: 60000, retryCapMs: 5000, reopenMs: 2000, rollMs: 300,
     reload() { try { G.location.reload(); } catch (e) { /* no page to reload (tests) */ } },
     toast(text, kind) { if (SL.ui && SL.ui.toast) SL.ui.toast(text, kind); },
     /** askConfirm({scope, reasons, message, method, path}) -> Promise<boolean>: the person's answer to what a request raises. Set by
@@ -214,9 +214,49 @@
         open();
       }, cfg.reopenMs);
     };
+    // A browser keeps about six connections per host, and every open tab's stream holds one: with many tabs the streams take them
+    // all and every other request of every tab waits. So only the tabs in view and the KEEP hidden ones used last hold a stream. Each
+    // time a tab opens its stream or comes into view it calls the roll; the hidden ones answer with when they were last in view, and one
+    // that KEEP others were in view after lets its stream go, until it is shown again (from the last id it saw).
+    const KEEP = 3, me = cid(), doc = G.document;
+    let parked = false, bc = null, seen = Date.now(), roll = null, rollTimer = null;
+    const say = m => { try { if (bc) bc.postMessage(m); } catch (e) { /* closed */ } };
+    const later = (a, b) => a.at > b.at || (a.at === b.at && a.id > b.id);
+    const count = () => {
+      rollTimer = null;
+      const mine = { id: me, at: seen }, newer = Array.from(roll.values()).filter(o => later(o, mine)).length;
+      roll = null;
+      if (!stopped && doc.hidden && es && newer >= KEEP) { parked = true; es.close(); es = null; }
+    };
+    const answer = () => {
+      if (!doc.hidden || parked || stopped) return;
+      if (!roll) roll = new Map();
+      say({ t: 'here', id: me, at: seen });
+      if (!rollTimer) rollTimer = setTimeout(count, cfg.rollMs);
+    };
+    const onVis = () => {
+      seen = Date.now();
+      if (doc.hidden) return;
+      if (parked && !stopped) { parked = false; open(); }
+      say({ t: 'roll' });
+    };
+    if (doc && typeof G.BroadcastChannel === 'function') {
+      try { bc = new G.BroadcastChannel('sleipnir-stream'); } catch (e) { bc = null; }
+      if (bc) {
+        bc.onmessage = ev => {
+          const m = (ev && ev.data) || {};
+          if (m.t === 'roll') answer();
+          else if (m.t === 'here' && doc.hidden && !parked) { if (!roll) { roll = new Map(); if (!rollTimer) rollTimer = setTimeout(count, cfg.rollMs); } roll.set(m.id, m); }
+        };
+        doc.addEventListener('visibilitychange', onVis);
+        say({ t: 'roll' });
+        answer();
+      }
+    }
     open();
     return {
-      close() { stopped = true; if (timer) clearTimeout(timer); timer = null; if (es) es.close(); es = null; setState('closed'); },
+      close() { stopped = true; if (timer) clearTimeout(timer); timer = null; if (es) es.close(); es = null; if (rollTimer) clearTimeout(rollTimer); if (bc) { try { bc.close(); } catch (e) { /* closed */ } doc.removeEventListener('visibilitychange', onVis); } setState('closed'); },
+      parked: () => parked,
       lastId: () => last,
       state: () => state
     };

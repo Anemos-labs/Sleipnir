@@ -49,7 +49,6 @@ func FuzzDefinitionFile(f *testing.F) {
 				t.Fatal("an empty tool allowlist would mean unrestricted")
 			}
 			roles[d.Name] = d.Profile()
-			_ = d.ToRole()
 		}
 		if _, err := perm.NewEngine(perm.Config{Root: w.root, Home: w.home, Roles: roles}); err != nil {
 			t.Fatalf("the permission engine rejected a generated profile: %v", err)

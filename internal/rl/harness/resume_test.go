@@ -223,77 +223,66 @@ func responses(t *testing.T, path string) int {
 	return strings.Count(string(b), `"type":"`+events.TypeModelResponse+`"`)
 }
 
-// A team rollout interrupted while its manager waits for a worker resumes with
-// the manager's own conversation, its wait recorded as interrupted, the
-// worker's task back on the board and the worker's changes in the workspace;
-// the manager starts a worker again and the team finishes.
-func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
+// A rollout interrupted while its root agent and a child it started are both
+// thinking resumes with the root's own conversation and no children; the root
+// starts a child again and the run finishes.
+func TestAnInterruptedRolloutWithAChildResumes(t *testing.T) {
 	if testing.Short() {
 		t.Skip("end-to-end")
 	}
 	agent.RetryBase = time.Millisecond
-	var stall, workerWaiting atomic.Bool
+	var stall, childWaiting, rootWaiting atomic.Bool
 	stall.Store(true)
-	var mu sync.Mutex
-	var managerAfter []string // the manager's prompts after the resume
-	policy := func(c *mock.Call) mock.Reply {
-		var role, tid string
-		for i := len(c.Messages) - 1; i >= 0; i-- {
-			if c.Messages[i].Role != "user" {
-				continue
-			}
-			if m := teamWho.FindStringSubmatch(c.Messages[i].Content); m != nil && role == "" {
-				role = m[2]
-			}
-			if m := teamTask.FindStringSubmatch(c.Messages[i].Content); m != nil && tid == "" {
-				tid = m[1]
-			}
+	hold := func() {
+		for i := 0; i < 400 && stall.Load(); i++ {
+			time.Sleep(10 * time.Millisecond)
 		}
+	}
+	var mu sync.Mutex
+	var rootAfter []string // the root's prompts after the resume
+	spawn := func(id string) mock.ToolCall {
+		return call(id, "agent", map[string]any{"action": "spawn", "name": "fix", "work": "code", "prompt": "Add returns a-b: make it return a+b, and note your start in progress.txt", "context": "fresh"})
+	}
+	wait := func(id string) mock.ToolCall {
+		return call(id, "agent", map[string]any{"action": "wait", "timeout_sec": 120})
+	}
+	policy := func(c *mock.Call) mock.Reply {
 		n := turns(c)
-		if role == "manager" {
+		if !childCall(c) {
 			var all []string
 			for _, m := range c.Messages {
 				all = append(all, m.Content)
 			}
 			prompt := strings.Join(all, "\n")
-			resumed := strings.Contains(prompt, env.ResumeNoteTeam)
+			resumed := strings.Contains(prompt, env.ResumeNote)
 			if resumed {
 				mu.Lock()
-				managerAfter = append(managerAfter, prompt)
+				rootAfter = append(rootAfter, prompt)
 				mu.Unlock()
 			}
 			switch {
 			case n == 0:
-				return mock.Reply{Text: "plan", ToolCalls: []mock.ToolCall{
-					call("m1", "task", map[string]any{"action": "create", "title": "Fix Add", "role": "backend", "description": "Add returns a-b: make it return a+b", "files": []string{"demo.go", "progress.txt"}}),
-					call("m2", "spawn", map[string]any{"role": "backend", "task": "T1"}),
-					call("m3", "wait", map[string]any{"until": []string{"T1"}, "timeout_sec": 120}),
-				}}
-			case n == 1 && resumed:
-				return mock.Reply{Text: "again", ToolCalls: []mock.ToolCall{
-					call("m4", "spawn", map[string]any{"role": "backend", "task": "T1"}),
-					call("m5", "wait", map[string]any{"until": []string{"T1"}, "timeout_sec": 120}),
-				}}
-			case n == 2:
-				return mock.Reply{Text: "review", ToolCalls: []mock.ToolCall{call("m6", "task", map[string]any{"action": "accept", "id": "T1"})}}
+				return mock.Reply{Text: "delegate", ToolCalls: []mock.ToolCall{spawn("m1")}}
+			case n == 1 && !resumed:
+				rootWaiting.Store(true) // the child runs, and the root thinks
+				hold()
+				return mock.Reply{Text: "wait", ToolCalls: []mock.ToolCall{wait("m2")}}
+			case n == 1:
+				return mock.Reply{Text: "again", ToolCalls: []mock.ToolCall{spawn("m3"), wait("m4")}}
 			}
-			return mock.Reply{Text: "Add is fixed by T1."}
+			return mock.Reply{Text: "Add is fixed."}
 		}
 		switch n {
 		case 0:
 			return mock.Reply{Text: "note", ToolCalls: []mock.ToolCall{call("w0", "bash", map[string]any{"command": "echo started >> progress.txt"})}}
 		case 1:
-			workerWaiting.Store(true) // its first batch is done, and the manager is in its wait
-			for i := 0; i < 400 && stall.Load(); i++ {
-				time.Sleep(10 * time.Millisecond)
-			}
+			childWaiting.Store(true) // its first batch is done
+			hold()
 			return mock.Reply{Text: "read", ToolCalls: []mock.ToolCall{call("w1", "read", map[string]any{"path": "demo.go"})}}
 		case 2:
 			return mock.Reply{Text: "fix", ToolCalls: []mock.ToolCall{call("w2", "edit", map[string]any{"path": "demo.go", "old_string": "a - b", "new_string": "a + b"})}}
-		case 3:
-			return mock.Reply{Text: "done", ToolCalls: []mock.ToolCall{call("w3", "task", map[string]any{"action": "done", "id": tid, "text": "Add returns a+b"})}}
 		}
-		return mock.Reply{Text: "T1 is done."}
+		return mock.Reply{Text: "Add returns a+b."}
 	}
 	srv := mock.New(mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}, policy)
 	ts := httptest.NewServer(srv.Handler())
@@ -305,10 +294,9 @@ func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
 		t.Skip(err)
 	}
 	task := rl.Task{
-		ID: "team-resume", Kind: rl.TaskSwarm,
+		ID: "tree-resume", Kind: rl.TaskFix,
 		Repo:     rl.RepoSpec{Path: repo, Commit: strings.TrimSpace(string(head))},
-		Prompt:   "Add returns the wrong result. Fix it with a team.",
-		Team:     rl.Team{Mode: "swarm", Agents: 2, Roles: []string{"backend"}},
+		Prompt:   "Add returns the wrong result. Fix it with a child agent.",
 		Verifier: rl.Verifier{Cmd: "grep -q 'a + b' demo.go && grep -q started progress.txt", TimeoutS: 60},
 		Budget:   rl.Budget{Steps: 40, Requests: 120},
 	}
@@ -322,7 +310,7 @@ func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
 		Harness: &harness.Harness{NewProvider: injected(ts.URL)}, Workspaces: ws, Out: filepath.Join(t.TempDir(), "run"),
 		Extract: pipe.Extract, Score: pipe.Score, Concurrency: 1, InfraRetries: -1, SavepointEvery: 50 * time.Millisecond,
 	}
-	opts := env.RolloutOpts{RunID: "team-resume", Policy: env.PolicySpec{Model: "mock-1"}}
+	opts := env.RolloutOpts{RunID: "tree-resume", Policy: env.PolicySpec{Model: "mock-1"}}
 	sample := filepath.Join(rn.Out, task.ID, "0")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -333,19 +321,19 @@ func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	// The run is stopped by savepoints taken while the worker waits for its second answer and the manager is in its
-	// wait: earlier ones (a slow machine takes some before the first answers) hold neither (see the single-agent test).
+	// The run is stopped by savepoints taken while the child and the root wait for their second answers: earlier ones
+	// (a slow machine takes some before the first answers) hold neither (see the single-agent test).
 	deadline := time.Now().Add(time.Minute)
-	for !workerWaiting.Load() {
+	for !childWaiting.Load() || !rootWaiting.Load() {
 		if time.Now().After(deadline) {
-			t.Fatal("the worker never asked for its second answer")
+			t.Fatal("the child and the root never asked for their second answers")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	after := savepoints(sample)
 	for savepoints(sample) < after+2 {
 		if time.Now().After(deadline) {
-			t.Fatal("no savepoint was recorded while the team waited")
+			t.Fatal("no savepoint was recorded while the agents waited")
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -358,26 +346,24 @@ func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	if r := sum.Results[0]; r.Status != env.StatusOK || !r.Pass {
-		t.Fatalf("the resumed team did not finish: %+v (infra %+v)", r, sum.InfraErrors)
+		t.Fatalf("the resumed run did not finish: %+v (infra %+v)", r, sum.InfraErrors)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(managerAfter) == 0 {
-		t.Fatal("the manager was not told it was resumed")
+	if len(rootAfter) == 0 {
+		t.Fatal("the root was not told it was resumed")
 	}
-	if first := managerAfter[0]; !strings.Contains(first, agent.InterruptedCall) || !strings.Contains(first, "Fix it with a team.") {
-		t.Errorf("the resumed manager lost its conversation or its interrupted wait:\n%s", first)
+	if first := rootAfter[0]; !strings.Contains(first, "Fix it with a child agent.") || !strings.Contains(first, "Started ") {
+		t.Errorf("the resumed root lost its conversation:\n%s", first)
 	}
-	// The worker started after the resume has an id of its own: reusing one from before the interruption would give two
+	// The child started after the resume has an id of its own: reusing one from before the interruption would give two
 	// agents' requests the same ids in one log, and the episode would not replay.
 	spawned := map[string]int{}
 	for _, e := range readEvents(t, sample) {
 		if e.Type == events.TypeAgentSpawn {
 			var d struct{ ID string }
 			_ = json.Unmarshal(e.Data, &d)
-			if d.ID != "mgr" { // the manager is restored, not spawned anew: its spawn event repeats
-				spawned[d.ID]++
-			}
+			spawned[d.ID]++
 		}
 	}
 	for id, n := range spawned {
@@ -390,7 +376,7 @@ func TestAnInterruptedTeamRolloutResumes(t *testing.T) {
 		t.Fatalf("episode: %v", err)
 	}
 	if ep.Has(rl.FlagReplayMismatch) {
-		t.Errorf("the resumed team's episode does not replay: flags %v", ep.Flags)
+		t.Errorf("the resumed run's episode does not replay: flags %v", ep.Flags)
 	}
 }
 

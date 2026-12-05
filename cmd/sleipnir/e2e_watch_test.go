@@ -77,10 +77,10 @@ func exitStatus(t *testing.T, s *ptytest.Session, want int) {
 	noCrash(t, s.Transcript())
 }
 
-// A replay draws the cockpit on the alternate screen, answers the keys, and puts the terminal back as it found it.
+// A replay draws the agents view on the alternate screen, answers the keys, and puts the terminal back as it found it.
 func TestE2EReplayIsAFullScreenProgram(t *testing.T) {
 	_, s := startReplay(t)
-	scr := waitScreen(t, s, 100, 36, "the cockpit", shows("SLEIPNIR", "▶ replay", "q quit"))
+	scr := waitScreen(t, s, 100, 36, "the agents view", shows("SLEIPNIR", "▶ replay", "q quit"))
 	if !scr.AltScreen() {
 		t.Error("the program must draw on the alternate screen, where the scrollback is not touched")
 	}
@@ -90,12 +90,8 @@ func TestE2EReplayIsAFullScreenProgram(t *testing.T) {
 
 	s.WriteString("c")
 	waitScreen(t, s, 100, 36, "the cache view", shows("cache ·", "its latest prompt"))
-	s.WriteString("m")
-	waitScreen(t, s, 100, 36, "the mail view", shows("mail ·", "who writes to whom"))
-	s.WriteString("b")
-	waitScreen(t, s, 100, 36, "the board view", shows("board ·", "task board"))
-	s.WriteString("o")
-	waitScreen(t, s, 100, 36, "the cockpit again", shows("one prefix"))
+	s.WriteString("g")
+	waitScreen(t, s, 100, 36, "the agents view again", shows("the tree of agents"))
 	s.WriteString("?")
 	waitScreen(t, s, 100, 36, "the help", shows("keys", "pause and go on"))
 	s.WriteString("x")
@@ -123,7 +119,7 @@ func TestE2EReplayIsAFullScreenProgram(t *testing.T) {
 // The keys are read in raw mode: Ctrl-C is a key, not a signal, and ends the program the way q does.
 func TestE2EReplayQuitsOnCtrlC(t *testing.T) {
 	_, s := startReplay(t)
-	waitScreen(t, s, 100, 36, "the cockpit", shows("SLEIPNIR"))
+	waitScreen(t, s, 100, 36, "the agents view", shows("SLEIPNIR"))
 	if err := s.SendCtrlC(); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +132,7 @@ func TestE2EReplayQuitsOnCtrlC(t *testing.T) {
 // A signal that ends the program still leaves the terminal as it was, and is reported as an interruption.
 func TestE2EReplayRestoresTheTerminalOnSIGTERM(t *testing.T) {
 	_, s := startReplay(t)
-	waitScreen(t, s, 100, 36, "the cockpit", shows("SLEIPNIR"))
+	waitScreen(t, s, 100, 36, "the agents view", shows("SLEIPNIR"))
 	if err := s.Signal(syscall.SIGTERM); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +152,7 @@ func TestE2EReplayRestoresTheTerminalOnSIGTERM(t *testing.T) {
 // The screen follows the window: a new size is a new layout, every line of it inside the window.
 func TestE2EReplayFollowsTheSizeOfTheWindow(t *testing.T) {
 	_, s := startReplay(t)
-	waitScreen(t, s, 100, 36, "the cockpit", shows("SLEIPNIR", "one prefix"))
+	waitScreen(t, s, 100, 36, "the agents view", shows("SLEIPNIR", "the tree of agents"))
 	// What the program writes after the resize is laid out for the new window, and begins with a clear of the screen, so an emulator of
 	// the new size that is given everything written from here on ends up with a whole frame whatever else of the old one it got.
 	// The mark is taken before the window changes: taken after, on a machine that stalls, it could fall in the middle of the new frame.
@@ -164,7 +160,7 @@ func TestE2EReplayFollowsTheSizeOfTheWindow(t *testing.T) {
 	if err := s.Resize(24, 70); err != nil {
 		t.Fatal(err)
 	}
-	waitScreen(t, s, 70, 24, "a cockpit of 70 columns", func(tm *vt.Term) bool {
+	waitScreen(t, s, 70, 24, "an agents view of 70 columns", func(tm *vt.Term) bool {
 		// the tail of the transcript, from the first byte written after the signal, is a whole frame at the new size
 		fresh := vt.New(70, 24)
 		_, _ = fresh.WriteString(s.Transcript()[mark:])

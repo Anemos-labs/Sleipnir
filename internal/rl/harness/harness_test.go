@@ -13,7 +13,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -585,41 +584,70 @@ func (timingOut) Do(context.Context, *provider.Request, func(provider.Event)) (*
 	return nil, &provider.Error{Kind: provider.ErrTimeout, Message: "no answer in time", Err: context.DeadlineExceeded}
 }
 
-func TestSwarmTaskRunsAManagerAndRecordsAgents(t *testing.T) {
-	repo := newRepo(t)
-	pol := startPolicy(t, func(c *mock.Call) mock.Reply {
-		return mock.Reply{Text: "the team has nothing to do"}
-	})
-	h := &harness.Harness{NewProvider: injected(pol.url)}
-	sp := spec(t, repo, "coordinate the fix")
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 3, Roles: []string{"backend", "tester"}}
-	sp.Swarm, sp.Agents = true, 3
-	res, err := h.Run(context.Background(), sp)
-	if err != nil || res.Claimed != "done" {
-		t.Fatalf("%+v %v", res, err)
+// childCall reports whether a request is a child agent's: its role text says so.
+func childCall(c *mock.Call) bool {
+	if strings.Contains(c.System, ", started by ") {
+		return true
 	}
-	var mgr bool
-	for _, e := range readEvents(t, sp.RunDir) {
-		if e.Agent == "mgr" {
-			mgr = true
+	for _, m := range c.Messages {
+		if strings.Contains(m.Content, ", started by ") {
+			return true
 		}
 	}
-	if !mgr {
-		t.Error("no manager events in the log")
-	}
+	return false
 }
 
-func TestUnknownTeamRoleIsRejectedAsATaskFault(t *testing.T) {
+// delegating is a policy whose root agent starts one read-only child, waits for it and finishes; the child answers at once.
+func delegating(c *mock.Call) mock.Reply {
+	if childCall(c) {
+		return mock.Reply{Text: "nothing to change"}
+	}
+	switch turns(c) {
+	case 0:
+		return mock.Reply{Text: "delegate", ToolCalls: []mock.ToolCall{call("c1", "agent", map[string]any{"action": "spawn", "name": "look", "work": "research", "prompt": "look at the code and report", "context": "fresh"})}}
+	case 1:
+		return mock.Reply{Text: "wait", ToolCalls: []mock.ToolCall{call("c2", "agent", map[string]any{"action": "wait"})}}
+	}
+	return mock.Reply{Text: "done"}
+}
+
+// A child agent runs on the policy endpoint even when the configuration allows other models for children, and the log
+// records it as an agent of its own.
+func TestAChildAgentRunsOnThePolicyAndIsRecorded(t *testing.T) {
 	repo := newRepo(t)
-	pol := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "x"} })
-	h := &harness.Harness{NewProvider: injected(pol.url)}
-	sp := spec(t, repo, "coordinate")
-	sp.Task.Team = rl.Team{Mode: "swarm", Roles: []string{"astronaut"}}
-	sp.Swarm = true
-	_, err := h.Run(context.Background(), sp)
-	if !env.IsInfra(err) || !strings.Contains(err.Error(), "astronaut") {
-		t.Fatalf("a task naming an unknown role is a broken task, not a zero-reward episode: %v", err)
+	policy := startPolicy(t, delegating)
+	other := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "not the policy"} })
+	t.Setenv("RL_TEST_POLICY_KEY", "policy-key-for-test")
+	cfg := config.Defaults()
+	cfg.Providers = map[string]config.Provider{"other": {
+		Dialect: config.DialectOpenAIChat, BaseURL: other.url, APIKeyEnv: "RL_TEST_POLICY_KEY", AllowInsecureHTTP: true,
+	}}
+	cfg.Agents = config.Agents{Models: []config.AgentModel{{Model: "other/strong-model"}}}
+	h := &harness.Harness{Config: cfg, PolicyAllowInsecureHTTP: true}
+	sp := spec(t, repo, "look into the code")
+	sp.Policy = env.PolicySpec{Model: "policy-model", BaseURL: policy.url, APIKeyEnv: "RL_TEST_POLICY_KEY"}
+	sp.Task.Kind = rl.TaskTree
+	sp.Task.Team = rl.Team{Mode: rl.ModeTree, Agents: 2}
+	if res, err := h.Run(context.Background(), sp); err != nil || res.Claimed != "done" {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if n := len(other.bodies()); n != 0 {
+		t.Errorf("the configured model got %d requests: a child left the policy", n)
+	}
+	if got := modelsOf(policy.bodies()); got != "policy-model" {
+		t.Errorf("the policy endpoint was asked for models %q, want policy-model", got)
+	}
+	var spawned, childSteps bool
+	for _, e := range readEvents(t, sp.RunDir) {
+		switch {
+		case e.Type == events.TypeAgentSpawn:
+			spawned = true
+		case e.Type == events.TypeModelRequest && e.Agent != "main":
+			childSteps = true
+		}
+	}
+	if !spawned || !childSteps {
+		t.Errorf("the log lacks the child: spawn %v, child requests %v", spawned, childSteps)
 	}
 }
 
@@ -631,15 +659,12 @@ func TestTaskWithoutAPromptIsRejected(t *testing.T) {
 	}
 }
 
-func TestVisibleVerifyNeverExposesHiddenVerifiers(t *testing.T) {
-	// Exercised through a swarm run: with hidden files the gate command must be empty,
-	// which shows as workers being able to finish without a verifier command in the
-	// event stream. The unit check here is on the exported behaviour of Run only.
+// A verifier that depends on hidden files never shows its command to the agents.
+func TestHiddenVerifiersNeverReachTheAgents(t *testing.T) {
 	repo := newRepo(t)
 	pol := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	h := &harness.Harness{NewProvider: injected(pol.url)}
 	sp := spec(t, repo, "coordinate")
-	sp.Swarm = true
 	sp.Task.Verifier = rl.Verifier{Cmd: "go test ./hidden/...", Hidden: map[string]string{"hidden/x_test.go": "text:package hidden"}}
 	if _, err := h.Run(context.Background(), sp); err != nil {
 		t.Fatal(err)
@@ -741,40 +766,6 @@ func TestConcurrentRolloutsNeverWriteIntoTheSharedProviderOptions(t *testing.T) 
 	}
 }
 
-// A role model written with the name of one of the user's providers runs on that provider: the
-// harness is given the user's provider entries, so the name resolves instead of being sent to the
-// policy endpoint as part of a model id.
-func TestARoleModelResolvesAgainstTheConfiguredProviders(t *testing.T) {
-	repo := newRepo(t)
-	policy := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "policy"} })
-	managerEndpoint := startPolicy(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "the team has nothing to do"} })
-	t.Setenv("RL_TEST_POLICY_KEY", "policy-key-for-test")
-	cfg := config.Defaults()
-	cfg.Providers = map[string]config.Provider{"mgr-alias": {
-		Dialect: config.DialectOpenAIChat, BaseURL: managerEndpoint.url, APIKeyEnv: "RL_TEST_POLICY_KEY", AllowInsecureHTTP: true,
-	}}
-	h := &harness.Harness{Config: cfg, PolicyAllowInsecureHTTP: true}
-	sp := spec(t, repo, "coordinate the fix")
-	sp.Policy = env.PolicySpec{Model: "worker-model", BaseURL: policy.url, APIKeyEnv: "RL_TEST_POLICY_KEY"}
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 3, Roles: []string{"backend", "tester"}}
-	sp.Swarm, sp.Agents = true, 3
-	sp.RoleModels = map[string]string{"manager": "mgr-alias/manager-model"}
-	if res, err := h.Run(context.Background(), sp); err != nil || res.Claimed != "done" {
-		t.Fatalf("%+v %v", res, err)
-	}
-	bodies := managerEndpoint.bodies()
-	if len(bodies) == 0 {
-		t.Fatalf("the manager never reached its provider (the policy endpoint got %d requests, models: %s)", len(policy.bodies()), modelsOf(policy.bodies()))
-	}
-	if got := modelsOf(bodies); got != "manager-model" {
-		t.Errorf("the manager asked its provider for model %q, want manager-model", got)
-	}
-	if n := len(policy.bodies()); n != 0 {
-		t.Errorf("the policy endpoint got %d requests, models %s: the manager's model was sent there", n, modelsOf(policy.bodies()))
-	}
-}
-
 // modelsOf lists the distinct model ids of request bodies, comma-separated.
 func modelsOf(bodies [][]byte) string {
 	seen := map[string]bool{}
@@ -792,26 +783,18 @@ func modelsOf(bodies [][]byte) string {
 	return strings.Join(ids, ",")
 }
 
-// A role model routed to the policy endpoint is the policy's: its requests spend the rollout's request budget with the rest.
-func TestARoleModelOnThePolicySpendsTheRequestBudget(t *testing.T) {
+// A child agent's requests are the policy's: they spend the rollout's request budget with the root's.
+func TestAChildAgentSpendsTheRequestBudget(t *testing.T) {
 	repo := newRepo(t)
-	policy := startPolicy(t, func(c *mock.Call) mock.Reply {
-		return mock.Reply{Text: "again", ToolCalls: []mock.ToolCall{call("c"+strconv.Itoa(turns(c)), "no_such_tool", map[string]any{})}}
-	})
-	t.Setenv("RL_TEST_POLICY_KEY", "policy-key-for-test")
-	h := &harness.Harness{PolicyAllowInsecureHTTP: true}
-	sp := spec(t, repo, "coordinate the fix")
-	sp.Policy = env.PolicySpec{Model: "worker-model", BaseURL: policy.url, APIKeyEnv: "RL_TEST_POLICY_KEY"}
-	sp.Task.Kind = rl.TaskSwarm
-	sp.Task.Team = rl.Team{Mode: "swarm", Agents: 3, Roles: []string{"backend", "tester"}}
-	sp.Swarm, sp.Agents = true, 3
-	sp.RoleModels = map[string]string{"manager": harness.PolicyProvider + "/manager-model"}
-	sp.Budget.Steps, sp.Budget.Requests = 1000, 3
+	policy := startPolicy(t, delegating)
+	h := &harness.Harness{NewProvider: injected(policy.url)}
+	sp := spec(t, repo, "look into the code")
+	sp.Budget.Steps, sp.Budget.Requests = 1000, 3 // the root's three requests and the child's one are four
 	res, err := h.Run(context.Background(), sp)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(policy.bodies()); n > 3 {
-		t.Fatalf("the policy endpoint got %d requests (models %s) on a budget of 3: %+v", n, modelsOf(policy.bodies()), res)
+	if n := len(policy.bodies()); n > 3 || res.Claimed != "budget" {
+		t.Fatalf("the policy endpoint got %d requests on a budget of 3: %+v", n, res)
 	}
 }

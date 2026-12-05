@@ -15,7 +15,7 @@ change:
 3. it is listed under `gaps`: a known difference that is to be closed. A gap is reported on every run, and the test fails as soon
    as it is closed (the entry is then removed) or when a new one appears, so the set of differences can only shrink on purpose.
 
-An entry whose item no longer differs fails as stale. An entry needs a reason of at least a sentence. A contract file is read with
+An entry whose item no longer differs fails as stale. An entry needs a reason of at least 15 characters: a sentence that says why. A contract file is read with
 unknown fields refused.
 
 ## Dimensions
@@ -35,17 +35,19 @@ Each dimension lists the items of both interfaces from their code, never from a 
 | Keys | every key pressed in the states of the chat program | every key dispatched in the states of the page | `internal/tui/app` `TestKeysParityTerminal`, `internal/web/uidev/test/keys-parity.test.mjs`, `internal/parity` `TestKeysTerminalAndWebAgree` |
 
 Lists cannot see a fix: an event read differently, a total that includes one more thing. The facts dimension covers that. The same
-recordings (`internal/web/translate/testdata`, `internal/parity/testdata/team.ui.jsonl` and `plan.ui.jsonl`, a team on a ChatGPT
-plan) go through both interfaces, and the facts (agents and their final states, tasks by status, tokens, cost, a plan's usage at
-the API list price, cache hit ratio, merge counters, goal, stalls, mail and others) must come out equal. A difference is a failure naming the fact, the recording and both values.
+recordings (`internal/web/translate/testdata`, `internal/parity/testdata/tree.ui.jsonl`, a main agent with a tree of child agents, and
+`plan.ui.jsonl`, a session on a ChatGPT plan) go through both interfaces, and the facts (agents, the main agent's and the children's
+final states, the children by kind of work, the depth of the tree, merges and merge conflicts, tokens, cost, a plan's usage at the
+API list price, cache hit ratio, goal and others) must come out equal. A difference is a failure naming the fact, the recording and both values, unless `contract/facts.json` lists it as
+`<recording>/<fact>` with its reason.
 
 The keys the page tells its users about are held to the same record. The Help sheet and Settings › Look › Keys are read as the page draws them
 (the rows they build themselves and the rows of `SHORTCUTS` in `internal/web/ui/js/11-data-live.js`), and
 `internal/web/uidev/test/help-keys.test.mjs` fails when a row names a key that `internal/parity/testdata/keys-web.json` does not list as
 doing something on the page. The first column of a row holds keys only (the grammar is at the head of the test); what a key does goes in the
-second. The other direction is held too: every key that opens a view (the `g` chords of the views rail and the single keys, found by pressing
-each single-character key of `keys-web.json` on the page) is named by the Help sheet and by the Settings card, except a key listed in the test's
-`NOT_ADVERTISED` with its reason.
+second. The page has one shortcut of its own, the terminal's `ctrl+g` (the Agents panel), and both lists must name it. No other key typed
+with nothing focused may open a view: the test presses each single-character key on the page and fails when the view changes, and
+`keys-web.json` holds no `g` chords.
 
 ## The page's inventory
 
@@ -69,9 +71,9 @@ flag changed.
 | `X exists in the web interface and not in the terminal interface` | build X in the terminal, or list it under `web_only`, with the reason |
 | `X under <list> is stale` | remove the entry: the difference is gone |
 | `webui.json is out of date` | `sh scripts/gen-webui-inventory.sh`, read the diff |
-| a fact differs | decide which interface is right, fix the other, then run `go test ./internal/parity -run TestTerminalFacts -update` and `go test ./internal/parity -run TestFactsStreamsAreCurrent -update`, and keep both halves equal |
+| a fact differs | decide which interface is right and fix the other (or list the difference in `contract/facts.json` with its reason), then run `go test ./internal/parity -run TestTerminalFacts -update` and `go test ./internal/parity -run TestFactsStreamsAreCurrent -update`, and keep both halves equal |
 | `the Help sheet: the row ... names ..., which the page does nothing with` | give the row the keys the page has (`SHORTCUTS` in `internal/web/ui/js/11-data-live.js`), keep words in its second column, or take the row out |
-| `the Help sheet does not name "g q", which opens a view on the page` | add the key to the sheet's row of the keys of the views (`internal/web/ui/js/87-ui-sheets.js`, and the card in `98-ui-settings.js`), or list it in `NOT_ADVERTISED` of `help-keys.test.mjs` with the reason it is hidden |
+| a key typed with nothing focused changes the view, or `ctrl+g` is not listed | remove the key's view shortcut (`internal/web/ui/js/94-keys.js`), or list `ctrl+g` in the Help sheet (`internal/web/ui/js/87-ui-sheets.js`) and the Settings card (`98-ui-settings.js`) |
 | a key differs | build the key in the other interface, or list it in `contract/keys.json`; record the terminal's keys with `go test ./internal/tui/app -run TestKeysParityTerminal -update` and the page's with `node internal/web/uidev/test/keys-parity.test.mjs --update` |
 
 Every guard has a test that proves it fails: a synthetic extra item on either side makes the comparison report it, and a contract
@@ -80,6 +82,6 @@ entry removed in turn makes its dimension fail.
 ## What the guard does not decide
 
 It decides that a difference is stated, not that the stated reason is good: the contract entries are read in review. It compares
-what each interface can do, not how it looks (`scripts/web-parity.mjs` compares the page with its reference scenes). Configuration
+what each interface can do, not how it looks: a change to a screen is looked at in both ([Building](BUILDING.md)). Configuration
 that has no control on the page (the cache and tool limits, provider definitions, hooks) is `terminal_only` in the settings
 contract: it is edited in the configuration files, which the page shows read-only on its Config layers page.

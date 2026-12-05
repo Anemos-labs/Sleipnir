@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -144,77 +143,10 @@ func TestCopyModeGivesTheSameGuarantees(t *testing.T) {
 	}
 }
 
-func TestCopyModeQueueAndFinish(t *testing.T) {
-	skipWithoutUnix(t)
-	src := newPlainDir(t)
-	m := newCopyManager(t, src)
-	q := mustQueue(t, m, QueueOptions{VerifyCmd: "test -f README.md"})
-	a := mustCreate(t, m, "a", CreateOptions{Base: q.Tip()})
-	b := mustCreate(t, m, "b", CreateOptions{Base: q.Tip()})
-	c := mustCreate(t, m, "c", CreateOptions{Base: q.Tip()})
-	edit(t, a, "src/main.py", "print('hello from a')\n")
-	edit(t, b, "docs/guide.md", "# guide\n\nline one\nline two\nline three\nline four\nline five\nby b\n")
-	edit(t, c, "src/main.py", "print('hello from c')\n")
-	if r := mustSubmit(t, q, Submission{Tree: a, Task: "a"}); !r.Merged() {
-		t.Fatalf("a: %+v", r)
-	}
-	if r := mustSubmit(t, q, Submission{Tree: b, Task: "b"}); !r.Merged() {
-		t.Fatalf("b: %+v", r)
-	}
-	r := mustSubmit(t, q, Submission{Tree: c, Task: "c"})
-	if r.Outcome != OutcomeConflict || r.Conflict.Files[0] != "src/main.py" || strings.Join(r.Conflict.Details[0].With, ",") != "a" {
-		t.Fatalf("c must conflict with a: %+v", r)
-	}
-	// the integration tree is clean and holds the merged work
-	if head, _ := q.tree.repo.Head(tctx(t)); head != q.Tip() {
-		t.Fatal("integration tree moved")
-	}
-	if st, _ := q.tree.repo.Status(tctx(t)); !st.Clean() {
-		t.Fatalf("integration tree dirty: %+v", st)
-	}
-	// hand the result back to a plain directory: apply the patch to a copy of the source
-	final, err := q.Finish(tctx(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	target := filepath.Join(t.TempDir(), "user-copy")
-	must(t, cloneTree(tctx(t), src, mustMkdir(t, target), cloneOpts{excludes: DefaultCopyExcludes}))
-	applyPatchWithPlainGit(t, target, final)
-	if readFile(t, filepath.Join(target, "src/main.py")) != "print('hello from a')\n" || !strings.Contains(readFile(t, filepath.Join(target, "docs/guide.md")), "by b") {
-		t.Fatal("patch result differs from the integration tree")
-	}
-	for name, content := range projectFiles(t, q.tree.Path) {
-		if projectFiles(t, target)[name] != content {
-			t.Errorf("%s differs between the patched directory and the integration tree", name)
-		}
-	}
-	// there is no user branch to move
-	if _, err := q.FastForward(tctx(t)); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("FastForward in copy mode: %v", err)
-	}
-	// sparse checkout needs git
-	if _, err := m.Create(tctx(t), "d", CreateOptions{Sparse: []string{"src"}}); !errors.Is(err, ErrUnsupported) {
-		t.Fatalf("Sparse in copy mode: %v", err)
-	}
-}
-
 func mustMkdir(t testing.TB, p string) string {
 	t.Helper()
 	must(t, os.MkdirAll(p, 0o755))
 	return p
-}
-
-// applyPatchWithPlainGit applies a patch in a directory that is not a repository,
-// the way a user without our tooling would.
-func applyPatchWithPlainGit(t testing.TB, dir, patch string) {
-	t.Helper()
-	cmd := exec.Command("git", "apply", "-")
-	cmd.Dir = dir
-	cmd.Env = fixtureEnv(t.TempDir())
-	cmd.Stdin = strings.NewReader(patch)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("git apply in a plain directory: %v\n%s", err, out)
-	}
 }
 
 func TestCopyModeSnapshotIsStableAndReusable(t *testing.T) {
@@ -297,12 +229,11 @@ func TestCopyModeCopyExtrasAndEmptySource(t *testing.T) {
 	m2 := &Manager{Source: empty, Dir: filepath.Join(t.TempDir(), "t"), Prefix: "sleipnir/s1", Clock: testClock()}
 	e := mustCreate(t, m2, "e")
 	edit(t, e, "new.txt", "n\n")
-	q := mustQueue(t, m2, QueueOptions{})
-	if r := mustSubmit(t, q, Submission{Tree: e}); !r.Merged() {
-		t.Fatalf("empty source: %+v", r)
+	if patch, err := e.Diff(tctx(t)); err != nil || !strings.Contains(patch, "new.txt") {
+		t.Fatalf("Diff: %v\n%s", err, patch)
 	}
-	if patch, err := q.Finish(tctx(t)); err != nil || !strings.Contains(patch, "new.txt") {
-		t.Fatalf("Finish: %v\n%s", err, patch)
+	if _, err := e.Commit(tctx(t), "empty source"); err != nil {
+		t.Fatalf("empty source: %v", err)
 	}
 }
 

@@ -455,15 +455,15 @@ func rlTaskgen(ctx context.Context, args []string, stdout, stderr io.Writer) err
   git        mine a repository's history: a commit that changes source and tests becomes a task
              (the parent commit is the start, the commit message the prompt, the commit's tests the hidden verifier)
   mutate     inject bugs the project's own tests catch; the reverse patch is the reference solution
-  composite  combine independent tasks of one repository into swarm tasks for a manager and workers
+  composite  combine independent tasks of one repository into one task whose parts can be delegated
   recall     memory tasks: read a fact early, read many other files, then state the fact exactly
              (a small context window makes the agent compact its history in between)
   fixture    authored tasks: a directory per task (task.json, start/, hidden/, solution/), for what mined
              history cannot give (other languages, tasks built from a specification, planted bugs)
-  chain      3 to 8 consecutive merged pull requests as one long swarm task, scored per milestone by the
+  chain      3 to 8 consecutive merged pull requests as one long task, scored per milestone by the
              project's own test suite
   rebuild    a library rebuilt from its specification: its packages reduced to stubs or to API.md, its own tests
-             hidden and scored per package, as one long swarm task
+             hidden and scored per package, as one long task
 
 Every task is validated in the same environment rollouts use before it is written:
 the verifier must fail on the start state and pass with the reference solution.
@@ -667,7 +667,7 @@ func reportSealed(stdout io.Writer, dir string, n int) {
 	}
 }
 
-// taskgenChain makes a long swarm task of each chain of consecutive merged changes (taskgen.FromChains): it records the
+// taskgenChain makes a long task of each chain of consecutive merged changes (taskgen.FromChains): it records the
 // repository's test suite at every milestone and checks each task's scores before it writes it.
 func taskgenChain(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("rl taskgen chain", stderr, "rl taskgen chain --chains FILE [flags] REPO")
@@ -833,7 +833,7 @@ func taskgenMutate(ctx context.Context, args []string, stdout, stderr io.Writer)
 
 func taskgenComposite(args []string, stdout, stderr io.Writer) error {
 	fs := newFlags("rl taskgen composite", stderr, "rl taskgen composite -k K [flags] TASKS")
-	k := fs.Int("k", 3, "independent tasks combined into one swarm task")
+	k := fs.Int("k", 3, "independent tasks combined into one task")
 	seed := fs.Int64("seed", 0, "seed of the grouping")
 	max := fs.Int("max", 0, "stop after this many composite tasks (0: all)")
 	out := fs.String("o", "", "output file (default: <TASKS>.composite.jsonl)")

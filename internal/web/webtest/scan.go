@@ -110,7 +110,7 @@ func Scans() ScanView {
 	rep := scan.Check(r)
 	c := rep.Counts
 	return ScanView{On: true, Depths: session.ScanDepths(), Runs: []wire.ScanRun{{Slug: r.Slug, Commit: r.Commit, Depth: r.Depth, Phase: rep.Phase,
-		Created: r.Created, Team: r.Team(), Workers: 4, Problems: rep.Blocking(), Files: c.Files, Funcs: c.Funcs, Lines: c.Lines, Shards: c.Shards,
+		Created: r.Created, Wanted: r.Wanted(), Workers: 4, Problems: rep.Blocking(), Files: c.Files, Funcs: c.Funcs, Lines: c.Lines, Shards: c.Shards,
 		Mapped: c.Mapped, Hunted: c.Hunted, Seams: c.Seams, SeamsDue: c.SeamsDue, SeamsChecked: c.SeamsChecked, Points: c.Points, Edges: c.Edges, Leads: c.Leads, Open: c.Open, Confirmed: c.Confirmed,
 		Unproven: c.Unproven, Rejected: c.Rejected, BySeverity: c.BySeverity, Active: true}}}
 }
@@ -140,7 +140,7 @@ func ScanDetail() map[string]any {
 	d := r.DepthInfo()
 	findings := scan.Findings(r)
 	sum := scan.Summarize(findings)
-	return map[string]any{"slug": r.Slug, "commit": r.Commit, "depth": r.Depth, "focus": r.Focus, "created": r.Created, "team": r.Team(), "workers": 4,
+	return map[string]any{"slug": r.Slug, "commit": r.Commit, "depth": r.Depth, "focus": r.Focus, "created": r.Created, "wanted": r.Wanted(), "workers": 4,
 		"verifiers": d.Verifiers, "defender": d.Defender, "proveFrom": d.ProveFrom, "sandbox": false,
 		"phase": rep.Phase, "counts": rep.Counts, "problems": rep.Problems, "moreProblems": 0,
 		"findings": findings, "summary": sum, "headline": sum.Headline(rep.Phase == scan.PhaseDone), "intake": r.Intake(), "shards": shards,

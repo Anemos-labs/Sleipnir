@@ -242,13 +242,13 @@ func TestArgsKeepTheServersLimits(t *testing.T) {
 	real, _ := filepath.EvalSymlinks(root)
 	cfg := Config{Roots: []string{real}, Dir: real, Mode: "accept-edits", Allow: []string{"tests"}, TrustProject: true}
 
-	args, dir, err := Args(cfg, StartArgs{Goal: "g", Cwd: "sub", Workers: 8, Model: "heimdallm/x", Mode: "plan", Verify: "go test {dirs}", Isolation: "worktree", BudgetUSD: 2.5, RoleModel: []string{"manager=heimdallm/y"}})
+	args, dir, err := Args(cfg, StartArgs{Goal: "g", Cwd: "sub", Model: "heimdallm/x", Mode: "plan", BudgetUSD: 2.5, RoleModel: []string{"compactor=heimdallm/y"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"run", "--json", "--delegated", "--cwd", filepath.Join(real, "sub"), "--mode", "plan", "--allow", "tests", "--trust-project",
-		"--model", "heimdallm/x", "--swarm", "8", "--role-model", "manager=heimdallm/y", "--verify", "go test {dirs}",
-		"--isolation", "worktree", "--budget-usd", "2.5", "-"}
+		"--model", "heimdallm/x", "--role-model", "compactor=heimdallm/y",
+		"--budget-usd", "2.5", "-"}
 	if !slices.Equal(args, want) || dir != filepath.Join(real, "sub") {
 		t.Errorf("args =\n%q\nwant\n%q", args, want)
 	}
@@ -264,8 +264,6 @@ func TestArgsKeepTheServersLimits(t *testing.T) {
 		{StartArgs{Goal: "g", Mode: "root"}, "unknown mode"},
 		{StartArgs{Goal: "g", Cwd: outside}, "outside"},
 		{StartArgs{Goal: "g", Cwd: "../"}, "outside"},
-		{StartArgs{Goal: "g", Workers: 3}, "8 or more"},
-		{StartArgs{Goal: "g", Isolation: "chroot"}, "isolation"},
 		{StartArgs{Goal: "g", Model: "a\nb"}, "control character"},
 		{StartArgs{Goal: "g", BudgetUSD: -1}, "negative"},
 	} {
@@ -374,5 +372,60 @@ func TestTailBufferKeepsTheEnd(t *testing.T) {
 	tb.Write([]byte("END"))
 	if s := tb.String(); len(s) != maxStderrBytes || !strings.HasSuffix(s, "END") {
 		t.Errorf("tail len %d", len(s))
+	}
+}
+
+// A client that sends sleipnir_start and goes away at once (it crashed, or piped one line) leaves no run behind: a start that is
+// still being handled when Serve ends is refused, or its job is among those Serve cancels.
+func TestAStartAtHangUpLeavesNoRunBehind(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		s := newTestServer(t, "slow", Config{})
+		req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+			"params": map[string]any{"name": "sleipnir_start", "arguments": map[string]any{"goal": "x"}}})
+		var out bytes.Buffer
+		_ = s.Serve(context.Background(), bytes.NewReader(append(req, '\n')), &out)
+		s.mu.Lock()
+		var running []*Job
+		for _, j := range s.jobs {
+			if j.running() {
+				running = append(running, j)
+			}
+		}
+		s.mu.Unlock()
+		for _, j := range running {
+			j.cancel()
+			<-j.done
+		}
+		if len(running) > 0 {
+			t.Fatalf("round %d: %d run(s) still going after Serve returned", i, len(running))
+		}
+	}
+}
+
+// A request too large to read is answered with an error under its own id, not left waiting; a goal at its size limit fits whatever
+// its characters, quotes and all.
+func TestATooLargeRequestIsAnswered(t *testing.T) {
+	s := newTestServer(t, "ok", Config{})
+	big := strings.Repeat("\u0001", maxGoalBytes-1) // escaped as \u0001: six bytes each
+	fits, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+		"params": map[string]any{"name": "sleipnir_start", "arguments": map[string]any{"goal": big}}})
+	over := append([]byte(`{"jsonrpc":"2.0","id":"big-7","method":"tools/call","params":{"x":"`), bytes.Repeat([]byte("a"), maxLineBytes)...)
+	over = append(over, `"}}`...)
+	ping := []byte(`{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	in := bytes.Join([][]byte{fits, over, ping}, []byte("\n"))
+	var out bytes.Buffer
+	_ = s.Serve(context.Background(), bytes.NewReader(append(in, '\n')), &out)
+	got := out.String()
+	if !strings.Contains(got, `"id":"big-7"`) || !strings.Contains(got, "the most this server reads") {
+		t.Errorf("the request too large got no answer under its id:\n%.600s", got)
+	}
+	if !strings.Contains(got, `"id":1`) {
+		t.Errorf("a goal at its limit, escaped, was not read:\n%.600s", got)
+	}
+	if id := RequestID([]byte(`{"params":{"id":9},"id":3,`)); string(id) != "3" {
+		t.Errorf("RequestID took a nested id: %s", id)
+	}
+	if id := RequestID([]byte(`{"jsonrpc":"2.0","method":"x","params":{"a":"`)); string(id) != "null" {
+		t.Errorf("RequestID without an id: %s", id)
 	}
 }

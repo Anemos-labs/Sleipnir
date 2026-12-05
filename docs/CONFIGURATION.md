@@ -46,10 +46,10 @@ layers (lowest precedence first):
   project   ./.sleipnir/config.json (not found)
   local     ./.sleipnir/config.local.json (not found)
 keys:
+  agents       ~/.sleipnir/config.json
   models       ~/.sleipnir/config.json
   permissions  ~/.sleipnir/config.json
   providers    ~/.sleipnir/config.json
-  swarm        ~/.sleipnir/config.json
 configuration is valid
 ```
 
@@ -72,35 +72,38 @@ Layers are merged by presence, not by value:
   layers a later one replaces the event as a whole;
 * unknown top-level keys are kept but do nothing, and produce a warning with a "did you mean" hint. Unknown keys
   inside a section are ignored with a warning. `$schema` and other `$`-prefixed top-level keys are editor metadata and
-  never warn.
+  never warn. A file written for an earlier version that still has a `swarm` section loads with the warning
+  `unknown key "swarm"; it is kept but has no effect`: the fixed team it configured no longer exists, and the delegation
+  policy is the `agents` section (section 6).
 
-Worked example. The user file sets nothing about the swarm; the project file has `"swarm": {"max_workers": 12}`; the
-local file has `"swarm": {"max_workers": 6}` and `"models": {"default": null}`; the shell exports
-`SLEIPNIR_SWARM_MAX_WORKERS=30`:
+Worked example. The user file sets nothing about delegation; the project file has `"agents": {"max_depth": 2}`; the
+local file has `"agents": {"max_depth": 1}` and `"models": {"default": null}`; the shell exports
+`SLEIPNIR_AGENTS_MAX_DEPTH=3`:
 
-| Source | `swarm.max_workers` |
+| Source | `agents.max_depth` |
 |---|---|
-| project file | 12 |
-| + local file | 6 (and `models.default` from lower layers is removed) |
-| + `SLEIPNIR_SWARM_MAX_WORKERS=30` | 30 |
+| project file | 2 |
+| + local file | 1 (and `models.default` from lower layers is removed) |
+| + `SLEIPNIR_AGENTS_MAX_DEPTH=3` | 3 |
 
 Flags are applied by the commands themselves, after the merge, and always win over every layer:
 
 | Flag | Overrides | Commands |
 |---|---|---|
-| `--model M` | `models.default` (and `SLEIPNIR_MODEL`) | `chat`, `run`, `swarm`, `doctor`, `rl rollout`, `rl eval` |
-| `--mode M` | `permissions.mode` (role profiles under `permissions.roles` still apply) | `chat`, `run`, `swarm` |
-| `--budget-usd N` | `swarm.budget_usd` (and, with `--swarm`, the built-in cap), and it also caps a single agent. Zero, negative and NaN are not budgets: `0` is the same as leaving the flag out, and the others are refused. To run a swarm without a cap set `swarm.budget_usd` to 0 in your own file or `SLEIPNIR_SWARM_BUDGET_USD=0` | `chat`, `run`, `swarm` |
-| `--swarm N` | the team size: a manager and N workers (the manager is not counted). `0` is a single agent; a team has at least 8 workers, and the default team is one slot of each role. `swarm.max_workers` is the ceiling: a request for more workers than it allows is refused before anything starts | `chat`, `run` |
-| `--role-model role=M` | the model of one role (repeatable). A role the session does not have is an error (`no role named "backnd"`, with the roles it has); without `--swarm` there is only one agent and the flag draws a warning. Given more than once for a worker role, or as a bare role (`--role-model backend`), the values are the team instead: one worker slot each, on its model or the role's, and only the listed roles have slots (`--role-model backend --role-model backend --role-model frontend …`, at least 8). `compactor` and `mailman` only take a model | `chat`, `run`, `swarm`, `web`, `rl rollout`, `rl eval` |
-| `--team NAME` | a saved team: `.sleipnir/teams/NAME.json` in the project (found from the directory `sleipnir` runs in), else `~/.sleipnir/teams/NAME.json`, or a path to such a file. `{"description": "…", "slots": ["backend=provider/model", "backend", "frontend", …], "models": {"manager": "provider/model", "judge": "…"}}`: every slot is a worker of the team, in order (a bare role runs on the role's model; at least 8 slots, as with `--role-model`), and `models` names the models of the roles that are not workers (manager, compactor, judge, mailman, embedder, reranker, vision). Unknown fields are refused. `--role-model` values given with it add to the team. A missing name lists the teams that exist. `/team save NAME` in the chat, and Saved teams in the web interface, write these files from a running team or the New session dialog; `/team show NAME`, Copy and Download share one, and Import in the web interface reads one back | `chat`, `run`, `swarm`, `web` (for new sessions) |
-| `--auto-docs` | `swarm.auto_docs` | `chat`, `run`, `swarm`, `web` |
-| `--manager-approves` | `permissions.manager_approves` | `chat`, `run`, `swarm`, `web` |
-| `--manager-answers-after D`, `--manager-answers-up-to LEVEL` | `permissions.manager_answers_after`, `permissions.manager_answers_up_to` | `chat`, `web` |
+| `--model M` | `models.default` (and `SLEIPNIR_MODEL`): the main agent's model, and every child's when `agents.models` names none | `chat`, `run`, `web`, `doctor`, `rl rollout`, `rl eval` |
+| `--mode M` | `permissions.mode` (role profiles under `permissions.roles` still apply) | `chat`, `run`, `web` |
+| `--git M` | `permissions.git`: `local`, `fork` or `github` (section 8) | `chat`, `run`, `schedule add` |
+| `--budget-usd N` | the session's spend cap, child agents included: once it is spent, no request is admitted, no child starts or is sent more work, and an external agent's running turn is cancelled. It is checked before each request, so requests already under way (one per agent running at once) may take the spend past it. What is counted is what each response reports or its tokens' price: a request that fails or is cancelled before it reports counts nothing, and so does a stream that reports no usage. A resumed session keeps what it had spent. There is no cap by default. Zero, negative and NaN are not budgets: `0` is the same as leaving the flag out, and the others are refused | `chat`, `run`, `web` |
+| `--agents-max N` | `agents.max_concurrent`: the most child agents running at once in the session (`0`: the configuration's, else 64) | `chat`, `run`, `web` |
+| `--agents-depth N` | `agents.max_depth`: how deep delegation goes, the main agent being depth 0 (`0`: the configuration's, else 3) | `chat`, `run`, `web` |
+| `--agent-model MODEL=WORK[,WORK...]` | `agents.models`, as a whole: repeatable, one model children may run on and the kinds of work it may do (`plan`, `code`, `test`, `review`, `research`, `docs`, `any`; `MODEL` alone is `any`), in order of preference. An external ACP agent is `acp:ID`, started as the public ACP registry describes it; one with a command of its own is named in the configuration | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
+| `--no-agents` | `agents.off`: the `agent` tool refuses every start | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
+| `--review MODE` | `agents.review`: the review an agent's changed code needs before it answers: `cross-family` (the default), `any` or `off` | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
+| `--role-model role=M` | `models.roles.<role>` for one service role (repeatable): `compactor`, `judge`, `fallback`, `embedder`, `reranker` or `vision`. Any other role is refused with the list, and a role given twice is refused; the models of child agents are `--agent-model` | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
 | `--compact-at N` | `cache.compact_at_percent`, for that session: 10 to 90; `0` is the same as leaving the flag out. A session restarted from the chat or the page keeps it | `chat`, `web` |
-| `--no-web` | removes `web_fetch` and `web_search` | `run`, `swarm` |
-| `--trust-project` | the trust gate of section 4 | `chat`, `run`, `swarm`, `config`, `doctor` |
-| `--delegated` | another program chose the run's goal, `--verify` and `--resume`: `--verify` is judged as a shell command of the run, and a resume brings back no recorded allow rules and no wider mode. `sleipnir mcp serve` sets it ([MCP](MCP.md)) | `run`, `swarm` |
+| `--no-web` | removes `web_fetch` and `web_search` | `run` |
+| `--trust-project` | the trust gate of section 4 | `chat`, `run`, `web`, `config`, `doctor` |
+| `--delegated` | another program chose the run's goal and `--resume`: a resume brings back no recorded allow rules and no wider mode. `sleipnir mcp serve` and `sleipnir acp serve` set it ([MCP](MCP.md), [ACP](ACP.md)) | `run` |
 
 ## 3. File format
 
@@ -111,14 +114,14 @@ use double quotes. A number where an integer is expected must be an integer.
 Every problem in every layer is reported in one run, with file, line, column and field path, for example:
 
 ```text
-sleipnir: ~/.sleipnir/config.json:7:28: swarm.max_workers: expected an integer, got a string
+sleipnir: ~/.sleipnir/config.json:7:28: agents.max_depth: expected an integer, got a string
 ~/.sleipnir/config.json:3:26: providers.acme.dialect: unknown dialect "openai" (valid: anthropic, openai-chat, openai-responses)
 ~/.sleipnir/config.json:3:48: providers.acme.base_url: must be an absolute http(s) URL such as https://api.example.com/v1
 ~/.sleipnir/config.json:3:86: providers.acme.api_key_env: must be the NAME of an environment variable (letters, digits and underscores), not the key itself
 ~/.sleipnir/config.json:5:26: models.default: must look like "provider/model", got "gpt-5"
 ~/.sleipnir/config.json:6:28: permissions.mode: unknown permission mode "paranoid" (valid: default, accept-edits, plan, bypass, yolo)
 ~/.sleipnir/config.json:6:46: permissions.allow[0]: rule "Bash(git status": missing closing parenthesis
-~/.sleipnir/config.json:7:49: swarm.budget_usd: must be zero (no limit) or a positive amount
+~/.sleipnir/config.json:8:30: agents.models.0: unknown work "build": want plan, code, test, review, research, docs or any
 ```
 
 **Never put a key in a file.** A provider names the environment variable that holds its key (`api_key_env`); the
@@ -142,28 +145,31 @@ Settings that could send your API key to another host, run commands or widen wha
 | `providers.<name>.allow_hosts`, `.allow_insecure_http` | say where your key may go: dropped from **every** project layer, trusted or not (section 6) |
 | `resources.*` | how much of your machine the agents' commands may take: dropped from **every** project layer, trusted or not (section 6) |
 | `storage.*` | what the harness removes from your data directory by itself: dropped from **every** project layer, trusted or not (section 6) |
+| `models.default`, `models.roles` | choose which of your providers sees the code, and what it costs |
 | `permissions.mode` | `bypass` and `yolo` turn off the prompts |
+| `permissions.git` | `fork` and `github` let agents publish |
 | `permissions.allow` | pre-approves actions |
 | `permissions.roles.<role>.mode`, `.allow` | the same, per role |
 | `hooks` | runs commands |
 | `mcp` | starts servers |
 | `tools.web_allow_private`, `tools.web_allow_hosts` | reaches internal networks |
-| `swarm.budget_usd` | the built-in cap on what a swarm may spend (section 6): a repository must not be able to lift it |
-| `permissions.manager_approves`, `permissions.manager_answers_after`, `.manager_answers_up_to` | let the manager answer for you (`manager_approves: false` is harmless) |
-| `swarm.push_progress` | the older spelling of `plugins.enabled.push-progress`: pushes with your credentials (`false` is harmless) |
+| `tools.browser_path` | runs a program |
+| `agents.models` | chooses which models child agents spend on, and `acp:` entries start programs (their `command`) |
+| `agents.max_concurrent`, `agents.max_total` | how many child agents spend at once and over a session |
+| `agents.review` | turning the required review off weakens what you rely on |
 | `plugins.enabled.<id>` | turning a plugin on; turning a built-in one off applies without trust, except `hooks`, which runs your own hooks, and turning off an installed external plugin needs trust too, since its hooks may be your guards |
-| `plugins.profile` | a profile that turns the hooks off (`minimal`); `standard`, `team` and `headless` apply without trust |
+| `plugins.profile` | a profile that turns the hooks off (`minimal`); `standard` and `headless` apply without trust |
 | `plugins.settings.<id>` | a plugin's settings are written into the commands of its hooks and servers |
 
 A project file that replaces a section holding one of these keys with `null` or another value that is not an object
-(`"swarm": null`, `"plugins": {"enabled": null}`) is ignored the same way: it would take your own setting with it.
+(`"agents": null`, `"plugins": {"enabled": null}`) is ignored the same way: it would take your own setting with it.
 
-Everything else in a project file applies without trust: `models`, `cache`, `swarm` (`isolation` and `mailman` reduce
-what an agent can reach or change nothing about it, and a project cannot choose where anything is written), the tool
-limits, and `permissions.ask` and `permissions.deny` (a project can add to your lists, never remove from them). Providers are gated as a whole: an untrusted project contributes no provider entry at all, not even one without
+Everything else in a project file applies without trust: `models` (which of the providers you have keys for, and which of
+their models, get the session's prompts and spend: never a provider the project defines), `cache`, `agents.max_depth`, `agents.max_children`
+and `agents.off` (they only narrow delegation), the tool limits, and `permissions.ask` and `permissions.deny` (a project can add to your lists, never remove from them). Providers are gated as a whole: an untrusted project contributes no provider entry at all, not even one without
 a URL.
 
-In a session (`chat`, `run`, `swarm`) an untrusted project's sensitive settings are dropped with a notice such as
+In a session (`chat`, `run`, `web`) an untrusted project's sensitive settings are dropped with a notice such as
 `ignored security-sensitive settings from the project's config (hooks); pass --trust-project to apply them for this run, or run `sleipnir trust add` to remember them until they change`.
 `sleipnir config` lists them under "security-sensitive settings from project files" (with `--trust-project` it lists
 the same settings as applied).
@@ -183,13 +189,13 @@ value are listed, and the security-sensitive settings the project made are named
 
 Each `SLEIPNIR_*` variable that names a setting is one entry above the files and below the flags. An empty value counts
 as unset, booleans accept `1/true/yes/on` and `0/false/no/off`, lists are comma-separated, and a value of the wrong
-type is an error that names the variable (`env:SLEIPNIR_SWARM_MAX_WORKERS: swarm.max_workers: expected an integer, got
+type is an error that names the variable (`env:SLEIPNIR_AGENTS_MAX_DEPTH: agents.max_depth: expected an integer, got
 "lots"`). Other `SLEIPNIR_*` variables are ignored. Providers, hooks and MCP servers can only be set in files.
 
 | Variable | Setting |
 |---|---|
 | `SLEIPNIR_MODEL` | `models.default` |
-| `SLEIPNIR_MODEL_<ROLE>` | `models.roles.<role>` (the role name is lower-cased: `SLEIPNIR_MODEL_MANAGER`) |
+| `SLEIPNIR_MODEL_<ROLE>` | `models.roles.<role>` (the role name is lower-cased: `SLEIPNIR_MODEL_COMPACTOR`) |
 | `SLEIPNIR_PERMISSION_MODE` | `permissions.mode` |
 | `SLEIPNIR_<SECTION>_<FIELD>` | any scalar or list field of a section, named by its JSON path in upper case |
 
@@ -200,8 +206,8 @@ The last form covers: `SLEIPNIR_MODELS_DEFAULT`, `SLEIPNIR_PERMISSIONS_MODE`, `S
 `SLEIPNIR_PERMISSIONS_ASK`, `SLEIPNIR_PERMISSIONS_DENY`, `SLEIPNIR_CACHE_SHARED_TTL`,
 `SLEIPNIR_CACHE_MIN_LAYER_FOR_BREAKPOINT`, `SLEIPNIR_CACHE_COMPACT_THRESHOLD_TOKENS`,
 `SLEIPNIR_CACHE_THREAD_SOFT_LIMIT_TOKENS`, `SLEIPNIR_CACHE_HOT_MAX_TOKENS`, `SLEIPNIR_CACHE_AFFINITY_SHARDS`,
-`SLEIPNIR_SWARM_MAX_WORKERS`, `SLEIPNIR_SWARM_REQUESTS_PER_MINUTE`, `SLEIPNIR_SWARM_MAX_CONCURRENT_REQUESTS`,
-`SLEIPNIR_SWARM_ISOLATION`, `SLEIPNIR_SWARM_MAILMAN`, `SLEIPNIR_SWARM_BUDGET_USD`, `SLEIPNIR_TOOLS_MAX_OUTPUT_CHARS`,
+`SLEIPNIR_AGENTS_MAX_CONCURRENT`, `SLEIPNIR_AGENTS_MAX_TOTAL`, `SLEIPNIR_AGENTS_MAX_DEPTH`, `SLEIPNIR_AGENTS_MAX_CHILDREN`,
+`SLEIPNIR_AGENTS_OFF`, `SLEIPNIR_TOOLS_MAX_OUTPUT_CHARS`,
 `SLEIPNIR_TOOLS_DEFAULT_TIMEOUT_SEC`, `SLEIPNIR_TOOLS_MAX_TIMEOUT_SEC`, `SLEIPNIR_TOOLS_WEB_ALLOW_PRIVATE` and
 `SLEIPNIR_TOOLS_WEB_ALLOW_HOSTS`. (A variable that sets a gated key is yours, not the repository's, so the trust gate
 does not apply to it.)
@@ -212,9 +218,10 @@ does not apply to it.)
 |---|---|
 | the variable named by a provider's `api_key_env` | the API key. Built-in providers: `HEIMDALLM_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`. At start-up the harness moves every `*_API_KEY` variable (and any other variable a provider names) out of its own environment into memory, so nothing it starts (git, hooks, verifiers, MCP servers, the agent's shell) inherits it; name yours `..._API_KEY` |
 | `<NAME>_BASE_URL` | overrides the `base_url` of provider `<NAME>` (upper-cased, `-` becomes `_`): `HEIMDALLM_BASE_URL`, `OPENROUTER_BASE_URL`, `OPENAI_BASE_URL`, `LOCAL_BASE_URL`. Applies to configured providers too. The environment is not your word (a `.envrc` or a CI job can set it), so the key follows an override only to the provider's own host, to loopback, or to a host in `allow_hosts`; anything else is refused with the line of configuration that would allow it |
-| `SLEIPNIR_HOME` | the data directory (default `~/.sleipnir`): `sessions/` (with each session's scratch `tmp/`), `worktrees/`, `rl-work/`, `lore/`, `run/` and the rest (`docs/STORAGE.md`). Your user configuration, credentials, memory notes, teams and plugins stay in `~/.sleipnir` |
+| `SLEIPNIR_HOME` | the data directory (default `~/.sleipnir`): `sessions/` (with each session's scratch `tmp/`), `worktrees/`, `rl-work/`, `lore/`, `run/` and the rest (`docs/STORAGE.md`). Your user configuration, credentials, your own memory notes (`MEMORY.md`, scope user) and plugins stay in `~/.sleipnir`; a project's notes (`projects/`) and a session's (in its directory) are kept in the data directory |
 | `SLEIPNIR_INSPECT_TOKEN` | access token for `sleipnir inspect` on a non-loopback address |
-| `BRAVE_API_KEY`, `TAVILY_API_KEY`, `SEARXNG_URL` | enable the `web_search` tool (the first one set wins, in this order); without one only `web_fetch` exists |
+| `BRAVE_API_KEY`, `TAVILY_API_KEY`, `SEARXNG_URL` | choose the backend of the `web_search` tool (the first one set wins, in this order); without one it searches through DuckDuckGo's HTML endpoint, which needs no key |
+| `SLEIPNIR_WEB_SEARCH=off` | removes the keyless `web_search` (a configured backend above still enables it) |
 | `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | honoured by the provider clients and the web tools |
 
 The agent's own shell commands do not inherit variables whose names or values look like credentials (`*_API_KEY`,
@@ -223,12 +230,15 @@ them through in `chat`/`run`. Hooks are scrubbed the same way (`docs/EXTENDING.m
 
 ## 6. Key reference
 
-Types are JSON types. "Applied" says where the key has an effect: `yes` everywhere, `swarm` only in swarm sessions.
+Types are JSON types. "Applied" says where the key has an effect: `yes` everywhere, `no` nowhere (a key kept so that
+older files load).
 
 ### `providers`
 
 An object of named endpoints. A name may not be empty, contain whitespace or contain `/` (model references are
-`provider/model`). These providers exist without being configured, each usable as soon as its key variable is set:
+`provider/model`). Built-in providers exist without being configured, each usable as soon as its key variable is set (a
+local server needs none, a ChatGPT plan a sign-in); [Providers](PROVIDERS.md) lists them all. Those with options or headers
+of their own:
 
 | Name | `base_url` | `api_key_env` | Options and headers |
 |---|---|---|---|
@@ -236,6 +246,8 @@ An object of named endpoints. A name may not be empty, contain whitespace or con
 | `openrouter` | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` | `session_header`; header `X-Title: Sleipnir` |
 | `openai` | `https://api.openai.com/v1` | `OPENAI_API_KEY` | `cache_key_body` |
 | `opencode-go` | `https://opencode.ai/zen/go/v1` | `OPENCODE_API_KEY` | `session_header_name: x-opencode-session` |
+| `anthropic` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | dialect `anthropic` |
+| `chatgpt` | the plan's endpoint | none: `sleipnir login chatgpt` | `auth: chatgpt-plan`, dialect `openai-responses` |
 
 A configured entry with the same name and **its own `base_url`** replaces the built-in one entirely: it defines the provider outright and
 inherits nothing, in particular not the built-in key variable. An entry with **no `base_url`** (typically one that only sets `allow_hosts`) extends
@@ -256,9 +268,10 @@ the built-in provider: its URL, dialect, key variable, options and headers stay.
 **Model references.** A model is written `provider/model`, and the model part may contain slashes
 (`heimdallm/deepseek/deepseek-v4.1-flash` is provider `heimdallm`, model `deepseek/deepseek-v4.1-flash`). A **bare id**
 (no known provider before the first slash) goes to the default provider, which is: the only provider under
-`providers`, otherwise the first of `heimdallm`, `openrouter`, `openai` whose key variable is set. With two or more
-configured providers and none of the built-in keys set there is no default and a bare id fails with `no provider
-configured`. A provider of your own (`sleipnir init --user --local-url URL` writes one named `local`) makes it the only
+`providers`, otherwise the first built-in provider whose key variable is set (`heimdallm`, `openrouter`, `openai`,
+`anthropic`, then the hosts of open-weight models in a fixed order, then any other by name), otherwise a signed-in ChatGPT
+plan. Local servers are never the default. With none of these there is no default and a bare id fails with a message
+that says how to add a key. A provider of your own (`sleipnir init --user --local-url URL` writes one named `local`) makes it the only
 configured provider: from then on a bare marketplace id such as `deepseek/deepseek-v4.1-flash` is sent to it. Write
 `heimdallm/deepseek/...` or add the provider you use next to it.
 
@@ -267,14 +280,16 @@ configured provider: from then on a bare marketplace id such as `deepseek/deepse
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
 | `default` | string | none | yes | `provider/model` used when neither `--model` nor `SLEIPNIR_MODEL` is given. It must contain a `/`; a bare id such as `gpt-5` is a validation error here (it is fine after `--model`). A model chosen for a running session (`/model` in the chat, Use on the web page's Models) lasts as long as that session; `sleipnir models default provider/model` and Default on the Models page write it here in your user file, and `sleipnir models default` alone shows the value a start reads and the file or variable it comes from |
-| `roles` | object | none | yes | Role name to `provider/model` for swarm roles (`manager`, `worker`-style roles, your own definitions, `mailman`). Lowest priority: `--role-model role=provider/model` and `model:` in an agent definition (`docs/EXTENDING.md`) come first. An entry for a role a session does not have is not an error: one file may serve projects with different roles. The role `compactor` is not an agent: it names the model that writes the compaction summaries for every agent (`qwen/qwen3.8-flash-next` is a cheap choice). It shares no cache with the agent, so it reads the thread at full input price, and it is used only while the thread fits three quarters of its context window; past that, and when no `compactor` is set, each agent compacts on its own model and its own cache. A compactor that writes 5 of its last 8 patches in a form that cannot be used (JSON that does not parse, a tool call in place of the patch) is benched for the session: every agent compacts on its own model, the compactor is asked again every 10th compaction, and it writes the summaries again once 3 of those probes in a row were usable. The chat and the log say when it is benched and when it is back. The role `vision` is not an agent: it names the model that writes the description that replaces an image in an agent's history once the image is no longer attached (docs/CACHE-DESIGN.md, Images), so an agent on a model that cannot see still works from the pictures it is given; without it each agent's own model describes. The role `judge` is not an agent either: it names the model that judges a standing goal (`/goal`). Without it the session's model judges; with it, when its model differs from the session's, a "done" from the judge is confirmed by a second judgment on the session's model, the goal is met only when both find it met, and the `goal.judge` record names the judge's model and the confirmation's verdict. The roles `embedder` and `reranker` are not agents: `embedder` optionally names an embeddings model (an OpenAI-compatible `POST /embeddings` on its provider) with which the lesson memory of standing goals, saved in `~/.sleipnir/lessons.json` (docs/UX.md), finds lessons by meaning as well as by keyword; `reranker` optionally names a model behind `POST /rerank` that orders what was found. Their costs, as their endpoints report them, count with the judge's. `--no-memory` turns both off for a session. In the chat, `/roles` shows what each role runs on, and `/roles ` opens a menu of the roles and then, after the `=` of one, of the models (the chat restarts with the choice) |
+| `roles` | object | none | yes | Service role name to `provider/model`: `compactor`, `judge`, `fallback`, `embedder`, `reranker` and `vision`. `--role-model role=provider/model` comes first. An entry for any other role is not an error and has no effect (one file may serve other programs); the models child agents run on are the `agents` section's. The role `compactor` is not an agent: it names the model that writes the compaction summaries for every agent (`qwen/qwen3.8-flash-next` is a cheap choice). It shares no cache with the agent, so it reads the thread at full input price, and it is used only while the thread fits three quarters of its context window; past that, and when no `compactor` is set, each agent compacts on its own model and its own cache. A compactor that writes 5 of its last 8 patches in a form that cannot be used (JSON that does not parse, a tool call in place of the patch) is benched for the session: every agent compacts on its own model, the compactor is asked again every 10th compaction, and it writes the summaries again once 3 of those probes in a row were usable. The chat and the log say when it is benched and when it is back. The role `vision` is not an agent: it names the model that writes the description that replaces an image in an agent's history once the image is no longer attached (docs/CACHE-DESIGN.md, Images), so an agent on a model that cannot see still works from the pictures it is given; without it each agent's own model describes. The role `judge` is not an agent either: it names the model that judges a standing goal (`/goal`). Without it the session's model judges; with it, when its model differs from the session's, a "done" from the judge is confirmed by a second judgment on the session's model, the goal is met only when both find it met, and the `goal.judge` record names the judge's model and the confirmation's verdict. The roles `embedder` and `reranker` are not agents: `embedder` optionally names an embeddings model (an OpenAI-compatible `POST /embeddings` on its provider) with which the lesson memory of standing goals, saved in `~/.sleipnir/lessons.json` (docs/UX.md), finds lessons by meaning as well as by keyword; `reranker` optionally names a model behind `POST /rerank` that orders what was found. Their costs count with the judge's: what their endpoints report (`usage.cost`), else the tokens they report at the model's price in its provider's catalogue or the public price list; a model whose price neither knows counts nothing for an answer without a cost, rather than a guessed price. `--no-memory` turns both off for a session. In the chat, `/roles` shows what each role runs on, and `/roles ` opens a menu of the roles and then, after the `=` of one, of the models (the chat restarts with the choice) |
 | `favorites` | list | none | yes | `provider/model` references that `sleipnir models` lists first, marked `*` (`sleipnir models fav add REF`, `rm`, `list` edit it in your user config) |
 
-**Catalogue and price overrides: there are none.** No key sets a price. Prices come from, in order: a built-in table of
-well-known models; the endpoint's own catalogue, fetched from `<base_url>/models` when the model is not in the table and
-cached for six hours under `<state>/cache/`; a conservative fallback ($3 per million input tokens, $15 output). When an
-endpoint reports the cost of a call (Heimdallm does, as `usage.cost`) the bill uses that figure and the table is only an
-estimate.
+**Catalogue and price overrides: there are none.** No key sets a price. Prices come from, in order: the endpoint's own
+catalogue, fetched from `<base_url>/models` and cached for six hours under `<state>/cache/` (OpenRouter's `pricing` and the
+models.dev shape opencode uses are both read); the public price list at `https://models.dev/api.json`, cached for a day as
+`<state>/cache/pricelist.json` (a download that fails is not tried again for an hour), for providers whose catalogue lists ids
+only (OpenAI, Anthropic) and for a ChatGPT plan's list prices; a built-in table of well-known models, used only when neither is at hand; a conservative fallback ($3 per million
+input tokens, $15 output). When an endpoint reports the cost of a call (Heimdallm does, as `usage.cost`) the bill uses that
+figure and the others are estimates.
 
 **The context window is the provider's.** A session takes each model's window from what its provider reports: the
 endpoint's catalogue entry (`context_length`, or vLLM's and SGLang's `max_model_len`), or for a ChatGPT plan the plan's own
@@ -294,8 +309,8 @@ midway could lose the rotated refresh token); while it cannot be asked, an older
 cannot be read is not asked again in the same session. A session that makes no network lookups (RL rollouts, `sleipnir
 demo`) asks nobody: the table's windows stand, and the fallback's for a model the table does not know.
 
-This holds for every model of a session: the main one, the models of roles (`--role-model`, `models.roles`, an agent
-definition's `model:`, the mailman's), a team's slots, the `compactor` and the model `/model` switches to. `session.start` in
+This holds for every model of a session: the main one, the models of the service roles (`--role-model`, `models.roles`),
+the models of child agents (`agents.models`, `--agent-model`), the `compactor` and the model `/model` switches to. `session.start` in
 the event log records what each was described with: the numbers, where the prices came from (`source`: `catalogue`,
 `table`, `given`, `fallback`) and where the window came from (`context_source`: the same values, plus `configured` for
 `options.context_window`, `override` for `--context-window` and `server` for what a server of this machine said it serves). `sleipnir inspect` prices the run with those numbers, so
@@ -303,7 +318,7 @@ its dollar figures for a marketplace model are the gateway's, not the fallback's
 catalogue with prices.
 
 **Fallback model.** `--role-model fallback=provider/model` (or `models.roles.fallback`) names a model that takes over the
-requests of any other model of the session, a team's included, whose endpoint has been out (a status of 500 or more, a
+requests of any other model of the session, its child agents' included, whose endpoint has been out (a status of 500 or more, a
 429, no answer) for a minute. The session says so in a notice. For ten minutes the requests go to the fallback; the next
 request after that tries the model's own endpoint first, and goes on to the fallback while the endpoint is still out.
 A shorter outage, and a failure that is not an outage (a bad request, a refused key), is the model's own answer, as
@@ -327,10 +342,11 @@ event log every `model.response` of a plan's model keeps `cost_usd` at 0 and add
 adds `list_usd` and `"plan": true`. Responses of every other model have no `list_usd`: their `cost_usd` is the figure shown.
 Savings and the cost of cache misses of a plan's session are computed at the same list prices.
 
-**Budgets count what is billed.** `--budget-usd`, `/budget`, a team's `swarm.budget_usd` (the $50 default), a scheduled job's
+**Budgets count what is billed.** `--budget-usd`, `/budget`, a scheduled job's
 budget and the RL caps read `cost_usd` only. A plan's usage never fills them, whatever its list-price value. A budget gauge
 fills with what is billed: a session that is all on a plan says "plan" and stays empty, and one that mixes a plan with billed
-models fills with the billed part.
+models fills with the billed part. An answer whose endpoint reports no usage at all is counted at the estimated prompt and
+answer sizes, priced like any other, and its `model.response` says `"usage_estimated": true`.
 
 `sleipnir models --provider chatgpt` uses the saved ChatGPT sign-in. A plan's model is listed at the API list price of the
 same model with its output price tagged `plan` (`?` when the table does not know the model), and a note on stderr says what
@@ -350,9 +366,6 @@ ChatGPT sign-in token.
 | `ask` | list of rules | `[]` | yes | Actions that always ask, whatever the mode or the allow list says |
 | `deny` | list of rules | `[]` | yes | Actions that are refused, in every mode |
 | `roles` | object | none | yes | Per-role overlay: `roles.<role>` with `mode`, `allow`, `ask`, `deny`. Section 8 |
-| `manager_approves` | boolean | `true` | yes | In a team, a worker's routine permission question (one that stays inside the workspace, reaches no network but this machine, or only the package index for an install into a virtual environment of the workspace, and that no `ask` rule, protection or high-risk marker covers) goes to the manager first, which answers yes, no with an instruction, or passes it to the person; a question it leaves unanswered for a minute comes to the person. `--manager-approves=false` turns it off for one session (`docs/SWARM-PROTOCOL.md`, section 2) |
-| `manager_answers_after` | duration | unset | yes | In a team, how long a worker's question may wait for the person before the manager answers it for them (`"10m"`). The person's question is withdrawn and shows that the manager answered and how. Unset or `"0"`: the question waits for the person however long that takes. `--manager-answers-after` overrides it for one session |
-| `manager_answers_up_to` | string | `medium` | yes | The most dangerous question the manager answers after `manager_answers_after`: `low` (routine: inside the workspace, nothing guarded), `medium` (also the network, files outside the workspace, commands that cannot be checked beforehand) or `high` (also the high-risk class, guarded paths and your `ask` rules). Hard denies and `deny` rules are refusals, never questions. `--manager-answers-up-to` overrides it |
 
 Rule syntax, precedence, modes and examples are in section 8. Every rule is parsed when the file loads, so a typo is
 an error with a line number, not a rule that silently never matches. A rule that is in both `allow` and `deny` is a
@@ -364,42 +377,56 @@ Tuning of the prompt-cache engine. A `0` means "use the engine's default".
 
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
-| `instruction_max_tokens` | integer | `0` (automatic) | yes | Instruction-file allowance in the shared layer. Automatic uses the smaller of 16,384 tokens and one quarter of the initial main model's context window. A positive value sets an explicit allowance; choose one that leaves room for tools, conversation, and output on every model in the team. Selected once per session; restart to apply changes |
-| `shared_ttl` | string | `5m` | yes | `5m` or `1h`: the lifetime requested for the shared and role layers on a provider with explicit breakpoints (the Messages dialect). `1h` costs more per cache write and pays for a swarm or a session that is used over more than five minutes. Chat-completions providers cache by prefix and have no such setting |
-| `min_layer_for_breakpoint` | integer | `1500` | yes | Do not place a cache breakpoint after a layer smaller than this many tokens. A `0` behaves like the default: a positive value is needed to change it. Single agents and every agent of a swarm |
-| `compact_at_percent` | integer | `0` (25) | yes | Share of each model's context window, in percent from 10 to 90, that an agent's conversation may fill before the planner considers a compaction; it is forced halfway from there to 95% of the window, and the whole prompt counts as near the window no earlier. The window is the one the session recorded for the model (`session.start`). A higher share keeps more of what the agent read in view and costs more input tokens per request; a lower one compacts sooner. `--compact-at` sets it for one session, and the New session dialog of `sleipnir web` has a slider for it |
+| `instruction_max_tokens` | integer | `0` (automatic) | yes | Instruction-file allowance in the shared layer. Automatic uses the smaller of 16,384 tokens and one quarter of the initial main model's context window. A positive value sets an explicit allowance; choose one that leaves room for tools, conversation, and output on every model the session's agents run on. Selected once per session; restart to apply changes |
+| `shared_ttl` | string | `5m` | yes | `5m` or `1h`: the lifetime requested for the shared and role layers on a provider with explicit breakpoints (the Messages dialect). `1h` costs more per cache write and pays for a session, or an agent tree, that is used over more than five minutes. Chat-completions providers cache by prefix and have no such setting |
+| `min_layer_for_breakpoint` | integer | `1500` | yes | Do not place a cache breakpoint after a layer smaller than this many tokens. A `0` behaves like the default: a positive value is needed to change it. The main agent and every child agent |
+| `compact_at_percent` | integer | `0` (25) | yes | Share of each model's context window, in percent from 10 to 90, that an agent's conversation may fill before the planner considers a compaction; it is forced halfway from there to 95% of the window. Left unset, the share stops at 96,000 tokens, or fewer (down to 48,000) for a model whose cached tokens cost more than a fifth of fresh ones (and the forced compaction at three times that) on large windows, so a thread on a 1M-token model does not grow to 250k before anything is folded; a share that is set holds on every window, and the whole prompt counts as near the window no earlier. The window is the one the session recorded for the model (`session.start`). A higher share keeps more of what the agent read in view and costs more input tokens per request; a lower one compacts sooner. `--compact-at` sets it for one session, and the New session dialog of `sleipnir web` has a slider for it |
 | `compact_threshold_tokens` | integer | `0` (60,000) | yes | Thread size at which compaction is forced whatever it costs: for a model whose window is not known, and for every model when it or `thread_soft_limit_tokens` is set and `compact_at_percent` is not |
 | `thread_soft_limit_tokens` | integer | `0` (20,000) | yes | Thread size at which the planner starts considering a compaction, where `compact_threshold_tokens` applies |
 | `compaction_mode` | string | `background` | yes | `background` overlaps an agent's compactor with its next request. `blocking` waits for compaction and considers its patch before that agent continues; other agents remain concurrent. Useful for endpoints whose independent request slots cannot share an active prefix. Restart to apply |
 | `attached_images` | int | `1` (0) | yes | The most images one request carries: the newest of the current run. Older images, and every image of an earlier run, are replaced in the model's history by a description of each (docs/CACHE-DESIGN.md, Images); `-1` attaches none, for a model that cannot see. At most 20 |
 | `describe_images` | bool | `true` | yes | `false` replaces a retired image by a short placeholder instead of a description written by a model (the `vision` role's, else the agent's), and so sends no request per image |
-| `hot_max_tokens` | integer | `0` (900) | swarm | Cap on the always-fresh "hot" view a worker sees (the manager's is 2,200 and is not configurable) |
-| `affinity_shards` | integer | `0` (one key) | swarm | Spread a large swarm over this many provider routing keys |
+| `hot_max_tokens` | integer | `0` | no | Accepted so that older files load; it has no effect |
+| `affinity_shards` | integer | `0` | no | Accepted so that older files load; it has no effect |
 
-The swarm's warm gate is always on. It schedules requests using response signals and presumed prefix warmth;
-it does not verify server cache writes. Reuse depends on server routing and cache placement, so independent slots
-or replicas may still need cold prefills.
+### `agents`
 
-### `swarm`
+The delegation policy: which models child agents may run on, for which kinds of work, and how far delegation may go. Every
+session is the main agent (id `main`) and the child agents it, and their own children, start with the `agent` tool; the
+harness refuses a start outside the policy and names the allowed choices. [Agent tree](AGENT-TREE.md) is the full contract.
+A zero cap takes the default. The flags `--agents-max`, `--agents-depth`, `--agent-model`, `--no-agents` and `--review` override the
+fields of this section one by one for a session (section 2), and `sleipnir web`'s New session dialog and Run settings edit
+the same policy for one session.
 
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
-| `max_workers` | integer | `0` (no ceiling) | yes | The ceiling on the workers of a session's swarm; the manager and the mailman are not counted. `--swarm N` asks for a manager and N workers and is refused when N is more than this (`swarm: 8 workers requested (and the manager) but swarm.max_workers caps a session at 4 workers`); a smaller request is honoured. It is how a user file keeps a stray `--swarm 50` from spending a budget. `0` sets no ceiling. The older key `max_agents` (and `SLEIPNIR_SWARM_MAX_AGENTS`), which counted the manager, is refused with the new key and its value, `max_agents` minus one |
-| `requests_per_minute` | integer | `0` (500) | yes | Request budget of the whole swarm. Lower it if the endpoint answers 429 |
-| `max_concurrent_requests` | integer | `0` (the team's workers + 4, at least 24) | yes | Requests in flight across the swarm |
-| `model_concurrency` | object | `{}` | yes | Requests in flight to one model, by `provider/model` (`{"heimdallm/qwen/qwen3.8-27b": 4}`), for an endpoint that serves a model with less capacity than the swarm's cap. A 429 already pauses and slows only the model that answered it |
-| `max_verifies` | integer | `0` (2) | yes | Verify commands the workers' gates run at once. The merge queue's own verification is not counted |
-| `merge_batch` | integer | `0` (8) | yes | With `isolation = "worktree"`, how many waiting submissions the merge queue verifies together. A batch that fails is split and retried, so a bad submission never takes the others down; `1` verifies each on its own (`docs/SWARM-PROTOCOL.md`) |
-| `isolation` | string | `none` | yes | `none` (all agents edit the one working tree, guarded by write leases; `shared` is the older spelling of the same thing) or `worktree`: each writer works in a git worktree of its own and finished work is integrated through a verifying merge queue (`docs/SWARM-PROTOCOL.md`). `--isolation` overrides it. The trees live in the data directory (`<state>/worktrees`, `docs/STORAGE.md`), whatever the configuration says |
-| `auto_docs` | boolean | `true` | yes | The team's docs worker keeps README, `docs/` and `AGENTS.md` current without being asked: after accepted tasks and agreements the harness gives it a `docs: catch up` task with the changes, the first once an implementation task is accepted (`docs/SWARM-PROTOCOL.md`). It applies to a team with a docs slot; `--auto-docs=false` makes docs a role the manager assigns |
-| `pool_max` | integer | `0` (4) | yes | The most members of one role that plan and work one parent task together. A role with more slots forms the pool of its next parent from the others at once, even while the first pool is still agreeing on its plan (`docs/SWARM-PROTOCOL.md`). A negative value sets no cap: every free member of the role joins |
-| `push_progress` | boolean | `false` | yes | Off by default, because it publishes the work to everyone who can read the remote: the branch name comes from the goal, the commits carry task titles and reports, and the first one holds the uncommitted files the team started from. With `isolation = "worktree"`, push the integration branch to the checkout's push remote (else `origin`) as `sleipnir/<topic>-<session suffix>` (a slug of the goal's objective, else of the first merged commit's subject) after every merge, so verified work is off the machine before the run ends (`docs/SWARM-PROTOCOL.md`). It never writes any other branch; without a push remote it does nothing |
-| `mailman` | boolean | `false` | yes | Route worker mail through a mailman agent that digests bursts (`docs/SWARM-PROTOCOL.md`); `--mailman` overrides it. It runs on the session's model unless `--role-model mailman=<model>` names one |
-| `budget_usd` | number | `50` | swarm | Total spend cap for a swarm run, retired agents included; when spent, workers stop and no request is admitted. On by default, because a swarm can spend many times what one agent does; `0` (in your own file or `SLEIPNIR_SWARM_BUDGET_USD`) removes it. A project file cannot set it unless trusted (section 4). `--budget-usd` overrides it for one run and is the way to cap a single agent. The run's header line shows the cap, and the message when it is reached says how to raise it. `sleipnir web` does not apply the built-in cap to the sessions started in its page (the New session dialog starts at `off`), only a budget that `--budget-usd` or this key sets |
+| `models` | list | none: the session's model does every kind of work | yes | Models children may run on, in order of preference for each kind of work. Each entry is `{"model": "provider/model", "work": [...], "max_concurrent": N}`: `work` lists `plan`, `code`, `test`, `review`, `research`, `docs` or `any` (empty is any), and `max_concurrent` bounds the children on that model running at once. `family` names who made the model (`deepseek`, `qwen`, `anthropic`), which a cross-family review compares; empty, it is read from the reference. A model of the form `acp:<id>` is an external ACP agent: with `command` (and `args`) it starts that program, without them it starts as the public ACP registry describes the agent `<id>` (its program on `PATH`, else through `npx` or `uvx`; `sleipnir acp list`); one that cannot be started here is left out with a notice. A project file sets it only when trusted (section 4). `--agent-model` replaces the whole list for a session |
+| `max_concurrent` | integer | `0` (64) | yes | Children running at once in the whole session. A turn that would exceed it, in the session or on its model, waits in a queue and starts when a slot frees. A project file sets it only when trusted. `--agents-max` overrides it |
+| `max_total` | integer | `0` (1000) | yes | Children created over the session. A project file sets it only when trusted |
+| `max_depth` | integer | `0` (3) | yes | How deep delegation goes. The main agent is at depth 0; a child at `max_depth` may not start children. `--agents-depth` overrides it |
+| `max_children` | integer | `0` (32) | yes | Children one agent has open (not closed) at once |
+| `off` | boolean | `false` | yes | Delegation is off: the `agent` tool refuses every start. `--no-agents` sets it for a session |
+| `review` | string | `cross-family` | yes | The review an agent's changed code needs before the main agent answers: `cross-family` (a review child on a model of a family that wrote none of it), `any` (a reviewer of any family) or `off`. `--review` overrides it ([Agent tree](AGENT-TREE.md), Review). A project file sets it only when trusted |
 
-Writer admission scales with the requested team's worker slots. Shared-workspace
-writers are also constrained by task scopes and leases; isolated worktrees have
-separate admission rules. See [Team protocol](SWARM-PROTOCOL.md#6-spawning-and-reuse).
+```jsonc
+"agents": {
+  "models": [
+    {"model": "anthropic/claude-opus-5-5", "work": ["plan", "review"]},
+    {"model": "heimdallm/deepseek/deepseek-v4.1-flash-1017", "work": ["code", "test", "docs", "research"], "max_concurrent": 40},
+    {"model": "acp:claude-acp", "work": ["code"]}
+  ],
+  "max_concurrent": 64,
+  "max_depth": 3
+}
+```
+
+`sleipnir config` prints the effective policy in one line with the files its settings came from. The session's budget
+(`--budget-usd`) caps the whole tree: once it is spent, no child starts. A child that writes works in a git worktree of its
+own, kept in the data directory (`<state>/worktrees`, `docs/STORAGE.md`), and its changes are merged into its parent's
+directory without a commit. An earlier version's `swarm` section is not read: a file that still has one loads with the
+warning `unknown key "swarm"; it is kept but has no effect`, and `permissions.manager_approves`,
+`permissions.manager_answers_after` and `permissions.manager_answers_up_to` are unknown keys of `permissions`, ignored with a
+warning.
 
 ### `tools`
 
@@ -417,6 +444,7 @@ tool list or permission rules.
 | `max_timeout_sec` | integer | `600` | yes | The longest timeout a shell command may ask for. A command's `timeout` is in seconds; one of 10000 or more is read as milliseconds, and the result says so |
 | `web_allow_private` | boolean | `false` | yes | Turns the private-address guard of `web_fetch` off: loopback, private, link-local and cloud-metadata addresses become reachable |
 | `web_allow_hosts` | list of strings | `[]` | yes | Hosts `web_fetch` may reach even though the guard would block them: a name (`docs.internal`), an IP, `host:port`, `[::1]:8080`, or `*.corp.example` (subdomains only, not the apex) |
+| `browser_path` | string | `""` | at start | The Chrome or Chromium the browser tool runs ([Browser](BROWSER.md)); empty finds one on `PATH` or in the usual install places. `~` and `${VAR}` are expanded |
 | `builtin_skills` | boolean | `true` | at start | Offers the skills that ship with Sleipnir to the `skill` tool; see [Skills](EXTENDING.md#2-skills). Older name of the `builtin-skills` plugin ([Plugins](PLUGINS.md)) |
 
 `web_allow_hosts` is an exemption from the private-network guard, not a list of the only hosts the agent may fetch:
@@ -434,7 +462,7 @@ about, but a deny rule that covers it refuses it.
 
 ### `resources`
 
-A team of agents runs many commands at once, and the compilers, test runners and bundlers they call each size
+A tree of agents runs many commands at once, and the compilers, test runners and bundlers they call each size
 themselves for a machine of their own: one worker per core and whatever memory they find. Eight agents building at once
 ask for eight times the machine. `resources` keeps every agent's commands, and those of every other Sleipnir process
 that uses the same state directory (`~/.sleipnir`, or `$SLEIPNIR_HOME`), inside one share of the computer, so the person
@@ -443,7 +471,7 @@ using it keeps a machine that answers:
 - **Heavy commands take turns.** A foreground `bash` command that runs a build, a test suite, an install or a bundler
   (`go test`, `cargo build`, `npm ci`, `npm run build`, `npx vitest`, `pytest`, `make`, `./scripts/test.sh`, ... a
   lexical guess that errs towards light; a command that runs a program rather than builds one, such as `go run`,
-  `cargo run`, `dotnet run` or `docker compose up`, is light, while `docker compose build` is heavy) and every verification run (`swarm` done checks and the integration queue)
+  `cargo run`, `dotnet run` or `docker compose up`, is light, while `docker compose build` is heavy) and every verification run (an RL verifier, a standing goal's check)
   takes one of `heavy_slots` slots before it starts. The slots are files under `<state>/run/slots/` locked by the
   operating system: a slot whose holder died is free again at once. A command that waits says so live
   (`[sleipnir: waiting for a free slot: ...]`) and in its result (`[waited 42s before starting: ...]`), naming what holds
@@ -490,10 +518,30 @@ takes, and `sleipnir storage clean` does the same on demand, whatever `clean` sa
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
 | `clean` | `"auto"` or `"off"` | `"auto"` | at the next check (hourly) | Whether `sleipnir web` reclaims room by itself |
-| `worktree_idle` | string | `"3d"` | at the next check | How long a session must have been stopped before its team's empty worktrees are removed: `3d`, `36h`, `2w`; at least an hour |
+| `worktree_idle` | string | `"3d"` | at the next check | How long a session must have been stopped before its child agents' empty worktrees are removed: `3d`, `36h`, `2w`; at least an hour |
 
 Only your user file sets `storage`: a project file's is dropped, trusted or not. `SLEIPNIR_STORAGE_CLEAN=off` and the like work
 as for every section.
+
+### `memory`
+
+How a search of the agents' memory ranks what it finds: the memory tool's `search` action over its notes (scopes user, project and
+session), the lessons of earlier goals and the agent's archived turns, its search of the code (scope `code`), and the lessons a goal
+is shown when it starts.
+
+| Key | Type | Default | Applied | Meaning |
+|---|---|---|---|---|
+| `semantic` | `"roles"`, `"provider"` or `"off"` | `"roles"` | at start | `roles`: by meaning when the service roles `embedder` and `reranker` name models (`--role-model`, `models.roles`), by keyword otherwise. `provider`: as `roles`, and a role left unset takes the embeddings or rerank model the session's provider lists in its catalogue; the session says at its start which models it took. `off`: by keyword only, whatever the roles say |
+
+A search by meaning costs an embeddings call per new text (a vector is kept for the rest of the session) and, with a reranker, one
+rerank call per search; both are added to the session's spend, with the goal judge's, and count against its budget: the cost
+the endpoint reports, else the reported tokens at the model's known price (role `embedder` above), else nothing. Credentials in what is sent to them (a token in a note, a turn or
+a file) are withheld first. A search of the code embeds at most 2 MiB of new text per search and
+16 MiB per session, and keeps the vectors under `<state>/cache/codeindex/` for later sessions (docs/EXTENDING.md). When the embeddings or rerank endpoint fails, the search falls back to
+keywords and says so; one that did not answer within its timeout is not asked again for five minutes, and a standing goal's lessons
+are then found and saved by keyword alone. Only your user file sets `memory`: a project file's is dropped, trusted or not, since the semantic modes spend
+your provider credit. `SLEIPNIR_MEMORY_SEMANTIC=off` works as for every section. Settings › Models of `sleipnir web` sets it in your
+user file.
 
 ### Recording and training data
 
@@ -516,7 +564,7 @@ one still needs your approval (`sleipnir mcp approve`); the key is on the gated 
 
 | Key | Type | Default | Applies | Meaning |
 |---|---|---|---|---|
-| `profile` | string | `standard` | at start | the starting set: `standard`, `minimal`, `team` or `headless` |
+| `profile` | string | `standard` | at start | the starting set: `standard`, `minimal` or `headless` |
 | `enabled` | object of booleans | `{}` | at start | a plugin id to on or off, over the profile; `true` from a project file needs `--trust-project` |
 | `settings` | object of objects | `{}` | at start | a plugin id to its settings, as its schema declares them |
 
@@ -541,7 +589,7 @@ suspecting the endpoint.
 | `session_header_name` | string | none | Send the routing key under this header instead of `X-Session-Id`, for an endpoint that routes and caches a conversation by a header of its own (OpenCode Go: `x-opencode-session`). Implies `session_header` |
 | `cache_key_body` | bool | `false` | Send the same key as `prompt_cache_key` in the body (OpenAI, Heimdallm) |
 | `system_role` | string | `system` | Role name of the system message; `developer` for OpenAI reasoning models |
-| `max_tokens_field` | string | `max_tokens` | `max_tokens` or `max_completion_tokens`, the request member that carries the output limit (32000 for a model whose known window is 128k tokens or more, 16000 otherwise, or the model's maximum if smaller; each team member, the fallback model and a compactor model of its own by their own model). After a response is cut off at it, that agent's requests ask for the model's reported maximum, up to 64000 tokens and a quarter of its window |
+| `max_tokens_field` | string | `max_tokens` | `max_tokens` or `max_completion_tokens`, the request member that carries the output limit (32000 for a model whose known window is 128k tokens or more, 16000 otherwise, or the model's maximum if smaller; each child agent, the fallback model and a compactor model of its own by their own model). After a response is cut off at it, that agent's requests ask for the model's reported maximum, up to 64000 tokens and a quarter of its window |
 | `reasoning_effort_field` | string | `reasoning_effort` | Any non-empty value lets the selected effort through as `reasoning_effort`; an explicit empty string disables it. No effort is sent until one is selected with `/effort`. The harness maps it to the closest level the model supports |
 | `cache_control_parts` | bool | `false` | Add `cache_control` markers to content parts at breakpoints, for gateways that front Anthropic models |
 | `extra_body` | object | none | Members merged into the top level of every request body. They replace members of the same name, so do not use it to change `model` or `messages` |
@@ -557,6 +605,9 @@ Every dialect also takes the timeouts below. A silent server is cut off, so no r
 | `stream_idle_timeout_sec` | number | `60` | The longest silence inside a stream. Keep-alive comments and pings count as activity |
 | `stream_timeout_sec` | number | `1800` | The whole of one streamed response. Raise it for a slow self-hosted model that writes very long answers |
 | `request_timeout_sec` | number | `600` | A call that is not streamed (at most a day) |
+
+Apart from these, a response that goes on reasoning for 10 minutes without writing any text or tool call (a reasoning loop that
+would run to its token cap) is given up and asked once more, with a notice; a second loop ends the request as failed.
 
 ### Options of `anthropic`
 
@@ -591,6 +642,71 @@ does. `capture_tokens` is refused at startup, as on an `anthropic` provider: the
 
 ## 8. Permissions in detail
 
+### What may leave the machine: `permissions.git`
+
+`permissions.git` (or `--git`) says what a session may publish to a code host. The web page calls it GitHub access: `local` is
+**Off**, `fork` is **Fork only** and `github` is **Full**. It is checked before anything else, for
+every agent, in every mode, `bypass` and `yolo` included, and the harness's own GitHub delivery commands pass through it.
+
+| Mode | Allows |
+|---|---|
+| `local` (default) | nothing is published: pushes to another machine, `git send-email`, every `gh` command that changes the host (pull requests, comments, issues, releases, repositories, gists, `gh api` writes), the tools of a code host's MCP server whose name does not say that they only read (a server is known as a code host's by its name, `github`, `gitlab`, `bitbucket`, `gitea`, `forgejo` or `codeberg` in it, or by tool names only a code host has: pull and merge requests, pushed or updated files, forks, new repositories, branches and gists; a code host's server under another name is judged by its tool names alone, so its issue and comment tools pass), writes to a code host's API with `curl`, and the common release tools (`npm`, `cargo`, `uv` and `lerna publish`, `twine upload`, `docker` and `gem push`, `goreleaser`, `semantic-release`, `gh-pages`, `glab`, `hub`, `mvn deploy`, `vercel`, …) are refused. Fetches, clones, `gh` reads, local commits, dry runs and pushes to a repository or registry on this machine are allowed. |
+| `fork` | branches may be pushed to the person's own fork (and `gh repo fork` run); the rest is refused as in `local`. The person's accounts are those `gh` is logged in with, and `github.user` of their global git configuration. |
+| `github` | publishing is left to the permission mode and rules. `--auto-fix` and `--auto-merge` need this mode; in another, the objective runs locally with a notice. |
+
+A session keeps its mode when it is restarted, forked, rewound or resumed, within a `permissions.git` the configuration names; only `--git` loosens it. A goal a session schedules runs
+with the session's mode, or a stricter one (`sleipnir schedule`, docs/CLI.md). `Open issue…` of a deep scan is
+the person's own click on text they edited, and works in every mode.
+
+The mode is held in two places. The permission engine judges each command, git aliases included; a subcommand that may be an alias
+from settings it cannot read (`GIT_CONFIG_GLOBAL`, `GIT_DIR`, `HOME` or `-c include.path` on the command) and a command whose program
+is computed (`"$(command -v git)" push`) are refused when they would publish or cannot be known not to. A push counts as leaving the
+machine unless its destination is a path no `insteadOf` or `pushInsteadOf` rule starts (in the repository's configuration or the
+person's) and none of those files includes another. Below it, the environment of the
+session's commands and of external ACP agents holds what a command runs in turn (a script, a Makefile, a test):
+
+- `core.hooksPath` names a directory of the session whose `pre-push` hook asks the session about every push; with no answer the push
+  is refused. The directory's other hooks, and `pre-push` once the push is allowed, run the project's own (from its `core.hooksPath`
+  or `.git/hooks`). A hook manager that refuses to install while `core.hooksPath` is set is run as
+  `env -u GIT_CONFIG_COUNT pre-commit install`.
+- In the `local` mode push addresses over the network transports are rewritten to one git cannot use as well.
+- In the `local` and `fork` modes `gh` runs the commands that only read, with the person's login, and refuses the others; git still
+  gets its password for `https` from `gh` where it is set up to.
+
+A push that skips the hook (`--no-verify`, `-c core.hooksPath=…`, `-c include.path=…`) is refused, to a repository on this machine
+as well, and so is a command that takes these settings away (`unset`, `export`, `read` or `printf -v` of `GIT_CONFIG_*`) before
+something that may push. A script that does so itself, with credentials of its own, is not held, and neither are release tools and code
+host requests inside a script. In a sandbox the hook cannot run, so pushes to another machine are refused there in every mode.
+
+In the `fork` and `github` modes a **publish guard** checks what is published, in every permission mode. It must be timeless and
+impersonal, so the guard refuses:
+
+- a verbatim span of the person's own messages in the session (prompts, steering, goals): 8 consecutive words, or 5 or more
+  words of at least 40 characters, compared as lower-case words so spacing, punctuation and case do not matter. Fenced and
+  inline code in the messages is not matched: it is usually text copied from the project;
+- the person's home directory path, or their login name as a word (unless it is part of the configured git author name, the
+  owner of a remote or their `gh` account; homes with fewer than two path elements, such as `/root`, and common logins such as
+  `root` or `runner` are not matched);
+- the person's other email addresses: those their git configuration has besides the author's;
+- the session's id, any id in Sleipnir's session id format, an agent id of 12 or more characters, or a `Sleipnir-*:`
+  trailer in a message or body;
+- a file of the harness's records (`.sleipnir/research/`, `.sleipnir/scan/`, `MEMORY.local.md`) or a file the project
+  ignores, added by an outgoing commit (forced in with `git add -f`).
+
+For a `gh` command and a code host's MCP tool it reads the arguments (titles, bodies, fields), the files named by `--body-file`, `-F`,
+`--notes-file`, `--input` and `-F key=@file`, and heredocs fed to the command. Text the command builds at run time
+(`--body "$BODY"`) is not seen. For a push it reads the refs that git sends: their names, the messages of annotated tags, and every
+commit that no remote on another machine has, with its message and the lines it adds. A line that such a remote has already is not
+private. A push that cannot be read to its end within two minutes is refused. A refusal names the commit or file and quotes at most
+four words of the match (an address is masked, a path or name is not repeated), and says how to fix it: reword the commit, rewrite
+the file, or keep the work local.
+
+GitHub automation, which needs the `github` mode, is selected independently for each objective: `--auto-fix` repairs
+CI and review findings, and `--auto-merge` requests a protected merge after checks and
+reviews settle. The browser composer has the same two checkboxes. `/delivery fix`,
+`merge`, `both` or `off` selects the next objective; `/delivery resume` restores a
+paused checkpoint for the next message. See [GitHub delivery](GITHUB-DELIVERY.md).
+
 The engine decides every tool call before it runs. A request is settled by the first of these that applies:
 
 1. **Hard denies**: built-in protections, and your `deny` rules. They beat everything, `bypass` included.
@@ -619,7 +735,7 @@ Switch a running chat with `/mode <m>` or `/plan`. `/plan <prompt>` also submits
 the prompt for read-only planning; bare `/plan` only changes the mode. Switch to
 `/mode accept-edits` and send an implementation request when the plan is ready.
 
-**When no human is available** (`run`/`swarm` with stdin not a terminal, or any unattended run) a question cannot be
+**When no human is available** (`run` with stdin not a terminal, or any unattended run) a question cannot be
 asked. In the default mode with no `--mode` and no `--allow` rule (`permissions.mode: "default"`, as `init` writes it, does not
 count as a choice) such a run uses `bypass`, and its first line (or, with `--json`, its first `notice`) says so: nothing waits for an answer, and the
 built-in protections, `deny` rules and guarded paths hold as always. In a mode that was chosen, a question is refused
@@ -725,27 +841,18 @@ stricter mode, never grant what the session would not. A role that takes a stric
 from scratch under it: the session's `allow` rules do not carve exceptions out of the role's mode, only the role's own
 `allow` rules do.
 
-Role names: `worker` is the role of a single agent (`chat`/`run` without `--swarm`); a swarm adds `manager`, `architect`,
-`scout`, `backend`, `frontend`, `devops`, `tester`, `docs`, `reviewer`, plus roles defined in `.sleipnir/agents/`
-The legacy `fullstack` role is unavailable. `architect`, `reviewer` and `scout` are
+Role names: `worker` is the role of the main agent and of every child agent that writes; `readonly` is the role of a
+read-only child agent (a `plan`, `review` or `research` child, by default, and every child of a read-only agent;
+[Agent tree](AGENT-TREE.md)); an agent definition in `.sleipnir/agents/` is a role of its own name. `readonly` is
 read-only in the engine (plan mode, with `go test`, `go vet`, `pytest`, `python -m pytest`, `python -m unittest`,
 `node --test`, `npm test`, `npm run test` with arguments, `cargo test`, `cargo check`, `make test` and the tests and checks run with a
 virtual environment of the workspace (`Bash(python:venv-tests)`) allowed so they can verify what they review; a refusal tells
-them so). Their
-profile also denies the job tools `bash_output` and `bash_kill` by name: background jobs are session-wide, and a
-reviewer could otherwise read another agent's job output. Read-only roles may also fetch and search the web, as far as
-the session's mode and rules allow. In a `bypass` or `yolo` session they read files outside the workspace as the session
-does (a toolchain's source, a module cache), without a question; the built-in protections and the deny and ask rules
-still apply, and in any other mode such a read asks. The manager uses the session's mode and rules, like a solo agent; it has no implicit
-read-only profile. Explicit role restrictions still apply. It can handle small edits,
-commits, pushes and PR operations directly. Isolated managers receive their own writable
-tree, and the harness verifies and integrates their edits.
-
-GitHub automation is selected independently for each objective: `--auto-fix` repairs
-CI and review findings, and `--auto-merge` requests a protected merge after checks and
-reviews settle. The browser composer has the same two checkboxes. `/delivery fix`,
-`merge`, `both` or `off` selects the next objective; `/delivery resume` restores a
-paused checkpoint for the next message. See [GitHub delivery](GITHUB-DELIVERY.md).
+them so), and so is a definition marked read-only. That profile also denies the job tools `bash_output` and `bash_kill` by
+name: background jobs are session-wide, and a reviewer could otherwise read another agent's job output. Read-only agents
+may also fetch and search the web, as far as the session's mode and rules allow. In a `bypass` or `yolo` session they read
+files outside the workspace as the session does (a toolchain's source, a module cache), without a question; the built-in
+protections and the deny and ask rules still apply, and in any other mode such a read asks. A worktree child is confined to its own tree as well
+(section 6, `agents`).
 
 ```jsonc
 "permissions": {
@@ -802,7 +909,7 @@ URL override is read from `HEIMDALLM_BASE_URL` only.
     "allow": ["Bash(go test:*)", "Bash(make lint)"],
     "deny": ["Read(./.env)", "Read(./secrets/**)"]
   },
-  "swarm": { "requests_per_minute": 400, "budget_usd": 5 }
+  "agents": { "max_concurrent": 16, "max_depth": 2 }
 }
 ```
 
@@ -928,7 +1035,7 @@ mock`, which imitates vLLM's token ids); your server's answer is the one that co
 | Message | Cause |
 |---|---|
 | `no model configured: pass --model provider/model, set SLEIPNIR_MODEL, or write one into your config with ...` | no model given and `models.default` unset |
-| `no provider configured: set HEIMDALLM_API_KEY (or OPENROUTER_API_KEY / OPENAI_API_KEY) or define one under "providers" ...` | a bare model id and no default provider (section 6), or no built-in key set |
+| `no provider has a key: run sleipnir login (Heimdallm is the recommended provider), or set HEIMDALLM_API_KEY or the key of another provider ...` | a bare model id and no default provider (section 6): no built-in key set, no ChatGPT sign-in, and not exactly one configured provider |
 | `provider "x" needs NAME to be set` | the provider's `api_key_env` variable is empty in this shell |
 | `provider "x" has no base_url` | a configured provider without `base_url` |
 | `not signed in with ChatGPT: run sleipnir login chatgpt` | a model of the `chatgpt` provider was asked for with no sign-in (or after `sleipnir logout chatgpt`) |
@@ -938,7 +1045,7 @@ mock`, which imitates vLLM's token ids); your server's answer is the one that co
 | `bypass mode turns off permission prompts except for very dangerous commands; use it only where a mistake is cheap` | `permissions.mode` is `bypass` |
 | `yolo mode never asks anything, dangerous commands included; use it only inside a sandbox` | `permissions.mode` is `yolo` |
 | `provider: auth (http 401): Missing or invalid API key` | the key variable is empty, wrong or expired. `sleipnir doctor --model provider/model` shows the answer without starting a session |
-| `429` from the endpoint | lower `swarm.requests_per_minute` |
+| `429` from the endpoint | lower `agents.max_concurrent` (`--agents-max`), or the `max_concurrent` of that model's `agents.models` entry, so fewer agents send requests at once |
 | `server (http 503): ... retrying in 28s (attempt 9, waited 4m0s of 5m0s for the endpoint)` | the endpoint answered that it is down or overloaded (a status of 500 or more, or 429). Every failure gets six attempts; for this kind the agent goes on, a wait of at most half a minute between attempts, until five minutes have passed since the request first failed (`session.DefaultOutagePatience`), and then the run ends with the error. Ctrl-C stops the wait. A refusal of the request (400, 401, 403, 404) and a failure with no status (a misspelt URL, a refused connection) are not waited for, except in RL rollouts, whose endpoint is known to exist (`rl rollout --outage-patience`, docs/TRAINING-DATA.md) |
 
 `sleipnir config` lists every warning once, with file, line and column, under "warnings:", and ends with

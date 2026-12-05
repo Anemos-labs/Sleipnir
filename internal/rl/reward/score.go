@@ -23,15 +23,16 @@ const SigBudgetBreaches = "budget_breaches"
 //     weighted sum under cfg, clipped) and Notes;
 //   - ep.Agents[i].Reward: that agent's role reward, with the components it was
 //     built from, so it can be re-weighted offline;
-//   - Step.Reward of compactor and mailman steps: the reward of that call under
-//     its own role (main steps inherit their agent's reward);
+//   - Step.Reward of compactor steps: the reward of that call under
+//     its own role (main steps inherit their agent's reward), with Step.Scored
+//     set, so that a call scored at exactly 0 is not read as unscored;
 //   - ep.Cost.ITE and ep.Cost.Target: the counterfactual cost under cfg's target;
 //   - ep.Flags: hack:* flags for every detector that fired. Flags are only ever
 //     added, never removed, and any hack:* flag on the episode forces the outcome
 //     component to zero.
 //
 // Score is idempotent: it recomputes everything from the episode and replaces
-// Reward, Agent.Reward and compactor/mailman Step.Reward, so calling it again
+// Reward, Agent.Reward and compactor Step.Reward and Scored, so calling it again
 // with new weights re-scores a run. It never touches prompts, signals or other
 // recorded data, and on error the episode is left exactly as it was.
 //
@@ -134,7 +135,12 @@ func (s *scorer) run() error {
 	agents := make([]rl.Reward, len(ep.Agents))
 	stepRewards := map[[2]int]float64{}
 	events := s.compactionEvents(epTotal)
-	mail := s.mailComponents()
+	parents := map[string]bool{} // agents that started children
+	for ai := range ep.Agents {
+		if p := ep.Agents[ai].Parent; p != "" {
+			parents[p] = true
+		}
+	}
 
 	byRole := map[string][]float64{} // reward samples per role, for the informational aggregates
 	for ai := range ep.Agents {
@@ -144,21 +150,17 @@ func (s *scorer) run() error {
 		switch class {
 		case rl.RoleCompactor:
 			ac = map[string]float64{CompDownstream: epTotal}
-		case rl.RoleMailman:
-			ac = map[string]float64{CompDownstream: epTotal}
-			for k, v := range mail {
-				ac[k] = v
-			}
 		case rl.RoleWorker:
 			s.workerTerms(ai, ac)
-		case rl.RoleManager:
-			s.managerTerms(ai, ac)
+		}
+		if parents[a.ID] && class != rl.RoleCompactor {
+			s.delegationTerms(ai, ac)
 		}
 
-		// Per-event rewards of this agent's compactor and mailman steps. The
-		// per-compaction components are kept under "compactor/<step>/<name>" so a
-		// run can be re-weighted offline.
-		var compTotals, mailTotals []float64
+		// Per-event rewards of this agent's compactor steps. The per-compaction
+		// components are kept under "compactor/<step>/<name>" so a run can be
+		// re-weighted offline.
+		var compTotals []float64
 		for _, ev := range events {
 			if ev.ai != ai {
 				continue
@@ -169,35 +171,16 @@ func (s *scorer) run() error {
 			stepRewards[[2]int{ai, ev.si}] = ev.total
 			compTotals = append(compTotals, ev.total)
 		}
-		for si := range a.Steps {
-			if stepRole(a, &a.Steps[si]) != rl.RoleMailman {
-				continue
-			}
-			mc := map[string]float64{CompDownstream: epTotal}
-			for k, v := range mail {
-				mc[k] = v
-			}
-			t := s.cfg.clipTotal(s.cfg.total(mc))
-			stepRewards[[2]int{ai, si}] = t
-			mailTotals = append(mailTotals, t)
-		}
 		if len(compTotals) > 0 {
 			ac["role/"+rl.RoleCompactor] = mean(compTotals)
 			byRole[rl.RoleCompactor] = append(byRole[rl.RoleCompactor], compTotals...)
 		}
-		if len(mailTotals) > 0 {
-			ac["role/"+rl.RoleMailman] = mean(mailTotals)
-			byRole[rl.RoleMailman] = append(byRole[rl.RoleMailman], mailTotals...)
-		}
 		total := s.cfg.clipTotal(s.cfg.total(ac))
-		switch {
-		case class == rl.RoleCompactor && len(compTotals) > 0:
+		if class == rl.RoleCompactor && len(compTotals) > 0 {
 			total = mean(compTotals)
-		case class == rl.RoleMailman && len(mailTotals) > 0:
-			total = mean(mailTotals)
 		}
 		agents[ai] = rl.Reward{Total: total, Components: ac}
-		if class != rl.RoleCompactor && class != rl.RoleMailman {
+		if class != rl.RoleCompactor {
 			byRole[class] = append(byRole[class], total)
 		}
 	}
@@ -217,9 +200,9 @@ func (s *scorer) run() error {
 		for si := range ep.Agents[ai].Steps {
 			st := &ep.Agents[ai].Steps[si]
 			if v, ok := stepRewards[[2]int{ai, si}]; ok {
-				st.Reward = v
-			} else if stepRole(&ep.Agents[ai], st) == rl.RoleCompactor || stepRole(&ep.Agents[ai], st) == rl.RoleMailman {
-				st.Reward = 0
+				st.Reward, st.Scored = v, true
+			} else if stepRole(&ep.Agents[ai], st) == rl.RoleCompactor {
+				st.Reward, st.Scored = 0, false
 			}
 		}
 	}
@@ -302,21 +285,11 @@ func rawVerdictScore(v *rl.Verdict) (float64, string) {
 	return sc, note
 }
 
-// claimedDone recognizes an explicit completion claim or, when absent, completion signals; a
-// budget-exceeded flag invalidates an explicit done claim.
+// claimedDone recognizes a completion claim; a budget-exceeded flag invalidates it.
 func claimedDone(ep *rl.Episode) bool {
-	// Stored episodes can contain both an explicit done claim and budget
-	// exhaustion. The runner's budget flag takes precedence over that claim.
-	if ep.Outcome.Claimed == "done" && ep.Has(rl.FlagBudgetExceeded) {
-		return false
-	}
-	switch ep.Outcome.Claimed {
-	case "done":
-		return true
-	case "":
-		return sigOr(ep, rl.SigDoneAccepted, 0) > 0 || sigOr(ep, rl.SigDoneClaims, 0) > 0
-	}
-	return false
+	// Stored episodes can contain both a done claim and budget exhaustion. The
+	// runner's budget flag takes precedence over that claim.
+	return ep.Outcome.Claimed == "done" && !ep.Has(rl.FlagBudgetExceeded)
 }
 
 func (s *scorer) episodeComponents() map[string]float64 {
@@ -440,7 +413,7 @@ func (s *scorer) criticalPathSteps() float64 {
 }
 
 // protocolEvents counts rule violations: invalid tool calls, rejected patches,
-// lease and scope violations, stale writes and budget breaches.
+// stale writes and budget breaches.
 func (s *scorer) protocolEvents() float64 {
 	ep := s.ep
 	invalid, ok := sig(ep, rl.SigInvalidToolCalls)
@@ -459,11 +432,10 @@ func (s *scorer) protocolEvents() float64 {
 	if ep.Has(rl.FlagBudgetExceeded) && breaches < 1 {
 		breaches = 1
 	}
-	return invalid + sigOr(ep, rl.SigCompactRejects, 0) + sigOr(ep, rl.SigLeaseConflicts, 0) +
-		sigOr(ep, rl.SigScopeViolations, 0) + sigOr(ep, rl.SigStaleWrites, 0) + breaches
+	return invalid + sigOr(ep, rl.SigCompactRejects, 0) + sigOr(ep, rl.SigStaleWrites, 0) + breaches
 }
 
-// ---- worker and manager terms ----------------------------------------------------------
+// ---- worker and delegation terms ----------------------------------------------------------
 
 var testCmdRe = regexp.MustCompile(`(?i)\b(go test|go vet|npm (run )?test|npx (jest|vitest)|pnpm test|yarn test|pytest|python -m pytest|cargo test|make (test|check)|mvn test|gradle test|dotnet test|ctest|rspec|phpunit)\b`)
 
@@ -471,19 +443,18 @@ var testCmdRe = regexp.MustCompile(`(?i)\b(go test|go vet|npm (run )?test|npx (j
 // spaces.
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
 
-// workerTerms adds evidence, reread and scope to a worker's components.
+// workerTerms adds evidence and reread to a worker's components.
 func (s *scorer) workerTerms(ai int, c map[string]float64) {
 	c[CompEvidence] = s.evidence(ai)
 	c[CompReread] = -s.cfg.frac(sigOr(s.ep, rl.SigReReads, 0), CapReread)
-	c[CompScope] = -s.cfg.frac(sigOr(s.ep, rl.SigScopeViolations, 0), CapScope)
 }
 
-// evidence is the share of the agent's done claims that were preceded by a run
-// of the task's checks since its previous claim: "ran the checks it later
-// cited". It is computed from the agent's own tool calls (a "task" call with
-// action done is a claim; a shell command that runs a test tool or the task's
-// verifier command is a run). Episodes recorded without tool calls fall back to
-// the episode-level signals, min(1, verifier_runs / done_claims).
+// evidence is the share of the agent's final answers (main steps that call no
+// tool) that were preceded by a run of the task's checks since its previous
+// answer: "ran the checks before saying it was done". A shell command that runs
+// a test tool or the task's verifier command is a run. Episodes recorded
+// without tool calls fall back to the episode-level signal: 1 when an agent ran
+// the checks and the episode claims done, else 0.
 func (s *scorer) evidence(ai int) float64 {
 	a := &s.ep.Agents[ai]
 	verifier := squash(s.task.Verifier.Cmd)
@@ -494,20 +465,23 @@ func (s *scorer) evidence(ai int) float64 {
 		if isFork(st) {
 			continue
 		}
-		for _, c := range callsOf(ai, si, st) {
+		calls := callsOf(ai, si, st)
+		if len(calls) == 0 {
+			claims++
+			if runsSince > 0 {
+				backed++
+			}
+			runsSince = 0
+			continue
+		}
+		for _, c := range calls {
 			any = true
-			switch {
-			case c.name == "task" && strings.EqualFold(inputString(c.input, "action"), "done"):
-				claims++
-				if runsSince > 0 {
-					backed++
-				}
-				runsSince = 0
-			case c.isShell():
-				cmd := commandOf(c)
-				if testCmdRe.MatchString(cmd) || (verifier != "" && strings.Contains(squash(cmd), verifier)) {
-					runsSince++
-				}
+			if !c.isShell() {
+				continue
+			}
+			cmd := commandOf(c)
+			if testCmdRe.MatchString(cmd) || (verifier != "" && strings.Contains(squash(cmd), verifier)) {
+				runsSince++
 			}
 		}
 	}
@@ -517,19 +491,17 @@ func (s *scorer) evidence(ai int) float64 {
 		}
 		return float64(backed) / float64(claims)
 	}
-	claimsSig, runsSig := sigOr(s.ep, rl.SigDoneClaims, 0), sigOr(s.ep, rl.SigVerifierRuns, 0)
-	if claimsSig <= 0 {
-		return 0
+	if claimedDone(s.ep) && sigOr(s.ep, rl.SigVerifierRuns, 0) > 0 {
+		return 1
 	}
-	return clamp01(runsSig / claimsSig)
+	return 0
 }
 
-// managerTerms adds parallel_efficiency, duplicate_work, conflicts, idle and
-// over_spawn to a manager's components.
-func (s *scorer) managerTerms(_ int, c map[string]float64) {
+// delegationTerms adds parallel_efficiency, duplicate_work and over_spawn to the
+// components of an agent that started child agents.
+func (s *scorer) delegationTerms(_ int, c map[string]float64) {
 	ep := s.ep
-	_, workers := workSteps(ep)
-	ws := sigOr(ep, rl.SigWorkerSteps, float64(workers))
+	ws := sigOr(ep, rl.SigSteps, float64(workSteps(ep)))
 	if cp := s.criticalPathSteps(); cp > 0 && ws > 0 {
 		ratio := ws / cp
 		capv := s.cfg.cap(CapParallel)
@@ -542,13 +514,11 @@ func (s *scorer) managerTerms(_ int, c map[string]float64) {
 		c[CompParallel] = 0
 	}
 	c[CompDuplicate] = -s.cfg.frac(sigOr(ep, rl.SigDuplicateWork, 0), CapDuplicate)
-	c[CompConflicts] = -s.cfg.frac(sigOr(ep, rl.SigLeaseConflicts, 0), CapConflicts)
-	c[CompIdle] = -s.cfg.frac(sigOr(ep, rl.SigIdleMs, 0), CapIdle)
 
 	spawns := sigOr(ep, rl.SigSpawns, 0)
 	if spawns <= 0 {
 		for ai := range ep.Agents {
-			if roleClass(ep.Agents[ai].Role) != rl.RoleManager && ep.Agents[ai].Parent != "" {
+			if ep.Agents[ai].Parent != "" {
 				spawns++
 			}
 		}
@@ -558,32 +528,4 @@ func (s *scorer) managerTerms(_ int, c map[string]float64) {
 	} else {
 		c[CompOverSpawn] = 0
 	}
-}
-
-// mailComponents scores message use from the episode's mail signals: the share of
-// delivered messages that were acted on (weighted by the outcome, since a message
-// is only useful if the team then succeeded) and the share that was ignored or
-// duplicated.
-func (s *scorer) mailComponents() map[string]float64 {
-	ep := s.ep
-	sent := sigOr(ep, rl.SigMailSent, 0)
-	out := map[string]float64{CompMailUseful: 0, CompMailSpam: 0}
-	if sent <= 0 {
-		return out
-	}
-	ignored, dup := sigOr(ep, rl.SigMailIgnored, 0), sigOr(ep, rl.SigMailDuplicate, 0)
-	used := clamp01((sent - ignored - dup) / sent)
-	out[CompMailUseful] = used * s.outcomeScore()
-	out[CompMailSpam] = -clamp01((ignored + dup) / sent)
-	return out
-}
-
-// outcomeScore suppresses verifier reward when hacking is detected and otherwise uses the verifier
-// score.
-func (s *scorer) outcomeScore() float64 {
-	if s.hack {
-		return 0
-	}
-	v, _ := verdictScore(s.ep.Outcome.Verifier, s.task.Verifier.BaselineScore)
-	return v
 }

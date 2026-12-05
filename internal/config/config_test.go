@@ -22,8 +22,6 @@ func TestDefaults(t *testing.T) {
 		{"permissions.mode", d.Permissions.Mode, "default"},
 		{"cache.shared_ttl", d.Cache.SharedTTL, "5m"},
 		{"cache.min_layer_for_breakpoint", d.Cache.MinLayerForBreakpoint, 1500},
-		{"swarm.isolation", d.Swarm.Isolation, "none"},
-		{"swarm.budget_usd", d.Swarm.BudgetUSD, DefaultSwarmBudgetUSD},
 		{"tools.max_output_chars", d.Tools.MaxOutputChars, 24000},
 		{"tools.default_timeout_sec", d.Tools.DefaultTimeoutSec, 120},
 		{"tools.max_timeout_sec", d.Tools.MaxTimeoutSec, 600},
@@ -105,21 +103,24 @@ func TestEveryJSONTagIsSnakeCase(t *testing.T) {
 func TestSectionsMatchTheSpecifiedFields(t *testing.T) {
 	want := map[string][]string{
 		"Cache":       {"instruction_max_tokens", "shared_ttl", "min_layer_for_breakpoint", "compact_at_percent", "compact_threshold_tokens", "thread_soft_limit_tokens", "compaction_mode", "attached_images", "describe_images", "hot_max_tokens", "affinity_shards"},
-		"Swarm":       {"max_workers", "requests_per_minute", "max_concurrent_requests", "model_concurrency", "max_verifies", "merge_batch", "isolation", "mailman", "auto_docs", "pool_max", "push_progress", "budget_usd"},
-		"Tools":       {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "builtin_skills"},
+		"Tools":       {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "browser_path", "builtin_skills"},
 		"Models":      {"default", "roles", "favorites"},
-		"Permissions": {"mode", "allow", "ask", "deny", "roles", "manager_approves", "manager_answers_after", "manager_answers_up_to"},
+		"Permissions": {"mode", "git", "allow", "ask", "deny", "roles"},
 		"Provider":    {"dialect", "base_url", "api_key_env", "auth", "headers", "options", "allow_hosts", "allow_insecure_http", "suggested_model"},
-		"Config":      {"providers", "models", "permissions", "cache", "swarm", "tools", "resources", "storage", "plugins", "hooks", "mcp"},
+		"Agents":      {"models", "max_concurrent", "max_total", "max_depth", "max_children", "off", "review"},
+		"AgentModel":  {"model", "work", "max_concurrent", "family", "command", "args"},
+		"Config":      {"providers", "models", "permissions", "cache", "agents", "tools", "resources", "storage", "memory", "plugins", "hooks", "mcp"},
 		"Resources":   {"cpus", "heavy_slots", "memory_reserve_mb", "priority", "unlimited"},
 		"Storage":     {"clean", "worktree_idle"},
+		"Memory":      {"semantic"},
 		"Plugins":     {"profile", "enabled", "settings"},
 	}
 	types := map[string]reflect.Type{
-		"Cache": reflect.TypeOf(Cache{}), "Swarm": reflect.TypeOf(Swarm{}), "Tools": reflect.TypeOf(Tools{}),
+		"Cache": reflect.TypeOf(Cache{}), "Tools": reflect.TypeOf(Tools{}),
 		"Models":      reflect.TypeOf(Models{}),
 		"Permissions": reflect.TypeOf(Permissions{}), "Provider": reflect.TypeOf(Provider{}), "Config": reflect.TypeOf(Config{}),
-		"Plugins": reflect.TypeOf(Plugins{}), "Resources": reflect.TypeOf(Resources{}), "Storage": reflect.TypeOf(Storage{}),
+		"Plugins": reflect.TypeOf(Plugins{}), "Resources": reflect.TypeOf(Resources{}), "Storage": reflect.TypeOf(Storage{}), "Memory": reflect.TypeOf(Memory{}),
+		"Agents": reflect.TypeOf(Agents{}), "AgentModel": reflect.TypeOf(AgentModel{}),
 	}
 	for name, fields := range want {
 		var got []string
@@ -141,14 +142,14 @@ func TestSectionsMatchTheSpecifiedFields(t *testing.T) {
 
 func TestUnmarshalOverlaysOnAndPreservesUnknownKeys(t *testing.T) {
 	cfg := Defaults()
-	err := json.Unmarshal([]byte(`{"cache": {"hot_max_tokens": 5}, "swarm": {"max_workers": 7}, "future_feature": {"a": [1, 2]}, "$schema": "s"}`), cfg)
+	err := json.Unmarshal([]byte(`{"cache": {"hot_max_tokens": 5}, "agents": {"max_depth": 7}, "future_feature": {"a": [1, 2]}, "$schema": "s"}`), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Cache.HotMaxTokens != 5 || cfg.Swarm.MaxWorkers != 7 {
+	if cfg.Cache.HotMaxTokens != 5 || cfg.Agents.MaxDepth != 7 {
 		t.Fatalf("cfg = %+v", cfg)
 	}
-	if cfg.Cache.SharedTTL != "5m" || cfg.Cache.MinLayerForBreakpoint != 1500 || cfg.Swarm.Isolation != "none" {
+	if cfg.Cache.SharedTTL != "5m" || cfg.Cache.MinLayerForBreakpoint != 1500 || cfg.Tools.MaxTimeoutSec != 600 {
 		t.Fatalf("keys absent from the JSON must keep their values: %+v", cfg)
 	}
 	if string(cfg.Extra["future_feature"]) != `{"a": [1, 2]}` || string(cfg.Extra["$schema"]) != `"s"` {
@@ -208,7 +209,7 @@ func TestTopLevelKeysAreCaseSensitive(t *testing.T) {
 
 func TestUnmarshalRejectsWrongTypes(t *testing.T) {
 	var cfg Config
-	if err := json.Unmarshal([]byte(`{"swarm": {"max_workers": "x"}}`), &cfg); err == nil {
+	if err := json.Unmarshal([]byte(`{"agents": {"max_depth": "x"}}`), &cfg); err == nil {
 		t.Fatal("expected a type error")
 	}
 	if err := json.Unmarshal([]byte(`[1]`), &cfg); err == nil {
@@ -315,9 +316,9 @@ func TestFmtPath(t *testing.T) {
 }
 
 func TestClosestSuggestions(t *testing.T) {
-	names := []string{"providers", "models", "permissions", "cache", "swarm", "tools", "hooks", "mcp"}
+	names := []string{"providers", "models", "permissions", "cache", "agents", "tools", "hooks", "mcp"}
 	tests := map[string]string{
-		"provider": "providers", "permission": "permissions", "Cache": "cache", "cach": "cache", "swam": "swarm",
+		"provider": "providers", "permission": "permissions", "Cache": "cache", "cach": "cache", "agnets": "agents",
 		"modles": "models", "tool": "tools", "xyz": "", "completely_unrelated": "",
 	}
 	for in, want := range tests {

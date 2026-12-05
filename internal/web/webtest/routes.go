@@ -162,7 +162,7 @@ func (rt *router) live() {
 			// where the canned path is not an absolute one (Windows), the completion has joined it to the base.
 			if p.Dir == l.State.Path || p.Dir == r.URL.Query().Get("path") {
 				l.State.Path, l.State.Known, l.State.Exists, l.State.Dir, l.State.Readable, l.State.ParentOK = p.Dir, true, true, true, true, true
-				// and a git repository with commits, as a team that works in worktrees needs
+				// and a git repository with commits, as child agents that work in worktrees need
 				l.State.Git, l.State.Repo = "repo", &wire.RepoState{HasCommits: true, Branch: "main", Clean: true}
 			}
 		}
@@ -496,21 +496,22 @@ func (rt *router) newSession(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if body.Isolation != "" && body.Isolation != "none" && body.Isolation != "worktree" {
-		web.Error(w, http.StatusBadRequest, "bad_isolation", "isolation must be none or worktree")
-		return
+	if body.Agents != nil {
+		for _, m := range body.Agents.Models {
+			if p, id, ok := strings.Cut(m.Model, "/"); !strings.HasPrefix(m.Model, "acp:") && (!ok || p == "" || id == "") {
+				web.Error(w, http.StatusBadRequest, "bad_flags", "a model of the delegation policy is named provider/model or acp:NAME")
+				return
+			}
+		}
 	}
 	t, err := rt.host.AddTab(body.Name, body.Cwd)
 	if err != nil {
 		fail(w, err)
 		return
 	}
-	if body.Isolation != "" || body.Commit { // the tab starts with what the form asked for, as the real server's does
-		mp := wire.MetaPatch{Commit: &body.Commit}
-		if body.Isolation != "" {
-			mp.Isolation = &body.Isolation
-		}
-		t.Meta(mp)
+	if body.Agents != nil { // the tab starts with what the form asked for, as the real server's does
+		a := *body.Agents
+		t.Meta(wire.MetaPatch{Agents: &a})
 	}
 	if body.GoalText != "" {
 		_ = t.Goal(r.Context(), wire.GoalRequest{Action: "set", Text: body.GoalText})
@@ -706,6 +707,25 @@ func (rt *router) pages() {
 		ok(w, okBody)
 	}, web.RouteOpts{})
 	rt.get("/api/providers", func(*http.Request) (any, error) { return Providers(), nil })
+	rt.get("/api/agents", func(*http.Request) (any, error) { return Agents(), nil })
+	rt.get("/api/agents/registry", func(*http.Request) (any, error) {
+		return wire.AgentRegistry{Agents: []wire.RegistryAgent{{ID: "claude", Name: "Claude", How: "installed", Command: "claude-acp"}}}, nil
+	})
+	srv.HandleFunc("POST /api/agents", func(w http.ResponseWriter, r *http.Request) {
+		var body wire.AgentsSave
+		if !web.DecodeJSON(w, r, &body) {
+			return
+		}
+		for _, m := range body.Policy.Models {
+			if m.Command != "" && !srv.RequireConfirm(w, r, "agents.external:fake") {
+				return
+			}
+		}
+		if body.Policy.Models == nil {
+			body.Policy.Models = []wire.AgentModel{}
+		}
+		ok(w, wire.AgentsSaved{OK: true, File: "~/.sleipnir/config.json", Saved: body.Policy})
+	}, web.RouteOpts{})
 	srv.HandleFunc("POST /api/providers/recheck", func(w http.ResponseWriter, r *http.Request) { ok(w, Providers()) }, web.RouteOpts{NoBody: true})
 	srv.HandleFunc("POST /api/providers/{name}/signout", func(w http.ResponseWriter, r *http.Request) {
 		for _, p := range Providers().Providers {
@@ -872,11 +892,6 @@ func (rt *router) workspace() {
 		}
 		ok(w, okBody)
 	})
-	// the canned team runs with --isolation worktree (its launch line and its queue events say so), so the Merge tab has trees and a queue
-	rt.tabRoute("GET /api/sessions/{id}/ws/worktrees", web.RouteOpts{}, func(w http.ResponseWriter, _ *http.Request, _ *Tab) {
-		ok(w, map[string]any{"worktrees": Worktrees()})
-	})
-	rt.tabRoute("GET /api/sessions/{id}/ws/queue", web.RouteOpts{}, func(w http.ResponseWriter, _ *http.Request, _ *Tab) { ok(w, MergeQueue()) })
 }
 
 // cleanRel reports whether p is a project-relative path with no dot or dot-dot elements, no backslash or NUL and no leading slash.

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"reflect"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -139,15 +137,16 @@ func slug(name string) string {
 
 // emptyMeta is the meta of a tab that has just started in cwd with the defaults.
 func emptyMeta(cwd string) wire.MetaPatch {
-	model, mode, effort, iso := Model, "default", "default", "none"
-	sw, run := 4, false
+	model, mode, effort := Model, "default", "default"
+	run := false
 	zero := 0.0
-	tr, mm, no := false, false, false
+	tr, no := false, false
 	q := []wire.QueuedLine{}
 	rules := []wire.Rule{}
 	rm := map[string]string{}
+	agents := wire.AgentPolicy{Models: []wire.AgentModel{}}
 	started := StartedAt
-	return wire.MetaPatch{Cwd: &cwd, Model: &model, Mode: &mode, Effort: &effort, Budget: &zero, Swarm: &sw, Isolation: &iso, Mailman: &mm,
+	return wire.MetaPatch{Cwd: &cwd, Model: &model, Mode: &mode, Effort: &effort, Budget: &zero, Agents: &agents,
 		TrustProject: &tr, NoMcp: &no, RoleModels: &rm, Rules: &rules, Queued: &q, Running: &run, StartedAt: &started}
 }
 
@@ -635,8 +634,7 @@ func (t *Tab) Answer(qid string, req wire.AnswerRequest) (wire.AnswerResult, err
 	if req.Choice == 3 {
 		to = "think"
 	}
-	task := q.q.Task
-	t.emitLocked(&wire.State{ID: asker, S: to, Doing: "continues", Task: &task})
+	t.emitLocked(&wire.State{ID: asker, S: to, Doing: "continues"})
 	return res, nil
 }
 
@@ -679,19 +677,19 @@ func firstNonEmpty(ss ...string) string {
 	return ""
 }
 
-// startTurnLocked echoes the person's line and starts a turn of the manager.
+// startTurnLocked echoes the person's line and starts a turn of the main agent.
 func (t *Tab) startTurnLocked(shown, text string) {
-	t.emitLocked(&wire.Say{Who: "you", Text: shown}, &wire.Turn{S: "start"}, &wire.State{ID: "mgr", S: "think", Doing: "reads your message"})
+	t.emitLocked(&wire.Say{Who: "you", Text: shown}, &wire.Turn{S: "start"}, &wire.State{ID: "main", S: "think", Doing: "reads your message"})
 }
 
-// endTurnLocked has the manager answer and ends the turn.
+// endTurnLocked has the main agent answer and ends the turn.
 func (t *Tab) endTurnLocked() {
 	if !t.running {
 		return
 	}
 	t.now += 1.5
-	t.emitLocked(&wire.Say{Who: "mgr", Text: "(fake) understood. Nothing runs behind this answer.", Stream: false},
-		&wire.State{ID: "mgr", S: "idle", Doing: "waits for you"}, &wire.Final{}, &wire.Turn{S: "end"})
+	t.emitLocked(&wire.Say{Who: "main", Text: "(fake) understood. Nothing runs behind this answer.", Stream: false},
+		&wire.State{ID: "main", S: "idle", Doing: "waits for you"}, &wire.Final{}, &wire.Turn{S: "end"})
 }
 
 // drainLocked starts the next queued line, if any.
@@ -726,7 +724,7 @@ func (t *Tab) Command(_ context.Context, req wire.CommandRequest) (wire.CommandR
 	return wire.CommandResult{}, werr(404, "unknown_command", fmt.Sprintf("unknown command %s: / lists them", name))
 }
 
-// Steer tells the running turn of the manager something without stopping it; 400 empty, 409 idle.
+// Steer tells the running turn of the main agent something without stopping it; 400 empty, 409 idle.
 func (t *Tab) Steer(_ context.Context, text string) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -739,7 +737,7 @@ func (t *Tab) Steer(_ context.Context, text string) error {
 	case !t.running:
 		return werr(409, "idle", "no turn is running: send it as a message")
 	}
-	t.emitLocked(&wire.Steer{To: "mgr", Text: text})
+	t.emitLocked(&wire.Steer{To: "main", Text: text})
 	return nil
 }
 
@@ -757,7 +755,7 @@ func (t *Tab) Interrupt(_ context.Context, target string) error {
 	if t.goal == "active" {
 		t.emitLocked(&wire.Goal{S: "paused", Objective: Goal, Paused: "you interrupted it"})
 	}
-	t.emitLocked(&wire.State{ID: "mgr", S: "idle", Doing: "waits for you"}, &wire.Turn{S: "end"})
+	t.emitLocked(&wire.State{ID: "main", S: "idle", Doing: "waits for you"}, &wire.Turn{S: "end"})
 	return nil
 }
 
@@ -777,7 +775,7 @@ func (t *Tab) Rename(_ context.Context, name string) error {
 	return nil
 }
 
-// Restart is the restart family: a new generation, with the conversation (restart, model, roles) or without it (new, clear, swarm).
+// Restart is the restart family: a new generation, with the conversation (restart, model) or without it (new, clear).
 func (t *Tab) Restart(_ context.Context, req wire.RestartRequest) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -785,14 +783,11 @@ func (t *Tab) Restart(_ context.Context, req wire.RestartRequest) error {
 		return err
 	}
 	switch req.Kind {
-	case "new", "clear", "swarm", "restart", "model", "roles":
+	case "new", "clear", "restart", "model":
 	default:
 		return werr(400, "bad_flags", "unknown restart kind "+fmt.Sprintf("%q", req.Kind))
 	}
-	if req.Kind == "swarm" && (req.Swarm == nil || *req.Swarm < 0 || *req.Swarm > 32) {
-		return werr(400, "bad_flags", "--swarm wants a number of workers from 0 to 32")
-	}
-	fresh := req.Fresh || req.Kind == "new" || req.Kind == "clear" || req.Kind == "swarm"
+	fresh := req.Fresh || req.Kind == "new" || req.Kind == "clear"
 	t.sum.Gen++
 	if fresh {
 		t.sum.SID = fmt.Sprintf("20261009-2310%02d-%06x", t.sum.Gen%100, 0xbeef00+int(t.sum.Gen))
@@ -800,10 +795,8 @@ func (t *Tab) Restart(_ context.Context, req wire.RestartRequest) error {
 		t.open, t.queue, t.goal = nil, nil, ""
 	}
 	t.running = false
-	if req.Swarm != nil {
-		n := *req.Swarm
-		t.roster = rosterOf(n)
-		t.meta.Swarm = &n
+	if fresh {
+		t.roster = Roster()[:1] // a fresh start has the main agent only; children come when it starts them
 	}
 	if req.Model != "" {
 		m := req.Model
@@ -823,20 +816,6 @@ func (t *Tab) Restart(_ context.Context, req wire.RestartRequest) error {
 	t.host.Publish(Frames("roster", t.sum.ID, wire.RosterFrame{Tab: t.sum.ID, Roster: t.roster}))
 	t.sysLocked("↺", fmt.Sprintf("restarted (%s): generation %d", req.Kind, t.sum.Gen))
 	return nil
-}
-
-// rosterOf is the roster of a team of n workers: the manager and the first of the canned workers, then more backends.
-func rosterOf(n int) []wire.RosterEntry {
-	base := Roster()
-	out := []wire.RosterEntry{base[0]}
-	for k := 1; k <= n; k++ {
-		if k < len(base) {
-			out = append(out, base[k])
-			continue
-		}
-		out = append(out, wire.RosterEntry{ID: fmt.Sprintf("be-%d", k-2), Role: "backend", Code: "be", Nth: k - 2, K: k, Leg: (k - 1) % 8, Scope: "**", Model: Model, Spawn: float64(10 + k)})
-	}
-	return out
 }
 
 // Goal sets, pauses, resumes or clears the standing goal, with the API's errors.
@@ -907,30 +886,26 @@ func (t *Tab) SetMode(_ context.Context, req wire.ModeRequest) error {
 	return nil
 }
 
-// SetModel changes the manager's model or a role's, or (Roles) several at once, and (Team) the team slot by slot; 422 model for a
-// reference that is not provider/model.
+// SetModel changes the main agent's model (Role "" or "default") or a service role's; 422 model for a reference that is not
+// provider/model, 422 role for a role that is not a service role.
 func (t *Tab) SetModel(_ context.Context, req wire.ModelRequest) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.record("SetModel", req); err != nil {
 		return err
 	}
-	changes := req.Roles
-	if len(changes) == 0 && len(req.Team) == 0 {
-		changes = map[string]string{req.Role: req.Ref}
+	ref := req.Ref
+	if p, m, ok := strings.Cut(ref, "/"); !ok || p == "" || m == "" {
+		return werr(422, "model", fmt.Sprintf("unknown model %q: write it as provider/model", ref))
 	}
-	for _, ts := range req.Team {
-		if ts.Role == "" || ts.Role == "manager" {
-			return werr(422, "team", "a slot of the team names a worker role")
-		}
-		if p, m, ok := strings.Cut(ts.Model, "/"); ts.Model != "" && (!ok || p == "" || m == "") {
-			return werr(422, "model", fmt.Sprintf("unknown model %q: write it as provider/model", ts.Model))
-		}
-	}
-	for _, ref := range changes {
-		if p, m, ok := strings.Cut(ref, "/"); !ok || p == "" || m == "" {
-			return werr(422, "model", fmt.Sprintf("unknown model %q: write it as provider/model", ref))
-		}
+	switch req.Role {
+	case "", "default":
+		t.patchLocked(wire.MetaPatch{Model: &ref})
+		t.sysLocked("◇", "model: "+ref+" (the conversation carries over; the prompt cache starts over)")
+		return nil
+	case "compactor", "judge", "fallback", "embedder", "reranker", "vision":
+	default:
+		return werr(422, "role", fmt.Sprintf("no role %q: the roles are compactor, judge, fallback, embedder, reranker and vision", req.Role))
 	}
 	rm := map[string]string{}
 	if t.meta.RoleModels != nil {
@@ -938,26 +913,9 @@ func (t *Tab) SetModel(_ context.Context, req wire.ModelRequest) error {
 			rm[k] = v
 		}
 	}
-	roles := 0
-	for _, role := range slices.Sorted(maps.Keys(changes)) {
-		ref := changes[role]
-		if role == "" || role == "manager" {
-			t.patchLocked(wire.MetaPatch{Model: &ref})
-			t.sysLocked("◇", "model: "+ref+" (the conversation carries over; the prompt cache starts over)")
-			continue
-		}
-		rm[role] = ref
-		roles++
-		t.sysLocked("◇", "role "+role+": "+ref)
-	}
-	if roles > 0 {
-		t.patchLocked(wire.MetaPatch{RoleModels: &rm})
-	}
-	if len(req.Team) > 0 {
-		team, n := append([]wire.TeamSlot(nil), req.Team...), len(req.Team)
-		t.patchLocked(wire.MetaPatch{Team: &team, Swarm: &n})
-		t.sysLocked("◇", fmt.Sprintf("team: %d workers", n))
-	}
+	rm[req.Role] = ref
+	t.patchLocked(wire.MetaPatch{RoleModels: &rm})
+	t.sysLocked("◇", "role "+req.Role+": "+ref)
 	return nil
 }
 
@@ -1002,18 +960,18 @@ func (t *Tab) SetBudget(_ context.Context, req wire.BudgetRequest) error {
 	return nil
 }
 
-// Compact folds the manager's thread now and emits the compact event.
+// Compact folds the main agent's thread now and emits the compact event.
 func (t *Tab) Compact(_ context.Context, req wire.CompactRequest) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err := t.record("Compact", req); err != nil {
 		return err
 	}
-	t.emitLocked(&wire.Compact{ID: "mgr", From: 41000, To: 12000, Pct: -71})
+	t.emitLocked(&wire.Compact{ID: "main", From: 41000, To: 12000, Pct: -71})
 	return nil
 }
 
-// StageLaunch stages flags for the next start of the team; 400 bad_isolation for an unknown isolation.
+// StageLaunch stages flags for the next start of the session; 400 bad_flags for a delegation policy the harness would refuse.
 func (t *Tab) StageLaunch(_ context.Context, p wire.LaunchPatch) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -1021,28 +979,26 @@ func (t *Tab) StageLaunch(_ context.Context, p wire.LaunchPatch) error {
 		return err
 	}
 	var mp wire.MetaPatch
-	if p.Isolation != nil {
-		if *p.Isolation != "none" && *p.Isolation != "worktree" {
-			return werr(400, "bad_isolation", "isolation must be none or worktree")
+	if p.Agents != nil {
+		for _, m := range p.Agents.Models {
+			if pr, id, ok := strings.Cut(m.Model, "/"); !strings.HasPrefix(m.Model, "acp:") && (!ok || pr == "" || id == "") {
+				return werr(400, "bad_flags", fmt.Sprintf("unknown model %q: write it as provider/model", m.Model))
+			}
 		}
-		mp.Isolation = p.Isolation
-		t.sysLocked("◇", "--isolation "+*p.Isolation+" (applies when the team starts again)")
-	}
-	if p.Verify != nil {
-		mp.Verify = p.Verify
-		t.sysLocked("◇", fmt.Sprintf("--verify %q", *p.Verify))
-	}
-	if p.Commit != nil {
-		mp.Commit = p.Commit
-	}
-	if p.Mailman != nil {
-		mp.Mailman = p.Mailman
+		a := *p.Agents
+		mp.Agents = &a
+		t.sysLocked("◇", fmt.Sprintf("delegation: %d models (applies when the session starts again)", len(a.Models)))
 	}
 	if p.NoMcp != nil {
 		mp.NoMcp = p.NoMcp
 	}
 	if p.TrustProject != nil {
 		mp.TrustProject = p.TrustProject
+	}
+	if p.Git != nil {
+		g := *p.Git
+		mp.NextGit = &g
+		t.sysLocked("◇", "--git "+g+" (applies when the session starts again)")
 	}
 	t.patchLocked(mp)
 	return nil
@@ -1178,5 +1134,5 @@ func (t *Tab) Ask() {
 			return
 		}
 	}
-	t.emitLocked(&wire.Ask{Q: q}, &wire.State{ID: q.Agent, S: "ask", Doing: "asks: " + q.Cmd, Task: &q.Task})
+	t.emitLocked(&wire.Ask{Q: q}, &wire.State{ID: q.Agent, S: "ask", Doing: "asks: " + q.Cmd})
 }

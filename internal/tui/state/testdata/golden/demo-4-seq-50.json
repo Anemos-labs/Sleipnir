@@ -12,7 +12,6 @@
     "cwd": "/work/handbook",
     "root": "/work/handbook",
     "renderer": "sleipnir-kv/2",
-    "swarm": true,
     "schema": 1,
     "recon_tokens": 25,
     "shared_hash": "59da833ad46d",
@@ -24,9 +23,11 @@
       "id": "mgr",
       "role": "manager",
       "model": "demo-model",
-      "status": "waiting",
+      "work": "manager",
+      "state": "running",
+      "status": "tool",
+      "line": "wait",
       "tool": "wait",
-      "tool_summary": "waiting for the team",
       "tool_since": "2026-09-30T20:52:28.477001281Z",
       "open_tools": 1,
       "spawned": "2026-09-30T20:52:28.456965635Z",
@@ -73,7 +74,9 @@
       "role": "scout",
       "parent": "mgr",
       "model": "demo-model",
-      "task": "T1",
+      "work": "scout",
+      "depth": 1,
+      "state": "running",
       "status": "thinking",
       "line": "starting",
       "req_since": "2026-09-30T20:52:28.478048575Z",
@@ -112,10 +115,11 @@
     },
     {
       "id": "sc-2",
-      "role": "scout",
       "parent": "mgr",
       "model": "demo-model",
-      "task": "T2",
+      "work": "scout",
+      "depth": 1,
+      "state": "running",
       "status": "starting",
       "line": "starting",
       "spawned": "2026-09-30T20:52:28.475787156Z",
@@ -129,10 +133,11 @@
     },
     {
       "id": "sc-3",
-      "role": "scout",
       "parent": "mgr",
       "model": "demo-model",
-      "task": "T3",
+      "work": "scout",
+      "depth": 1,
+      "state": "running",
       "status": "starting",
       "line": "starting",
       "spawned": "2026-09-30T20:52:28.476901289Z",
@@ -146,10 +151,11 @@
     },
     {
       "id": "sc-4",
-      "role": "scout",
       "parent": "mgr",
       "model": "demo-model",
-      "task": "T4",
+      "work": "scout",
+      "depth": 1,
+      "state": "running",
       "status": "starting",
       "line": "starting",
       "spawned": "2026-09-30T20:52:28.476945098Z",
@@ -181,88 +187,11 @@
       "context": 1000000
     }
   ],
-  "board": {
-    "version": 13,
-    "tasks": [
-      {
-        "id": "T1",
-        "title": "Survey topic 1 (docs/topic-1.md)",
-        "owner": "sc-1",
-        "role": "scout",
-        "status": "doing",
-        "state": "running",
-        "rev": 6,
-        "seq": 24,
-        "updated": "2026-09-30T20:52:28.475688293Z",
-        "since": "2026-09-30T20:52:28.475688293Z",
-        "history": [
-          {"at": "2026-09-30T20:52:28.475522271Z", "state": "todo"},
-          {"at": "2026-09-30T20:52:28.475688293Z", "state": "running", "owner": "sc-1"}
-        ]
-      },
-      {
-        "id": "T2",
-        "title": "Survey topic 2 (docs/topic-2.md)",
-        "owner": "sc-2",
-        "role": "scout",
-        "status": "doing",
-        "state": "running",
-        "rev": 8,
-        "seq": 30,
-        "updated": "2026-09-30T20:52:28.475775638Z",
-        "since": "2026-09-30T20:52:28.475775638Z",
-        "history": [
-          {"at": "2026-09-30T20:52:28.475572747Z", "state": "todo"},
-          {"at": "2026-09-30T20:52:28.475775638Z", "state": "running", "owner": "sc-2"}
-        ]
-      },
-      {
-        "id": "T3",
-        "title": "Survey topic 3 (docs/topic-3.md)",
-        "owner": "sc-3",
-        "role": "scout",
-        "status": "doing",
-        "state": "running",
-        "rev": 10,
-        "seq": 36,
-        "updated": "2026-09-30T20:52:28.476873583Z",
-        "since": "2026-09-30T20:52:28.476873583Z",
-        "history": [
-          {"at": "2026-09-30T20:52:28.475613331Z", "state": "todo"},
-          {"at": "2026-09-30T20:52:28.476873583Z", "state": "running", "owner": "sc-3"}
-        ]
-      },
-      {
-        "id": "T4",
-        "title": "Survey topic 4 (docs/topic-4.md)",
-        "owner": "sc-4",
-        "role": "scout",
-        "status": "doing",
-        "state": "running",
-        "rev": 12,
-        "seq": 42,
-        "updated": "2026-09-30T20:52:28.476935097Z",
-        "since": "2026-09-30T20:52:28.476935097Z",
-        "history": [
-          {"at": "2026-09-30T20:52:28.475644136Z", "state": "todo"},
-          {"at": "2026-09-30T20:52:28.476935097Z", "state": "running", "owner": "sc-4"}
-        ]
-      }
-    ],
-    "counts": {"todo": 0, "running": 4, "verifying": 0, "merged": 0, "failed": 0}
-  },
-  "merge": {
-    "counts": {"queued": 0, "merged": 0, "conflicts": 0}
-  },
-  "mail": {
-    "counts": {"sent": 0, "delivered": 0}
-  },
-  "leases": {},
   "governor": {"rpm": 2},
   "perms": {},
   "feed": [
     {"seq": 2, "t": "2026-09-30T20:52:28.455438665Z", "kind": "session", "glyph": "·", "text": "session started: demo-model", "detail": "demo"},
-    {"seq": 5, "t": "2026-09-30T20:52:28.456965635Z", "agent": "mgr", "kind": "spawn", "glyph": "+", "text": "spawned mgr (manager)"},
+    {"seq": 5, "t": "2026-09-30T20:52:28.456965635Z", "agent": "mgr", "kind": "spawn", "glyph": "+", "text": "started mgr (manager, demo-model)"},
     {
       "seq": 7,
       "t": "2026-09-30T20:52:28.457894435Z",
@@ -271,53 +200,19 @@
       "glyph": "❯",
       "text": "The handbook has one document per topic in docs/. Survey every topic, write a short summary of each into summaries/, and have the result reviewed."
     },
-    {"seq": 12, "t": "2026-09-30T20:52:28.475522271Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T1 created: Survey topic 1 (docs/topic-1.md)", "detail": "scout"},
-    {"seq": 13, "t": "2026-09-30T20:52:28.475547073Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create Survey topic 1 (docs/topic-1.md)", "detail": "0 ms"},
-    {"seq": 15, "t": "2026-09-30T20:52:28.475572747Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T2 created: Survey topic 2 (docs/topic-2.md)", "detail": "scout"},
-    {"seq": 16, "t": "2026-09-30T20:52:28.475579282Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create Survey topic 2 (docs/topic-2.md)", "detail": "0 ms"},
-    {"seq": 18, "t": "2026-09-30T20:52:28.475613331Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T3 created: Survey topic 3 (docs/topic-3.md)", "detail": "scout"},
-    {"seq": 19, "t": "2026-09-30T20:52:28.475620458Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create Survey topic 3 (docs/topic-3.md)", "detail": "0 ms"},
-    {"seq": 21, "t": "2026-09-30T20:52:28.475644136Z", "agent": "mgr", "kind": "board", "glyph": "▣", "text": "T4 created: Survey topic 4 (docs/topic-4.md)", "detail": "scout"},
-    {"seq": 22, "t": "2026-09-30T20:52:28.475656724Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create Survey topic 4 (docs/topic-4.md)", "detail": "0 ms"},
-    {"seq": 25, "t": "2026-09-30T20:52:28.475710247Z", "agent": "sc-1", "kind": "spawn", "glyph": "+", "text": "spawned sc-1 (scout) for T1"},
-    {"seq": 28, "t": "2026-09-30T20:52:28.475758295Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn scout T1", "detail": "0 ms"},
-    {"seq": 31, "t": "2026-09-30T20:52:28.475787156Z", "agent": "sc-2", "kind": "spawn", "glyph": "+", "text": "spawned sc-2 (scout) for T2"},
-    {"seq": 34, "t": "2026-09-30T20:52:28.476843394Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn scout T2", "detail": "1 ms"},
-    {"seq": 37, "t": "2026-09-30T20:52:28.476901289Z", "agent": "sc-3", "kind": "spawn", "glyph": "+", "text": "spawned sc-3 (scout) for T3"},
-    {"seq": 40, "t": "2026-09-30T20:52:28.476920378Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn scout T3", "detail": "0 ms"},
-    {"seq": 43, "t": "2026-09-30T20:52:28.476945098Z", "agent": "sc-4", "kind": "spawn", "glyph": "+", "text": "spawned sc-4 (scout) for T4"},
-    {"seq": 46, "t": "2026-09-30T20:52:28.476963758Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn scout T4", "detail": "0 ms"}
+    {"seq": 13, "t": "2026-09-30T20:52:28.475547073Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create", "detail": "0 ms"},
+    {"seq": 16, "t": "2026-09-30T20:52:28.475579282Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create", "detail": "0 ms"},
+    {"seq": 19, "t": "2026-09-30T20:52:28.475620458Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create", "detail": "0 ms"},
+    {"seq": 22, "t": "2026-09-30T20:52:28.475656724Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "task create", "detail": "0 ms"},
+    {"seq": 25, "t": "2026-09-30T20:52:28.475710247Z", "agent": "sc-1", "kind": "spawn", "glyph": "+", "text": "started sc-1 (scout, demo-model) for mgr"},
+    {"seq": 28, "t": "2026-09-30T20:52:28.475758295Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn", "detail": "0 ms"},
+    {"seq": 31, "t": "2026-09-30T20:52:28.475787156Z", "agent": "sc-2", "kind": "spawn", "glyph": "+", "text": "started sc-2 (scout, demo-model) for mgr"},
+    {"seq": 34, "t": "2026-09-30T20:52:28.476843394Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn", "detail": "1 ms"},
+    {"seq": 37, "t": "2026-09-30T20:52:28.476901289Z", "agent": "sc-3", "kind": "spawn", "glyph": "+", "text": "started sc-3 (scout, demo-model) for mgr"},
+    {"seq": 40, "t": "2026-09-30T20:52:28.476920378Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn", "detail": "0 ms"},
+    {"seq": 43, "t": "2026-09-30T20:52:28.476945098Z", "agent": "sc-4", "kind": "spawn", "glyph": "+", "text": "started sc-4 (scout, demo-model) for mgr"},
+    {"seq": 46, "t": "2026-09-30T20:52:28.476963758Z", "agent": "mgr", "kind": "tool", "glyph": "✓", "text": "spawn", "detail": "0 ms"}
   ],
-  "activity": {
-    "end": "2026-09-30T20:52:28Z",
-    "rows": [
-      {
-        "agent": "mgr",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
-        "agent": "sc-1",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
-        "agent": "sc-2",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
-        "agent": "sc-3",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      },
-      {
-        "agent": "sc-4",
-        "levels": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-        "marks": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
-      }
-    ]
-  },
   "ttl": [
     {
       "kind": "prefix",

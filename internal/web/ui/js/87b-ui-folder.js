@@ -39,7 +39,7 @@
 
   /**
    * What a path is, in words (state: the server's DirState, or null when it could not be asked). level: ok (a folder that exists), new (a
-   * folder to make), bad (nothing can start there), '' (nothing known). git: repo, inside (root names the repository above), bare (a
+   * folder to make; parents: true when the folders above it are made too), bad (nothing can start there), '' (nothing known). git: repo, inside (root names the repository above), bare (a
    * bare repository), offer (a new or empty folder: a repository can be made), files (a folder with files and no repository), '' (no
    * folder).
    */
@@ -50,7 +50,7 @@
     if (s.exists && !s.dir) return { level: 'bad', lead: 'That is a file, not a folder.', git: '', root: '' };
     if (!s.exists && !make) return { level: 'bad', lead: 'This folder does not exist.', git: '', root: '' };
     if (!s.exists) {
-      if (!s.parentOk) return { level: 'bad', lead: 'This folder does not exist, and neither does the one it would be made in.', git: '', root: '' };
+      if (!s.parentOk) return { level: 'new', parents: true, lead: 'New folder: it and the folders above it that do not exist are made when the session starts.', git: 'offer', root: '' };
       return { level: 'new', lead: 'New folder: made when the session starts.', git: s.git === 'inside' ? 'inside' : 'offer', root: s.gitRoot || '' };
     }
     if (!s.readable) return { level: 'bad', lead: 'The server cannot read this folder.', git: '', root: '' };
@@ -70,7 +70,7 @@
   })[d.git] || '';
 
   /** What lies behind a git line, for its ? dot (empty when there is nothing to add). */
-  folder.gitHelp = d => (d.git === 'files' ? 'Checkpoints and rewind still work, and a team works in private copies of the folder. Run <span class="mono">git init</span> there to get commits and real history.' : '');
+  folder.gitHelp = d => (d.git === 'files' ? 'Checkpoints and rewind still work; a child agent works in a worktree of its own only in a git repository. Run <span class="mono">git init</span> there to get commits and real history.' : '');
 
   /** The checks a folder's files suggest for --verify: [{cmd, why}], from the server's state. */
   folder.verifyHints = state => (state && Array.isArray(state.verify) ? state.verify : []).filter(v => v && typeof v.cmd === 'string');
@@ -104,12 +104,13 @@
       const t = text().trim(), asked = answered && answered.text === text() ? listing : null;
       if (!t || pick) {
         const ps = (o.projects() || []).slice(0, MAX_PROJECTS);
-        rows = ps.map(p => ({ path: p.dir, label: p.name || p.dir, sub: p.dir, tag: trustWord(p.trust), repo: false }));
+        /* the folder's name first, and the folder above it beside it, cut from the left (its end is what tells two apart) */
+        rows = ps.map(p => { const parts = String(p.dir || '').replace(/\/+$/, '').split('/'), base = parts.pop() || p.dir; return { path: p.dir, label: p.name || base, sub: parts.join('/') || '/', tag: trustWord(p.trust), repo: false, left: true }; });
       } else if (asked) {
         rows = asked.entries.map(e => ({ path: e.path, label: e.name, sub: '', tag: e.link ? 'link' : '', repo: !!e.repo }));
       } else rows = [];
       if (at >= rows.length) at = -1;
-      list.innerHTML = rows.map((r, i) => '<li id="' + ids.row + i + '" role="option" class="dir' + (i === at ? ' on' : '') + '" data-i="' + i + '" aria-selected="' + (i === at) + '"><span class="dn">' + esc(r.label) + '</span>' + (r.sub ? '<span class="dp mono">' + esc(r.sub) + '</span>' : '') + (r.repo ? '<span class="tag">git</span>' : '') + (r.tag ? '<span class="tag warm">' + esc(r.tag) + '</span>' : '') + '</li>').join('') +
+      list.innerHTML = rows.map((r, i) => '<li id="' + ids.row + i + '" role="option" class="dir' + (i === at ? ' on' : '') + '" data-i="' + i + '" aria-selected="' + (i === at) + '"><span class="dn">' + esc(r.label) + '</span>' + (r.sub ? '<span class="dp mono' + (r.left ? ' dpl' : '') + '" title="' + esc(r.path) + '"><bdi>' + esc(r.sub) + '</bdi></span>' : '') + (r.repo ? '<span class="tag">git</span>' : '') + (r.tag ? '<span class="tag warm">' + esc(r.tag) + '</span>' : '') + '</li>').join('') +
         ((!t || pick) && rows.length ? '<li class="dirmore" role="presentation">projects this server knows; or type a path</li>' : '') + (!pick && asked && asked.more ? '<li class="dirmore" role="presentation">more folders: keep typing</li>' : '');
       setOpen(rows.length > 0 && document.activeElement === input);
     }
@@ -150,7 +151,12 @@
     }
 
     sc.listen(input, 'input', () => { st.cwd = text(); at = -1; pick = false; sc.clear(timer); timer = sc.timeout(() => ask(text()), DEBOUNCE_MS); paintState(); });
-    sc.listen(input, 'focus', () => { paintList(); });
+    /* a path the field starts with is selected on the first focus, so that typing replaces it instead of adding to it (a press
+       that focuses the field would put the caret back on release: that release is held) */
+    let prefilled = !!text(), holdUp = false;
+    sc.listen(input, 'focus', () => { if (prefilled) { prefilled = false; holdUp = true; input.select(); } paintList(); });
+    sc.listen(input, 'mouseup', e => { if (holdUp) { holdUp = false; e.preventDefault(); } });
+    sc.listen(input, 'keydown', () => { holdUp = false; prefilled = false; });
     sc.listen(input, 'blur', () => { sc.timeout(() => { if (document.activeElement !== input) setOpen(false); }, 120); });
     sc.listen(input, 'click', () => { if (!isOpen()) paintList(); });
     sc.listen(input, 'keydown', e => {

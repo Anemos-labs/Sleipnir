@@ -3,7 +3,7 @@
 // arrives; a question while the pointer rests on the conversation or the view is paused; the arrow keys on the session tabs and the
 // views rail; Enter while an input method composes; the Doctor, Runner, Schedule and Sessions views and the New session dialog at phone
 // and short-window sizes; what a screen reader hears; a message or a New session the server refuses; error toasts; the session menu
-// opened and closed many times.
+// opened and closed many times; on a phone, the opened Notices line, Settings › Defaults and the New session's command line.
 //
 //   go build -o /tmp/x/sleipnir ./cmd/sleipnir
 //   SLEIPNIR_BIN=/tmp/x/sleipnir [OUT=dir] [UI_REV=<git revision>] node internal/web/uidev/test/review.browser.mjs
@@ -50,10 +50,10 @@ try {
   await waitFor(`window.SL && SL.live && SL.live.state === 'open' && SL.sessions.list.length >= 3 && SL.test`, 30000);
   /* a tab with no question of its own: the injected questions are the front ones */
   await p.sleep(4000); const quiet = await ev(`const S = SL.sessions.list.find(S => !S.recorded && !SL.calc.openQuestion(S.wm)) || SL.sessions.list[0]; return S.id;`);
-  await ev(`SL.act.switchSession(${JSON.stringify(quiet)}); SL.views.show('cockpit');`); await p.sleep(1500);
+  await ev(`SL.act.switchSession(${JSON.stringify(quiet)}); SL.views.show('chat');`); await p.sleep(1500);
 
-  await step('(2) a roster frame keeps what is typed in Schedule and in Settings › Budget; the cockpit takes the new worker', async () => {
-    const frame = n => ev(`const S = SL.sessions.active, r = S.roster.map(x => Object.assign({}, x)); SL.live.H.roster({ tab: S.id, roster: r.concat([{ id: 'be-${n}', role: 'backend', code: 'be', nth: ${n}, k: r.length, leg: r.length - 1, scope: '', ro: false, model: '', spawn: 0 }]) });`);
+  await step('(2) a roster frame keeps what is typed in Schedule and in Settings › Budget; the Agents tab takes the new child', async () => {
+    const frame = n => ev(`const S = SL.sessions.active, r = S.roster.map(x => Object.assign({}, x)); SL.live.H.roster({ tab: S.id, roster: r.concat([{ id: 'be-${n}', parent: 'main', depth: 1, name: 'be-${n}', work: 'code', model: '', spawn: 0 }]) });`);
     await ev(`SL.views.show('schedule')`); await waitFor(`document.querySelector('.schv textarea')`);
     await ev(`const g = document.querySelector('.schv textarea'); g.focus(); g.value = 'summarise the open PRs every morning'; g.dispatchEvent(new Event('input', { bubbles: true })); g.setSelectionRange(5, 9);`);
     await frame(7); await p.sleep(600);
@@ -64,19 +64,19 @@ try {
     await frame(8); await p.sleep(600);
     const b = await ev(`const i = document.getElementById('bIn'); return { v: i && i.value, focus: document.activeElement === i };`);
     must(b.v === '12.5' && b.focus, 'budget: ' + JSON.stringify(b));
-    await ev(`SL.views.show('cockpit')`); await p.sleep(500); const n0 = await ev(`return document.querySelectorAll('.stall:not(.ghost)').length;`);
-    await frame(9); await p.sleep(600); const n1 = await ev(`return document.querySelectorAll('.stall:not(.ghost)').length;`);
-    must(n1 === n0 + 1, 'cockpit stalls ' + n0 + ' -> ' + n1);
-    return { schedule: a.sel, stalls: [n0, n1] };
+    await ev(`SL.views.show('chat'); SL.ui.panel.show('agents')`); await p.sleep(500); const n0 = await ev(`return document.querySelectorAll('#panelBody .at-row').length;`);
+    await frame(9); await p.sleep(600); const n1 = await ev(`return document.querySelectorAll('#panelBody .at-row').length;`);
+    must(n1 === n0 + 1, 'agents rows ' + n0 + ' -> ' + n1);
+    return { schedule: a.sel, agents: [n0, n1] };
   });
 
   await step('(3) a second question keeps a half-written "what to do instead" and its focus, in the strip and in the inbox; keys type into it', async () => {
-    await ev(`SL.views.show('cockpit'); document.activeElement && document.activeElement.blur();`); await ask('qr-a', 'git push origin main');
+    await ev(`SL.views.show('chat'); document.activeElement && document.activeElement.blur();`); await ask('qr-a', 'git push origin main');
     await waitFor(`document.querySelector('#qSlot .qopts[data-q="qr-a"]')`); await p.sleep(1300); await p.key('3'); await waitFor(`document.querySelector('#qSlot .tellIn')`);
     await p.send('Input.insertText', { text: 'use a branch and open a PR instead' });
     await ask('qr-b', 'rm -rf build'); await p.sleep(800); await p.key('o'); await p.key('Space'); await p.sleep(300);
     const s = await ev(`const i = document.querySelector('#qSlot .tellIn'); return { v: i && i.value, focus: document.activeElement === i, more: (document.querySelector('#qSlot .qmore') || {}).textContent, view: SL.views.current.name, replay: !!SL.sessions.active.replay };`);
-    must(s.v === 'use a branch and open a PR insteado ' && s.focus && /\+1 waiting/.test(s.more) && s.view === 'cockpit' && !s.replay, 'strip: ' + JSON.stringify(s));
+    must(s.v === 'use a branch and open a PR insteado ' && s.focus && /\+1 waiting/.test(s.more) && s.view === 'chat' && !s.replay, 'strip: ' + JSON.stringify(s));
     await p.key('Escape'); await closeAll(); await p.sleep(300);
     await ask('qr-c', 'npm publish'); await ev(`SL.ui.inbox.toggle()`); await waitFor(`document.querySelector('.ibxpop .qopts[data-q="qr-c"]')`); await p.sleep(1300);
     await ev(`document.querySelector('.ibxpop .qopts[data-q="qr-c"] [data-choice="3"]').click();`); await waitFor(`document.querySelector('.ibxpop .tellIn')`);
@@ -98,18 +98,18 @@ try {
     await waitFor(`Array.from(document.querySelectorAll('.toast')).some(t => /question is waiting/.test(t.textContent))`, 3000).catch(() => {});   /* the toast follows the question by 0.9 s */
     const paused = await ev(`return { strip: !!document.querySelector('#qSlot .qopts[data-q="qr-pause"]'), replay: !!SL.sessions.active.replay, toast: Array.from(document.querySelectorAll('.toast')).map(t => t.textContent).join(' | ') };`);
     await p.shot(path.join(out, 'q-paused.png')); await ev(`SL.sessions.active.goLive(); SL.sessions.active.touch();`); await closeAll();
-    must(over.strip && over.live, 'pointer on the conversation: ' + JSON.stringify(over)); must(paused.strip && paused.replay && /question is waiting \(replay: go live to answer\)/.test(paused.toast), 'paused: ' + JSON.stringify(paused));
+    must(over.strip && over.live, 'pointer on the conversation: ' + JSON.stringify(over)); must(paused.strip && paused.replay && /question is waiting \(replay: an answer takes the view live\)/.test(paused.toast), 'paused: ' + JSON.stringify(paused));
     return { over: over.strip, paused: paused.strip };
   });
 
-  await step('(9) the arrows, Home and End on the session tabs and the views rail move there, never the view\'s clock or the agent', async () => {
-    const st = () => ev(`const S = SL.sessions.active; return { replay: !!S.replay, sel: SL.link.sel || null, focus: document.activeElement && (document.activeElement.dataset.sid || document.activeElement.dataset.nav || document.activeElement.tagName) };`);
-    await ev(`SL.sessions.active.goLive(); document.querySelector('.stab.sel').focus();`); await p.key('ArrowRight'); await p.sleep(200); const a = await st();
-    await ev(`SL.sessions.active.goLive(); document.querySelector('.stab.sel').focus();`); await p.key('Home'); await p.sleep(200); const b = await st();
-    await ev(`SL.sessions.active.goLive(); document.querySelector('.stab.sel').focus();`); await p.key('End'); await p.sleep(200); const c = await st();
-    await ev(`SL.sessions.active.goLive(); SL.link.select(null); document.querySelector('#nav .nvi').focus();`); await p.key('ArrowDown'); await p.sleep(200); const d = await st();
+  await step('(9) the arrows, Home and End on the sessions of the sidebar and the tabs of the side panel move there, never the view\'s clock or the agent', async () => {
+    const st = () => ev(`const S = SL.sessions.active; return { replay: !!S.replay, sel: SL.link.sel || null, focus: document.activeElement && (document.activeElement.dataset.sid || document.activeElement.dataset.ptab || document.activeElement.tagName) };`);
+    await ev(`SL.sessions.active.goLive(); document.querySelector('.stabw.sel .stab').focus();`); await p.key('ArrowDown'); await p.sleep(200); const a = await st();
+    await ev(`SL.sessions.active.goLive(); document.querySelector('.stabw.sel .stab').focus();`); await p.key('Home'); await p.sleep(200); const b = await st();
+    await ev(`SL.sessions.active.goLive(); document.querySelector('.stabw.sel .stab').focus();`); await p.key('End'); await p.sleep(200); const c = await st();
+    await ev(`SL.sessions.active.goLive(); SL.link.select(null); SL.ui.panel.show('agents'); document.querySelector('.ptab').focus();`); await p.key('ArrowRight'); await p.sleep(200); const d = await st();
     must(!a.replay && !b.replay && !c.replay && !d.replay && !d.sel, JSON.stringify({ a, b, c, d }));
-    await ev(`SL.act.switchSession(${JSON.stringify(quiet)}); SL.views.show('cockpit');`); return { tabs: a.focus, nav: d.focus };
+    await ev(`SL.act.switchSession(${JSON.stringify(quiet)}); SL.views.show('chat');`); return { tabs: a.focus, nav: d.focus };
   });
 
   await step('(10) Enter while an input method composes sends nothing and keeps the text; a composing key runs no shortcut', async () => {
@@ -120,7 +120,7 @@ try {
     await p.sleep(400);
     const r = await ev(`return { v: document.getElementById('input').value, sent: window.__sent, view: SL.views.current.name };`);
     await ev(`const i = document.getElementById('input'); i.value = ''; i.dispatchEvent(new Event('input', { bubbles: true }));`);
-    must(r.v === 'にほんご' && r.sent === 0 && r.view === 'cockpit', JSON.stringify(r)); return r;
+    must(r.v === 'にほんご' && r.sent === 0 && r.view === 'chat', JSON.stringify(r)); return r;
   });
 
   await step('(11) Doctor, Runner, Schedule and Sessions keep every button reachable on a phone and in a short window', async () => {
@@ -133,7 +133,7 @@ try {
         await p.shot(path.join(out, 'view-' + v + '-' + w + 'x' + h + '.png')); res[v + '@' + w] = c.length; must(!c.length, v + ' at ' + w + 'x' + h + ': clipped ' + JSON.stringify(c));
       }
     }
-    await p.viewport(1440, 900); await ev(`SL.views.show('cockpit')`); return res;
+    await p.viewport(1440, 900); await ev(`SL.views.show('chat')`); return res;
   });
 
   await step('(12) the New session dialog wraps its rows on a phone and a tablet: nothing scrolls sideways, Add stays in reach', async () => {
@@ -195,6 +195,26 @@ try {
     const esc = await ev(`return { menu: !!document.querySelector('.sessmenu'), modal: SL.ui.hasModal() };`);
     must(n1 <= n0, 'listeners ' + n0 + ' -> ' + n1); must(opened && closed, JSON.stringify({ opened, closed })); must(!esc.menu && !esc.modal, 'Escape after the menu: ' + JSON.stringify(esc));
     return { listeners: [n0, n1] };
+  });
+
+  await step('(18) on a phone: the opened Notices line holds its lines, Settings › Defaults keeps every mode and its own name in view, the command line of New session wraps', async () => {
+    await p.viewport(390, 844); await p.sleep(400);
+    await ev(`SL.views.show('chat'); SL.sessions.active.ui.noticesOpen = false; document.getElementById('app').dataset.pv = 'main';`); await p.sleep(500);
+    await waitFor(`document.querySelector('#noticeBar:not([hidden]) [data-ntog]')`);
+    await ev(`document.querySelector('#noticeBar [data-ntog]').click()`); await p.sleep(400);
+    const nb = await ev(`const b = document.getElementById('noticeBar').getBoundingClientRect(), l = document.querySelector('#noticeBar .nb-list'); const r = l && l.getBoundingClientRect(); return { list: !!l, inside: !!r && r.top >= b.top - 1 && r.bottom <= b.bottom + 1 };`);
+    await p.shot(path.join(out, 'phone-notices.png')); await ev(`document.querySelector('#noticeBar [data-ntog]').click()`);
+    await ev(`SL.views.show('settings')`); await waitFor(`document.querySelector('.snb[data-page="defaults"]')`);
+    await ev(`document.querySelector('.snb[data-page="defaults"]').click()`); await p.sleep(800);
+    const st = await ev(`const nav = document.querySelector('.setnav2').getBoundingClientRect(), cur = document.querySelector('.snb[aria-current="true"]').getBoundingClientRect();
+      const out = Array.from(document.querySelectorAll('.setrow .seg button')).filter(b => { const r = b.getBoundingClientRect(), row = b.closest('.setrow').getBoundingClientRect(); return r.width && (r.right > row.right + 1 || r.left < row.left - 1); }).map(b => b.textContent.trim());
+      return { navCur: cur.left >= nav.left - 1 && cur.right <= nav.right + 1, outside: out };`);
+    await p.shot(path.join(out, 'phone-defaults.png'));
+    await ev(`SL.views.show('chat'); SL.ui.dialogs.newSession()`); await waitFor(`document.querySelector('.sheet .pre.cli')`); await p.sleep(300);
+    const cli = await ev(`const c = document.querySelector('.sheet .pre.cli'); return c.scrollWidth - c.clientWidth;`);
+    await ev(`SL.ui.closeModal()`); await p.viewport(1440, 900); await ev(`SL.views.show('chat')`);
+    must(nb.list && nb.inside, 'Notices: ' + JSON.stringify(nb)); must(st.navCur && !st.outside.length, 'Defaults: ' + JSON.stringify(st)); must(cli <= 1, 'the command line scrolls sideways by ' + cli + ' px');
+    return { nb, st, cli };
   });
 
   const errs = p.errors.filter(e => !/^log: Failed to load resource/.test(e)); must(!errs.length, 'page errors: ' + errs.join(' | '));

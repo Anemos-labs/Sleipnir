@@ -23,6 +23,14 @@ type Tool struct {
 	CodeFor func(commit string) Code
 	// Prover runs reproducers; nil when the session has no sandbox, and prove is then refused.
 	Prover *Prover
+	// Held reports whether holder still holds what it claimed when agent asks for it: not when it has ended its work without closing
+	// it, or handed the work to agent. Nil: a claim holds until it is closed.
+	Held func(holder, agent string) bool
+}
+
+// taken reports whether a claim of holder keeps agent off.
+func (t *Tool) taken(holder, agent string) bool {
+	return holder != "" && holder != agent && (t.Held == nil || t.Held(holder, agent))
 }
 
 // NewTool returns the scan tool over a store.
@@ -255,7 +263,7 @@ func StatusText(r *Run) string {
 	if r.Focus != "" {
 		w(" below %s", r.Focus)
 	}
-	w("\nPhase: %s · team wanted: %d agents\n", rep.Phase, r.Team())
+	w("\nPhase: %s · child agents wanted: %d at a time\n", rep.Phase, r.Wanted())
 	w("Inventory: %d files, %d functions, %d lines, complexity %d, in %d shards\n", c.Files, c.Funcs, c.Lines, c.Complexity, c.Shards)
 	if r.IsReview() {
 		w("Lines the change wrote (a lead needs a step on one):\n%s", changeList(r, 20))
@@ -354,7 +362,7 @@ func (t *Tool) shards(in input, agent string) (string, error) {
 			case phase == PhaseHunt && s.Mapped == "":
 				return fmt.Errorf("%s is not mapped yet: map it first (claim it for=map)", s.ID)
 			}
-			if s.Claimed != "" && s.Claimed != agent {
+			if t.taken(s.Claimed, agent) {
 				return fmt.Errorf("%s is claimed by %s; take another (shards lists the free ones)", s.ID, s.Claimed)
 			}
 			s.Claimed = agent
@@ -585,7 +593,7 @@ func (t *Tool) mapShard(in input, agent string) (string, error) {
 		if s == nil {
 			return fmt.Errorf("no shard %q", in.Shard)
 		}
-		if s.Claimed != "" && s.Claimed != agent && s.Mapped == "" {
+		if t.taken(s.Claimed, agent) && s.Mapped == "" {
 			return fmt.Errorf("%s is claimed by %s", s.ID, s.Claimed)
 		}
 		first := s.Mapped == ""
@@ -619,7 +627,7 @@ func (t *Tool) hunt(in input, agent string) (string, error) {
 		if s.Mapped == "" {
 			return fmt.Errorf("%s is not mapped: it is hunted with its map", s.ID)
 		}
-		if s.Claimed != "" && s.Claimed != agent && s.Hunted == "" {
+		if t.taken(s.Claimed, agent) && s.Hunted == "" {
 			return fmt.Errorf("%s is claimed by %s", s.ID, s.Claimed)
 		}
 		if missed := unaccounted(r, s.ID, note); len(missed) > 0 {

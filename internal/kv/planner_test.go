@@ -1,6 +1,7 @@
 package kv
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -121,12 +122,13 @@ func TestStalePatchesAreDiscarded(t *testing.T) {
 	}
 }
 
-// By default a compaction is considered once the thread fills a quarter of the model's window and forced halfway from there to
-// 95% of it; the share is clamped to 10-90%, the soft limit never falls under MinThreadTokens, and a model whose window is not
-// known (or a negative share) uses the token limits.
+// By default a compaction is considered once the thread fills a quarter of the model's window, at most DefaultMaxSoftTokens,
+// and forced halfway from there to 95% of it (at most three times a capped soft limit); a share the person chose is not capped;
+// the share is clamped to 10-90%, the soft limit never falls under MinThreadTokens, and a model whose window is not known (or a
+// negative share) uses the token limits.
 func TestLimitsForAWindow(t *testing.T) {
 	d := DefaultPlanner()
-	share := func(f float64) Planner { p := DefaultPlanner(); p.CompactAt = f; return p }
+	share := func(f float64) Planner { p := DefaultPlanner(); p.CompactAt, p.MaxSoftTokens = f, -1; return p }
 	for _, c := range []struct {
 		name       string
 		p          Planner
@@ -134,7 +136,9 @@ func TestLimitsForAWindow(t *testing.T) {
 		soft, hard int
 		prompt     float64
 	}{
-		{"1M window, default quarter", d, 1_000_000, 250_000, 600_000, 0.6},
+		{"1M window, default quarter: capped", d, 1_000_000, 96_000, 288_000, 0.6},
+		{"384k window: a quarter is the cap", d, 384_000, 96_000, 230_400, 0.6},
+		{"1M window, a chosen quarter", share(0.25), 1_000_000, 250_000, 600_000, 0.6},
 		{"200k window", d, 200_000, 50_000, 120_000, 0.6},
 		{"90% of 1M: the prompt pressure follows the hard limit up", share(0.9), 1_000_000, 900_000, 925_000, 0.925},
 		{"under 10% is clamped to 10%", share(0.05), 1_000_000, 100_000, 525_000, 0.6},
@@ -143,17 +147,21 @@ func TestLimitsForAWindow(t *testing.T) {
 		{"window not known: token limits", d, 0, 20_000, 60_000, 0.6},
 		{"negative share: token limits", share(-1), 1_000_000, 20_000, 60_000, 0.6},
 	} {
-		l := c.p.LimitsFor(c.window)
+		l := c.p.LimitsFor(c.window, 0.1)
 		if l.Soft != c.soft || l.Hard != c.hard || l.Prompt < c.prompt-1e-9 || l.Prompt > c.prompt+1e-9 {
 			t.Errorf("%s: soft %d hard %d prompt %.3f, want %d %d %.3f", c.name, l.Soft, l.Hard, l.Prompt, c.soft, c.hard, c.prompt)
 		}
 	}
 }
 
-// On a model with a 1M window the default planner leaves a 100k thread alone (a fifth of what it reads stays in view instead of a
-// tenth of it being kept), considers a compaction past a quarter of the window, and forces one past the hard limit.
+// On a model with a 1M window a planner with a chosen quarter leaves a 100k thread alone, considers a compaction past a quarter of
+// the window, and forces one past the hard limit; the default planner considers one past its cap.
 func TestPlannerStartsAtAShareOfTheWindow(t *testing.T) {
+	if d := DefaultPlanner().ShouldStart(func() State { s := priced(); s.ThreadTokens, s.PromptTokens = 100_000, 114_000; return s }()); !d.Yes || !strings.Contains(d.Reason, "soft limit 96k") {
+		t.Fatalf("the default planner, a 100k thread of a 1M window: %+v", d)
+	}
 	pl := DefaultPlanner()
+	pl.MaxSoftTokens = -1
 	s := priced()
 	s.ThreadTokens, s.PromptTokens = 100_000, 114_000
 	if d := pl.ShouldStart(s); d.Yes || !strings.Contains(d.Reason, "no pressure") {
@@ -186,5 +194,33 @@ func TestAGuessedWindowKeepsTheTokenLimits(t *testing.T) {
 	s.WindowGuessed, s.ThreadTokens, s.PromptTokens, s.Warm = true, 10_000, 130_000, false
 	if d := pl.ShouldStart(s); !d.Yes || !strings.Contains(d.Reason, "context window") {
 		t.Fatalf("the guessed window still bounds the prompt: %+v", d)
+	}
+}
+
+// A compaction another model writes reads no cache of the agent's: its whole prompt is priced as that model's input, so a
+// compaction that pays on the agent's own warm cache may not pay on a compactor that is cheaper per token but reads it all.
+func TestASeparateCompactorIsPricedAsUncachedInput(t *testing.T) {
+	pl := DefaultPlanner()
+	s := priced()
+	s.ThreadTokens, s.PromptTokens = 120_000, 134_000
+	own := pl.estimatedNet(s)
+	s.ForkIn, s.ForkOut = 0.5, 2 // half the agent's input price per token, uncached
+	other := pl.estimatedNet(s)
+	if want := own - (0.5-s.W.Read)*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+s.ThreadTokens) - (2-s.W.Output)*float64(pl.ForkOutputTokens); math.Abs(other-want) > 1 {
+		t.Errorf("net with a separate compactor %.0f, want %.0f (own fork %.0f)", other, want, own)
+	}
+}
+
+// Where cached tokens cost much, the thread is compacted sooner; a share the person chose is not changed by the price.
+func TestExpensiveCachedTokensLowerTheCap(t *testing.T) {
+	d := DefaultPlanner()
+	for read, want := range map[float64]int{0: 96_000, 0.1: 96_000, 0.2: 96_000, 0.5: 60_715, 0.8: 48_000, 1: 48_000} {
+		if got := d.LimitsFor(1_000_000, read).Soft; got != want {
+			t.Errorf("cached at %.1f of a fresh token: soft limit %d, want %d", read, got, want)
+		}
+	}
+	d.MaxSoftTokens = -1
+	if got := d.LimitsFor(1_000_000, 1).Soft; got != 250_000 {
+		t.Errorf("a chosen share: %d", got)
 	}
 }

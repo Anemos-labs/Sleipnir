@@ -16,12 +16,12 @@ func TestDemoCommandRunsWithoutAKey(t *testing.T) {
 	}
 }
 
-// What `sleipnir demo` runs when it is not told: the shop where it is watched (it takes about twenty seconds, which a cockpit is for),
+// What `sleipnir demo` runs when it is not told: the shop where it is watched (it takes about twenty seconds, which the live view is for),
 // the handbook everywhere else (a second or two, and a report nobody has to wait for). What was asked for is always what runs.
 func TestDemoPicksItsScenario(t *testing.T) {
 	for _, c := range []struct {
 		asked          string
-		cockpit, tools bool
+		watched, tools bool
 		want           string
 	}{
 		{"", true, true, "shop"},
@@ -32,8 +32,8 @@ func TestDemoPicksItsScenario(t *testing.T) {
 		{"shop", false, true, "shop"},
 		{"shop", false, false, "shop"}, // the run says what is missing
 	} {
-		if got := pickScenario(c.asked, c.cockpit, c.tools); got != c.want {
-			t.Errorf("asked %q, cockpit %v, tools %v: %s, want %s", c.asked, c.cockpit, c.tools, got, c.want)
+		if got := pickScenario(c.asked, c.watched, c.tools); got != c.want {
+			t.Errorf("asked %q, watched %v, tools %v: %s, want %s", c.asked, c.watched, c.tools, got, c.want)
 		}
 	}
 }

@@ -75,9 +75,9 @@ func TestModesAreTheOnesTheSpecCarries(t *testing.T) {
 	for path, want := range map[string]string{
 		"chat": "tty_only", "watch": "tty_only", "login": "tty_only", "web": "tty_only", "inspect": "tty_only", "replay": "tty_only",
 		"config": "run", "sessions": "run", "sessions prune": "run", "recon": "run", "sim": "run", "friction": "run", "version": "run",
-		"models": "net", "doctor": "net", "run": "net", "swarm": "net", "demo": "net", "rl eval": "net", "rl rollout": "net",
+		"models": "net", "doctor": "net", "run": "net", "demo": "net", "rl eval": "net", "rl rollout": "net",
 		"init": "priv", "logout": "priv", "trust add": "priv", "trust forget": "priv", "mcp approve": "priv", "mcp revoke": "priv",
-		"schedule add": "priv", "schedule rm": "priv", "models fav add": "priv", "models fav rm": "priv", "models default": "priv", "update": "priv",
+		"schedule add": "priv", "schedule rm": "priv", "schedule pause": "run", "schedule resume": "priv", "models fav add": "priv", "models fav rm": "priv", "models default": "priv", "update": "priv",
 		"mock": "server", "rl serve": "server", "daemon": "server",
 	} {
 		c, ok := Lookup(strings.Fields(path))

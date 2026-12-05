@@ -55,7 +55,7 @@ func TestChatScrollbackGolden(t *testing.T) {
 				return TurnResult{Steps: 4, CostUSD: 0.0123, HitRatio: 0.5}
 			}
 			r.submit("fix the failing test in orders")
-			r.shows("4 steps")
+			r.shows("5 tool calls")
 			r.submit("slow")
 			r.shows("esc to interrupt")
 			r.ctrl('c')

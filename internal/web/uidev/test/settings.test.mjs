@@ -1,14 +1,16 @@
-// settings.test.mjs: the eight Settings pages (98-ui-settings.js): the pages of an earlier version and where they went, the cards each page
-// draws, the stored layout of a merged page carried over, the switches that are plugins, the empty states, the filters, the Team & run
-// line, the rules in force, the ledger and the key tags, and the markup of every page with hostile text in every field the server fills.
+// settings.test.mjs: the eight Settings pages (98-ui-settings.js): the pages of an earlier version and where they went, the sections each
+// page draws, the empty states, the filters, the model changes that wait for Apply, the rules in force, the ledger and the key tags, and the
+// markup of every page with hostile text in every field the server fills. The Agents page's form is in settings-agents.test.mjs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { page, EVIL, hasMarkup, scriptAttrs } from './pages-harness.mjs';
 
 const MODULES = ['91-views-b.js', '98-ui-settings.js'];
+/** Settings with the dialogs' helpers its Agents page draws its rows with. */
+const WITH_SHEETS = ['91-views-b.js', '87b-ui-folder.js', '87-ui-sheets.js', '98-ui-settings.js'];
 const plain = x => JSON.parse(JSON.stringify(x));
 const setup = () => page({ modules: MODULES });
-const session = o => Object.assign({ id: 'shop', name: 'shop', roster: [{ id: 'mgr', role: 'manager', model: 'a/m' }, { id: 'be-1', role: 'backend', model: 'a/w' }], wm: {}, m: {}, meta: { model: 'a/m', mode: 'default', effort: 'default', budget: 0, roleModels: {}, rules: [], swarm: 1, isolation: 'worktree', verify: '', cwd: '/p', trustProject: true } }, o || {});
+const session = o => Object.assign({ id: 'shop', name: 'shop', roster: [{ id: 'main', depth: 0, model: 'a/m' }, { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'a/w' }], wm: {}, m: {}, meta: { model: 'a/m', mode: 'default', effort: 'default', budget: 0, roleModels: {}, rules: [], cwd: '/p', trustProject: true } }, o || {});
 const MODELS = [
   { ref: 'a/cheap', ctx: 8000, in: 0.1, out: 0.4, tools: true, reasoning: false },
   { ref: 'a/big', ctx: 400000, in: 5, out: 25, tools: true, reasoning: true },
@@ -52,19 +54,10 @@ test('how a provider\'s key is told, and what button its row gets', () => {
   const { SL } = setup(), k = SL.toolkit.settings.keyInfo;
   assert.deepEqual(plain(k({ key: 'none', state: 'no key' })), { txt: 'no key', cls: '', btn: 'in' });
   assert.deepEqual(plain(k({ key: 'none', state: 'no key needed' })), { txt: 'no key needed', cls: '', btn: '' });
+  // the server's word for a local server (settings/providers.go keyNotNeeded): neither stored nor a Sign out button
+  assert.deepEqual(plain(k({ key: 'not needed', state: 'no key needed' })), { txt: 'no key needed', cls: '', btn: '' });
   assert.deepEqual(plain(k({ key: 'env', env: 'X_KEY' })), { txt: '✓ env X_KEY', cls: 'ok', btn: 'out', env: true });
   assert.equal(k({ key: 'stored' }).txt, '✓ stored'); assert.equal(k({ key: 'signed in' }).txt, '✓ signed in');
-});
-
-test('the Run settings: the command line says what a restart would start, the stepper is clamped to 0 or 8 and up, and to the ceiling', () => {
-  const { SL } = setup(), S = SL.toolkit.settings, M = session().meta;
-  M.swarm = 8; M.verify = 'go test {dirs}'; M.budget = 5; M.commit = true; M.trustProject = false;
-  assert.equal(S.runLine(M, {}), "sleipnir chat --model a/m --mode default --swarm 8 --isolation worktree --verify 'go test {dirs}' --budget-usd 5 --commit");
-  assert.ok(S.runLine(Object.assign({}, M, { model: 'x/$(touch pwned)', verify: "go test $(id) 'a'" }), {}).startsWith("sleipnir chat --model 'x/$(touch pwned)' --mode default --swarm 8 --isolation worktree --verify 'go test $(id) '\\''a'\\'''"), 'every value is quoted for the shell');
-  assert.ok(S.runLine(Object.assign({}, M, { commit: false, mailman: false }), { mailman: true, commit: false }).endsWith('--mailman=false'), 'off against a default of on');
-  assert.deepEqual([S.clampWorkers('99', 10), S.clampWorkers('-3', 10), S.clampWorkers('x', 10), S.clampWorkers('9', 10), S.clampWorkers('99', 0)], [10, 0, 0, 9, 99]);
-  assert.deepEqual([S.clampWorkers('1', 0, 1), S.clampWorkers('7', 0, -1), S.clampWorkers('5', 0)], [8, 0, 8], 'a team has at least 8 workers: counting up from 0 gives 8, down from 8 gives 0');
-  assert.equal(S.teamWord(0), 'single agent'); assert.equal(S.teamWord(1), 'manager + 1 worker'); assert.equal(S.teamWord(10), 'manager + 10 workers'); assert.equal(S.teamWord(32), 'manager + 32 workers');
 });
 
 test('the trust ledger gets the project of the tab when nobody said yes to it; a warning splits at its position', () => {
@@ -83,9 +76,9 @@ test('the trust ledger gets the project of the tab when nobody said yes to it; a
 });
 
 test('every page shows hostile text of the server as text', () => {
-  const { SL } = setup(), X = SL.D.extra, G = SL.G, D = SL.D, S = session({ name: EVIL });
-  S.meta.model = EVIL; S.meta.verify = EVIL; S.meta.rules = [{ effect: 'allow', rule: EVIL, origin: EVIL, file: EVIL, note: EVIL }]; S.meta.roleModels = { backend: EVIL }; S.roster[1].model = EVIL; S.roster[0].id = EVIL; S.meta.cwd = EVIL;
-  D.modelsNote = EVIL; D.models = [{ ref: EVIL, ctx: 1000, in: 1, out: 2, tools: true, reasoning: true }]; D.modelErrors = [EVIL]; D.roleOrder = ['backend', EVIL]; D.roles[EVIL] = { code: 'x' + EVIL }; D.efforts = ['default', EVIL];
+  const { SL } = page({ modules: WITH_SHEETS }), X = SL.D.extra, G = SL.G, D = SL.D, S = session({ name: EVIL });
+  S.meta.model = EVIL; S.meta.rules = [{ effect: 'allow', rule: EVIL, origin: EVIL, file: EVIL, note: EVIL }]; S.meta.roleModels = { judge: EVIL }; S.roster[1].model = EVIL; S.roster[1].name = EVIL; S.meta.cwd = EVIL;
+  D.modelsNote = EVIL; D.models = [{ ref: EVIL, ctx: 1000, in: 1, out: 2, tools: true, reasoning: true }]; D.modelErrors = [EVIL]; D.serviceOrder = ['judge', EVIL]; D.efforts = ['default', EVIL];
   X.permissions = { modes: [{ id: EVIL, danger: false, text: EVIL }, { id: 'yolo' + EVIL, danger: true, text: EVIL }], order: [EVIL], managerWrites: { text: EVIL, note: EVIL }, testsPreset: { summary: EVIL, rules: [EVIL] }, rules: { allow: [{ rule: EVIL, origin: EVIL, file: EVIL, note: EVIL }], deny: [], ask: [] } };
   X.trust = { project: { dir: EVIL, state: 'changed: ' + EVIL, savedDay: EVIL, digest: EVIL, unlocks: EVIL }, files: [{ path: EVIL, kind: EVIL, bytes: EVIL, hash: EVIL }], covers: EVIL, ledger: [], question: { options: [EVIL] } };
   G.trustDirs = [{ dir: EVIL, files: EVIL, state: 'changed since your yes: ' + EVIL }];
@@ -96,7 +89,8 @@ test('every page shows hostile text of the server as text', () => {
   X.commands = [{ name: EVIL, description: EVIL, argumentHint: EVIL, source: EVIL }]; X.hooks = { events: [EVIL], configured: [{ event: EVIL, matcher: EVIL, command: EVIL, timeout: EVIL, origin: EVIL, purpose: EVIL }] };
   G.providers = [{ id: EVIL, name: EVIL, base: EVIL, key: 'env', env: EVIL, state: EVIL, keyWhere: EVIL, dialect: EVIL, usedBy: EVIL, who: EVIL, recommended: true }, { id: EVIL + '2', name: 'n', base: 'b', key: 'none', state: 'no key' }]; X.providerNote = EVIL;
   X.config = { layers: [{ kind: EVIL, source: EVIL, state: EVIL, trusted: EVIL }], precedence: EVIL, effective: [{ key: EVIL, value: EVIL, layer: EVIL, file: EVIL, note: EVIL, below: { [EVIL]: EVIL } }], issues: [{ file: EVIL, line: 3, path: EVIL, message: EVIL, severity: EVIL }], risks: [{ file: EVIL, message: EVIL }], valid: EVIL, ok: false };
-  SL.live.hello = { server: { addr: EVIL }, defaults: { maxWorkers: 10, swarm: EVIL }, ui: {} }; SL.live.addr = EVIL;
+  SL.live.hello = { server: { addr: EVIL }, defaults: {}, ui: {} };
+  D.agents = { saved: { models: [{ model: EVIL, work: [EVIL], command: EVIL, args: [EVIL] }, { model: 'acp:' + EVIL, command: EVIL, args: [EVIL] }], maxDepth: 2 }, session: { models: [{ model: EVIL, work: ['code'] }] }, defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['code', EVIL], file: EVIL, sources: { [EVIL]: EVIL }, ignored: [EVIL], note: EVIL }; SL.live.addr = EVIL;
   SL.settings.title = EVIL;
   const ST = SL.toolkit.settings.newState({ page: 'models' }); ST.models.q = EVIL; ST.cfg.q = EVIL; ST.perm.arg = EVIL; ST.perm.res = { d: EVIL, why: EVIL, cls: EVIL }; ST.perm.danger = EVIL;
   const seen = [], T = SL.toolkit.settings;
@@ -106,7 +100,7 @@ test('every page shows hostile text of the server as text', () => {
     assert.deepEqual(plain(scriptAttrs(html)), [], 'the ' + name + ' ' + what + ' has an attribute that runs script');
     if (html.includes('&lt;img')) seen.push(what + ':' + name);
   });
-  ['models', 'run', 'permissions', 'providers', 'skills', 'config'].forEach(n => assert.ok(seen.includes('page:' + n), 'the hostile text reaches the ' + n + ' page, as text'));
+  ['models', 'agents', 'permissions', 'providers', 'skills', 'config'].forEach(n => assert.ok(seen.includes('page:' + n), 'the hostile text reaches the ' + n + ' page, as text'));
   ['roles', 'trust', 'mcp'].forEach(n => assert.ok(seen.includes('part:' + n), 'the hostile text reaches the ' + n + ' part, as text'));
 });
 
@@ -167,65 +161,43 @@ test('a hostile project path and a hostile unread entry of the ledger are text o
 
 test('model changes wait to be applied together: only the ones that differ from what runs now, in the order of the roles', () => {
   const { SL } = setup(), S = session(), pend = SL.toolkit.settings.pendingModels;
-  assert.deepEqual(plain(pend(S, { backend: 'a/big', manager: 'a/m' })), [['backend', 'a/big']], 'the manager already runs on a/m');
-  assert.deepEqual(plain(pend(S, { backend: 'a/big', manager: 'a/cheap' })), [['manager', 'a/cheap'], ['backend', 'a/big']]);
-  assert.deepEqual(plain(pend(S, { backend: 'a/w' })), [], 'the worker model a role runs on without an entry of its own');
+  assert.deepEqual(plain(pend(S, { judge: 'a/big', default: 'a/m' })), [['judge', 'a/big']], 'the session already runs on a/m');
+  assert.deepEqual(plain(pend(S, { judge: 'a/big', default: 'a/cheap' })), [['default', 'a/cheap'], ['judge', 'a/big']]);
+  assert.deepEqual(plain(pend(S, { judge: '' })), []);
   assert.deepEqual(plain(pend(S, null)), []);
+  assert.deepEqual(plain(SL.toolkit.settings.targetsOf().map(t => t[0])), ['default', 'compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'], 'the session\'s model and the six service roles');
 });
 
-test('eight pages with plain names; every id of the eleven pages before still opens the page that has its cards', () => {
-  const { SL } = page({ modules: ['83b-ui-dash.js', '91-views-b.js', '98-ui-settings.js'] }), T = SL.toolkit.settings;
-  assert.deepEqual(plain(T.PAGES.map(p => p[1])), ['Models & roles', 'Team & run', 'Budget', 'Permissions & trust', 'Connections', 'Skills & extensions', 'Configuration', 'Appearance']);
-  const opens = { models: 'models', roles: 'models', run: 'run', budget: 'budget', permissions: 'permissions', trust: 'permissions', providers: 'providers', mcp: 'providers', skills: 'skills', config: 'config', look: 'look' };
+test('nine pages with plain names, grouped by scope; every id of the pages before still opens the page that has its sections', () => {
+  const { SL } = page({ modules: ['83-ui-page.js'].concat(WITH_SHEETS) }), T = SL.toolkit.settings;
+  assert.deepEqual(plain(T.PAGES.map(p => p[1])), ['Models', 'Budget', 'Permissions & trust', 'Defaults', 'Agents', 'Connections', 'Skills & extensions', 'Configuration', 'Appearance']);
+  assert.deepEqual(plain(T.PAGES.map(p => p[2])), ['session', 'session', 'session', 'shared', 'shared', 'shared', 'shared', 'shared', 'browser'], 'the pages of one scope stand together');
+  const opens = { models: 'models', roles: 'models', agents: 'agents', run: 'agents', budget: 'budget', permissions: 'permissions', trust: 'permissions', providers: 'providers', mcp: 'providers', skills: 'skills', config: 'config', look: 'look' };
   for (const [old, now] of Object.entries(opens)) assert.equal(T.pageOf(old), now, 'ui.settingsPage(\'' + old + '\') opens ' + now);
   for (const p of T.PAGES) {
     assert.ok(p[3].length > 20 && /\.$/.test(p[3]), p[0] + ': one sentence of what the page is for');
     assert.ok(p[5].length <= 28, p[0] + ': the few words under its name in the list fit');
-    assert.ok(SL.dash.PAGES['settings.' + p[0]], p[0] + ' is a page of cards');
+    assert.ok(SL.pages.PAGES['settings.' + p[0]], p[0] + ' is a page of sections');
   }
-  assert.equal(SL.dash.BY_ID['settings.trust.dirs'].page, 'settings.permissions', 'a card keeps its id on the page it joined');
-  /* each page draws exactly the cards its page of cards has */
+  assert.equal(SL.pages.BY_ID['settings.trust.dirs'].page, 'settings.permissions', 'a section keeps its id on the page it joined');
+  /* each page draws exactly the sections of its page */
   const S = session(), ST = T.newState({ page: 'models' });
-  SL.D.extra.permissions = { modes: [], order: ['deny'], managerWrites: { text: 't', note: 'n' }, testsPreset: { summary: '', rules: [] }, rules: { allow: [], deny: [], ask: [] } };
+  SL.D.extra.permissions = { modes: [], order: ['deny'], testsPreset: { summary: '', rules: [] }, rules: { allow: [], deny: [], ask: [] } };
+  SL.D.agents = { saved: { models: [] }, session: { models: [] }, defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['plan', 'code', 'test', 'review', 'research', 'docs'], file: '~/.sleipnir/config.json', sources: {} };
   for (const p of T.PAGES) {
     const html = T.pages[p[0]](Object.assign(S, { wm: { order: [], ag: {} } }), ST), slots = [...html.matchAll(/<section class="panel[^"]*" data-slot="([^"]+)"/g)].map(m => m[1]);
-    assert.deepEqual(plain(slots), plain(SL.dash.PAGES['settings.' + p[0]].cards), p[0] + ': one section for each of its cards, in order');
+    assert.deepEqual(plain(slots), plain(SL.pages.PAGES['settings.' + p[0]].cards), p[0] + ': one section for each of its sections, in order');
   }
 });
 
-test('the stored layout of a page that was merged is carried over under the page it joined, and the old page is dropped', () => {
-  const { SL } = page({ modules: ['83b-ui-dash.js'] }), D = SL.dash;
-  const doc = { version: D.VERSION, pages: {
-    'settings.roles': [{ id: 'settings.roles.effort', x: 0, y: 0, w: 6, h: 4 }, { id: 'settings.roles.roles', x: 6, y: 0, w: 6, h: 8, hidden: true }, { id: 'gov', x: 0, y: 4, w: 4, h: 3 }],
-    'settings.mcp': [{ id: 'settings.mcp.servers', x: 0, y: 0, w: 12, h: 8 }],
-    'settings.providers': [{ id: 'settings.providers.providers', x: 0, y: 0, w: 8, h: 5 }],
-  } };
-  const d = D.normalizeDoc(JSON.parse(JSON.stringify(doc)));
-  assert.equal(d.pages['settings.roles'], undefined); assert.equal(d.pages['settings.mcp'], undefined);
-  const m = d.pages['settings.models'], at = (L, id) => L.find(c => c.id === id);
-  assert.deepEqual(plain(at(m, 'settings.models.catalogue')), { id: 'settings.models.catalogue', x: 0, y: 0, w: 12, h: 14 }, 'the page it joined keeps its default when nothing was stored for it');
-  assert.deepEqual(plain(at(m, 'settings.roles.effort')), { id: 'settings.roles.effort', x: 0, y: 14, w: 6, h: 4 }, 'under it, where it was');
-  assert.equal(at(m, 'settings.roles.roles').hidden, true, 'a hidden card stays hidden');
-  assert.ok(at(m, 'gov'), 'a card of another page added to the old page comes along');
-  const c = d.pages['settings.providers'];
-  assert.deepEqual(plain(at(c, 'settings.providers.providers')), { id: 'settings.providers.providers', x: 0, y: 0, w: 8, h: 5 }, 'what was stored for the page it joined stays');
-  assert.deepEqual(plain(at(c, 'settings.mcp.servers')), { id: 'settings.mcp.servers', x: 0, y: 5, w: 12, h: 8 });
-  const s = new Map([[D.KEY, JSON.stringify(doc)]]), store = { getItem: k => (s.has(k) ? s.get(k) : null), setItem: (k, v) => s.set(k, v), removeItem: k => s.delete(k) };
-  assert.ok(D.load(store, 'settings.permissions').some(x => x.id === 'settings.trust.dirs'), 'the merged page shows the cards of both');
-  assert.deepEqual(plain(D.load(store, 'settings.models').filter(x => x.id.startsWith('settings.roles')).map(x => x.y)), [14, 14], 'read from the browser\'s copy, it is migrated');
-});
-
-test('a switch of Team & run that is also a plugin says so and leads to the Plugins page; every flag is secondary text under a plain label', () => {
-  const { SL } = setup(), T = SL.toolkit.settings, S = session({ meta: Object.assign(session().meta, { mailman: true, managerApproves: false }) });
-  SL.plugins = { find: id => ({ mailman: { id, title: 'Mailman', enabled: false }, 'auto-docs': { id, title: 'Docs on autopilot', enabled: true } })[id] || null };
-  const html = T.parts.run(S, T.newState({ page: 'run' }));
-  for (const fl of ['--commit', '--mailman', '--auto-docs', '--manager-approves', '--no-mcp', '--trust-project', '--isolation', '--verify', '--swarm N']) assert.ok(html.includes('<span class="setflag mono">' + fl + '</span>'), fl + ' is secondary text');
-  for (const l of ['Commit each merged task', 'Mailman', 'Docs on autopilot', 'Manager approves', 'Start without tool servers', 'Use this project’s own files', 'Separate checkouts', 'Check before merging']) assert.ok(html.includes('>' + l + '</label>'), l + ' is a label');
-  for (const id of ['mailman', 'auto-docs', 'manager-approves', 'push-progress']) assert.match(html, new RegExp('data-do="open-plugins" data-plg="' + id + '"'), id + ' leads to the Plugins page');
-  assert.match(html, /the <b>Mailman<\/b> plugin, off by default/); assert.match(html, /the <b>Docs on autopilot<\/b> plugin, on by default/);
-  assert.ok(!/data-flag="pushProgress"/.test(html), 'push progress has no second switch here: it is the plugin\'s');
-  assert.match(html, /data-flag="mailman" checked/); assert.ok(!/data-flag="managerApproves" checked/.test(html));
-  assert.match(T.parts.skills(S, T.newState({ page: 'skills' })), /data-plg="builtin-skills"/, 'the built-in skills say they are a plugin');
+test('a tool server that is not running shows why, as /mcp does in the terminal, whether it failed or keeps trying', () => {
+  const { SL } = page({ modules: WITH_SHEETS }), X = SL.D.extra, G = SL.G, T = SL.toolkit.settings;
+  G.mcp = [{ name: 'stuck', origin: 'user config', transport: 'stdio', state: 'restarting', tools: [] }, { name: 'gone', origin: 'user config', transport: 'stdio', state: 'failed', tools: [] }, { name: 'ok', origin: 'user config', transport: 'stdio', state: 'running', tools: ['echo'] }];
+  X.mcp = { servers: [{ name: 'stuck', error: 'initialize: no response within 4s' }, { name: 'gone', error: 'exec: not found' }, { name: 'ok', error: 'an old error' }] };
+  const html = T.parts.mcp(session(), T.newState({ page: 'connections' }));
+  assert.match(html, /<div class="mcpn warm mono">initialize: no response within 4s<\/div>/, 'a server that keeps trying says why it has not started');
+  assert.match(html, /<div class="mcpn err mono">exec: not found<\/div>/, 'a server that failed says why');
+  assert.doesNotMatch(html, /an old error/, 'a running server shows no error');
 });
 
 test('an empty list says what will appear there and what puts it there', () => {
@@ -243,40 +215,3 @@ test('an empty list says what will appear there and what puts it there', () => {
   SL.D.models = []; assert.match(text(T.parts.models(S, ST)), /The catalogue is empty: the models of every provider you are signed in to appear here/);
 });
 
-test('the team of a running session matches its agents to the catalogue: the roster names a model without its provider', () => {
-  const { SL } = setup(), T = SL.toolkit.settings;
-  SL.D.models = [{ ref: 'gw/a/cheap', ctx: 8000, in: 0.1, out: 0.4, tools: true }, { ref: 'gw/a/big', ctx: 8000, in: 1, out: 2, tools: true }, { ref: 'x/dup', ctx: 1 }, { ref: 'y/dup', ctx: 1 }];
-  SL.D.roleModels = { mailman: 'gw/a/cheap' }; SL.D.roleOrder = ['backend', 'tester'];
-  const S = session({ id: 'team2', roster: [{ id: 'mgr', role: 'manager', model: 'a/big' }, { id: 'be-1', role: 'backend', model: 'a/cheap' }],
-    meta: Object.assign(session().meta, { model: 'gw/a/big', mailman: true, team: [{ role: 'backend', model: 'gw/a/cheap' }, { role: 'tester' }] }) });
-  assert.equal(T.refOf('a/cheap'), 'gw/a/cheap'); assert.equal(T.refOf('gw/a/big'), 'gw/a/big', 'a ref stays'); assert.equal(T.refOf('dup'), 'dup', 'two refs end with it: kept');
-  assert.equal(T.slotNow(S, 'backend', 0), 'gw/a/cheap', 'the agent\'s model as the catalogue names it');
-  T.stageSlot(S, 'backend', 0, 'gw/a/cheap'); assert.equal(T.teamChanges(S).length, 0, 'choosing what the agent runs on is no change');
-  assert.match(T.parts.models(S, T.newState({ page: 'models' })), /gw\/a\/cheap<\/td>(?:(?!<\/tr>).)*be-1/s, 'the catalogue says be-1 runs on it');
-  assert.match(T.parts.roles(S, T.newState({ page: 'models' })), /runs on <span class="mono">gw\/a\/cheap<\/span>/, 'the mailman row names its model');
-  delete T.tdrafts[S.id];
-});
-
-test('the team of a running session: each agent under its role with the model it runs on, a change per slot or per role, and what Apply sends', () => {
-  const { SL } = setup(), T = SL.toolkit.settings;
-  SL.D.models = MODELS; SL.D.roleModels = {}; SL.D.roleOrder = ['scout', 'backend', 'tester'];
-  const S = session({ id: 'team1', roster: [{ id: 'mgr', role: 'manager', model: 'a/m' }, { id: 'be-10', role: 'backend', model: 'a/big' }, { id: 'be-2', role: 'backend', model: 'a/cheap' }, { id: 'sc-1', role: 'scout', model: 'a/m' }],
-    meta: Object.assign(session().meta, { team: [{ role: 'scout' }, { role: 'backend', model: 'a/cheap' }, { role: 'backend', model: 'a/big' }, { role: 'backend' }, { role: 'tester' }] }) });
-  assert.deepEqual(plain(T.agentsOf(S, 'backend').map(a => a.id)), ['be-2', 'be-10'], 'agents take the slots of their role in the order of their numbers');
-  assert.deepEqual(plain([0, 1, 2].map(k => T.slotNow(S, 'backend', k))), ['a/cheap', 'a/big', 'a/m'], 'a slot runs on its agent\'s model, else its own, else the role\'s');
-  assert.equal(T.teamChanges(S).length, 0);
-  T.stageSlot(S, 'backend', 1, 'b/fav');
-  assert.deepEqual(plain(T.teamChanges(S)), [{ role: 'backend', k: 1, id: 'be-10', from: 'a/big', to: 'b/fav' }]);
-  T.stageSlot(S, 'backend', 1, 'a/big');
-  assert.equal(T.teamChanges(S).length, 0, 'choosing what a slot runs on now takes the change back');
-  assert.equal(T.stepRole(S, 'backend', -1), '', 'an open slot can go');
-  assert.match(T.stepRole(S, 'backend', -1), /2 agents at work/, 'a slot held by an agent at work stays');
-  T.stepRole(S, 'tester', 1); T.stageSlot(S, 'scout', -1, 'b/fav');
-  assert.deepEqual(plain(T.teamChanges(S).map(c => c.role + (c.k == null ? ' ' + c.from + '→' + c.to : ' #' + c.k + ' ' + c.to))), ['scout #0 b/fav', 'backend 3→2', 'tester 1→2']);
-  assert.deepEqual(plain(T.teamSent(S)), [{ role: 'scout', model: 'b/fav' }, { role: 'backend', model: 'a/cheap' }, { role: 'backend', model: 'a/big' }, { role: 'tester', model: '' }, { role: 'tester', model: '' }], 'the kept slots keep their own models, new slots take the role\'s');
-  const html = T.parts.roles(S, T.newState({ page: 'models' }));
-  assert.match(html, /data-tslot="backend" data-ti="1"/); assert.match(html, />be-10</); assert.match(html, /3 changes<\/b> to apply/);
-  assert.ok(T.targetsOf(S).some(t => t[0] === 'backend#1' && /be-10/.test(t[1])), 'the catalogue can choose for one agent');
-  T.stageTarget(S, 'backend#0', 'b/fav'); assert.equal(T.targetModel(S, 'backend#0').shown, 'b/fav'); assert.equal(T.targetModel(S, 'backend').shown, '', 'a role whose slots differ shows no one model');
-  delete T.tdrafts[S.id];
-});

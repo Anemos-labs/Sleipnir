@@ -4,13 +4,17 @@ package main
 // scratch directory, so that the whole harness runs end to end with a model that does the same thing every time. It reproduces the
 // sessions of the reference page (internal/web/uidev/mock) closely enough for the parity screenshots and the end-to-end tests:
 //
-//	shop    a manager and eight workers under a standing goal with a plan: three scouts survey, two backends, a frontend, a tester
-//	        and a reviewer build in worktrees of their own and merge through the verifying queue; the frontend asks to run
-//	        `npm install --save-dev vitest` (a question); the cart's backend meets a provider cache outage (a cache break); workers
-//	        mail each other.
-//	orders  a single agent in accept-edits mode: one turn that edits two files and runs the tests.
-//	docs    two documentation workers whose questions nobody answers in time (an ask timeout): a refused command.
-//	crew    a team of 32 workers, four of each role, two of each role on another model (web_fixture_crew.go).
+//	shop    the main agent under a standing goal with a plan: three read-only scouts survey, then the catalogue, the cart, the
+//	        web handlers and the smoke tests are built by children in worktrees of their own, merged into the project as each
+//	        finishes, and a read-only reviewer checks the result; the web child asks to run `npm install --save-dev vitest` (a
+//	        question); the cart child meets a provider cache outage (a cache break).
+//	orders  the main agent alone in accept-edits mode: one turn that edits two files and runs the tests.
+//	docs    two documentation children whose questions nobody answers in time (an ask timeout): a refused command.
+//	fanout  the main agent starts twelve children, two of which start three of their own: the agents views at scale.
+//	outage  the main agent alone, whose provider answers 503 for about two minutes and then works.
+//	browser the main agent opens the project's dev server (a page this process serves on 127.0.0.1) in the session's browser,
+//	        looks at it at desktop and phone sizes and reads it: the Browser tab of the side panel shows the page. It needs a
+//	        Chrome or Chromium (tools.browser_path, SLEIPNIR_TOOLS_BROWSER_PATH, or one in the usual places).
 //	all     shop, orders and docs as tabs.
 //
 // Nothing reaches the network: the provider is a loopback server of this process, and the `npm` the frontend runs is a script of
@@ -40,7 +44,7 @@ import (
 )
 
 // fixtureNames are the fixtures --fixture takes.
-var fixtureNames = []string{"shop", "orders", "docs", "crew", "all"}
+var fixtureNames = []string{"shop", "orders", "docs", "fanout", "outage", "browser", "all"}
 
 // fixtureAllowed refuses a fixture outside a scratch state directory, an unknown name, or an address that is not loopback.
 func fixtureAllowed(name, addr string) error {
@@ -119,8 +123,12 @@ func newWebFixture(ctx context.Context, name string) (*webFixture, error) {
 			sc, err = fx.orders()
 		case "docs":
 			sc, err = fx.docs()
-		case "crew":
-			sc, err = fx.crew()
+		case "fanout":
+			sc, err = fx.fanout()
+		case "outage":
+			sc, err = fx.outage()
+		case "browser":
+			sc, err = fx.browser()
 		}
 		if err != nil {
 			fx.close()
@@ -222,17 +230,41 @@ func fixtureCall(id, name string, args any) mock.ToolCall {
 	return mock.ToolCall{ID: id, Name: name, Args: string(b)}
 }
 
-// fixtureWho reads which agent asks, as its prompt names it ("you: be-1 (backend)").
-var fixtureWho = regexp.MustCompile(`you: (\S+) \((\w+)\)`)
+// fixtureChild reads which child agent asks, as its assignment names it ("You are web-1, started by main ...").
+var fixtureChild = regexp.MustCompile(`You are ([a-z0-9][a-z0-9-]*), started by `)
 
-// whoIs is the agent and role of a call ("" for the single agent).
-func whoIs(c *mock.Call) (id, role string) {
-	for i := len(c.Messages) - 1; i >= 0; i-- {
-		if m := fixtureWho.FindStringSubmatch(c.Messages[i].Content); m != nil {
-			return m[1], m[2]
+// whoIs is the child agent a call is from, "" for the main agent.
+func whoIs(c *mock.Call) string {
+	if m := fixtureChild.FindStringSubmatch(c.System); m != nil {
+		return m[1]
+	}
+	for _, msg := range c.Messages {
+		if m := fixtureChild.FindStringSubmatch(msg.Content); m != nil {
+			return m[1]
 		}
 	}
-	return "", ""
+	return ""
+}
+
+// fixtureSpawn is a call of the agent tool that starts a child.
+func fixtureSpawn(id, name, work, prompt string) mock.ToolCall {
+	// A scripted child is told apart by its first message, so it starts fresh: a forked one would begin with its parent's.
+	return fixtureCall(id, "agent", map[string]any{"action": "spawn", "name": name, "work": work, "prompt": prompt, "context": "fresh"})
+}
+
+// fixtureWait is a call of the agent tool that waits for every child of the caller.
+func fixtureWait(id string) mock.ToolCall {
+	return fixtureCall(id, "agent", map[string]any{"action": "wait", "timeout_sec": 600})
+}
+
+// stillWaiting reports whether the newest tool result of a call is a wait that ran out before the children were done: the
+// script then waits again rather than counting a step.
+func stillWaiting(c *mock.Call) bool {
+	if len(c.Messages) == 0 {
+		return false
+	}
+	m := c.Messages[len(c.Messages)-1]
+	return m.Role == "tool" && strings.Contains(m.Content, "Stopped waiting after")
 }
 
 // isJudge reports whether a call is the standing goal's judge.
@@ -245,9 +277,8 @@ func isCompactor(c *mock.Call) bool { return strings.Contains(c.LastUser(), "<co
 
 // steps counts the requests of each agent of a script.
 type steps struct {
-	mu    sync.Mutex
-	n     map[string]int
-	marks map[string]bool
+	mu sync.Mutex
+	n  map[string]int
 }
 
 // next returns the agent's step and counts it.
@@ -255,48 +286,11 @@ func (s *steps) next(id string) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.n == nil {
-		s.n, s.marks = map[string]int{}, map[string]bool{}
+		s.n = map[string]int{}
 	}
 	n := s.n[id]
 	s.n[id]++
 	return n
-}
-
-// again makes the agent's next request the same step.
-func (s *steps) again(id string) {
-	s.mu.Lock()
-	s.n[id]--
-	s.mu.Unlock()
-}
-
-// mark records a milestone; marked reads it.
-func (s *steps) mark(name string) {
-	s.mu.Lock()
-	if s.marks == nil {
-		s.n, s.marks = map[string]int{}, map[string]bool{}
-	}
-	s.marks[name] = true
-	s.mu.Unlock()
-}
-
-// marked reports whether a milestone was recorded.
-func (s *steps) marked(name string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.marks[name]
-}
-
-// begun reports whether an agent has made a request.
-func (s *steps) begun(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.n[id] > 0
-}
-
-// waitReply is a short wait in tool time: the agent's next request is the same step again.
-func (s *steps) waitReply(id, why string) mock.Reply {
-	s.again(id)
-	return mock.Reply{Text: why, ToolCalls: []mock.ToolCall{fixtureCall(fmt.Sprintf("w%d", time.Now().UnixNano()%100000), "bash", map[string]any{"command": "sleep 1"})}}
 }
 
 // judgeDone is the judge's verdict once the work is done.
@@ -335,19 +329,19 @@ func (fx *webFixture) shop() (fixtureScenario, error) {
 	base := fx.serve(project, sc.respond, &sc.srv)
 	return fixtureScenario{
 		name: "shop", project: project, base: base,
-		args: []string{"--cwd", project, "--swarm", "8", "--mode", "accept-edits", "--isolation", "worktree", "--verify", "sh verify.sh",
+		args: []string{"--cwd", project, "--mode", "accept-edits",
 			"--allow", "Bash(sh verify.sh)", "--allow", "Bash(sh checks.sh)", "--allow", "Bash(sleep:*)"},
 		goal: "Build the shop: a catalogue with paging, a cart that totals in whole cents, the web handlers for both, and smoke tests",
 	}, nil
 }
 
-// shopFixture is the model of the shop team.
+// shopFixture is the model of the shop session.
 type shopFixture struct {
 	steps
 	srv *mock.Server
 }
 
-// respond is the model of every agent of the shop team, and its judge.
+// respond is the model of every agent of the shop session, and its judge.
 func (f *shopFixture) respond(c *mock.Call) mock.Reply {
 	switch {
 	case isJudge(c):
@@ -355,35 +349,31 @@ func (f *shopFixture) respond(c *mock.Call) mock.Reply {
 	case isCompactor(c):
 		return mock.Reply{Text: `{"keep_from":"t1","spine":[],"mask":[],"notes":[],"promote":[]}`}
 	}
-	id, role := whoIs(c)
-	if id == "" {
-		return mock.Reply{Text: "nothing to do"}
+	id := whoIs(c)
+	if stillWaiting(c) {
+		return mock.Reply{Text: "Waiting for the rest.", ToolCalls: []mock.ToolCall{fixtureWait(fmt.Sprintf("again%d", f.next(id+"/again")))}}
 	}
-	if r, ok := mock.Rewait(c); ok && role == "manager" {
-		return r
-	}
-	n := f.next(id)
-	switch role {
-	case "manager":
-		return f.manager(n)
-	case "scout":
+	n := f.next(firstNonEmpty(id, session.RootAgent))
+	switch {
+	case id == "":
+		return f.main(n)
+	case strings.HasPrefix(id, "scout-"):
 		return f.scout(id, n)
-	case "backend":
-		if id == "be-1" {
-			return f.catalogue(id, n)
-		}
-		return f.cart(id, n)
-	case "frontend":
-		return f.web(id, n)
-	case "tester":
-		return f.tester(id, n)
-	case "reviewer":
-		return f.reviewer(id, n)
+	case strings.HasPrefix(id, "catalogue-"):
+		return f.catalogue(n)
+	case strings.HasPrefix(id, "cart-"):
+		return f.cart(n)
+	case strings.HasPrefix(id, "web-"):
+		return f.web(n)
+	case strings.HasPrefix(id, "smoke-"):
+		return f.tester(n)
+	case strings.HasPrefix(id, "review-"):
+		return f.reviewer(n)
 	}
 	return mock.Reply{Text: "nothing to do"}
 }
 
-// shopPlan is the plan of the shop goal, with the state of each step at the manager's step n.
+// shopPlan is the plan of the shop goal, with the state of each step at the main agent's step n.
 func shopPlan(n int) mock.ToolCall {
 	steps := []string{"Survey the API, the data and the design rules", "Catalogue endpoint with cursor paging", "Cart with a total in whole cents",
 		"Web handlers for the catalogue and the cart", "Smoke tests", "Review the merged result against AGENTS.md"}
@@ -401,96 +391,60 @@ func shopPlan(n int) mock.ToolCall {
 	return fixtureCall(fmt.Sprintf("p%d", n), "plan", map[string]any{"items": items})
 }
 
-// manager plans, hands the surveys out, then the building, and accepts what is merged.
-func (f *shopFixture) manager(n int) mock.Reply {
+// main plans, has three scouts survey, has four children build and a reviewer check, and reports.
+func (f *shopFixture) main(n int) mock.Reply {
 	switch n {
 	case 0:
-		calls := []mock.ToolCall{shopPlan(0)}
-		titles := []string{"Survey the API (docs/api.md)", "Survey the data (data/items.json)", "Survey the design rules (docs/design.md)"}
-		for i, t := range titles {
-			calls = append(calls, fixtureCall(fmt.Sprintf("t%d", i+1), "task", map[string]any{"action": "create", "title": t, "role": "scout"}))
-		}
-		for i := range titles {
-			calls = append(calls, fixtureCall(fmt.Sprintf("s%d", i+1), "spawn", map[string]any{"role": "scout", "task": fmt.Sprintf("T%d", i+1)}))
-		}
-		calls = append(calls, fixtureCall("w1", "wait", map[string]any{"until": []string{"T1", "T2", "T3"}, "timeout_sec": 120}))
-		return mock.Reply{Text: "I'll have three scouts map the API, the data and the design rules first; the building waits for what they find.", ToolCalls: calls}
+		return mock.Reply{Text: "Three scouts map the API, the data and the design rules first; the building waits for what they find.", ToolCalls: []mock.ToolCall{
+			shopPlan(0),
+			fixtureSpawn("s1", "scout-api", "research", "Read docs/api.md and report the endpoints and their shapes."),
+			fixtureSpawn("s2", "scout-data", "research", "Read data/items.json and report the fields and units."),
+			fixtureSpawn("s3", "scout-design", "research", "Read docs/design.md and report the rules a change must keep."),
+			fixtureWait("w1")}}
 	case 1:
-		calls := []mock.ToolCall{shopPlan(1)}
-		for i := 1; i <= 3; i++ {
-			calls = append(calls, fixtureCall(fmt.Sprintf("a%d", i), "task", map[string]any{"action": "accept", "id": fmt.Sprintf("T%d", i)}))
-		}
-		ws := []struct {
-			title, role string
-			files       []string
-		}{
-			{"Catalogue: GET /items with cursor paging, and the one DefaultPort", "backend", []string{"shop/catalogue/**"}},
-			{"Cart: lines, and a total in whole cents", "backend", []string{"shop/cart/**"}},
-			{"Web: the handlers for the catalogue and the cart", "frontend", []string{"shop/web/**", "package.json"}},
-			{"Smoke tests: fill a cart and read the total", "tester", []string{"tests/**"}},
-			{"Review what was merged against AGENTS.md", "reviewer", nil},
-		}
-		for i, w := range ws {
-			args := map[string]any{"action": "create", "title": w.title, "role": w.role}
-			if w.files != nil {
-				args["files"] = w.files
-			}
-			calls = append(calls, fixtureCall(fmt.Sprintf("c%d", i+1), "task", args))
-		}
-		for i, w := range ws {
-			calls = append(calls, fixtureCall(fmt.Sprintf("sp%d", i+1), "spawn", map[string]any{"role": w.role, "task": fmt.Sprintf("T%d", 4+i)}))
-		}
-		calls = append(calls, fixtureCall("w2", "wait", map[string]any{"until": []string{"T4", "T5", "T6", "T7"}, "timeout_sec": 600}))
-		return mock.Reply{Text: "The surveys agree. Two backends, a frontend and a tester build in worktrees of their own; a reviewer joins them and waits for the merged result.", ToolCalls: calls}
+		return mock.Reply{Text: "The surveys agree. Four children build in worktrees of their own; each piece is merged as it finishes.", ToolCalls: []mock.ToolCall{
+			shopPlan(1),
+			fixtureSpawn("b1", "catalogue", "code", "Write shop/catalogue: GET /items with cursor paging, and the one DefaultPort. Run sh verify.sh."),
+			fixtureSpawn("b2", "cart", "code", "Write shop/cart: lines, and a total in whole cents. Run sh checks.sh and sh verify.sh."),
+			fixtureSpawn("b3", "web", "code", "Write shop/web: the handlers for the catalogue and the cart, as docs/api.md says. Run sh verify.sh."),
+			fixtureSpawn("b4", "smoke", "test", "Write tests/smoke.sh: fill a cart and read the total. Run sh verify.sh."),
+			fixtureWait("w2")}}
 	case 2:
-		f.mark("pieces merged")
-		calls := []mock.ToolCall{shopPlan(2)}
-		for i := 4; i <= 7; i++ {
-			calls = append(calls, fixtureCall(fmt.Sprintf("b%d", i), "task", map[string]any{"action": "accept", "id": fmt.Sprintf("T%d", i)}))
-		}
-		calls = append(calls, fixtureCall("w3", "wait", map[string]any{"until": []string{"T8"}, "timeout_sec": 300}))
-		return mock.Reply{Text: "The four pieces are merged and verified. The reviewer reads the result.", ToolCalls: calls}
+		return mock.Reply{Text: "The four pieces are merged. A reviewer reads the result against AGENTS.md.", ToolCalls: []mock.ToolCall{
+			shopPlan(2),
+			fixtureSpawn("r1", "review", "review", "Check the merged shop against AGENTS.md and run sh verify.sh; report what breaks a rule."),
+			fixtureWait("w3")}}
 	case 3:
-		return mock.Reply{Text: "Reviewed.", ToolCalls: []mock.ToolCall{shopPlan(3), fixtureCall("ar", "task", map[string]any{"action": "accept", "id": "T8"})}}
+		return mock.Reply{Text: "Reviewed.", ToolCalls: []mock.ToolCall{shopPlan(3)}}
 	}
 	return mock.Reply{Text: "Done: the catalogue pages by a stable cursor, the cart totals in whole cents, the web handlers serve both, and the smoke tests pass on the merged result."}
 }
 
-// scout reads its documents and reports.
+// scout reads its document and reports.
 func (f *shopFixture) scout(id string, n int) mock.Reply {
-	reads := map[string]string{"sc-1": "docs/api.md", "sc-2": "data/items.json", "sc-3": "docs/design.md"}
-	tasks := map[string]string{"sc-1": "T1", "sc-2": "T2", "sc-3": "T3"}
-	switch n {
-	case 0:
-		return mock.Reply{Text: "Reading what the survey is about.", ToolCalls: []mock.ToolCall{fixtureCall("r"+id, "read", map[string]any{"path": reads[id]})}}
-	case 1:
-		return mock.Reply{Text: "Reporting.", ToolCalls: []mock.ToolCall{fixtureCall("d"+id, "task", map[string]any{"action": "done", "id": tasks[id], "text": "read " + reads[id] + ": the rules are in it"})}}
+	read := map[string]string{"scout-api": "docs/api.md", "scout-data": "data/items.json", "scout-design": "docs/design.md"}[strings.TrimSuffix(id, "-1")]
+	if n == 0 {
+		return mock.Reply{Text: "Reading what the survey is about.", ToolCalls: []mock.ToolCall{fixtureCall("r0", "read", map[string]any{"path": read})}}
 	}
-	return mock.Reply{Text: "Done."}
+	return mock.Reply{Text: "Read " + read + ": the rules are in it, and nothing in it contradicts the others."}
 }
 
-// catalogue (be-1) tells the web what it serves and writes the catalogue.
-func (f *shopFixture) catalogue(id string, n int) mock.Reply {
+// catalogue writes the catalogue and runs the checks.
+func (f *shopFixture) catalogue(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "Reading the API and the items first.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "docs/api.md"}), fixtureCall("r2", "read", map[string]any{"path": "data/items.json"})}}
 	case 1:
-		if !f.begun("fe-1") {
-			return f.waitReply(id, "The web worker is not here yet.")
-		}
-		return mock.Reply{Text: "Telling the web what I serve, then the catalogue.", ToolCalls: []mock.ToolCall{
-			fixtureCall("m1", "mail", map[string]any{"to": "fe-1", "kind": "contract", "text": "catalogue: GET /items answers {items:[{id,name,price_cents}], next}; the port is catalogue.DefaultPort"}),
+		return mock.Reply{Text: "The catalogue, with the one DefaultPort.", ToolCalls: []mock.ToolCall{
 			fixtureCall("w1", "write", map[string]any{"path": "shop/catalogue/items.go", "content": "package catalogue\n\n// DefaultPort is the shop's one port.\nconst DefaultPort = 8080\n"})}}
 	case 2:
 		return mock.Reply{Text: "The checks.", ToolCalls: []mock.ToolCall{fixtureCall("v1", "bash", map[string]any{"command": "sh verify.sh"})}}
-	case 3:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": "T4", "text": "the catalogue with cursor paging and the one DefaultPort"})}}
 	}
-	return mock.Reply{Text: "The catalogue is merged."}
+	return mock.Reply{Text: "The catalogue: GET /items with cursor paging and the one DefaultPort in shop/catalogue/items.go; sh verify.sh passes."}
 }
 
-// cart (be-2) meets a cache outage of the provider: its next requests find nothing of the prefix they were promised.
-func (f *shopFixture) cart(id string, n int) mock.Reply {
+// cart meets a cache outage of the provider: its next requests find nothing of the prefix they were promised.
+func (f *shopFixture) cart(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The rules for totals first.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "docs/design.md"})}}
@@ -503,14 +457,12 @@ func (f *shopFixture) cart(id string, n int) mock.Reply {
 		return mock.Reply{Text: "The cart's checks.", ToolCalls: []mock.ToolCall{fixtureCall("c1", "bash", map[string]any{"command": "sh checks.sh"})}}
 	case 3:
 		return mock.Reply{Text: "And the shop's.", ToolCalls: []mock.ToolCall{fixtureCall("c2", "bash", map[string]any{"command": "sh verify.sh"})}}
-	case 4:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": "T5", "text": "the cart: lines and a total in whole cents"})}}
 	}
-	return mock.Reply{Text: "The cart is merged."}
+	return mock.Reply{Text: "The cart: lines and a total in whole cents in shop/cart/cart.go; sh checks.sh and sh verify.sh pass."}
 }
 
-// web (fe-1) asks to install a test runner: the question of the fixture.
-func (f *shopFixture) web(id string, n int) mock.Reply {
+// web asks to install a test runner: the question of the fixture.
+func (f *shopFixture) web(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The handlers follow the API document.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "docs/api.md"})}}
@@ -520,46 +472,33 @@ func (f *shopFixture) web(id string, n int) mock.Reply {
 		return mock.Reply{Text: "The handlers.", ToolCalls: []mock.ToolCall{fixtureCall("w1", "write", map[string]any{"path": "shop/web/handlers.go", "content": "package web\n\n// Routes lists the handlers of the shop.\nvar Routes = []string{\"/items\", \"/cart/lines\", \"/cart/total\"}\n"})}}
 	case 3:
 		return mock.Reply{Text: "The checks.", ToolCalls: []mock.ToolCall{fixtureCall("v1", "bash", map[string]any{"command": "sh verify.sh"})}}
-	case 4:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": "T6", "text": "the web handlers"})}}
 	}
-	return mock.Reply{Text: "The web handlers are merged."}
+	return mock.Reply{Text: "The web handlers in shop/web/handlers.go, with vitest installed for their tests; sh verify.sh passes."}
 }
 
-// tester (ts-1) asks the cart's author a question by mail and writes the smoke script.
-func (f *shopFixture) tester(id string, n int) mock.Reply {
+// tester writes the smoke script.
+func (f *shopFixture) tester(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The API first.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "docs/api.md"})}}
 	case 1:
-		if !f.begun("be-2") {
-			return f.waitReply(id, "The cart's author is not here yet.")
-		}
-		return mock.Reply{Text: "One question for the cart, and the script meanwhile.", ToolCalls: []mock.ToolCall{
-			fixtureCall("m1", "mail", map[string]any{"to": "be-2", "kind": "request", "text": "cart: for 3 at 333 cents, is the total 999? I assume one rounding at the end."}),
+		return mock.Reply{Text: "The smoke script; I assume one rounding at the end of a total, as docs/design.md says.", ToolCalls: []mock.ToolCall{
 			fixtureCall("w1", "write", map[string]any{"path": "tests/smoke.sh", "content": "#!/bin/sh\necho 'smoke: cart total 999'\n"})}}
 	case 2:
 		return mock.Reply{Text: "The checks.", ToolCalls: []mock.ToolCall{fixtureCall("v1", "bash", map[string]any{"command": "sh verify.sh"})}}
-	case 3:
-		return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": "T7", "text": "a smoke script"})}}
 	}
-	return mock.Reply{Text: "The smoke script is merged."}
+	return mock.Reply{Text: "A smoke script in tests/smoke.sh; it assumes one rounding at the end of a total. sh verify.sh passes."}
 }
 
-// reviewer (rv-1) waits for the merged result and checks it.
-func (f *shopFixture) reviewer(id string, n int) mock.Reply {
+// reviewer checks the merged result.
+func (f *shopFixture) reviewer(n int) mock.Reply {
 	switch n {
 	case 0:
 		return mock.Reply{Text: "The conventions I will hold them to.", ToolCalls: []mock.ToolCall{fixtureCall("r0", "read", map[string]any{"path": "AGENTS.md"})}}
 	case 1:
-		if !f.marked("pieces merged") {
-			return f.waitReply(id, "Nothing is merged yet; I wait for the writers.")
-		}
-		return mock.Reply{Text: "Everything is merged; the shop's checks.", ToolCalls: []mock.ToolCall{fixtureCall("v1", "bash", map[string]any{"command": "sh verify.sh"})}}
-	case 2:
-		return mock.Reply{Text: "Reporting.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": "T8", "text": "the conventions hold"})}}
+		return mock.Reply{Text: "The shop's checks on the merged result.", ToolCalls: []mock.ToolCall{fixtureCall("v1", "bash", map[string]any{"command": "sh verify.sh"})}}
 	}
-	return mock.Reply{Text: "Reviewed: the conventions hold."}
+	return mock.Reply{Text: "Reviewed: the conventions hold; sh verify.sh passes on the merged result."}
 }
 
 // ---- orders --------------------------------------------------------------------------------------------------------------------
@@ -599,13 +538,35 @@ func (fx *webFixture) orders() (fixtureScenario, error) {
 		return mock.Reply{Text: "Done: /orders pages by page and size, and the tests pass."}
 	}, nil)
 	return fixtureScenario{name: "orders-api", project: project, base: base,
-		args:    []string{"--cwd", project, "--swarm", "0", "--mode", "accept-edits", "--allow", "Bash(sh test.sh)"},
+		args:    []string{"--cwd", project, "--mode", "accept-edits", "--allow", "Bash(sh test.sh)"},
 		message: "add pagination to /orders"}, nil
+}
+
+// outage makes the scenario of a provider that goes away: the first request is answered, then every one fails for a while.
+func (fx *webFixture) outage() (fixtureScenario, error) {
+	project := filepath.Join(fx.dir, "outage")
+	if err := writeProject(project, map[string]string{"README.md": "# A project\n"}, true); err != nil {
+		return fixtureScenario{}, err
+	}
+	var st steps
+	base := fx.serve(project, func(c *mock.Call) mock.Reply {
+		if isJudge(c) {
+			return judgeDone
+		}
+		switch n := st.next("main"); {
+		case n == 0:
+			return mock.Reply{Text: "Reading the project first.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "README.md"})}}
+		case n <= 8:
+			return mock.Reply{Fault: &mock.Fault{Status: 503, Message: "the service is overloaded"}}
+		}
+		return mock.Reply{Text: "The provider is back, and the README is one heading: what should it say?"}
+	}, nil)
+	return fixtureScenario{name: "outage", project: project, base: base, args: []string{"--cwd", project}, message: "write the README"}, nil
 }
 
 // ---- docs ----------------------------------------------------------------------------------------------------------------------
 
-// docs makes the scenario of the documentation workers whose question nobody answers in time.
+// docs makes the scenario of the documentation children whose question nobody answers in time.
 func (fx *webFixture) docs() (fixtureScenario, error) {
 	project := filepath.Join(fx.dir, "docs-sweep")
 	files := map[string]string{"docs/index.md": "# Docs\n", "docs/usage.md": "# Usage\n"}
@@ -617,42 +578,122 @@ func (fx *webFixture) docs() (fixtureScenario, error) {
 		if isJudge(c) {
 			return judgeDone
 		}
-		id, role := whoIs(c)
-		if r, ok := mock.Rewait(c); ok && role == "manager" {
-			return r
+		id := whoIs(c)
+		if stillWaiting(c) {
+			return mock.Reply{Text: "Waiting for the rest.", ToolCalls: []mock.ToolCall{fixtureWait(fmt.Sprintf("again%d", st.next(id+"/again")))}}
 		}
-		n := st.next(id)
-		switch role {
-		case "manager":
-			switch n {
-			case 0:
-				calls := []mock.ToolCall{}
-				for i, p := range []string{"docs/index.md", "docs/usage.md"} {
-					calls = append(calls, fixtureCall(fmt.Sprintf("t%d", i+1), "task", map[string]any{"action": "create", "title": "Sweep " + p, "role": "docs", "files": []string{p}}))
-				}
-				calls = append(calls, fixtureCall("s1", "spawn", map[string]any{"role": "docs", "task": "T1"}), fixtureCall("s2", "spawn", map[string]any{"role": "docs", "task": "T2"}),
-					fixtureCall("w1", "wait", map[string]any{"until": []string{"T1", "T2"}, "timeout_sec": 300}))
-				return mock.Reply{Text: "Two docs workers sweep a page each.", ToolCalls: calls}
-			case 1:
-				return mock.Reply{Text: "Accepting.", ToolCalls: []mock.ToolCall{fixtureCall("a1", "task", map[string]any{"action": "accept", "id": "T1"}), fixtureCall("a2", "task", map[string]any{"action": "accept", "id": "T2"})}}
+		n := st.next(firstNonEmpty(id, session.RootAgent))
+		if id == "" {
+			if n == 0 {
+				return mock.Reply{Text: "Two children sweep a page each.", ToolCalls: []mock.ToolCall{
+					fixtureSpawn("s1", "index", "docs", "Sweep docs/index.md: fix its headings."),
+					fixtureSpawn("s2", "usage", "docs", "Sweep docs/usage.md: fix its headings."),
+					fixtureWait("w1")}}
 			}
 			return mock.Reply{Text: "The docs are swept; one lint run was refused because nobody could approve it."}
-		case "docs":
-			task := map[string]string{"dc-1": "T1", "dc-2": "T2"}[id]
-			switch n {
-			case 0:
-				return mock.Reply{Text: "Linting the docs first.", ToolCalls: []mock.ToolCall{fixtureCall("l1", "bash", map[string]any{"command": "npm run lint:md docs/"})}}
-			case 1:
-				return mock.Reply{Text: "The lint was refused; I fix the page by hand.", ToolCalls: []mock.ToolCall{fixtureCall("w1", "write", map[string]any{"path": map[string]string{"dc-1": "docs/index.md", "dc-2": "docs/usage.md"}[id], "content": "# Docs\n\nSwept.\n"})}}
-			case 2:
-				return mock.Reply{Text: "Done.", ToolCalls: []mock.ToolCall{fixtureCall("d1", "task", map[string]any{"action": "done", "id": task, "text": "swept"})}}
-			}
-			return mock.Reply{Text: "Swept."}
 		}
-		return mock.Reply{Text: "nothing to do"}
+		page := map[string]string{"index-1": "docs/index.md", "usage-1": "docs/usage.md"}[id]
+		switch n {
+		case 0:
+			return mock.Reply{Text: "Linting the docs first.", ToolCalls: []mock.ToolCall{fixtureCall("l1", "bash", map[string]any{"command": "npm run lint:md docs/"})}}
+		case 1:
+			return mock.Reply{Text: "The lint was refused; I fix the page by hand.", ToolCalls: []mock.ToolCall{fixtureCall("w1", "write", map[string]any{"path": page, "content": "# Docs\n\nSwept.\n"})}}
+		}
+		return mock.Reply{Text: "Swept " + page + " by hand: the lint command was refused (nobody answered its question in time)."}
 	}, nil)
 	base.AskTimeout = 20 * time.Second
 	return fixtureScenario{name: "docs-sweep", project: project, base: base, askFor: 20 * time.Second,
-		args: []string{"--cwd", project, "--swarm", "2", "--mode", "accept-edits"},
+		args: []string{"--cwd", project, "--mode", "accept-edits"},
 		goal: "Sweep the docs: fix the headings of every page"}, nil
+}
+
+// ---- fanout --------------------------------------------------------------------------------------------------------------------
+
+// fanoutPackages are the packages of the fanout project; the main agent starts a child for each, and the two marked start three
+// children of their own.
+var fanoutPackages = []struct {
+	name, work string
+	nested     bool
+}{
+	{"auth", "code", true}, {"billing", "code", true}, {"catalog", "code", false}, {"search", "research", false},
+	{"orders", "code", false}, {"users", "code", false}, {"notify", "code", false}, {"report", "docs", false},
+	{"audit", "review", false}, {"cache", "code", false}, {"queue", "test", false}, {"gateway", "plan", false},
+}
+
+// fanout makes the scenario of a wide tree: twelve children of the main agent and three under each of two of them, each writing or
+// reading a little, so that the agents views show a tree at the size a real fan-out reaches.
+func (fx *webFixture) fanout() (fixtureScenario, error) {
+	project := filepath.Join(fx.dir, "fanout")
+	files := map[string]string{"README.md": "# Services\n\nOne package per service under svc/.\n"}
+	for _, p := range fanoutPackages {
+		files["svc/"+p.name+"/"+p.name+".go"] = "package " + p.name + "\n"
+	}
+	if err := writeProject(project, files, true); err != nil {
+		return fixtureScenario{}, err
+	}
+	var st steps
+	base := fx.serve(project, func(c *mock.Call) mock.Reply {
+		if isJudge(c) {
+			return judgeDone
+		}
+		if isCompactor(c) {
+			return mock.Reply{Text: `{"keep_from":"t1","spine":[],"mask":[],"notes":[],"promote":[]}`}
+		}
+		id := whoIs(c)
+		if stillWaiting(c) {
+			return mock.Reply{Text: "Waiting for the rest.", ToolCalls: []mock.ToolCall{fixtureWait(fmt.Sprintf("again%d", st.next(id+"/again")))}}
+		}
+		n := st.next(firstNonEmpty(id, session.RootAgent))
+		if id == "" {
+			if n > 0 {
+				return mock.Reply{Text: "Every service has its change; the two larger ones were split further by their own children."}
+			}
+			calls := make([]mock.ToolCall, 0, len(fanoutPackages)+1)
+			for i, p := range fanoutPackages {
+				calls = append(calls, fixtureSpawn(fmt.Sprintf("s%d", i+1), p.name, p.work, "Bring svc/"+p.name+" up to the README; report what you changed."))
+			}
+			return mock.Reply{Text: "One child per service.", ToolCalls: append(calls, fixtureWait("w1"))}
+		}
+		stem := id[:strings.LastIndex(id, "-")]
+		for _, p := range fanoutPackages {
+			if p.nested && stem == p.name {
+				if n == 0 {
+					return mock.Reply{Text: "Three parts; a child each.", ToolCalls: []mock.ToolCall{
+						fixtureSpawn("p1", p.name+"-api", "code", "The API of svc/"+p.name+"."),
+						fixtureSpawn("p2", p.name+"-store", "code", "The store of svc/"+p.name+"."),
+						fixtureSpawn("p3", p.name+"-tests", "test", "The tests of svc/"+p.name+"."),
+						fixtureWait("pw")}}
+				}
+				return mock.Reply{Text: "svc/" + p.name + ": its API, store and tests are done and merged."}
+			}
+		}
+		pkg := strings.SplitN(stem, "-", 2)[0]
+		switch n {
+		case 0:
+			return mock.Reply{Text: "Reading the package first.", ToolCalls: []mock.ToolCall{fixtureCall("r1", "read", map[string]any{"path": "svc/" + pkg + "/" + pkg + ".go"})}}
+		case 1:
+			if says(c, "You are read-only") {
+				return mock.Reply{Text: "svc/" + pkg + ": read, nothing to change."}
+			}
+			return mock.Reply{Text: "The change.", ToolCalls: []mock.ToolCall{fixtureCall("w1", "write", map[string]any{"path": "svc/" + pkg + "/" + stem + ".go",
+				"content": "package " + pkg + "\n\n// Part names this part of the service.\nconst Part = \"" + stem + "\"\n"})}}
+		}
+		return mock.Reply{Text: "svc/" + pkg + ": " + stem + ".go written."}
+	}, nil)
+	return fixtureScenario{name: "fanout", project: project, base: base,
+		args:    []string{"--cwd", project, "--mode", "accept-edits"},
+		message: "bring every service up to the README"}, nil
+}
+
+// says reports whether the system text or a message of a call holds text.
+func says(c *mock.Call, text string) bool {
+	if strings.Contains(c.System, text) {
+		return true
+	}
+	for _, m := range c.Messages {
+		if strings.Contains(m.Content, text) {
+			return true
+		}
+	}
+	return false
 }

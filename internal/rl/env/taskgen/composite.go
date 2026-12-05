@@ -38,12 +38,12 @@ type component struct {
 	key   uint64
 }
 
-// Composite combines k independent tasks of one repository into swarm tasks:
-// one repository state with k problems in it, which a manager can only solve
-// quickly by dispatching workers, and whose verifier passes only when every
-// component verifier does (its score is the fraction that pass). This is the
-// natural training ground for the manager's dispatch and the workers'
-// coordination.
+// Composite combines k independent tasks of one repository into tasks of
+// several parts (kind tree): one repository state with k problems in it, which
+// an agent can only solve quickly by delegating the parts to child agents, and
+// whose verifier passes only when every component verifier does (its score is
+// the fraction that pass). This is the natural training ground for delegation
+// and for integrating the children's work.
 //
 // Tasks are combinable when they start from the same repository and commit,
 // have the same working directory and network setting, use the plain exit-code
@@ -53,8 +53,7 @@ type component struct {
 // FromGit tasks share a starting commit only by coincidence. Setup commands are
 // merged as the longest common prefix followed by each task's own remainder, so
 // that k mutations are applied one after the other after a shared dependency
-// download. When a component's solution changes a user-interface file, the
-// composite's UI paths belong to the frontend role (OwnUI).
+// download.
 //
 // Grouping is greedy over tasks ordered by a hash of (seed, id): deterministic,
 // and independent of the input order. Tasks that fit no group are left out.
@@ -123,7 +122,7 @@ func Composite(tasks []rl.Task, k int, seed int64, opts ...CompositeOption) ([]r
 }
 
 func prepareComponent(t rl.Task, seed int64) (component, bool) {
-	if t.Kind == rl.TaskSwarm || t.Kind == rl.TaskRecall || env.HasExpect(t.Verifier) {
+	if rl.IsTree(t.Kind) || t.Kind == rl.TaskRecall || env.HasExpect(t.Verifier) {
 		return component{}, false
 	}
 	if t.Verifier.Pass != "" && t.Verifier.Pass != "exit0" {
@@ -234,7 +233,7 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 		fmt.Fprintf(&pb, "\nProblem %d:\n%s\n", i+1, strings.TrimSpace(c.t.Prompt))
 	}
 
-	// Budget: a swarm shares the total work, with headroom for coordination; wall
+	// Budget: the agents share the total work, with headroom for coordination; wall
 	// time lies between fully parallel and fully serial.
 	var b rl.Budget
 	var wallMax, wallSum int
@@ -257,7 +256,7 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 
 	var files []string
 	seenFile := map[string]bool{}
-	tags := []string{"composite", "swarm", "k" + strconv.Itoa(k)}
+	tags := []string{"composite", "tree", "k" + strconv.Itoa(k)}
 	var latest time.Time
 	var golds []string
 	allGold := true
@@ -290,11 +289,11 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 
 	t := rl.Task{
 		ID:     fmt.Sprintf("composite-%d-%s", k, hex.EncodeToString(sum[:5])),
-		Kind:   rl.TaskSwarm,
+		Kind:   rl.TaskTree,
 		Repo:   first.Repo,
 		Setup:  setup,
 		Prompt: strings.TrimSpace(pb.String()),
-		Team:   rl.Team{Mode: "swarm", Agents: k},
+		Team:   rl.Team{Mode: rl.ModeTree, Agents: k},
 		Verifier: rl.Verifier{
 			Cmd: "sh " + compositeScriptPath, TimeoutS: timeout, Pass: "json-score", Hidden: hidden, Protected: protected,
 		},
@@ -303,8 +302,6 @@ func buildComposite(sel []component, seed int64) (rl.Task, error) {
 		Network: first.Network,
 		Meta:    metaRaw,
 	}
-	// A component that changes a UI file makes the UI the frontend role's.
-	OwnUI(&t, files)
 	return t, nil
 }
 

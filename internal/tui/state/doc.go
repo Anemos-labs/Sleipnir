@@ -1,6 +1,6 @@
 // Package state is the data side of Sleipnir's terminal UI: the session as a pure function of its event log.
 //
-// Every screen (chat, swarm progress, watch, replay, the headless recorder) draws what this package holds, and this package
+// Every screen (chat, the agents page, watch, replay, the headless recorder) draws what this package holds, and this package
 // learns it from one place, the stream of events.Event that the harness already writes (docs/UX.md, "The UI is a function of the
 // event log"). There is no second source of truth and no instrumentation added to the agent: State.Apply folds one event in,
 // State.Snapshot hands a renderer an immutable copy. The same fold runs over a live subscription, over a log being followed
@@ -8,13 +8,14 @@
 //
 // # What is held
 //
-// Session (model, provider, cwd, start, renderer version, swarm or single), Agents (status, current tool, tokens, cost, requests,
-// errors, retries, compactions, lease and scope, stuck phase, cancelled runs, the permission questions it waits on, hit-ratio
-// history), each agent's prompt stack (the sections of its latest request, the cache reads its latest response reported, the
+// Session (model, provider, cwd, start, renderer version), Agents as a tree (the main agent and the child agents it and its children
+// started with the agent tool: parent, name, kind of work, model, isolation, tree state, turns, report, merge outcome, last line;
+// and for each its status, current tool, tokens, cost, requests, errors, retries, compactions, stuck phase, cancelled runs, the
+// permission questions it waits on, hit-ratio history), each agent's prompt stack (the sections of its latest request, the cache reads its latest response reported, the
 // expected read and whether it missed, anomalies with the layer that diverged, compaction commits with before and after tokens and
 // whether the moment was cold, epochs), Totals and Savings, the cache history of an agent for a sparkline, TTL clocks per prefix,
-// the task Board, the MergeQueue, Mail, Leases, the Governor, the Perms (the permission questions that wait for an answer, who
-// asked what, and the last answers with who gave them), a Feed of short human lines and an Activity matrix for the swarm gantt.
+// the Governor, the Perms (the permission questions that wait for an answer, who asked what, and the last answers with who gave
+// them), the standing Goal, the Checkpoints and a Feed of short human lines.
 //
 // # Rules the package keeps
 //
@@ -28,11 +29,11 @@
 //     data: it is made one line, stripped of control and format characters and cut to a bounded length before it is stored, so a
 //     renderer that prints it cannot be made to print an escape sequence by it.
 //   - Bounded. Nothing grows with the length of the session. The caps are the exported constants of limits.go; a session of
-//     millions of events holds at most MaxAgents agents, MaxTasks tasks and the rings (feed, mail, merge queue, history,
-//     marks, anomalies, compactions, activity), and evicts the oldest finished entry first when a cap is reached.
+//     millions of events holds at most MaxAgents agents and the rings (feed, history, marks, anomalies, compactions,
+//     checkpoints), and evicts the oldest finished entry first when a cap is reached.
 //   - Ordered by the log. An event whose Seq is not greater than the highest one applied is a duplicate or a replay and is
-//     ignored (Stats.Stale); events without a Seq are applied as they come. Events about an agent or a task that has not been
-//     introduced yet (the log writes an agent's first board and state events before its agent.spawn) create it.
+//     ignored (Stats.Stale); events without a Seq are applied as they come. Events about an agent that has not been introduced
+//     yet create it.
 //   - Derived, never invented. What the events do not say is left empty or flagged (an unknown price is an unknown saving, an
 //     unknown TTL is a flagged default of five minutes, a session that does not log its permission mode has no Mode), and the
 //     places where the package derives a figure (task state, agent status, busy level, saved dollars) say how in their comments.
@@ -45,18 +46,20 @@
 // # Layout
 //
 // state.go holds State and the dispatch of Apply; agent.go, tools.go and model.go fold the lifecycle, tool and model events of an
-// agent; cache.go the anomalies, compactions and layer commits; prices.go and prefix.go the price table, the prefix groups and
-// the TTL clocks; board.go, mail.go, merge.go and session.go the swarm's board, mail, merge queue, leases, governor, permissions and
-// the session itself; activity.go the gantt; snapshot.go the immutable copy and the focus helpers; types.go and types_swarm.go
-// the public types; limits.go the caps. load.go (Fold), replay.go (Replay) and tail.go (Tail, Follow) read logs. Package
-// statetest builds event sequences by hand and holds the recording of a real session for tests.
+// agent; tree.go the agent tree (agent.spawn, agent.state, agent.merge, agent.worktree) and its display order; cache.go the
+// anomalies, compactions and layer commits; prices.go and prefix.go the price table, the prefix groups and the TTL clocks; session.go
+// the governor, the budget, the permissions and the session itself; goal.go the standing goal and the checkpoints; snapshot.go the
+// immutable copy and the focus helpers; access.go the accessors a follower uses per event; types.go and types_more.go the public
+// types; limits.go the caps. load.go (Fold), replay.go (Replay) and tail.go (Tail, Follow) read logs. Package statetest builds
+// event sequences by hand and holds the recording of a real session for tests.
 //
 // # Where the knowledge comes from
 //
-// The shapes of the payloads are those of their producers (internal/agent agent.go, request.go, exec.go, compact.go; internal/swarm
-// board.go, mailbox.go, mailman.go, leases.go, isolate.go, lifecycle.go; internal/workspace events.go; internal/session session.go
-// and permaudit.go), as internal/inspect folds them for the web dashboard; this package imports none of them, only internal/events
-// (the envelope) and internal/cost (the price table that turns cache reads into saved dollars).
+// The shapes of the payloads are those of their producers (internal/agent agent.go, request.go, exec.go, compact.go; internal/tree
+// tree.go; internal/session session.go and permaudit.go), as internal/inspect folds them for the web dashboard; this package imports
+// none of them, only internal/events (the envelope) and internal/cost (the price table that turns cache reads into saved dollars).
+// The logs of an older release hold the events of its fixed team (a task board, mail, leases, a merge queue, supervision): they are
+// known and passed over, and everything else in such a log is read as usual.
 //
 // Three of those shapes are worth knowing before reading the code. perm.ask and perm.decide carry no id, so a question and its
 // answer are paired by who asked, the tool, the command and the paths, oldest first, and a perm.decide with no question before it
@@ -65,11 +68,9 @@
 // its phase "tools" is in practice reported as "between" (see CancelBetween). A tool.call whose name the harness repaired carries
 // the tool that ran as "as", and that is the one shown.
 //
-// The tests check what the State makes of the logs of real sessions, recorded hermetically by the repository's own scripted teams
-// against its mock endpoint (the demo; a session that compacts, sends mail, gets stuck, is rate limited and meets a cold cache; one
-// with worktree isolation and the merge queue; one with the mailman; and four of one agent in the default permission mode: a person
-// at the prompt, no one to ask, a run cancelled while a question waits and one cancelled in a request), against an oracle that
-// counts the same log the plain way, and pin it with golden files (testdata/golden). Where the events do not carry a figure a screen would want (the permission mode, the budget until it is
-// spent, the phases of a merge, the prompt layers that requests do not size), the type that would hold it says so in its comment,
-// and the field is left empty; where the State estimates one (the size of a message in tokens), the comment says that instead.
+// The tests check what the State makes of hand-built sequences of a session with a tree of agents, and of the recorded log of a
+// real session of an older release (statetest.DemoLog), against an oracle that counts the same log the plain way, and pin it with
+// golden files (testdata/golden). Where the events do not carry a figure a screen would want (the permission mode, the budget until
+// it is spent, the prompt layers that requests do not size), the type that would hold it says so in its comment, and the field is
+// left empty; where the State estimates one (the size of a message in tokens), the comment says that instead.
 package state

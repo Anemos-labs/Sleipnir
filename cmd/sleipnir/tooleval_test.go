@@ -13,6 +13,10 @@ import (
 
 func TestToolevalRefusesWhatItCannotRun(t *testing.T) {
 	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty")
+	if err := os.Mkdir(empty, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	bad := filepath.Join(dir, "variants.json")
 	if err := os.WriteFile(bad, []byte(`{"current":{}}`), 0o644); err != nil {
 		t.Fatal(err)
@@ -27,6 +31,7 @@ func TestToolevalRefusesWhatItCannotRun(t *testing.T) {
 		"stray argument":  {[]string{"--model", "x/y", "extra"}, "unexpected argument"},
 		"variant current": {[]string{"--model", "x/y", "--variants", bad}, "names the build's own"},
 		"missing cases":   {[]string{"--model", "x/y", "--cases", filepath.Join(dir, "none.json")}, "no such file"},
+		"empty cases":     {[]string{"--model", "x/y", "--cases", empty}, "holds no cases"},
 		"harvest no log":  {[]string{"--harvest", filepath.Join(dir, "nosession")}, "nosession"},
 	} {
 		var out, errb bytes.Buffer

@@ -117,11 +117,11 @@ func demoReplay(t *testing.T, speed float64) *ReplaySource {
 	return src
 }
 
-func TestRunDrawsTheCockpitAndQuitsOnQ(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+func TestRunDrawsTheAgentsViewAndQuitsOnQ(t *testing.T) {
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	first := r.frame()
 	if !strings.Contains(first, "SLEIPNIR") || !strings.Contains(first, "q quit") {
-		t.Fatalf("the first frame is not the cockpit with its keys:\n%s", first)
+		t.Fatalf("the first frame is not the agents view with its keys:\n%s", first)
 	}
 	if n := strings.Count(first, "\n"); n != 36 {
 		t.Errorf("the frame has %d lines, the screen has 36", n)
@@ -142,7 +142,7 @@ func TestEveryWayOutLeavesTheScreen(t *testing.T) {
 		"context":  func(r *rig) { r.cancel() },
 	} {
 		t.Run(name, func(t *testing.T) {
-			r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+			r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 			r.frame()
 			end(r)
 			err := r.wait()
@@ -160,13 +160,13 @@ func TestEveryWayOutLeavesTheScreen(t *testing.T) {
 }
 
 func TestKeysChooseTheView(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	r.frame()
 	r.step(0)
 	for _, k := range []struct {
 		key  rune
 		want string
-	}{{'c', "cache ·"}, {'m', "mail"}, {'b', "board"}, {'o', "one prefix"}} {
+	}{{'c', "cache ·"}, {'g', "the tree of agents"}, {'2', "cache ·"}, {'1', "the tree of agents"}} {
 		if f := r.rune(k.key); !strings.Contains(f, k.want) {
 			t.Errorf("after %q the screen lacks %q:\n%s", k.key, k.want, f)
 		}
@@ -176,21 +176,21 @@ func TestKeysChooseTheView(t *testing.T) {
 		t.Errorf("tab goes to the next view (the cache):\n%s", f)
 	}
 	f = r.press(input.SpecialKey(input.Tab, input.Shift))
-	if !strings.Contains(f, "one prefix") {
-		t.Errorf("shift-tab goes back to the cockpit:\n%s", f)
+	if !strings.Contains(f, "the tree of agents") {
+		t.Errorf("shift-tab goes back to the agents view:\n%s", f)
 	}
-	f = r.rune('3')
-	if !strings.Contains(f, "mail") {
-		t.Errorf("3 is the mail:\n%s", f)
+	f = r.rune('2')
+	if !strings.Contains(f, "cache ·") {
+		t.Errorf("2 is the cache:\n%s", f)
 	}
 	f = r.press(input.SpecialKey(input.Esc, 0))
-	if !strings.Contains(f, "one prefix") {
-		t.Errorf("Esc is the way back to the cockpit:\n%s", f)
+	if !strings.Contains(f, "the tree of agents") {
+		t.Errorf("Esc is the way back to the agents view:\n%s", f)
 	}
 	f = r.press(input.SpecialKey(input.Esc, 0))
 	select {
 	case err := <-r.done:
-		t.Fatalf("Esc on the cockpit must not quit the program (%v):\n%s", err, f)
+		t.Fatalf("Esc on the agents view must not quit the program (%v):\n%s", err, f)
 	default:
 	}
 }
@@ -230,7 +230,7 @@ func headerOf(f string) string {
 }
 
 func TestAReplayPlaysOnTicksAndPauseHoldsTheScreen(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	start := r.frame()
 	if !strings.Contains(start, "▶ replay") {
 		t.Errorf("a replay says so in the title bar:\n%s", start)
@@ -260,7 +260,7 @@ func TestAReplayPlaysOnTicksAndPauseHoldsTheScreen(t *testing.T) {
 
 func TestReplayKeysMoveTheClock(t *testing.T) {
 	src := demoReplay(t, 1)
-	r := startRig(t, src, ViewCockpit, 100, 36)
+	r := startRig(t, src, ViewAgents, 100, 36)
 	r.frame()
 	r.step(0)
 	r.press(input.SpecialKey(input.End, 0))
@@ -288,7 +288,7 @@ func TestReplayKeysMoveTheClock(t *testing.T) {
 }
 
 func TestHelpOverlayListsTheKeysAndAnyKeyClosesIt(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	r.frame()
 	f := r.rune('?')
 	for _, want := range []string{"keys", "pause", "quit", "seek"} {
@@ -311,7 +311,7 @@ func TestHelpOverlayListsTheKeysAndAnyKeyClosesIt(t *testing.T) {
 }
 
 func TestResizeLaysTheScreenOutAgain(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	r.frame()
 	r.sizes <- term.Size{Width: 70, Height: 20}
 	f := r.frame()
@@ -331,7 +331,7 @@ func TestResizeLaysTheScreenOutAgain(t *testing.T) {
 
 func TestALongStretchOfTimeDoesNotPlayAWholeRecordingAtOnce(t *testing.T) {
 	src := demoReplay(t, 1)
-	r := startRig(t, src, ViewCockpit, 100, 36)
+	r := startRig(t, src, ViewAgents, 100, 36)
 	r.frame()
 	r.step(0)
 	r.step(time.Hour) // a process that was suspended: the first tick after it is an hour late
@@ -356,7 +356,7 @@ func TestALiveSessionIsFollowedAsItIsWritten(t *testing.T) {
 	clock := time.Unix(1_700_000_000, 0)
 	src := OpenLive(context.Background(), path, LiveOptions{Tick: poll, OnPoll: func(p state.PollInfo) { polled <- p }, Clock: func() time.Time { return clock }})
 	<-polled // the first poll, at the start
-	r := startRig(t, src, ViewCockpit, 100, 36)
+	r := startRig(t, src, ViewAgents, 100, 36)
 	part := r.frame()
 	if !strings.Contains(part, "● live") {
 		t.Errorf("a live view says so:\n%s", part)
@@ -381,7 +381,7 @@ func TestALiveSessionIsFollowedAsItIsWritten(t *testing.T) {
 }
 
 func TestAFailingScreenEndsTheProgram(t *testing.T) {
-	r := startRig(t, demoReplay(t, 1), ViewCockpit, 100, 36)
+	r := startRig(t, demoReplay(t, 1), ViewAgents, 100, 36)
 	r.frame()
 	r.scr.err = errors.New("the terminal is gone")
 	r.keys <- input.RuneKey('m', 0)

@@ -19,14 +19,12 @@ import (
 // classify). The wording is matched only on results that are errors.
 const (
 	errStale       = "stale"
-	errLease       = "lease"
-	errScope       = "scope"
 	errUnknownTool = "unknown_tool"
 	errInvalid     = "invalid_input"
 )
 
 // classify names the kind of a failed tool result, or "" when it is not one of
-// the protocol failures signals count.
+// the failures signals count.
 func classify(t toolRun) string {
 	if !t.isErr {
 		return ""
@@ -35,10 +33,6 @@ func classify(t toolRun) string {
 		switch strings.ToLower(k) {
 		case "stale", "stale_write", "stale_read":
 			return errStale
-		case "lease", "lease_conflict":
-			return errLease
-		case "scope", "scope_violation":
-			return errScope
 		case "unknown_tool":
 			return errUnknownTool
 		case "invalid_input", "invalid_arguments", "invalid":
@@ -49,11 +43,6 @@ func classify(t toolRun) string {
 	switch {
 	case strings.Contains(txt, "changed since you last read it"), strings.Contains(txt, "has not been read by you yet"):
 		return errStale
-	case strings.Contains(txt, "is being edited by"):
-		return errLease
-	case strings.Contains(txt, "outside your scope"), strings.Contains(txt, "cannot widen scope"),
-		strings.Contains(txt, "edit only inside your scope"), strings.Contains(txt, "overlaps t"):
-		return errScope
 	case strings.Contains(txt, "unknown tool"):
 		return errUnknownTool
 	case strings.Contains(txt, "not valid json"), strings.Contains(txt, "invalid arguments"),
@@ -66,8 +55,8 @@ func classify(t toolRun) string {
 var checkCmdRE = regexp.MustCompile(`(?i)\b(?:go\s+test|pytest|py\.test|(?:npm|yarn|pnpm)\s+(?:run\s+)?test|cargo\s+test|mvn\s+(?:-\S+\s+)*test|gradle\s+test|make\s+(?:test|check)|jest|vitest|rspec|tox|ctest|dotnet\s+test|phpunit|mix\s+test)\b`)
 
 // coordinationTools are excluded from duplicate-work detection: several agents
-// listing the board or waiting is coordination, not repeated work.
-var coordinationTools = map[string]bool{"task": true, "mail": true, "note": true, "wait": true, "spawn": true, "recall": true, "approve": true}
+// managing their children or recalling is coordination, not repeated work.
+var coordinationTools = map[string]bool{"agent": true, "recall": true}
 
 // writeTools change files.
 var writeTools = map[string]bool{"edit": true, "write": true, "apply_patch": true}
@@ -95,13 +84,6 @@ func (b *builder) deriveSignals() {
 	s[SigRequestRetry] = float64(retries)
 	s[SigRequestErrors] = float64(b.requestErrors)
 	s[rl.SigSteps] = float64(len(b.mains))
-	workers := 0
-	for _, st := range b.mains {
-		if st.a.role != rl.RoleManager {
-			workers++
-		}
-	}
-	s[rl.SigWorkerSteps] = float64(workers)
 	s[SigPrefixBreaks] = float64(b.prefixBreaks)
 	s[rl.SigCriticalPath] = float64(b.criticalPath())
 
@@ -116,10 +98,7 @@ func (b *builder) deriveSignals() {
 	s[rl.SigStuckStops] = float64(v.stuckStops)
 	s[rl.SigFinalAnswerChars] = float64(b.finalAnswerChars())
 
-	// Mail.
-	b.mailSignals(s)
-
-	// Swarm shape.
+	// Delegation.
 	spawns := 0
 	for _, sp := range v.spawns {
 		if sp.parent != "" {
@@ -128,13 +107,11 @@ func (b *builder) deriveSignals() {
 	}
 	s[rl.SigSpawns] = float64(spawns)
 	s[rl.SigSpawnNoResult] = float64(b.spawnNoResult())
-	s[rl.SigIdleMs] = float64(b.idleMs())
 }
 
 // criticalPath is the longest chain of main steps through the DAG. Steps of one
 // agent are a chain; a spawn edge makes the child's first step follow the
-// spawning step; a mail edge makes the recipient's step follow the sender's.
-// Agents run concurrently, so independent chains do not add.
+// spawning step. Agents run concurrently, so independent chains do not add.
 func (b *builder) criticalPath() int {
 	preds := map[string][]string{} // step id -> cross-agent predecessor step ids
 	firstOf := map[string]string{} // agent id -> its first main step id
@@ -144,13 +121,11 @@ func (b *builder) criticalPath() int {
 		}
 	}
 	for _, e := range b.edges {
-		switch e.Kind {
-		case rl.EdgeSpawn:
-			if to, ok := firstOf[e.To]; ok {
-				preds[to] = append(preds[to], e.From)
-			}
-		case rl.EdgeMail:
-			preds[e.To] = append(preds[e.To], e.From)
+		if e.Kind != rl.EdgeSpawn {
+			continue
+		}
+		if to, ok := firstOf[e.To]; ok {
+			preds[to] = append(preds[to], e.From)
 		}
 	}
 	dp := map[string]int{}
@@ -180,7 +155,7 @@ func (b *builder) criticalPath() int {
 }
 
 func (b *builder) toolSignals(s map[string]float64) {
-	var toolErrs, invalid, stale, lease, scope, recalls, checks, claims, accepted, reReads, dup float64
+	var toolErrs, invalid, stale, recalls, checks, reReads, dup float64
 	checkCmd := ""
 	if b.task != nil {
 		checkCmd = squash(b.task.Verifier.Cmd)
@@ -209,30 +184,17 @@ func (b *builder) toolSignals(s map[string]float64) {
 		if t.invalid || kind == errUnknownTool || kind == errInvalid {
 			invalid++
 		}
-		switch kind {
-		case errStale:
+		if kind == errStale {
 			stale++
-		case errLease:
-			lease++
-		case errScope:
-			scope++
 		}
 		if t.name == "recall" {
 			recalls++
 		}
 		in := parseObject(t.input)
-		switch t.name {
-		case "bash":
+		if t.name == "bash" {
 			cmd, _ := in["command"].(string)
 			if cmd != "" && (checkCmdRE.MatchString(cmd) || checkCmd != "" && strings.Contains(squash(cmd), checkCmd)) {
 				checks++
-			}
-		case "task":
-			if act, _ := in["action"].(string); act == "done" {
-				claims++
-				if t.has && !t.isErr {
-					accepted++
-				}
 			}
 		}
 		if !coordinationTools[t.name] {
@@ -310,12 +272,8 @@ func (b *builder) toolSignals(s map[string]float64) {
 	s[rl.SigToolErrors] = toolErrs
 	s[rl.SigInvalidToolCalls] = invalid
 	s[rl.SigStaleWrites] = stale
-	s[rl.SigLeaseConflicts] = lease
-	s[rl.SigScopeViolations] = scope
 	s[rl.SigRecalls] = recalls
 	s[rl.SigVerifierRuns] = checks
-	s[rl.SigDoneClaims] = claims
-	s[rl.SigDoneAccepted] = accepted
 	s[rl.SigReReads] = reReads
 	s[rl.SigDuplicateWork] = dup
 	s[rl.SigToolCalls] = float64(len(runs))
@@ -357,43 +315,9 @@ func (b *builder) turnOfToolUse() map[string]core.TurnID {
 	return out
 }
 
-func (b *builder) mailSignals(s map[string]float64) {
-	v := b.v
-	s[rl.SigMailSent] = float64(len(v.mails))
-	seen := map[string]bool{}
-	dup := 0
-	for _, m := range v.mails {
-		k := m.from + "\x00" + m.to + "\x00" + strings.TrimSpace(m.text)
-		if seen[k] {
-			dup++
-		}
-		seen[k] = true
-	}
-	s[rl.SigMailDuplicate] = float64(dup)
-	// Ignored: delivered, and the recipient never made another main request.
-	ignored := 0
-	at := map[string]uint64{}
-	for _, d := range v.delivers {
-		if _, ok := at[d.id]; !ok {
-			at[d.id] = d.seq
-		}
-	}
-	for _, m := range v.mails {
-		seq, ok := at[m.id]
-		if !ok {
-			seq = m.seq
-		}
-		if firstMainAfter(b.agents[m.to], seq) == nil {
-			ignored++
-		}
-	}
-	s[rl.SigMailIgnored] = float64(ignored)
-}
-
-// spawnNoResult counts spawned workers whose work cannot have reached the result:
-// they made no main step, ended failed, or tried to change files and never
-// succeeded nor had a done claim accepted. It is coarse; the log has no per-worker
-// diff attribution.
+// spawnNoResult counts child agents whose work cannot have reached the result:
+// they made no main step, their last turn failed, or they tried to change files
+// and never succeeded. It is coarse; the log has no per-child diff attribution.
 func (b *builder) spawnNoResult() int {
 	n := 0
 	for _, a := range b.order {
@@ -404,52 +328,18 @@ func (b *builder) spawnNoResult() int {
 			n++
 			continue
 		}
-		tried, ok, accepted := false, false, false
+		tried, ok := false, false
 		for _, t := range b.runs {
-			if t.agent != a {
-				continue
-			}
-			if writeTools[t.name] {
+			if t.agent == a && writeTools[t.name] {
 				tried = true
 				ok = ok || t.has && !t.isErr
 			}
-			if t.name == "task" && t.has && !t.isErr {
-				if act, _ := parseObject(t.input)["action"].(string); act == "done" {
-					accepted = true
-				}
-			}
 		}
-		if tried && !ok && !accepted {
+		if tried && !ok {
 			n++
 		}
 	}
 	return n
-}
-
-// idleMs sums the time spawned workers sat ended before their next request (woken
-// by mail, or reused for another task). Time after a worker's last end is not
-// counted: the log does not say when, or whether, it would have been used.
-func (b *builder) idleMs() int64 {
-	var total int64
-	for _, a := range b.order {
-		if !a.spawned || a.parent == "" {
-			continue
-		}
-		for _, e := range b.v.ends {
-			if e.id != a.id {
-				continue
-			}
-			for _, q := range a.reqs {
-				if q.kind == rl.KindMain && q.seq > e.seq {
-					if d := q.ts.Sub(e.ts).Milliseconds(); d > 0 {
-						total += d
-					}
-					break
-				}
-			}
-		}
-	}
-	return total
 }
 
 // editedPaths lists the files a write-class tool call touches.

@@ -12,15 +12,12 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/events"
 )
 
-// demo4 is the event log of the repository's own demo (internal/demo: a manager, scouts, writers and a reviewer, run through the real
-// harness against the built-in cache-faithful mock endpoint), 4 topics, 312 events, 8 agents, 30 model requests. It is a recording:
-// nothing in it is made at test time, so a test that folds it gets the same State on every machine and every run. The only edit
-// is the workspace path, which was made into /work/handbook. To record it again (after the demo's script or an event's payload
-// changed, say), and then to read the diff of what the golden tests say about it:
-//
-//	D=$(mktemp -d) && go run ./cmd/sleipnir demo --topics 4 --dir "$D"
-//	sed "s#$D/handbook#/work/handbook#g" "$D/session/events.jsonl" > internal/tui/state/statetest/demo-4.events.jsonl
-//	go test ./internal/tui/state -run Golden -update
+// demo4 is the event log of a demo session of an older release, whose fixed team (a manager, scouts, writers and a reviewer, with a
+// task board, mail and leases) ran through the real harness against the built-in cache-faithful mock endpoint: 4 topics, 312 events,
+// 8 agents, 30 model requests. It is a recording: nothing in it is made at test time, so a test that folds it gets the same State on
+// every machine and every run. It stays as a log of an older release that the State and the interfaces must still read (its team
+// events are passed over, its requests, responses, tool calls and cache events are folded as any). The only edit is the workspace
+// path, which was made into /work/handbook.
 //
 //go:embed demo-4.events.jsonl
 var demo4 []byte

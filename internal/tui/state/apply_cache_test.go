@@ -250,9 +250,6 @@ func TestMarkersPrecedeTheRequestTheyAffect(t *testing.T) {
 	if sn.Totals.Anomalies != 2 || sn.Totals.Compactions != 1 || len(sn.Anomalies) != 2 {
 		t.Errorf("totals %+v, session anomalies %d", sn.Totals, len(sn.Anomalies))
 	}
-	if !anyMark(rowOf(t, sn, "a"), ActCompact) || !anyMark(rowOf(t, sn, "a"), ActAnomaly) {
-		t.Error("the gantt lane has no compaction or anomaly marker")
-	}
 }
 
 func TestAnomalyNamesTheLayerAndPricesTheMiss(t *testing.T) {

@@ -222,6 +222,13 @@ func TestCiteIsCheckedAgainstTheCommit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "not in the file") || !strings.Contains(err.Error(), "ping -c1") {
 		t.Fatalf("an invented quote: %v", err)
 	}
+	// a quote of a few characters places nothing, unless it is all of the line named
+	if _, _, err := CheckCite(ctx, code, Cite{File: "server/handler.go", Line: 15, Quote: "out"}); err == nil || !strings.Contains(err.Error(), "too short") {
+		t.Errorf("a part of a line, too short: %v", err)
+	}
+	if c, _, err := CheckCite(ctx, code, Cite{File: "server/handler.go", Line: lastBrace(t, appFiles["server/handler.go"]), Quote: "}"}); err != nil {
+		t.Errorf("a short line, whole: %+v %v", c, err)
+	}
 	for _, bad := range []string{"../etc/passwd", "/etc/passwd", "server/../../x"} {
 		if _, _, err := CheckCite(ctx, code, Cite{File: bad, Line: 1, Quote: "root:x:0:0"}); err == nil {
 			t.Errorf("%s was read", bad)
@@ -619,6 +626,12 @@ if [ -f marker.txt ]; then echo ` + MarkerReproduced + `; fi
 	if pr.Outcome != ProofReproduced || !pr.Exercised {
 		t.Fatalf("proof: %+v", pr)
 	}
+	// the output goes into reports and issues: where the copy was on this machine is not in it
+	where := "echo \"ran in $PWD\"; grep -q 'ping -c1 \"+host' server/handler.go && echo " + MarkerExercised + "\nif false; then echo " + MarkerReproduced + "; fi\n"
+	if pr, err := p.Prove(ctx, root, r, "L1", "prover", where, time.Minute); err != nil || strings.Contains(pr.Output, root) ||
+		!strings.Contains(pr.Output, "ran in .\n") {
+		t.Fatalf("the output names the copy's path: %q %v", pr.Output, err)
+	}
 	if _, err := os.Stat(dirs[0]); !os.IsNotExist(err) {
 		t.Errorf("the copy %s was not removed", dirs[0])
 	}
@@ -668,6 +681,13 @@ if [ -f marker.txt ]; then echo ` + MarkerReproduced + `; fi
 	if es, err := os.ReadDir(filepath.Join(RunDir(root, r.Slug), ProofsDir)); err != nil || len(es) != 2 {
 		t.Errorf("proofs dir holds %d entries (%v), want the index and the proof", len(es), err)
 	}
+	// the issue written up for the tracker names no agent, and says when the sandbox let the reproducer reach the network
+	r.Leads[0].Proofs[1].Network = true
+	r.Leads[0].Proofs[1].Output += "checked by prover-9\n"
+	if _, body, err := Issue(r, r.Lead("L1")); err != nil || strings.Contains(body, "prover-9") || strings.Contains(body, "no network") ||
+		!strings.Contains(body, "reach the network") {
+		t.Errorf("issue: %v\n%s", err, body)
+	}
 	notRepro := "echo " + MarkerExercised + " >/dev/null; grep -q host server/handler.go && echo " + MarkerExercised + "\nif false; then echo " + MarkerReproduced + "; fi\n"
 	if pr, err := p.Prove(ctx, root, r, "L1", "prover", notRepro, time.Minute); err != nil || pr.Outcome != ProofNotReproduce {
 		t.Fatalf("exercised, not reproduced: %+v %v", pr, err)
@@ -689,11 +709,11 @@ if [ -f marker.txt ]; then echo ` + MarkerReproduced + `; fi
 	}
 }
 
-func TestBriefNamesTheTeamAndTheMilestones(t *testing.T) {
+func TestBriefNamesTheAgentsAndTheMilestones(t *testing.T) {
 	_, st := harness(t, "deep")
 	r, _ := st.Snapshot("")
 	b := Brief(r)
-	for _, want := range []string{"Do not change the project", "team of about 8 agents", "defender", MarkerReproduced, "## Milestones", "from medium up"} {
+	for _, want := range []string{"Do not change the project", "about 8 child agents at a time", "kind of work `review`", "defender", MarkerReproduced, "## Milestones", "from medium up"} {
 		if !strings.Contains(b, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
@@ -1100,5 +1120,34 @@ func TestASeamThatGrowsAfterTheHuntStaysOptional(t *testing.T) {
 	}
 	if md := Markdown(r); !strings.Contains(md, "the seams with the most relations before the hunt ended (4 of the 5 found) were due") {
 		t.Errorf("the method does not say the ranking left out a seam that grew after the hunt:\n%s", md)
+	}
+}
+
+// lastBrace is the number of the last line of text that is a closing brace alone.
+func lastBrace(t *testing.T, text string) int {
+	t.Helper()
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if lines[i] == "}" {
+			return i + 1
+		}
+	}
+	t.Fatal("no closing brace")
+	return 0
+}
+
+// A claim keeps others off only while its holder holds it: the shard of an agent that ended without closing it is free again.
+func TestAClaimOfAFinishedAgentIsFree(t *testing.T) {
+	working := map[string]bool{"a-1": true}
+	tool := &Tool{Held: func(holder, _ string) bool { return working[holder] }}
+	if !tool.taken("a-1", "b-1") || tool.taken("a-1", "a-1") || tool.taken("", "b-1") {
+		t.Error("a working agent's claim, its own and none")
+	}
+	working["a-1"] = false
+	if tool.taken("a-1", "b-1") {
+		t.Error("a finished agent still keeps its claim")
+	}
+	if !(&Tool{}).taken("a-1", "b-1") {
+		t.Error("without a way to tell, a claim holds")
 	}
 }

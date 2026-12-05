@@ -17,7 +17,7 @@ import (
 // While one process creates a linked worktree, its administrative directory is there and its
 // commondir file exists but is still empty (git opens the file, then writes it). Git lists the
 // worktrees before it adds, removes or prunes one, reads that file and dies: "failed to read
-// .git/worktrees/w-01/commondir: Success". A swarm has several managers and the user's own git
+// .git/worktrees/w-01/commondir: Success". A session has several agents and the user's own git
 // working in one repository, so the harness waits that moment out like any other lock (CI found it:
 // four processes adding worktrees at once, one of them failed).
 
@@ -296,7 +296,7 @@ exec "$REAL" "$@"`)
 }
 
 // The real thing, not a planted entry: handles that add, remove and list the worktrees of one repository at
-// once (a swarm's managers, and a person's own git). Before the runner waited these moments out, three
+// once (a session's agents, and a person's own git). Before the runner waited these moments out, three
 // seconds of it gave dozens of failures: an empty commondir being read, a commondir that vanished, the
 // worktrees directory removed under a listing, and (with a new branch) the branch a failed add leaves behind.
 func TestConcurrentWorktreeCommandsDoNotFail(t *testing.T) {

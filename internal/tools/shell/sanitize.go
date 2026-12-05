@@ -37,6 +37,7 @@ const (
 	scCSI            // ESC [ ... final
 	scStr            // OSC / DCS / APC / PM / SOS payload
 	scStrEsc         // ESC seen inside a string payload (expecting the ST backslash)
+	scStrC2          // 0xC2 seen inside a string payload (0x9C after it is ST, U+009C, as tools.SanitizeForTerminal accepts)
 )
 
 const (
@@ -166,10 +167,20 @@ func (s *sanitizer) feed(dst, src []byte) []byte {
 			case b == 0x1b:
 				s.st = scStrEsc
 				i++
+			case b == 0xc2:
+				s.st = scStrC2
+				i++
 			case s.n > maxStrLen:
 				s.st = scText // unterminated: do not swallow the rest of the output
 			default:
 				i++
+			}
+		case scStrC2:
+			if src[i] == 0x9c {
+				s.st = scText
+				i++
+			} else {
+				s.st = scStr // a character of the payload; reprocess this byte
 			}
 		case scStrEsc:
 			if src[i] == '\\' {

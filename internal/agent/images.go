@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -85,19 +86,20 @@ type imageDesc struct {
 // imageState is the agent's bookkeeping of images: the descriptions asked for, the run whose images may stay attached, and
 // whether the endpoint has refused images.
 type imageState struct {
-	mu      sync.Mutex
-	descs   map[string]*imageDesc
-	sem     chan struct{}
-	runFrom core.TurnID // images of turns from this one on belong to the current run
-	refused bool        // the endpoint rejected a prompt for its images: none is attached from now on
-	media   map[string]string
-	order   []string // media cache, oldest first
+	mu        sync.Mutex
+	descs     map[string]*imageDesc
+	sem       chan struct{}
+	runFrom   core.TurnID // images of turns from this one on belong to the current run
+	forked    bool        // the thread came from a parent (Agent.Fork): the first run keeps the parent's images as its own
+	refusedAt time.Time   // the endpoint last rejected a prompt for its images: none is attached for ImageRefusalPause after
+	media     map[string]string
+	order     []string // media cache, oldest first
 }
 
 // imageKeep is how many images the next conversation request may carry.
 func (a *Agent) imageKeep() int {
 	a.imgs.mu.Lock()
-	refused := a.imgs.refused
+	refused := !a.imgs.refusedAt.IsZero() && a.cfg.Now().Sub(a.imgs.refusedAt) < ImageRefusalPause
 	a.imgs.mu.Unlock()
 	if refused || a.cfg.Model.NoImages {
 		return 0
@@ -116,7 +118,11 @@ func (a *Agent) imageKeep() int {
 func (a *Agent) beginImageRun() {
 	next := a.thread.Snapshot().NextID
 	a.imgs.mu.Lock()
-	a.imgs.runFrom = next
+	if a.imgs.forked {
+		a.imgs.forked = false // the inherited turns stay in the run (runFrom is where the thread starts)
+	} else {
+		a.imgs.runFrom = next
+	}
 	a.imgs.mu.Unlock()
 }
 
@@ -333,7 +339,9 @@ func retiredText(b core.Block, desc string) string {
 		kind = "image"
 	}
 	if desc == "" {
-		return fmt.Sprintf("[%s image, no longer attached: it was shown earlier in this conversation and no description of it is available; what was said about it then still stands]", kind)
+		// Whether this model ever received the image is not known here (a refused or stalled request, a fork, a text-only
+		// model): the text says nothing it cannot back, and tells the model not to fill the gap.
+		return fmt.Sprintf("[%s image, no longer attached, and no description of it is available: do not guess what it shows. If an earlier answer here described it, that still stands; if its content matters and nothing here says what it is, ask for it again]", kind)
 	}
 	return fmt.Sprintf("[%s image, no longer attached; a description written when it was shown follows]\n%s\n[end of image description]", kind, desc)
 }
@@ -474,12 +482,23 @@ func imageRefusal(pe *provider.Error) bool {
 		return false
 	}
 	switch pe.Kind {
-	case provider.ErrBadRequest, provider.ErrServer, provider.ErrUnknown:
-	default:
-		return false
+	case provider.ErrBadRequest:
+		return imageError.MatchString(strings.ToLower(pe.Message + " " + string(pe.Raw)))
+	case provider.ErrServer, provider.ErrUnknown:
+		// An outage's body (an HTML error page, a proxy's message) may name images in passing: only the error's own message
+		// counts, and only when it says images were the problem.
+		return imageServerError.MatchString(strings.ToLower(pe.Message))
 	}
-	return imageError.MatchString(strings.ToLower(pe.Message + " " + string(pe.Raw)))
+	return false
 }
+
+// ImageRefusalPause is how long an agent sends no images after its endpoint refused a prompt for them; the next request after it
+// tries images again, since the refusal may have been one route, one image or one bad minute.
+const ImageRefusalPause = 30 * time.Minute
+
+// imageServerError matches a server error's message that blames the images (including the stall a request with images
+// is reported as).
+var imageServerError = regexp.MustCompile(`(image|vision|multimodal|multi-modal|modalit|image_url|input_image)s?\b.{0,40}\b(not supported|unsupported|too large|too many|invalid|cannot|can't|failed|refus|reject)|(not support|unsupported|cannot process|can't process|failed to (load|process|fetch|decode)).{0,40}\b(image|vision|multimodal|media)|request with images`)
 
 // imageError matches what endpoints say when they refuse a prompt's images.
 var imageError = regexp.MustCompile(`image|vision|multimodal|multi-modal|modalit|image_url|input_image|media type|mime`)
@@ -491,9 +510,9 @@ func (a *Agent) refuseImages(ctx context.Context, pe *provider.Error) bool {
 		return false
 	}
 	a.imgs.mu.Lock()
-	a.imgs.refused = true
+	a.imgs.refusedAt = a.cfg.Now()
 	a.imgs.mu.Unlock()
-	a.cfg.Sink.Notice(a.cfg.ID, "warn", "the model's endpoint refused the images of the prompt ("+clipError(pe.Message)+"): images reach this model as descriptions from now on")
+	a.cfg.Sink.Notice(a.cfg.ID, "warn", "the model's endpoint refused the images of the prompt ("+clipError(pe.Message)+"): images reach this model as descriptions for the next "+strconv.Itoa(int(ImageRefusalPause.Minutes()))+" minutes")
 	return a.retireImages(ctx) > 0
 }
 
@@ -691,4 +710,17 @@ func promptImages(p *core.Prompt) int {
 func stallError() *provider.Error {
 	return &provider.Error{Kind: provider.ErrServer, NoRetry: true,
 		Message: fmt.Sprintf("the endpoint did not start answering a request with images within %s", ImageStall)}
+}
+
+// ThinkingStall is how long one response may go on reasoning without writing anything (text or a tool call) before it is given up
+// and asked once more (request). A variable so that a test can shorten it.
+var ThinkingStall = 10 * time.Minute
+
+// errThinkingStall is the cause of a call cancelled because the model reasoned for ThinkingStall without writing anything.
+var errThinkingStall = errors.New("thinking stall")
+
+// thinkingStallError is the error of a request whose model reasoned without writing anything for ThinkingStall, twice.
+func thinkingStallError() *provider.Error {
+	return &provider.Error{Kind: provider.ErrTimeout, NoRetry: true,
+		Message: fmt.Sprintf("the model reasoned for %s without writing anything", ThinkingStall)}
 }

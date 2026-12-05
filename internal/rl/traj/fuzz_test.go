@@ -20,13 +20,13 @@ var (
 
 func fuzzSetup() {
 	fuzzOnce.Do(func() {
-		s := buildSwarm()
+		s := buildTree()
 		fuzzSeed, fuzzBlobs = s.run.Events(), s.run.Blobs
 	})
 }
 
 // FuzzEpisode feeds arbitrarily damaged event logs (over the blobs of a valid
-// swarm run) to the whole pipeline. Whatever the log looks like, nothing may
+// run with child agents) to the whole pipeline. Whatever the log looks like, nothing may
 // panic, Verify and Episode must return, an episode must marshal, and every step
 // of an episode must resolve or fail with an error, never a crash.
 func FuzzEpisode(f *testing.F) {

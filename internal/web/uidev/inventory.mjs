@@ -7,7 +7,8 @@
 //
 // The page is loaded the way the browser loads it (the scripts of index.html, in its order) into a Node vm context whose DOM is a
 // permissive stand-in: every property is another stand-in, innerHTML keeps what was assigned. Nothing is drawn; the inventory reads
-//   - the view registry (SL.views), the rail (ui.nav.items) and the palette (SL.palette) with what each entry does when it is run,
+//   - the view registry (SL.views), where each screen is reached (the conversation, the Settings & tools menu of ui.nav, the tabs of the
+//     side panel of ui.panel) and the palette (SL.palette) with what each entry does when it is run,
 //   - the slash handlers of the palette (SL.palette.H) with what each can reach,
 //   - the Settings pages (TK.settings.PAGES, and the markup of every page) with each control classified,
 //   - the New session dialog and the Resume dialog (their markup, and the command line the dialog builds),
@@ -115,12 +116,12 @@ const sortedUniq = a => uniq(a).sort();
 const flagsIn = text => sortedUniq([...String(text).matchAll(/(?<![\w-])--([a-z][a-z0-9-]*)/g)].map(m => m[1]));
 const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
 
-/** A session on the page, with a manager and a worker, as the settings pages and the slash handlers read it. */
+/** A session on the page, with the main agent and a child, as the settings pages and the slash handlers read it. */
 function seedSession(SL) {
   SL.sessions.make({
     id: 't1', name: 'shop', cwd: '/p',
-    meta: { model: 'a/m', mode: 'default', swarm: 1, isolation: 'worktree', trustProject: true, rules: [{ effect: 'allow', rule: 'Bash(go test:*)', origin: 'this session' }] },
-    roster: [{ id: 'mgr', role: 'manager', code: 'mgr', model: 'a/m' }, { id: 'be-1', role: 'backend', code: 'be', model: 'a/w' }],
+    meta: { model: 'a/m', mode: 'default', trustProject: true, rules: [{ effect: 'allow', rule: 'Bash(go test:*)', origin: 'this session' }] },
+    roster: [{ id: 'main', depth: 0, model: 'a/m' }, { id: 'be-1', parent: 'main', depth: 1, name: 'be-1', work: 'code', model: 'a/w' }],
   });
   SL.sessions.activate('t1');
   return SL.sessions.active;
@@ -139,6 +140,8 @@ function seedCatalogues(SL) {
   X.commands = [{ name: 'review', description: 'review', source: 'user' }];
   X.skills = [{ name: 'tdd', summary: 's', source: 'user' }];
   X.config = { layers: [], effective: [], issues: [] };
+  D.agents = { saved: { models: [{ model: 'a/w', work: ['test'], maxConcurrent: 2 }, { model: 'acp:claude', command: 'claude-acp', args: ['--stdio'] }], maxDepth: 2 }, session: { models: [] },
+    defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['plan', 'code', 'test', 'review', 'research', 'docs'], file: '~/.sleipnir/config.json', sources: {} };
   SL.sessions.reg.recorded = [{ id: '20260101-000000-abcdef', resumable: true, first: 'a first prompt', agents: 2, cost: 0.5, ageS: 3600 }];
 }
 
@@ -159,7 +162,8 @@ function instrument(SL) {
   ui.settingsPage = id => rec('settings:' + (SL.toolkit.settings && SL.toolkit.settings.pageOf ? SL.toolkit.settings.pageOf(id) : id));
   ui.runCli = path_ => rec('runner:' + path_.join(' '));
   ui.nav.go = id => { rec('nav:' + id); return true; };
-  ui.rail.focus = () => rec('rail:focus');
+  ui.panel.show = tab => rec('panel:' + tab); ui.panel.toggle = tab => rec('panel:' + tab);
+  ui.messageManager = () => rec('chat:focus');
   ui.confirm = () => rec('confirm');
   ui.toast = () => {};
   ui.closeSessionAsk = () => rec('closeSession');
@@ -167,8 +171,6 @@ function instrument(SL) {
   ui.setDraft = () => rec('draft');
   ui.applyMotion = () => {};
   ui.inbox = { toggle: () => rec('inbox:toggle') };
-  ui.tour.start = () => rec('tour');
-  ui.dash.setLocked = v => rec(v ? 'dash:lock' : 'dash:unlock');
   /* a command that answers on the page itself (a card in the chat, a switch of the page's own state) */
   const S = SL.sessions.active;
   S.add = ev => { rec('card:' + (ev && ev.k)); };
@@ -207,7 +209,7 @@ export function controlsOf(html) {
  * Entries are tried in order; the first whose pattern matches the control id of the page wins.
  */
 export const SETTING_MAP = [
-  // Models & roles
+  // Models
   [/^id:mq$|^flt:|^sel:|^do:refresh-models$|^cli\*$/, { scope: 'view' }],
   // a switch that is also a plugin leads to it on the Plugins page
   [/^do:open-plugins$/, { scope: 'view' }],
@@ -215,26 +217,31 @@ export const SETTING_MAP = [
   [/^use\*$/, { scope: 'config', keys: ['models.default', 'models.roles.*'] }],
   [/^role\*$|^do:models-(apply|discard)$/, { scope: 'config', keys: ['models.default', 'models.roles.*'] }],
   [/^seg:effort$/, { scope: 'state', note: 'reasoning effort of the session (/effort); no configuration key' }],
+  [/^seg:semmem$/, { scope: 'config', keys: ['memory.semantic'] }],
+  // Agents: the delegation policy of the user's configuration, and the one staged for the session's next start
+  [/^id:agOff$/, { scope: 'config', keys: ['agents.off'], flag: 'no-agents' }],
+  [/^id:agc-maxConcurrent$/, { scope: 'config', keys: ['agents.max_concurrent'], flag: 'agents-max' }],
+  [/^id:agc-maxDepth$/, { scope: 'config', keys: ['agents.max_depth'], flag: 'agents-depth' }],
+  [/^id:agc-max(Total|Children)$/, { scope: 'config', keys: ['agents.max_total', 'agents.max_children'] }],
+  [/^seg:agreview$/, { scope: 'config', keys: ['agents.review'], flag: 'review' }],
+  [/^seg:gitmode$/, { scope: 'config', keys: ['permissions.git'], flag: 'git' }],
+  [/^seg:sessgit$/, { scope: 'flag', flag: 'git' }],
+  // Defaults: what every new session starts with
+  [/^id:defModel$|^do:def-model$/, { scope: 'config', keys: ['models.default'] }],
+  [/^seg:defmode$/, { scope: 'config', keys: ['permissions.mode'] }],
+  [/^do:(ag-add|agx-add|agx-reg|agents-save|agents-revert)$|^id:agentsSave$/, { scope: 'config', keys: ['agents.models'], flag: 'agent-model' }],
+  [/^do:agents-stage$/, { scope: 'state', note: 'the delegation policy of the session\'s next start (PATCH .../launch), not configuration' }],
+  [/^do:(agents|git)-restart$/, { scope: 'view' }],
   // Budget
-  [/^id:bIn$|^do:budget(-off)?$/, { scope: 'config', keys: ['swarm.budget_usd'] }],
+  [/^id:bIn$|^do:budget(-off)?$/, { scope: 'state', note: 'the running session\'s budget (/budget, POST .../budget), applied at once; no configuration key' }],
   // Permissions & trust
   [/^mode:|^danger:/, { scope: 'config', keys: ['permissions.mode'] }],
   [/^do:rule-(add|tests)$|^id:rule(In|Eff)$|^rm\*$/, { scope: 'config', keys: ['permissions.allow', 'permissions.ask', 'permissions.deny'] }],
   [/^do:(try|mgr-refused)$|^id:try(Tool|Arg)$|^id:cf(In|Go)$|^do:danger-no$/, { scope: 'view' }],
   [/^trust\*$|^do:forget-all$/, { scope: 'state', note: 'the trust ledger (a file of its own), not configuration' }],
-  // Team & run
-  [/^step\*$|^id:rn$|^do:apply$|^tcount\*$/, { scope: 'flag', flag: 'swarm' }],
-  [/^tall\*$|^tslot\*$/, { scope: 'flag', flag: 'role-model', note: 'the team, slot by slot (--role-model given once per slot)' }],
-  [/^seg:isolation$/, { scope: 'config', keys: ['swarm.isolation'], flag: 'isolation' }],
-  [/^id:rv$|^do:verify$/, { scope: 'flag', flag: 'verify' }],
-  [/^flag:commit$/, { scope: 'flag', flag: 'commit' }],
-  [/^flag:mailman$/, { scope: 'config', keys: ['swarm.mailman'], flag: 'mailman' }],
-  [/^flag:autoDocs$/, { scope: 'config', keys: ['swarm.auto_docs'], flag: 'auto-docs' }],
-  [/^flag:managerApproves$/, { scope: 'config', keys: ['permissions.manager_approves'], flag: 'manager-approves' }],
   [/^flag:noMcp$/, { scope: 'flag', flag: 'no-mcp' }],
   [/^flag:trustProject$/, { scope: 'flag', flag: 'trust-project' }],
   [/^do:copycli$/, { scope: 'view' }],
-  [/^do:teams$/, { scope: 'state', note: 'the saved teams (.sleipnir/teams and ~/.sleipnir/teams through /api/teams), not configuration' }],
   // Connections: tool servers (MCP) and providers
   [/^mcp:(approve|revoke)$/, { scope: 'config', keys: ['mcp.*'], note: 'the approval of a project entry (a ledger), not the entry itself' }],
   [/^mcp:(test|reconnect)$/, { scope: 'view' }],
@@ -245,11 +252,8 @@ export const SETTING_MAP = [
   // Configuration
   [/^id:cq$/, { scope: 'view' }],
   // Appearance
-  [/^seg:(hover|motion|density|cache|title|notify|navmode|radiomode)$/, { scope: 'browser' }],
+  [/^seg:(hover|motion|density|cache|title|notify)$|^id:lookTheme$/, { scope: 'browser' }],
   [/^id:notifySec$/, { scope: 'browser', note: 'after how many seconds a waiting question is notified, kept in this browser' }],
-  [/^do:railreset$/, { scope: 'browser' }],
-  [/^do:(dash-(edit|reset)|layout-(export|import|reset-all)|chrome-menu)$|^id:layoutFile$/, { scope: 'state', note: 'the card layout of every page (~/.sleipnir/web-layout.json through /api/layout, cached in this browser), not configuration' }],
-  [/^do:tour$/, { scope: 'view' }],
 ];
 
 export function classify(id) {
@@ -294,12 +298,11 @@ function dialogInventory(SL, chatFlags) {
   const labels = [...ns.body.matchAll(/<label>([\s\S]*?)<\/label>/g)].map(m => m[1].replace(/<[^>]*>/g, ''));   // a flag name is in a span that keeps it whole
   /* a checkbox's text may hold markup of its own (a span that keeps a flag on one line): its text is what counts */
   const checks = [...ns.body.matchAll(/<label class="chk"><input type="checkbox" data-k="([A-Za-z]+)"[^>]*> ([\s\S]*?)<\/label>/g)].map(m => m[1] + ' ' + m[2].replace(/<[^>]*>/g, '').trim());
-  const full = { resume: '20260101-000000-abcdef', cwd: '/p', model: 'a/m', mode: 'plan', swarm: 8, autoDocs: false, managerApproves: false, mgrAfter: '10m', mgrUpTo: 'high', isolation: 'worktree', verify: 'v', commit: true, mailman: true, mailmanDefault: false,
-    budget: '5', compactAt: 40, compactAtBase: 25, roleModels: { backend: 'a/w' }, rules: ['tests'], trustProject: true, noMcp: true, noMemory: true, sandbox: 'docker', sandboxNetwork: true, goalText: '' };
-  const line = ui.dialogs.cliLine(full), lineOff = ui.dialogs.cliLine(Object.assign({}, full, { mailman: false, mailmanDefault: true }));
-  /* a team loaded from the saved teams, and left as it came, is --team NAME in place of its --role-model values */
-  const lineNamed = ui.dialogs.cliLine(Object.assign({}, full, { teamName: 'crew' }));
-  /* the flags a control of the dialog sets: those its labels and checkboxes name, and a segmented control named after a flag (isolation) */
+  const full = { resume: '20260101-000000-abcdef', cwd: '/p', model: 'a/m', mode: 'plan', agentsMode: 'custom', agents: { models: [{ model: 'a/w', work: ['test'] }], maxConcurrent: '4', maxDepth: '2', off: false }, review: 'any', git: 'fork', gitBase: 'local',
+    budget: '5', compactAt: 40, compactAtBase: 25, roleModels: { judge: 'a/w' }, rules: ['tests'], trustProject: true, noMcp: true, noMemory: true, sandbox: 'docker', sandboxNetwork: true, goalText: '' };
+  /* the line of a session with no child agents (--no-agents) is the other line the dialog builds */
+  const line = ui.dialogs.cliLine(full), lineOff = ui.dialogs.cliLine(Object.assign({}, full, { agentsMode: 'off', agents: Object.assign({}, full.agents, { off: true }) }));
+  /* the flags a control of the dialog sets: those its labels and checkboxes name, and a segmented control named after a flag */
   const labelFlags = flagsIn(labels.join(' ') + ' ' + checks.join(' '));
   const segFlags = [...ns.body.matchAll(/data-seg="([a-z-]+)"/g)].map(m => m[1]).filter(f => chatFlags.includes(f));
   return {
@@ -310,9 +313,9 @@ function dialogInventory(SL, chatFlags) {
       controlFlags: sortedUniq(labelFlags.concat(segFlags)),
       controlIds: sortedUniq([...ns.body.matchAll(/\bid="(ns[A-Za-z]+)"/g)].map(m => m[1])),
       commandLine: line,
-      flags: sortedUniq(flagsIn(line).concat(flagsIn(lineNamed))),
-      commandLineNamed: lineNamed,
-      flagsMailmanOff: flagsIn(lineOff),
+      flags: sortedUniq(flagsIn(line).concat(flagsIn(lineOff))),
+      commandLineNoAgents: lineOff,
+      flagsNoAgents: flagsIn(lineOff),
       labelFlags,
       modes: sortedUniq([...ns.body.matchAll(/data-nsmode="([a-z-]+)"/g)].map(m => m[1])),
     },
@@ -326,10 +329,10 @@ function dialogInventory(SL, chatFlags) {
   };
 }
 
-function runLineInventory(SL) {
-  const M = { model: 'a/m', mode: 'plan', swarm: 8, isolation: 'worktree', verify: 'v', budget: 5, commit: true, mailman: true, noMcp: true, noMemory: true, trustProject: true };
-  const line = SL.toolkit.settings.runLine(M, {});
-  return { line, flags: flagsIn(line) };
+/** The page has no line of its own for a restart with other flags any more (Settings › Agents stages a policy; /restart takes flags):
+ *  the field stays, empty, for the readers of the file. */
+function runLineInventory() {
+  return { line: '', flags: [] };
 }
 
 /* ------------------------------------------------------------------------------------------------------------ views, rail, palette, slash */
@@ -339,10 +342,16 @@ function viewsInventory(SL) {
   return Object.keys(V.reg).sort().map(name => ({ name, title: V.reg[name].title, nav: V.order.includes(name) }));
 }
 
+/** Where each screen is reached: the conversation (the page's own view), the pages of the Settings & tools menu, and the tabs of the side
+ *  panel: Agents (a pane, not a view: `radio`, as the panes of the page are marked) and the three tabs of the Workspace (view workspace,
+ *  with its tab). The page has no chords: `key` is empty. */
 function navInventory(SL) {
   const sc = SL.makeScope(stub('root'), 'inventory');
   SL.ui.navMount(sc);
-  return SL.ui.nav.items.map(i => ({ id: i.id, view: i.view || null, tab: i.tab || null, label: i.label, key: i.key, radio: !!i.radio }));
+  const V = SL.views.V.reg, out = [{ id: 'chat', view: 'chat', tab: null, label: V.chat ? V.chat.title : 'Conversation', key: '', radio: false }];
+  SL.ui.nav.pages.forEach(id => out.push({ id, view: id, tab: null, label: V[id] ? V[id].title : id, key: '', radio: false }));
+  SL.ui.panel.tabs.forEach(t => out.push(t === 'agents' ? { id: 'agents', view: null, tab: null, label: 'Agents', key: 'ctrl+g', radio: true } : { id: t, view: 'workspace', tab: t, label: t[0].toUpperCase() + t.slice(1), key: '', radio: false }));
+  return out;
 }
 
 /** What each palette entry does when it is run, and what each slash handler can reach. */

@@ -13,7 +13,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/hooks"
 	"github.com/anemos-labs/sleipnir/internal/perm"
-	"github.com/anemos-labs/sleipnir/internal/swarm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -101,7 +100,6 @@ type hookAdapter struct {
 var (
 	_ agent.Hooks           = (*hookAdapter)(nil)
 	_ agent.CompactionHooks = (*hookAdapter)(nil)
-	_ agent.WorkerHooks     = (*hookAdapter)(nil)
 )
 
 func (h *hookAdapter) fire(ctx context.Context, ev hooks.Event) hooks.Result {
@@ -166,7 +164,7 @@ func (h *hookAdapter) BeforeTool(ctx context.Context, c agent.ToolHookCall) agen
 // returns why the call may not run, "" when the person approved it. With no one to ask (no prompter, or bypass mode, which asks
 // nothing), the call is refused.
 func (h *hookAdapter) askPerson(ctx context.Context, c agent.ToolHookCall, input json.RawMessage, reason string) string {
-	ask := h.s.trackAsks(h.s.opts.Prompter)
+	ask := h.s.opts.Prompter
 	if ask == nil || (h.s.Perm != nil && h.s.Perm.Mode() == perm.ModeBypass) {
 		return "a hook asks for approval of this call, and no one is available to give it"
 	}
@@ -175,7 +173,15 @@ func (h *hookAdapter) askPerson(ctx context.Context, c agent.ToolHookCall, input
 		summary += ": " + clip(reason, 200)
 	}
 	summary += ")"
-	d := ask(ctx, perm.Request{Agent: c.Agent, Role: c.Role, Tool: c.Tool, Input: input, Summary: summary})
+	req := perm.Request{Agent: c.Agent, Role: c.Role, Tool: c.Tool, Input: input, Summary: summary}
+	// what is approved is the call: a command is shown whole, as a question of the permission rules shows it
+	var in struct {
+		Command string `json:"command"`
+	}
+	if json.Unmarshal(input, &in) == nil {
+		req.Command = in.Command
+	}
+	d := ask(ctx, req)
 	if d.Allow {
 		return ""
 	}
@@ -203,16 +209,12 @@ func (h *hookAdapter) AfterTool(ctx context.Context, c agent.ToolHookCall, r *to
 	return out
 }
 
-// BeforeStop implements agent.Hooks. The agent the person talks to (the single
-// agent, or a swarm's manager) fires Stop; a swarm's workers fire SubagentStop, as in
-// Claude Code, so a hook written for one of them is not run for every worker. The
-// mailman is a service of the harness, nobody's subagent: it fires neither.
+// BeforeStop implements agent.Hooks. The agent the person talks to fires Stop; a
+// child agent fires SubagentStop, as in Claude Code, so a hook written for one of them
+// is not run for every child.
 func (h *hookAdapter) BeforeStop(ctx context.Context, agentID, role, final string, continuing bool) agent.StopOutcome {
 	name := hooks.Stop
-	if agentID != h.s.mainAgent() {
-		if role == swarm.MailmanRoleName {
-			return agent.StopOutcome{}
-		}
+	if agentID != RootAgent {
 		name = hooks.SubagentStop
 	}
 	res := h.fire(ctx, hooks.Event{Name: name, Agent: agentID, Role: role, Extra: map[string]any{
@@ -222,13 +224,6 @@ func (h *hookAdapter) BeforeStop(ctx context.Context, agentID, role, final strin
 		return agent.StopOutcome{Veto: true, Reason: firstNonEmpty(res.Reason, "a "+name+" hook asked you to keep working")}
 	}
 	return agent.StopOutcome{}
-}
-
-// WorkerStarted implements agent.WorkerHooks: the SubagentStart hooks of a new worker.
-// What they print is added to the worker's first task message (see swarm.startedBrief).
-func (h *hookAdapter) WorkerStarted(ctx context.Context, agentID, role, task string) string {
-	res := h.fire(ctx, hooks.Event{Name: hooks.SubagentStart, Agent: agentID, Role: role, Extra: map[string]any{"task": task}})
-	return res.AdditionalContext
 }
 
 // BeforeCompact and AfterCompact implement agent.CompactionHooks: PreCompact and
@@ -260,7 +255,7 @@ func (s *Session) promptHook(ctx context.Context, first bool, goal string) (stri
 			extra = append(extra, c)
 		}
 	}
-	res := s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.UserPromptSubmit, Agent: s.mainAgent(), Extra: map[string]any{"prompt": goal}})
+	res := s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.UserPromptSubmit, Agent: RootAgent, Extra: map[string]any{"prompt": goal}})
 	if res.Blocked || res.Stop {
 		return "", fmt.Errorf("%w: %s", ErrPromptBlocked, firstNonEmpty(res.Reason, res.StopReason, "the prompt was not sent"))
 	}
@@ -282,7 +277,7 @@ func (s *Session) sessionStartHook(ctx context.Context) string {
 	if s.Resumed() {
 		source = "resume"
 	}
-	return s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SessionStart, Agent: s.mainAgent(), Extra: map[string]any{"source": source}}).AdditionalContext
+	return s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SessionStart, Agent: RootAgent, Extra: map[string]any{"source": source}}).AdditionalContext
 }
 
 // agentHooks is the hook adapter as an agent.Hooks, or a true nil when no hooks
@@ -292,23 +287,6 @@ func (s *Session) agentHooks() agent.Hooks {
 		return nil
 	}
 	return s.hookAdapter
-}
-
-// mainAgent returns the manager ID for swarm sessions and the main ID otherwise.
-func (s *Session) mainAgent() string {
-	if s.opts.Swarm {
-		return "mgr"
-	}
-	return "main"
-}
-
-// mainRole is the role the main agent runs as, whose profile its requests are judged by: the manager of a team, or the solo
-// worker.
-func (s *Session) mainRole() string {
-	if s.opts.Swarm {
-		return "manager"
-	}
-	return soloRole().Name
 }
 
 // notice reports something to the user and the log.
@@ -372,22 +350,6 @@ func clip(s string, n int) string {
 		return s[:n] + "…"
 	}
 	return s
-}
-
-// trackAsks lets the swarm know which of its workers are waiting for the person's answer to a question (Swarm.Asking), for as long as
-// the question is open, so that a worker whose question nobody answered is reported as that and not as hung. Without a prompter there
-// is nobody to ask and the engine refuses; that stays so. The swarm is read when the question is put, not when the engine is built:
-// the engine is made first.
-func (s *Session) trackAsks(next perm.Prompter) perm.Prompter {
-	if next == nil {
-		return nil
-	}
-	return func(ctx context.Context, r perm.Request) perm.Decision {
-		if sw := s.Swarm; sw != nil {
-			defer sw.Asking(r.Agent, r.Summary)()
-		}
-		return next(ctx, r)
-	}
 }
 
 // hookPrompter puts PermissionRequest hooks in front of the human: a hook may

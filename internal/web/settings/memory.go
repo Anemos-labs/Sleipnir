@@ -13,6 +13,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -31,7 +32,10 @@ import (
 
 // The Memory page: what the agents carry from one session to the next, and the person's way to read and change it.
 //
-//   - the notes of the memory tool (~/.sleipnir/MEMORY.md), replaced as a whole list under the tool's own limits;
+//   - the notes of the memory tool in their scopes: the user's (~/.sleipnir/MEMORY.md), the project's (under the state directory,
+//     outside the repository, needing no trust), the session's (in its directory), and the project's file of an earlier version
+//     (.sleipnir/MEMORY.local.md), each replaced as a whole list under the tool's own limits;
+//   - how memory searches rank (memory.semantic, set with POST /api/memory/semantic, and the models the session searches with);
 //   - the instruction files (~/.sleipnir/SLEIPNIR.md, the project's AGENTS.md, CLAUDE.md, SLEIPNIR.md and the local files), each
 //     place memory.Load reads, whether a file is there or not, and the files they import (read-only);
 //   - the lessons of earlier goals (~/.sleipnir/lessons.json), which can be removed (a lesson's text is the key of its embedding,
@@ -60,6 +64,53 @@ func (s *service) registerMemory() {
 		s.srv.HandleFunc("PUT "+pre+"/file", s.handleMemoryFile, web.RouteOpts{MaxBody: 6*memory.MaxFileBytes + 64<<10})
 		s.srv.HandleFunc("DELETE "+pre+"/lessons/{lesson}", s.handleMemoryLesson, web.RouteOpts{NoBody: true})
 	}
+	s.srv.HandleFunc("POST /api/memory/semantic", s.handleMemorySemantic, web.RouteOpts{})
+}
+
+// handleMemorySemantic is POST /api/memory/semantic: keep a semantic memory mode (roles, provider, off) as memory.semantic in the
+// user's configuration, for the sessions started afterwards. Over names a layer above the user's file that still sets another mode.
+func (s *service) handleMemorySemantic(w http.ResponseWriter, r *http.Request) {
+	var req wire.MemorySemanticSave
+	if !web.DecodeJSON(w, r, &req) {
+		return
+	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if !slices.Contains(config.SemanticModes, mode) {
+		reply(w, nil, fail(http.StatusBadRequest, "bad_request", "a semantic memory mode is roles, provider or off"))
+		return
+	}
+	path := config.UserConfigPath(s.o.Home)
+	if err := config.Save(path, map[string]any{"memory": map[string]any{"semantic": mode}}); err != nil {
+		web.Logf(r, "semantic memory mode not saved")
+		reply(w, nil, fail(http.StatusUnprocessableEntity, "rejected", "your configuration file could not be changed (it does not load: see `sleipnir config`)"))
+		return
+	}
+	web.Logf(r, "semantic memory mode saved")
+	out := wire.MemorySemanticSaved{OK: true, File: s.display(path), Saved: mode}
+	var tc *tabCtx
+	if s.host != nil && s.host.Active() != "" {
+		tc, _ = s.tabByID(s.host.Active())
+	}
+	if cfg, rep, err := s.savedLoad(tc); err == nil {
+		if now := cfg.Memory.SemanticMode(); now != mode {
+			out.Saved = now
+			src := sourceOf(rep, "memory.semantic")
+			if !strings.HasPrefix(src, "env:") {
+				src = s.display(src)
+			}
+			out.Over = "saved, but " + firstNonEmpty(src, "another layer") + " sets memory.semantic to " + now + ", and it wins over your file: change or remove it there"
+		}
+	}
+	reply(w, out, nil)
+}
+
+// semanticMode is memory.semantic as a new session of tc (or, with none, of the server's directory) reads it.
+func (s *service) semanticMode(tc *tabCtx) string {
+	cfg, _, err := s.savedLoad(tc)
+	if err != nil || cfg == nil {
+		return config.SemanticRoles
+	}
+	return cfg.Memory.SemanticMode()
 }
 
 // handleMemory is GET /api/sessions/{id}/memory.
@@ -87,17 +138,29 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 	switch body.Scope {
 	case "", "user":
 	case "project":
+		if tc.root == "" {
+			reply(w, nil, fail(http.StatusBadRequest, "bad_path", "this page has no project: only your own notes are here"))
+			return
+		}
+		p = session.ProjectNotesPath(s.homeOf(tc), tc.root)
+	case "legacy":
 		pp, why := projectNotesPath(tc)
 		if why != "" {
 			reply(w, nil, fail(http.StatusBadRequest, "bad_path", why))
 			return
 		}
 		p, write = pp, memtool.WriteProjectNotes
+	case "session":
+		if tc.sess == nil || tc.sess.Dir == "" {
+			reply(w, nil, fail(http.StatusBadRequest, "bad_path", "this page has no session: its notes are kept with a session"))
+			return
+		}
+		p = session.SessionNotesPath(tc.sess.Dir)
 	default:
-		reply(w, nil, fail(http.StatusBadRequest, "bad_request", `scope is "user" or "project"`))
+		reply(w, nil, fail(http.StatusBadRequest, "bad_request", `scope is "user", "project", "legacy" or "session"`))
 		return
 	}
-	unlock := config.WriteLock(p)
+	unlock, notice := memtool.LockNotes(session.StateRoot(s.homeOf(tc)), p)
 	defer unlock()
 	raw, _, rerr := memtool.LoadNotes(p)
 	v, ok := fileVersion(raw, rerr)
@@ -120,7 +183,9 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, fail(http.StatusInternalServerError, "internal", "the notes were not saved"))
 		return
 	}
-	reply(w, s.memoryView(tc), nil)
+	view := s.memoryView(tc)
+	view.Notice = notice
+	reply(w, view, nil)
 }
 
 // handleMemoryFile is PUT /api/sessions/{id}/memory/file: one instruction file, created when it is not there yet.
@@ -205,8 +270,8 @@ func (s *service) memOpts(tc *tabCtx) memory.Opts {
 // notesPath is the memory tool's file under home, as the session gives it to the tool.
 func notesPath(home string) string { return filepath.Join(home, ".sleipnir", "MEMORY.md") }
 
-// projectNotesPath is the memory tool's file of the tab's project (memory.ProjectNotes under its root), or why the page does not
-// write it: there is no project, or .sleipnir, the file or the .gitignore beside it is a link (memtool.CheckProjectPath).
+// projectNotesPath is the project's notes file an earlier version of the memory tool kept in the repository (memory.ProjectNotes
+// under its root), or why the page does not write it: there is no project, or .sleipnir, the file or the .gitignore beside it is a link (memtool.CheckProjectPath).
 func projectNotesPath(tc *tabCtx) (string, string) {
 	if tc.root == "" {
 		return "", "this page has no project: only your own notes are here"
@@ -254,24 +319,40 @@ func (s *service) memoryView(tc *tabCtx) wire.MemoryView {
 	}
 	v := wire.MemoryView{Root: s.display(tc.root), Trusted: tc.trusted, Files: []wire.MemoryFile{}}
 
+	notesOf := func(scope, label, shown string, raw []byte, notes []string, rerr error) *wire.MemoryNotes {
+		n := &wire.MemoryNotes{Scope: scope, Label: label, Path: shown, Notes: []string{}, On: on(plugin.MemoryTool), Max: memtool.MaxNotes, MaxLen: memtool.MaxNoteRunes}
+		n.Version, _ = fileVersion(raw, rerr)
+		for _, t := range notes {
+			n.Notes = append(n.Notes, shownNote(t))
+		}
+		return n
+	}
 	np := notesPath(home)
 	raw, notes, rerr := memtool.LoadNotes(np)
-	v.Notes = wire.MemoryNotes{Path: s.display(np), Notes: []string{}, On: on(plugin.MemoryTool), Max: memtool.MaxNotes, MaxLen: memtool.MaxNoteRunes}
-	v.Notes.Version, _ = fileVersion(raw, rerr)
-	for _, n := range notes {
-		v.Notes.Notes = append(v.Notes.Notes, shownNote(n))
-	}
+	v.Notes = *notesOf("user", "every session, in every project", s.display(np), raw, notes, rerr)
 
 	if tc.root != "" {
-		raw, notes, rerr := memtool.LoadNotesIn(tc.root, filepath.FromSlash(memory.ProjectNotes))
-		pn := &wire.MemoryNotes{Path: filepath.ToSlash(memory.ProjectNotes), Notes: []string{}, On: on(plugin.MemoryTool), Max: memtool.MaxNotes, MaxLen: memtool.MaxNoteRunes}
-		pn.Version, _ = fileVersion(raw, rerr)
-		for _, n := range notes {
-			pn.Notes = append(pn.Notes, shownNote(n))
+		pp := session.ProjectNotesPath(home, tc.root)
+		raw, notes, rerr := memtool.LoadNotes(pp)
+		v.Project = notesOf("project", "every session of this project, trusted or not; kept outside the repository", s.display(pp), raw, notes, rerr)
+		if raw, notes, rerr := memtool.LoadNotesIn(tc.root, filepath.FromSlash(memory.ProjectNotes)); rerr == nil {
+			label := "where an earlier version kept project notes, in the repository; sessions read them while the project is trusted, and a trusted session moves them into the project's notes"
+			switch memory.LegacyState(raw) {
+			case memory.LegacyMoved:
+				label = "where an earlier version kept project notes, in the repository; they were moved into the project's notes, and sessions no longer read this file"
+			case memory.LegacySkipped:
+				label = "where an earlier version kept project notes, in the repository; you chose to leave them out, and sessions no longer read this file"
+			}
+			v.Legacy = notesOf("legacy", label, filepath.ToSlash(memory.ProjectNotes), raw, notes, rerr)
 		}
-		v.Project = pn
 		v.Lore = s.memoryLore(home, tc.root, on(plugin.MemoryTool))
 	}
+	if tc.sess != nil && tc.sess.Dir != "" {
+		sp := session.SessionNotesPath(tc.sess.Dir)
+		raw, notes, rerr := memtool.LoadNotes(sp)
+		v.Session = notesOf("session", "this session only, and again when it is resumed", s.display(sp), raw, notes, rerr)
+	}
+	v.Semantic = s.memorySemantic(tc)
 
 	v.Files = s.memoryFiles(tc, on(plugin.Instructions))
 
@@ -291,9 +372,38 @@ func (s *service) memoryView(tc *tabCtx) wire.MemoryView {
 	return v
 }
 
-// memoryLore reads the project's lore by role (internal/lore), each role's file in name order.
+// memorySemantic is how memory searches of the tab's session rank: memory.semantic as a new session reads it, and the models the
+// running session searches with (with no session, the embedder and reranker roles the configuration names).
+func (s *service) memorySemantic(tc *tabCtx) wire.MemorySemantic {
+	out := wire.MemorySemantic{Mode: config.SemanticRoles, Modes: slices.Clone(config.SemanticModes), File: s.display(config.UserConfigPath(s.o.Home))}
+	cfg, _, err := s.savedLoad(tc)
+	if err == nil && cfg != nil {
+		out.Mode = cfg.Memory.SemanticMode()
+	}
+	switch {
+	case tc.sess != nil:
+		_, out.Embedder, out.Reranker = tc.sess.SemanticMemory()
+	case cfg != nil && out.Mode != config.SemanticOff:
+		out.Embedder, out.Reranker = cfg.Models.Roles[session.EmbedderRole], cfg.Models.Roles[session.RerankerRole]
+	}
+	return out
+}
+
+// dirExists reports whether p is a directory.
+func dirExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+// memoryLore reads the project's lore by role (internal/lore), each role's file in name order: from its folder under the key of
+// the resolved path, else from the one earlier versions keyed by the path as typed (lore.TypedKey).
 func (s *service) memoryLore(home, root string, on bool) *wire.MemoryLore {
 	dir := lore.ProjectDir(session.StateRoot(home), root)
+	if _, err := os.Stat(dir); errors.Is(err, fs.ErrNotExist) {
+		if earlier := filepath.Join(session.StateRoot(home), "lore", lore.TypedKey(root)); dirExists(earlier) {
+			dir = earlier
+		}
+	}
 	l := &wire.MemoryLore{Dir: s.display(dir), On: on, Roles: []wire.MemoryLoreRole{}}
 	ents, err := os.ReadDir(dir)
 	if err != nil {

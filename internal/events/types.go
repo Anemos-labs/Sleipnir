@@ -42,6 +42,9 @@ const (
 	TypeModelRequest  = "model.request"
 	TypeModelResponse = "model.response"
 	TypeModelError    = "model.error"
+	// TypeModelRecover says that the endpoint answers a request again that had failed and was being repeated (model.error with an
+	// attempt): the first piece of its response arrived. Payload: req, attempts (how many failed), down_ms.
+	TypeModelRecover = "model.recover"
 
 	// Tools and permissions.
 	TypeToolCall   = "tool.call"
@@ -57,7 +60,8 @@ const (
 	TypePermDecide = "perm.decide"
 
 	// TypePermState is the permission mode and the allow rules a person has given so far (/allow, "don't ask again"), written when a turn ends and
-	// they have changed: a resumed session reads the last one, so that --continue goes on under the rules it had.
+	// they have changed, and when the mode or a rule changes between turns: a resumed session reads the last one, so that --continue goes on
+	// under the rules it had.
 	TypePermState = "perm.state"
 
 	// Cache engine.
@@ -70,7 +74,8 @@ const (
 	TypeCompactReject = "compact.reject"
 	TypeRecall        = "recall"
 
-	// Swarm coordination.
+	// The fixed team of an older release: its board, mail, leases and governor. Nothing writes these now; they are kept so that
+	// the logs of that release can still be read.
 	TypeBoardOp     = "board.op"
 	TypeMailSend    = "mail.send"
 	TypeMailRoute   = "mail.route"
@@ -79,7 +84,7 @@ const (
 	TypeLease       = "lease"
 	TypeGovernor    = "governor"
 
-	// Supervision of the manager. swarm.hold: a batch run's manager gave a final
+	// Supervision of an older release's manager, kept to read its logs. swarm.hold: a batch run's manager gave a final
 	// answer while the board still held unfinished work and was sent back to it
 	// (payload: reason). swarm.unfinished: the run ended anyway (the veto bound was
 	// reached) and reported what was left. swarm.wake: a finished worker, a
@@ -104,7 +109,7 @@ const (
 	// error on abort). The board.op of the move is the commit point.
 	TypeSwarmHandover = "swarm.handover"
 
-	// Mailman mode (swarm.mailman). mail.route: a worker's message was accepted by the
+	// Mailman mode of an older release's team, kept to read its logs. mail.route: a worker's message was accepted by the
 	// router and handed to the mailman's ledger instead of being delivered (payload: id,
 	// from, to, kind). mail.digest: the mailman's digest for one recipient was delivered
 	// (payload: id, to, mailman, parcels = the original message ids, senders, frame).
@@ -117,9 +122,9 @@ const (
 	TypeMailBatch    = "mail.batch"
 	TypeMailmanState = "mail.mailman"
 
-	// Worktree isolation (swarm.isolation = "worktree"). internal/workspace emits
-	// these (its Event* constants are the same strings): one tree per writer, and a
-	// serial merge queue that verifies every integration.
+	// Worktrees. internal/workspace emits these (its Event* constants are the same
+	// strings): workspace.* for the trees of child agents; merge.* came from the
+	// serial merge queue of an older release's team and are kept to read its logs.
 	TypeWorkspaceCreate = "workspace.create"
 	TypeWorkspaceRemove = "workspace.remove"
 	TypeWorkspacePrune  = "workspace.prune"
@@ -133,10 +138,11 @@ const (
 	TypeMergeRejected   = "merge.rejected"
 	TypeMergeFastFwd    = "merge.fast_forward"
 	TypeMergeBatch      = "merge.batch"
-	// task.merge is the swarm's account of one submission to the queue: which task,
-	// which outcome (merged, empty, conflict, verify_failed, rejected, error), the
-	// integration commit and the files; swarm.integration is the end of the run: the
-	// integration branch and whether its result reached the user's checkout.
+	// Kept to read an older release's logs. task.merge is its team's account of one
+	// submission to the queue: which task, which outcome (merged, empty, conflict,
+	// verify_failed, rejected, error), the integration commit and the files;
+	// swarm.integration is the end of the run: the integration branch and whether its
+	// result reached the user's checkout.
 	TypeTaskMerge        = "task.merge"
 	TypeSwarmIntegration = "swarm.integration"
 

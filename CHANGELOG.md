@@ -7,11 +7,156 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
-- `swarm.push_progress` (the `push-progress` plugin) is off by default. With worktree isolation, sessions pushed the team's
-  integration branch to the checkout's remote after every merge: its name came from the goal, its commits carried task titles and
-  reports, and its first commit held the uncommitted files. Delete the `sleipnir/*` branches of a remote where they should not be
-  read. `swarm.push_progress = true` turns it back on. Provider prompt bytes do not change.
-- `sleipnir acp serve` exposes Sleipnir as an Agent Client Protocol v1 agent. A client can create sessions, choose the model, permission mode, team size and effort, stream messages and tool calls as `session/update` notifications, cancel a turn, and list, load or resume persisted sessions. A turn is a child `sleipnir run --json --delegated` under the server's own roots, mode ceiling, allow rules and job limit; client MCP servers are passed through a private `--mcp-config` file. Provider prompt bytes do not change.
+- Every agent has a `browser` tool over one headless Chrome or Chromium per session (docs/BROWSER.md): it opens a dev server, a
+  project file or a public page, takes screenshots, reads the accessibility tree with element refs, clicks, types and reads the
+  console. Opening a page is network access under the rules of `web_fetch` (a `WebFetch` rule covers it; `accept-edits` also opens
+  this machine's dev servers). The web page's side panel has a Browser tab to watch it and point at a page, the terminal has
+  `/browser`, `tools.browser_path` names the program, and the `browser` plugin, on by default, turns it off. Prompt cache: a
+  one-time change of the stable layers. The tool list grows by the tool's 1,732 bytes and the constitution says that visual work is
+  looked at in the browser before it is called done; the first request of each session after the change writes those layers anew.
+- `sleipnir web` no longer holds a child agent's start, end and merge rows to the rate limit of notices (20 in 10 seconds): a wide
+  fan-out has all of them, and the page folds a run of them into one line that names the children and opens to show each. The row
+  that counts the notices held back ("N more notices") carries them in `more` and opens to list them (docs/WEB-API.md).
+- Publishing on the web page's Settings › Defaults changes only what new sessions start with; it no longer stages the open
+  session's next start. The open session's own publishing is chosen on its Permissions & trust page, staged for its next start
+  (`PATCH .../launch`), and the tab's meta says the mode it takes then in `nextGit` (docs/WEB-API.md).
+- A scheduled job keeps a git mode and a sandbox (`git`, `sandbox`, `sandbox_network` in `schedule.json`) and runs with them. A job
+  the `sleipnir` tool adds takes the git mode and the sandbox of the session that adds it, and `schedule add` run by a command of a
+  session takes that session's git mode and refuses a looser one; before, such a job ran with the configuration's mode and no
+  sandbox. A job written before keeps running with the configuration's mode. `schedule add` gains `--git`, `--sandbox` and
+  `--sandbox-network`, the web page's Schedule a publishing and a sandbox field, and both lists show what a job runs with
+  (docs/CLI.md).
+- A pentest run's recording proxy refuses a request whose host is out of the run's scope or resolves only to addresses its asset
+  rules block, also through a CONNECT tunnel and for the next request of a redirect, and dials the address it checked. The
+  client gets `403` with the reason, and the run's traffic records the refusal (`refused`). A tool that sent out-of-scope
+  traffic through the proxy now gets that answer instead of the target's (docs/PENTEST.md).
+- A project's notes of the memory tool, its code search vectors (`<state>/cache/codeindex/`) and the lessons learned in it are
+  keyed by the project's path with its symbolic links resolved, so the project opened through a link is the same project. Notes an
+  earlier version kept under the key of a linked path as typed are moved into the project's notes at the start of the first session
+  opened through that path that reads them, which says so; notes the project's notes cannot take stay where they are and the start
+  says why. Vectors kept under that key are moved on the first search of the code. Lessons tagged with such a key keep it: they are
+  still found, without the weight of a lesson learned in the project at hand. The Memory page reads lore kept under that key.
+
+- The git mode holds what a command runs in turn. A `pre-push` hook of the session (`core.hooksPath` in the environment of its
+  commands; the project's own hooks still run) checks every push: `local` pushes only to repositories on this machine, `fork` only to
+  the person's own account, and the publish guard reads exactly what git sends, however large. `gh` in scripts only reads outside
+  the `github` mode. `local` and `fork` also refuse the common release tools and the writing tools of code hosts' MCP servers. The guard
+  no longer refuses other people's addresses, the owner of a remote, or lines that are public already. `chat --git` and the New
+  session dialog's choice are kept, also by a restart, fork, rewind or resume (docs/CONFIGURATION.md).
+- A review child of changed code works in a copy that is thrown away, instead of read-only, and runs on another model family when it
+  names no model. The agent tool's description says so: a one-time change of the tool layer.
+- `agents.max_concurrent` bounds the agents at work: one that waits for its children no longer counts, so a small cap cannot leave
+  them queued for good.
+- The `plan` tool's schema requires each step's `status`, and a status or an estimate written in a step's text is read from it.
+  One-time change of the tool layer.
+- The agent tool's description says that `wait` blocks until children report, so they are not polled with `sleep` or `ls`
+  loops (+74 bytes, about 18 tokens: one-time change of the tool list). A `bash` command that only waits (a sleep of ten
+  seconds or more, or a loop of sleeps and file reads) from an agent whose children are still working is not run; its answer
+  names the `wait` action.
+
+- In the `fork` and `github` git modes a publish guard refuses a `git push`, `gh pr`/`issue`/`release` write or `gh api`
+  write whose text or outgoing commits carry a span of the person's messages, their home path or login name, an email
+  address other than the git author's, a session or agent id, a `Sleipnir-*:` trailer, or a forced-in harness record or
+  ignored file (docs/CONFIGURATION.md). It holds in every permission mode. The constitution gains one bullet asking for
+  timeless, impersonal commit, PR, issue, comment and documentation text (+268 bytes, about 67 tokens: one-time change of the
+  const layer); the delivery prompts ask the same.
+
+- The memory tool keeps a project's notes under the data directory (`<state>/projects/<name>-<hash>/MEMORY.md`) instead of
+  the repository's `.sleipnir/MEMORY.local.md`: a note needs no project trust and nothing is written into the repository. An
+  existing `.sleipnir/MEMORY.local.md` is still read while the project is trusted, and listed and searched by the tool, but not
+  written; move its notes with the Memory page or by hand. A new `session` scope keeps notes in the session's directory, shown
+  again when it is resumed. The tool gains a `search` action and a `query` field (one-time change of the tool list), and the
+  constitution one bullet asking agents to search memory first and save what lasts (+269 bytes, about 75 tokens: one-time
+  change of the const layer). The shared layer shows the project's and the session's notes under their own headings when they
+  exist. `memory.semantic` (`roles` by default, `provider`, `off`) chooses how memory searches rank; the embedder and reranker
+  roles now serve the memory tool's search as well as the lessons. With `scope: "code"` the search finds the working tree's
+  code by meaning (by keyword without an embedder), embedding lazily within a budget and keeping vectors under
+  `<state>/cache/codeindex/` (+106 bytes in the memory tool's spec). A project's `.sleipnir/MEMORY.local.md` moves into the
+  project's notes only with `/memory migrate`; until then a trusted project's is read from the repository. `/memory` lists, adds,
+  removes and searches notes in the chat and the web composer.
+
+- The agent tool's schema gains `vision` (a spawn whose work needs images runs on a model not reported blind), and the
+  delegation text lists each allowed model on its own line with price, window, image input, tools, the provider's benchmark
+  results and speed; the live block shows each model's free request slots. One-time change of the tool and shared layers.
+- An external agent rule `acp:<id>` needs no command: it starts as the public ACP registry describes the agent (its
+  program on `PATH`, else `npx`/`uvx`); `sleipnir acp list` shows them. Prices come from the provider's catalogue, then the
+  models.dev price list, before the built-in table.
+- **Breaking:** sessions publish nothing to a code host unless the person chooses to. `permissions.git` / `--git` is
+  `local` by default (no `git push`, no `gh` command that changes the host), `fork` (pushes, no pull request or
+  repository changes) or `github`; it holds for every agent in every permission mode. `--auto-fix` and `--auto-merge`
+  need `github`. Routine MCP status is recorded as `mcp.status` events instead of notices.
+- **Breaking:** the agent tree replaces the fixed team (docs/AGENT-TREE.md).
+  The manager, the role workers (architect, scout, backend, frontend, devops,
+  tester, docs, reviewer), the task board, pools and agreements, leases and
+  scopes, mail and the mailman, the merge queue, team files and their
+  loadouts, and the team's commit and verification modes are gone, and with
+  them the `swarm` command and the `--swarm`, `--team`, `--isolation`,
+  `--commit`, `--mailman`, `--auto-docs`, `--manager-approves` and `--verify`
+  flags, `--role-model` for team roles (it names service roles only:
+  `compactor`, `judge`, `fallback`, `embedder`, `reranker`, `vision`), the
+  `swarm`, `mailman`, `auto-docs`, `manager-approves`, `push-progress` and
+  `role:*` plugins, the `view:cockpit`, `view:mail`, `view:board` and
+  `view:replay` plugins and the `team` profile. A configuration's `swarm` section
+  and the `permissions.manager_*` keys load with a warning and have no
+  effect; a plugin row naming a removed plugin warns as any unknown id does.
+  Every session is one agent the person talks to, and any agent may start
+  child agents with the `agent` tool (`spawn`, `send`, `wait`, `status`,
+  `cancel`, `merge`, `close`), each for a kind of work (`plan`, `code`,
+  `test`, `review`, `research`, `docs`) on a model the delegation policy
+  allows. The policy is the `agents` section of the configuration (`models`,
+  `max_concurrent`, `max_total`, `max_depth`, `max_children`, `off`) or the
+  `--agent-model MODEL=WORK[,WORK...]`, `--agents-max`, `--agents-depth` and
+  `--no-agents` flags of `chat`, `run` and `web`; `agents.models`,
+  `max_concurrent` and `max_total` are read from a project's file only when
+  the project is trusted. Parent and child speak the Agent Client Protocol: a
+  Sleipnir child is served in-process, and a model `acp:<name>` with a
+  `command` runs an external ACP agent as a child, its permission requests
+  judged by the session's engine and its file requests confined to its
+  directory. A child that writes works in a git worktree of its own and is
+  merged three ways into its parent's directory when its turn ends well;
+  conflicts are reported and nothing is written; a merge never commits.
+  Planning, review and research children are read-only, held to plan mode.
+  Every agent is asked to work out loud, and four tool-calling responses
+  without text bring a reminder (`agent.narrate`). The terminal shows
+  children's messages and tool calls in the chat behind an id gutter, and
+  `ctrl+g` or `/agents` opens the agents page (watch and replay show the same
+  tree); the web interface reads the same tree. A resumed session restores its
+  children idle with their conversations (a child that was working is
+  stopped); a resumed RL rollout's note says so. RL rollouts run the single-session path with the tree: a task's
+  `team` is a label of several parts whose `agents` bounds concurrent
+  children, trajectories record children from `agent.spawn` and
+  `agent.state`, and the mail, lease, board and closure signals and reward
+  terms are gone. The prompt changes: the constitution, the role layer (a
+  child's carries its parent, kind of work, directory and brief), the tool
+  list (the `agent` tool replaces the team's) and the live tail (open
+  children in place of the board and mail), so the first request of a
+  session after upgrading writes the cache again. The `agent` tool's
+  `definition` starts a child from an agent definition file (its
+  instructions, its model when the policy allows it, its permissions; the
+  loaded definitions are listed in the shared context), and a SubagentStart
+  hook runs before a child's first turn. Every agent's plan may have several
+  steps doing at once, one for each child on one. A child starts forked from
+  its parent's context by default (`context: fresh` starts it from its
+  assignment alone; review children start fresh), every agent shares one role
+  text that asks it to split work, research existing solutions before
+  building and use several model families, and a child's first turn carries
+  its assignment (depth and levels left included). Code an agent changed must
+  be reviewed by a child on a model of another family before the agent
+  answers (`agents.review`, `--review`: `cross-family` by default, `any`,
+  `off`; `agents.models[].family`). `web_search` searches through DuckDuckGo
+  without a key when no backend is configured (`SLEIPNIR_WEB_SEARCH=off`).
+  The research, scan and pentest briefs and goals, the goal's start note and
+  judge, the delivery prompt, the steering frame, a few refusals and the
+  built-in skills name the coordinator and the child agents it starts in
+  place of the manager, workers, board and mail, and the constitution's
+  untrusted-data list names other agents' messages and reports in place of
+  board and task text. A task of several parts is `kind` `tree` and
+  `team.mode` `tree` (task files that spell it `swarm` load and run
+  unchanged), the benchmark suite tags it `tree`, and `scripts/bench.sh`
+  loses `--mode`. A deep scan's JSON (`wire.ScanRun`, the clone answer) names
+  the child agents it asks for at a time `wanted`, where it said `team`.
+
+- `sleipnir acp serve` exposes Sleipnir as an Agent Client Protocol v1 agent. A client can create sessions, choose the model, permission mode and effort, stream messages and tool calls as `session/update` notifications, cancel a turn, and list, load or resume persisted sessions. A turn is a child `sleipnir run --json --delegated` under the server's own roots, mode ceiling, allow rules and job limit; client MCP servers are passed through a private `--mcp-config` file. Provider prompt bytes do not change.
 - A deep scan or review checks **seams**: the edges mappers record between
   code of two shards are grouped by the pair of shards into audit targets
   (`scan seams`, `scan seam`), and the hunt is not complete until each seam
@@ -1993,7 +2138,7 @@ they do not indicate whether a change has been released.
   While a member owns an open solo task, no new pool of its role takes it.
   `solo` is refused for a pool's child and for a parent that already has a
   pool. Before, `agent=` on such a task only chose the pool's leader, and
-  every member voted on it (docs/SWARM-PROTOCOL.md, **Solo tasks**). New
+  every member voted on it (docs/AGENT-TREE.md, **Solo tasks**). New
   `SpawnReq.Solo` and `TaskSpec.Solo`. Prompt bytes: the `spawn` tool's
   description and schema change (the tools layer of every swarm agent), and
   the manager pin gains a sentence (small work, such as a scaffold, goes

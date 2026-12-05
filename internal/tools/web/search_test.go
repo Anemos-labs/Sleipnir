@@ -507,7 +507,7 @@ func TestSearchBackendFailures(t *testing.T) {
 
 func TestBackendFromEnv(t *testing.T) {
 	clear := func(t *testing.T) {
-		for _, k := range []string{"BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL"} {
+		for _, k := range []string{"BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL", "SLEIPNIR_WEB_SEARCH"} {
 			t.Setenv(k, "")
 		}
 	}
@@ -516,8 +516,10 @@ func TestBackendFromEnv(t *testing.T) {
 		env  map[string]string
 		want string // backend name, "" for nil
 	}{
-		{"nothing configured", nil, ""},
-		{"blank values are ignored", map[string]string{"BRAVE_API_KEY": "  ", "TAVILY_API_KEY": "\t", "SEARXNG_URL": " "}, ""},
+		{"nothing configured: the keyless backend", nil, "duckduckgo"},
+		{"blank values are ignored", map[string]string{"BRAVE_API_KEY": "  ", "TAVILY_API_KEY": "\t", "SEARXNG_URL": " "}, "duckduckgo"},
+		{"search turned off", map[string]string{"SLEIPNIR_WEB_SEARCH": "off"}, ""},
+		{"a key wins over off", map[string]string{"SLEIPNIR_WEB_SEARCH": "off", "TAVILY_API_KEY": "t"}, "tavily"},
 		{"brave", map[string]string{"BRAVE_API_KEY": "b"}, "brave"},
 		{"tavily", map[string]string{"TAVILY_API_KEY": "t"}, "tavily"},
 		{"searxng", map[string]string{"SEARXNG_URL": "http://localhost:8080"}, "searxng"},
@@ -556,6 +558,7 @@ func TestBackendFromEnv(t *testing.T) {
 	}
 	// Register adds web_search exactly when a backend exists.
 	clear(t)
+	t.Setenv("SLEIPNIR_WEB_SEARCH", "off")
 	reg := tools.NewRegistry()
 	Register(reg, Config{Backend: BackendFromEnv()})
 	if _, ok := reg.Get("web_search"); ok {
@@ -625,6 +628,7 @@ func TestConfigFromEnv(t *testing.T) {
 		for _, k := range []string{"BRAVE_API_KEY", "TAVILY_API_KEY", "SEARXNG_URL", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
 			t.Setenv(k, "")
 		}
+		t.Setenv("SLEIPNIR_WEB_SEARCH", "off")
 	}
 	clearAll(t)
 	if cfg := ConfigFromEnv(); cfg.Backend != nil || cfg.Proxy != nil || cfg.AllowPrivate || len(cfg.AllowHosts) != 0 {

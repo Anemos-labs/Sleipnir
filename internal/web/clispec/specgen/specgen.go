@@ -222,7 +222,6 @@ const (
 var positionals = map[string][]wire.CLIPositional{
 	"init": {}, "config": {}, "sessions": {}, "sessions prune": {}, "storage": {}, "storage clean": {}, "chat": {}, "web": {},
 	"run":      {many("PROMPT", false, goalArg)},
-	"swarm":    {pos("N", true, "number of workers (8 or more, one of each role; the manager comes on top)"), many("GOAL", false, goalArg)},
 	"recon":    {pos("DIR", false, "project directory (default: the current one)")},
 	"research": {pos("RUN", false, "a run's name, as `sleipnir research` lists it; none: list the runs")},
 	"scan":     {pos("SCAN", false, "a scan's name, as `sleipnir scan` lists it; none: list the scans")},
@@ -236,8 +235,9 @@ var positionals = map[string][]wire.CLIPositional{
 	"login":    {pos("PROVIDER", false, "heimdallm, openrouter, openai, anthropic, chatgpt, ...")},
 	"logout":   {pos("PROVIDER", true, "the provider whose key (or ChatGPT sign-in) to remove")},
 	"schedule": {}, "schedule add": {many("GOAL", true, "the goal the scheduled run works on")},
-	"schedule rm": {pos("ID", true, "the job id `sleipnir schedule` lists")},
-	"daemon":      {}, "demo": {}, "mock": {}, "sim": {},
+	"schedule rm":    {pos("ID", true, "the job id `sleipnir schedule` lists")},
+	"schedule pause": {pos("ID", true, "the job id `sleipnir schedule` lists")}, "schedule resume": {pos("ID", true, "the job id `sleipnir schedule` lists")},
+	"daemon": {}, "demo": {}, "mock": {}, "sim": {},
 	"friction": {many("PATH", true, "a session directory, a directory of sessions, or a benchmark run directory")},
 	"council":  {many("SCREENSHOT", true, "the screenshots of the candidate (PNG, JPEG, WebP or GIF)")},
 	"tooleval": {},
@@ -250,7 +250,7 @@ var positionals = map[string][]wire.CLIPositional{
 	"plugins enable":  {many("ID", true, "plugins to turn on")},
 	"plugins disable": {many("ID", true, "plugins to turn off")},
 	"plugins reset":   {many("ID", true, "plugins to put back to what the profile says")},
-	"plugins profile": {pos("NAME", false, "standard, minimal, team or headless (none: list them)")},
+	"plugins profile": {pos("NAME", false, "standard, minimal or headless (none: list them)")},
 	"plugins set":     {pos("ID", true, "the plugin"), many("KEY=VALUE", true, "settings to write (KEY= removes one)")},
 	"plugins add":     {pos("PATH|GIT-URL", true, "a plugin directory or a git repository")},
 	"plugins remove":  {pos("ID", true, "the installed plugin to remove")},
@@ -284,8 +284,7 @@ var positionals = map[string][]wire.CLIPositional{
 var choices = map[string][]string{
 	"mode":           {"default", "accept-edits", "plan", "bypass", "yolo"},
 	"perm-mode":      {"accept-edits", "default", "plan", "bypass", "yolo"},
-	"isolation":      {"none", "worktree"},
-	"view":           {"cockpit", "cache", "mail", "board"},
+	"view":           {"agents", "cache"},
 	"scenario":       {"handbook", "shop"},
 	"provider":       {"heimdallm", "openrouter", "openai", "custom"},
 	"verify-policy":  {"all", "any", "majority"},
@@ -303,8 +302,6 @@ func choicesFor(path string, name string) []string {
 		switch path {
 		case "sim":
 			return []string{"compare", "scenarios", "pins", "agents"}
-		case "rl rollout", "rl branch", "rl eval":
-			return nil // single | swarm:N | empty
 		}
 	case "provider":
 		if path == "sim" {
@@ -352,7 +349,7 @@ var (
 	// keyRouteFlags name an endpoint or a key variable of the run's own: the run gets none of the held keys.
 	keyRouteFlags = []string{"base-url", "api-key-env", "policy-host", "policy-key-env", "allow-insecure-http"}
 	// wideningFlags let a run do more than its mode.
-	wideningFlags = []string{"allow", "trust-project", "no-net-isolation", "pass-env", "set-env", "verify", "mcp-config"}
+	wideningFlags = []string{"allow", "trust-project", "no-net-isolation", "pass-env", "set-env", "mcp-config"}
 	// modeFlags are permission modes.
 	modeFlags = []string{"mode", "perm-mode"}
 )
@@ -430,8 +427,10 @@ var modes = map[string]modeOf{
 	"schedule":    {mode: ModeRun},
 	"schedule add": {mode: ModePriv, why: "it adds a job the daemon runs unattended: it asks for a confirmation first; bypass and yolo cannot be scheduled from here",
 		when: []wire.CLIModeRule{{Flag: "mode", Values: dangerous, Mode: ModeTTYOnly}}},
-	"schedule rm": {mode: ModePriv, why: "it removes a job: it asks for a confirmation first"},
-	"version":     {mode: ModeRun}, "help": {mode: ModeRun},
+	"schedule rm":     {mode: ModePriv, why: "it removes a job: it asks for a confirmation first"},
+	"schedule pause":  {mode: ModeRun},
+	"schedule resume": {mode: ModePriv, why: "it lets the daemon start a job again, unattended: it asks for a confirmation first"},
+	"version":         {mode: ModeRun}, "help": {mode: ModeRun},
 	"rl": {mode: ModeRun}, "rl taskgen": {mode: ModeRun}, "rl tasks": {mode: ModeRun},
 	"rl show": {mode: ModeRun}, "rl report": {mode: ModeRun}, "rl compare": {mode: ModeRun}, "rl expand": {mode: ModeRun},
 	"rl tasks stats": {mode: ModeRun}, "rl tasks validate": {mode: ModeRun}, "rl tasks filter": {mode: ModeRun},
@@ -447,7 +446,6 @@ var modes = map[string]modeOf{
 	"rl taskgen mutate": {mode: ModeNet}, "rl taskgen recall": {mode: ModeNet}, "rl tasks check": {mode: ModeNet},
 	"rl taskgen chain": {mode: ModeNet}, "rl taskgen rebuild": {mode: ModeNet}, "rl reward": {mode: ModeNet}, "rl export": {mode: ModeNet},
 	"run":            {mode: ModeNet},
-	"swarm":          {mode: ModeNet},
 	"demo":           {mode: ModeNet},
 	"init":           {mode: ModePriv, why: "it writes configuration files: it asks for a confirmation first"},
 	"logout":         {mode: ModePriv, why: "it removes a stored key or a sign-in: it asks for a confirmation first"},
@@ -458,7 +456,7 @@ var modes = map[string]modeOf{
 	"rl serve":       {mode: ModeServer, why: "a server: it runs until it is stopped"},
 	"daemon":         {mode: ModeServer, why: "it runs until it is stopped; the Schedule view starts and stops the daemon of this page"},
 	"chat":           {mode: ModeTTYOnly, why: "chat needs a terminal: + New session starts the same session here"},
-	"watch":          {mode: ModeTTYOnly, why: "watch needs a terminal: the Cockpit shows it live"},
+	"watch":          {mode: ModeTTYOnly, why: "watch needs a terminal: a session's page shows its agents live"},
 	"login":          {mode: ModeTTYOnly, why: "login needs a terminal: Settings › Connections shows the command to run"},
 	"web":            {mode: ModeTTYOnly, why: "you are in it: sleipnir web serves this page"},
 }
@@ -667,18 +665,7 @@ func Generate(in Inputs) (*wire.CLISpec, error) {
 		case "plugins":
 			err = s.plugins(sec, b)
 		case "run":
-			fl := parseFlagLines(b.text)
-			if err = s.finish([]string{"run"}, usageLine(b.text), "Runs one goal and exits: the remaining words, or what is piped in, or both.", fl, sec, wire.CLICommand{}); err != nil {
-				break
-			}
-			// swarm is documented inside the run section: "sleipnir swarm N "goal" [flags]" is run --swarm N
-			var swarmFl []wire.CLIFlag
-			for _, f := range fl {
-				if f.Name != "swarm" {
-					swarmFl = append(swarmFl, f)
-				}
-			}
-			err = s.finish([]string{"swarm"}, `sleipnir swarm N "goal" [flags]`, "Shorthand for run --swarm: a manager and up to N workers. N counts workers and is at least 8, one of each role.", swarmFl, sec, wire.CLICommand{AliasOf: "run --swarm N"})
+			err = s.finish([]string{"run"}, usageLine(b.text), "Runs one goal and exits: the remaining words, or what is piped in, or both.", parseFlagLines(b.text), sec, wire.CLICommand{})
 		case "models":
 			fl := parseFlagLines(b.text)
 			for _, c := range []struct {
@@ -691,7 +678,7 @@ func Generate(in Inputs) (*wire.CLISpec, error) {
 				{[]string{"models", "fav", "list"}, "sleipnir models fav list", "Lists the favourite models kept as models.favorites in your user configuration.", nil, "models"},
 				{[]string{"models", "fav", "add"}, "sleipnir models fav add provider/model...", "Star one or more models.", nil, "models"},
 				{[]string{"models", "fav", "rm"}, "sleipnir models fav rm provider/model...", "Unstar one or more models.", nil, "models"},
-				{[]string{"models", "default"}, "sleipnir models default [--role ROLE] [provider/model]", "Shows the default model a new session starts on and where it comes from, or keeps the model given as that default in your user configuration (models.default; models.roles.ROLE with --role), so that it survives a restart.", []wire.CLIFlag{{Name: "role", Arg: "string", Default: "", Desc: "the role whose default to show or keep (manager, backend, judge...); without it, models.default"}}, "models"},
+				{[]string{"models", "default"}, "sleipnir models default [--role ROLE] [provider/model]", "Shows the default model a new session starts on and where it comes from, or keeps the model given as that default in your user configuration (models.default; models.roles.ROLE with --role), so that it survives a restart.", []wire.CLIFlag{{Name: "role", Arg: "string", Default: "", Desc: "the service role whose default to show or keep (compactor, judge, fallback...); without it, models.default"}}, "models"},
 			} {
 				if err = s.finish(c.path, c.usage, c.sum, c.flags, sec, wire.CLICommand{Parent: c.parent}); err != nil {
 					break
@@ -712,7 +699,13 @@ func Generate(in Inputs) (*wire.CLISpec, error) {
 			if err = s.finish([]string{"schedule"}, "sleipnir schedule [list]", "Lists the scheduled goals with the next and the last run.", nil, sec, wire.CLICommand{}); err != nil {
 				break
 			}
-			if err = s.finish([]string{"schedule", "add"}, "sleipnir schedule add --cron EXPR [flags] <goal>", "Adds a goal to run on a schedule; a run is a headless sleipnir run in --cwd with the job's model, mode and budget (US$1 by default).", fl, sec, wire.CLICommand{Parent: "schedule"}); err != nil {
+			if err = s.finish([]string{"schedule", "add"}, "sleipnir schedule add --cron EXPR [flags] <goal>", "Adds a goal to run on a schedule; a run is a headless sleipnir run in --cwd with the job's model, mode, git mode, sandbox and budget (US$1 by default).", fl, sec, wire.CLICommand{Parent: "schedule"}); err != nil {
+				break
+			}
+			if err = s.finish([]string{"schedule", "pause"}, "sleipnir schedule pause <id>", "Pauses a scheduled goal: the daemon skips it, and it stays listed.", nil, sec, wire.CLICommand{Parent: "schedule"}); err != nil {
+				break
+			}
+			if err = s.finish([]string{"schedule", "resume"}, "sleipnir schedule resume <id>", "Resumes a paused goal; a time it missed while paused starts it once.", nil, sec, wire.CLICommand{Parent: "schedule"}); err != nil {
 				break
 			}
 			err = s.finish([]string{"schedule", "rm"}, "sleipnir schedule rm <id>", "Removes a scheduled goal.", nil, sec, wire.CLICommand{Parent: "schedule"})
@@ -755,7 +748,7 @@ func Generate(in Inputs) (*wire.CLISpec, error) {
 			summaries := map[string]string{
 				"init":   "Writes a starter .sleipnir/config.json and AGENTS.md (or, with --user, your ~/.sleipnir/config.json); never overwrites.",
 				"config": "Shows the effective configuration and where each value came from; --json prints the merged configuration.",
-				"chat":   "Interactive session. On a terminal, a manager and eight workers; --swarm N sets the number of workers, --swarm 0 is a single agent.",
+				"chat":   "Interactive session with the main agent, which starts child agents within the delegation policy (--agents-max, --agents-depth, --agent-model, --no-agents).",
 				"update": "Installs the latest release over the program that is running; --check only says whether a newer release is out.",
 				"daemon": "Starts the scheduled goals that are due, one at a time, looking every half minute; --once starts what is due now and exits.",
 				"mock":   "Serves the built-in deterministic mock provider (OpenAI-style chat completions with an automatic prefix cache).",
@@ -788,7 +781,7 @@ func Generate(in Inputs) (*wire.CLISpec, error) {
 	for _, c := range []wire.CLICommand{
 		{Path: []string{"rl"}, Usage: "sleipnir rl <command> [flags]", Summary: "The RL environment: generate tasks, roll a policy out on them, score, export.", Source: line("`sleipnir rl`"), Index: true},
 		{Path: []string{"mcp"}, Usage: "sleipnir mcp <command> [flags]", Summary: "Tool servers (the Model Context Protocol): list, approve, revoke, test, without starting a session.", Source: line("`sleipnir mcp`"), Index: true},
-		{Path: []string{"rl", "taskgen"}, Usage: "sleipnir rl taskgen <generator>", Summary: "Make tasks from history (git), chains of merged pull requests (chain), authored fixtures (fixture), mutations (mutate), recall questions (recall) or libraries rebuilt from their specification (rebuild), or compose swarm tasks (composite).", Source: "docs/CLI.md (rl command list)", Index: true},
+		{Path: []string{"rl", "taskgen"}, Usage: "sleipnir rl taskgen <generator>", Summary: "Make tasks from history (git), chains of merged pull requests (chain), authored fixtures (fixture), mutations (mutate), recall questions (recall) or libraries rebuilt from their specification (rebuild), or compose multi-part tasks (composite).", Source: "docs/CLI.md (rl command list)", Index: true},
 		{Path: []string{"rl", "tasks"}, Usage: "sleipnir rl tasks <command> FILE", Summary: "Validate, filter, split and check task files.", Source: "docs/CLI.md (rl command list)", Index: true},
 		{Path: []string{"version"}, Usage: "sleipnir version", Summary: "Prints sleipnir <version> (<commit>); also --version and -v.", Source: "docs/CLI.md (commands table)"},
 		{Path: []string{"help"}, Usage: "sleipnir help", Summary: "Prints the command list (also --help); every command takes -h.", Source: "cmd/sleipnir/main.go"},
@@ -945,7 +938,7 @@ func (s *spec) plugins(sec *section, b block) error {
 		{[]string{"plugins", "enable"}, "sleipnir plugins enable ID... [flags]", "Turns plugins on (in your configuration, or the project's with --project).", write},
 		{[]string{"plugins", "disable"}, "sleipnir plugins disable ID... [flags]", "Turns plugins off.", write},
 		{[]string{"plugins", "reset"}, "sleipnir plugins reset ID... [flags]", "Puts plugins back to what the profile says.", write},
-		{[]string{"plugins", "profile"}, "sleipnir plugins profile [NAME] [flags]", "Lists the profiles, or chooses one: standard, minimal, team, headless.", write},
+		{[]string{"plugins", "profile"}, "sleipnir plugins profile [NAME] [flags]", "Lists the profiles, or chooses one: standard, minimal, headless.", write},
 		{[]string{"plugins", "set"}, "sleipnir plugins set ID KEY=VALUE... [flags]", "Changes a plugin's settings.", write},
 		{[]string{"plugins", "add"}, "sleipnir plugins add PATH|GIT-URL", "Installs a plugin directory or git repository into ~/.sleipnir/plugins; it stays off until enabled.", nil},
 		{[]string{"plugins", "remove"}, "sleipnir plugins remove ID", "Uninstalls a plugin from ~/.sleipnir/plugins.", nil},
@@ -970,7 +963,7 @@ var exitCodes = []wire.ExitCode{
 	{Code: 0, Meaning: "success; also -h/--help, version, and a chat the person ends"},
 	{Code: 1, Meaning: "the command failed: any error is printed as `sleipnir: <error>` on stderr"},
 	{Code: 2, Meaning: "usage: no command, an unknown command, or an unknown or malformed flag"},
-	{Code: 3, Meaning: "unfinished: a swarm's manager stopped with work left undone"},
+	{Code: 3, Meaning: "unfinished: a run whose main agent ended its turn with child agents still working or queued"},
 	{Code: 130, Meaning: "interrupted by Ctrl-C (143 for SIGTERM)"},
 	{Code: 75, Meaning: "try again later (EX_TEMPFAIL): rl rollout or rl eval in which no rollout completed"},
 }

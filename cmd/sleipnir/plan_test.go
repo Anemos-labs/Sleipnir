@@ -13,15 +13,15 @@ import (
 )
 
 func TestPlanCommandSubmitsPromptInPlanMode(t *testing.T) {
-	for _, team := range []bool{false, true} {
-		name := "solo"
-		if team {
-			name = "team"
+	for _, off := range []bool{false, true} {
+		name := "delegating"
+		if off {
+			name = "no-agents"
 		}
 		t.Run(name, func(t *testing.T) {
 			s := chatSessionWith(t, false, nil, func(o *session.Options) {
 				o.Mode = perm.ModeYolo
-				o.Swarm, o.Workers = team, 8
+				o.AgentLimits.Off = off
 			}, nil)
 			h := &sessionHost{s: s}
 			prompt := "Redo the website animations.\nUse 8 experts and one  shared design."
@@ -60,7 +60,7 @@ func TestPlanPromptRunsFromPipeAndTerminalWithoutWriting(t *testing.T) {
 			srv := mock.New(mock.Config{}, func(c *mock.Call) mock.Reply {
 				mu.Lock()
 				defer mu.Unlock()
-				// Team requests append a live board after the tool result.
+				// A live view may follow the tool result.
 				for _, msg := range c.Messages {
 					if msg.Role == "tool" {
 						results = append(results, msg.Content)
@@ -74,7 +74,7 @@ func TestPlanPromptRunsFromPipeAndTerminalWithoutWriting(t *testing.T) {
 			w := newWorld(t, srv.URL+"/v1")
 			w.extra = append(w.extra, "USERPROFILE="+w.home)
 			if terminal {
-				u := startUI(t, w, "--swarm", "8", "--mode", "yolo")
+				u := startUI(t, w, "--mode", "yolo")
 				u.send("/plan @plan")
 				u.expect("plan mode: read-only", "read-only")
 				u.wait("model receives the denied write", func(_, _ string) bool {
@@ -85,7 +85,7 @@ func TestPlanPromptRunsFromPipeAndTerminalWithoutWriting(t *testing.T) {
 				u.ready()
 				u.quitWithCtrlC()
 			} else {
-				r := w.run("/plan @plan\n", "chat", "--swarm", "8", "--mode", "yolo")
+				r := w.run("/plan @plan\n", "chat", "--mode", "yolo")
 				if r.code != 0 || !strings.Contains(r.stderr, "plan mode: read-only") {
 					t.Fatalf("exit=%d stdout=%s stderr=%s", r.code, r.stdout, r.stderr)
 				}

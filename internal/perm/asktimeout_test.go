@@ -39,7 +39,7 @@ func TestAskTimeoutRefusesAQuestionNobodyAnswers(t *testing.T) {
 
 // A question that the prompter gave up on without an answer (no page had the interface open, the input ended) is refused with the
 // same advice as one that timed out: the model is told not to ask for it again, and to work with what is allowed. Told only
-// "no answer", a manager asked for the same refused network probe again and again.
+// "no answer", an agent asked for the same refused network probe again and again.
 func TestAnUnansweredQuestionTellsTheModelNotToAskAgain(t *testing.T) {
 	f := newFixture(t)
 	e := f.engine(t, Config{Prompter: func(context.Context, Request) Decision { return Decision{Reason: "no answer"} }})

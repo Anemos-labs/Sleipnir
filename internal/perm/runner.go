@@ -33,8 +33,8 @@ func RunnerPrefix(argv []string) (prefix string, ok bool) {
 }
 
 // widen is what "don't ask again" for the rest of the session remembers in place of the exact rule, and how to say it to the person:
-// the prefix of a runner command (go test ./a, then ./b), or the project's files for an edit inside the workspace (one edit is
-// never repeated exactly). The rule is returned as it was when nothing is wider, with an empty phrase.
+// the prefix of a runner command (go test ./a, then ./b), the project's files in the checkout and in every agent's tree for an edit
+// in either, or a workspace root's files for an edit inside another root (one edit is never repeated exactly). The rule is returned as it was when nothing is wider, with an empty phrase.
 func (e *Engine) widen(r Rule) (Rule, string) {
 	switch r.Tool {
 	case "Bash":
@@ -53,6 +53,12 @@ func (e *Engine) widen(r Rule) (Rule, string) {
 	case "Edit":
 		if strings.Contains(r.Pattern, `\`) || !filepath.IsAbs(r.Pattern) {
 			return r, ""
+		}
+		// The project's files wherever an agent works on them: the checkout and every agent's tree (a relative rule holds in each).
+		if root := e.rs.root(); root.real != "" && root.real != "/" && root.real != e.rs.homeReal &&
+			(inside(root.real, r.Pattern) || e.rs.inTree(access{real: r.Pattern})) {
+			r.Pattern = "./**"
+			return r, "edits in this project"
 		}
 		for _, root := range e.rs.roots {
 			if root.real != "" && root.real != "/" && root.real != e.rs.homeReal && inside(root.real, r.Pattern) {

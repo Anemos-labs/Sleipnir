@@ -23,7 +23,7 @@ func TestMatcherSemantics(t *testing.T) {
 		{"MultiEdit", "edit", true},
 		{"WebFetch", "web_fetch", true},
 		{"web_fetch", "WebFetch", true},
-		{"Task", "spawn", true},
+		{"Task", "agent", true},
 		{"Read|Grep|Glob|LS", "ls", true},
 		{"mcp__github__create_issue", "mcp__github__create_issue", true},
 		{"mcp__github", "mcp__github__create_issue", false}, // exact, not a prefix
@@ -112,7 +112,7 @@ func TestMatchingPerEvent(t *testing.T) {
 func TestClaudeToolNames(t *testing.T) {
 	for tool, want := range map[string]string{
 		"bash": "Bash", "read": "Read", "write": "Write", "edit": "Edit", "glob": "Glob", "grep": "Grep", "ls": "LS",
-		"web_fetch": "WebFetch", "web_search": "WebSearch", "spawn": "spawn", "apply_patch": "apply_patch",
+		"web_fetch": "WebFetch", "web_search": "WebSearch", "agent": "agent", "apply_patch": "apply_patch",
 		"mcp__x__y": "mcp__x__y", "recall": "recall", "": "",
 	} {
 		if got := claudeToolName(tool); got != want {

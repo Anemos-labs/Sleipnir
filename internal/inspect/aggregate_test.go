@@ -778,11 +778,11 @@ func TestRequestLifecycleEdgeCases(t *testing.T) {
 	if r := reqByID(t, s, "b.9"); !r.Done || r.Prompt != 2000 || r.Agent != "b" {
 		t.Errorf("b.9 = %+v: a response with no request is still a request", r)
 	}
-	if sum.Swarm.PeakInFlight < 2 {
-		t.Errorf("peak in flight = %d, want at least 2", sum.Swarm.PeakInFlight)
+	if sum.Agents.PeakInFlight < 2 {
+		t.Errorf("peak in flight = %d, want at least 2", sum.Agents.PeakInFlight)
 	}
-	if g := s.Swarm().Governor; g.Errors["rate_limit"] != 1 || g.RateLimited != 1 || g.Retries != 1 {
-		t.Errorf("governor = %+v", g)
+	if c := s.Tree().Concurrency; c.Errors["rate_limit"] != 1 || c.RateLimited != 1 || c.Retries != 1 {
+		t.Errorf("concurrency = %+v", c)
 	}
 	// Agents' states: a has an in-flight request, so it is running.
 	for _, a := range s.Agents() {
@@ -886,10 +886,11 @@ func TestSessionStateAndMeta(t *testing.T) {
 		})
 	}
 	b := newEvb(t)
-	b.emit("", "session.start", m{"model": "m1", "provider": "p", "renderer": "r/1", "swarm": true, "root": "/work/proj", "recon_tokens": 7, "version": "v9"})
+	b.emit("", "session.start", m{"model": "m1", "provider": "p", "renderer": "r/1", "root": "/work/proj", "recon_tokens": 7, "version": "v9"})
+	b.emit("sc-1", "agent.spawn", m{"id": "sc-1", "parent": "main", "work": "research"})
 	b.at(90*time.Second).emit("", "session.end", m{"cost_usd": 2.5})
 	sum := mustLoad(t, b.dir).Summary().Session
-	if sum.Model != "m1" || sum.Provider != "p" || !sum.Swarm || sum.Root != "proj" || sum.ReconTokens != 7 || sum.Version != "v9" || sum.DurationMs != 90000 || !sum.Ended || sum.EndCostUSD != 2.5 {
+	if sum.Model != "m1" || sum.Provider != "p" || sum.Children != 1 || sum.Root != "proj" || sum.ReconTokens != 7 || sum.Version != "v9" || sum.DurationMs != 90000 || !sum.Ended || sum.EndCostUSD != 2.5 {
 		t.Errorf("session meta = %+v (the root is shown by base name only)", sum)
 	}
 }
@@ -903,7 +904,7 @@ func TestToolStatsAndAgentState(t *testing.T) {
 	b.at(4*time.Second).emit("a", "tool.call", m{"id": "c3", "name": "bash", "input": m{"command": "go vet ./..."}})
 	b.at(5*time.Second).emit("a", "tool.result", m{"id": "c3", "name": "bash", "error": false, "chars": 10, "truncated": false, "ms": 500})
 	b.at(6*time.Second).emit("a", "tool.result", m{"id": "orphan", "name": "grep", "error": false, "chars": 1, "ms": 5}) // its call was lost
-	b.at(7*time.Second).emit("a", "tool.call", m{"id": "c4", "name": "wait", "input": m{}})
+	b.at(7*time.Second).emit("a", "tool.call", m{"id": "c4", "name": "agent", "input": m{"action": "wait"}})
 	s, err := LoadWith(b.dir, Options{Now: func() time.Time { return t0.Add(8 * time.Second) }})
 	if err != nil {
 		t.Fatal(err)
@@ -926,7 +927,7 @@ func TestToolStatsAndAgentState(t *testing.T) {
 	if d.Agent.ToolCalls != 5 || d.Agent.ToolErrors != 1 {
 		t.Errorf("agent tool calls/errors = %d/%d, want 5/1", d.Agent.ToolCalls, d.Agent.ToolErrors)
 	}
-	if d.Agent.State != "waiting" || d.Agent.Line != "waiting for the team" {
+	if d.Agent.State != "waiting" || d.Agent.Line != "waiting for its children" {
 		t.Errorf("state %q line %q: an open wait call means the agent is waiting", d.Agent.State, d.Agent.Line)
 	}
 	if d.Tools[0].Name != "bash" {
@@ -938,7 +939,7 @@ func TestToolStatsAndAgentState(t *testing.T) {
 }
 
 func TestPerAgentTotalsAddUp(t *testing.T) {
-	dir, res := synthDir(t, synthCfg{Workers: 4, Steps: 25, Anomalies: true})
+	dir, res := synthDir(t, synthCfg{Children: 4, Steps: 25, Anomalies: true})
 	s := mustLoad(t, dir)
 	sum := s.Summary()
 	if sum.Totals.Requests != res.Requests || sum.Totals.Main != res.Main || sum.Totals.Side != res.Side {
@@ -976,13 +977,13 @@ func TestPerAgentTotalsAddUp(t *testing.T) {
 		t.Errorf("per-agent sums (%d reqs, %d commits, %d read) do not add up to the totals %+v", reqs, commits, read, sum.Totals)
 	}
 	near(t, "per-agent cost sums to the total", usd, sum.Cost.Reported)
-	// Fan-out: every worker's first request read the shared prefix another agent had written.
+	// Fan-out: every child's first request read the shared prefix another agent had written.
 	if sum.Cache.FirstRequests != 5 || sum.Cache.WarmFirst != 4 {
 		t.Errorf("first/warm-first = %d/%d, want 5 first requests of which 4 read the shared prefix", sum.Cache.FirstRequests, sum.Cache.WarmFirst)
 	}
 	for id, r := range res.FirstRequestReads {
-		if id != "mgr" && r == 0 {
-			t.Errorf("worker %s first request read nothing", id)
+		if id != "main" && r == 0 {
+			t.Errorf("child %s first request read nothing", id)
 		}
 	}
 	if sum.Cache.SteadyHitRatio < 0.8 || sum.Cache.SteadyHitRatio > 0.99 {

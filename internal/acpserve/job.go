@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -75,6 +74,7 @@ type Job struct {
 	state      string
 	stopReason string
 	gen        map[string]int
+	turn       string // this turn's part of its message ids: the ids of a session's turns never repeat, across restarts too
 	tools      map[string]string
 	streamed   map[string]bool
 	result     map[string]any
@@ -161,7 +161,7 @@ func (j *Job) cancel() {
 }
 
 // terminate signals a started child and kills it if it is still there after
-// killAfter, leaving an isolated team's verified work time to land.
+// killAfter, leaving the run time to end cleanly.
 func (j *Job) terminate(cmd *exec.Cmd) {
 	p := cmd.Process
 	if err := p.Signal(syscall.SIGTERM); err != nil {
@@ -467,11 +467,13 @@ func (j *Job) messageID(agent string, thought bool) string {
 	if j.gen == nil {
 		j.gen = map[string]int{}
 	}
-	key := agent
+	// a thought shares the count of its agent's messages: each response's reasoning is a message of its own, not one merged
+	// across the turn
+	kind := ""
 	if thought {
-		key += ":thought"
+		kind = "_thought"
 	}
-	return fmt.Sprintf("msg_%s_%s_%d", j.sess.ID, key, j.gen[key])
+	return fmt.Sprintf("msg_%s_%s%s_%s%d", j.sess.ID, j.turn, kind, agent, j.gen[agent])
 }
 
 // toolID returns a stable ACP id for a run's tool call.
@@ -509,10 +511,9 @@ func (j *Job) wasStreamed(agent string) bool {
 
 // runArgs builds the child's arguments from the session's current options.
 func (j *Job) runArgs(sess *Session, goal string, resume string) ([]string, string, error) {
-	workers, _ := strconv.Atoi(sess.value("swarm"))
 	args, dir, err := mcpserve.Args(j.srv.mcpCfg, mcpserve.StartArgs{
 		Goal: goal, Cwd: sess.Cwd, Model: sess.value("model"),
-		Mode: sess.value("mode"), Workers: workers, Resume: resume,
+		Mode: sess.value("mode"), Resume: resume,
 	})
 	if err != nil {
 		return nil, "", err

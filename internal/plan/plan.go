@@ -107,9 +107,9 @@ func normMilestone(s string) string {
 // most one step doing. The error says what to change.
 func Normalize(in []Item) ([]Item, error) { return normalize(in, true) }
 
-// NormalizeDelegated is Normalize for the plan of an agent that hands its steps to others, a team's manager: any number of steps
-// may be doing at once, one for each that a worker is on. Held to one, a manager with four workers on four steps was refused ("4
-// steps are doing; one at a time") and could only mark finished work done or running work pending. A replay of a saved plan
+// NormalizeDelegated is Normalize for the plan of an agent that may hand its steps to child agents: any number of steps may be doing
+// at once, one for each that a child is on. Held to one, an agent with four children on four steps could only mark finished work
+// done or running work pending. A replay of a saved plan
 // (resume, the web view) uses it too, since the tool already judged what it saved.
 func NormalizeDelegated(in []Item) ([]Item, error) { return normalize(in, false) }
 

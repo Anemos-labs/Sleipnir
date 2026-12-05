@@ -7,7 +7,7 @@
   "verify": "node --test test/*.test.js",
   "timeout_s": 300,
   "protected": ["test/example.test.js"],
-  "team": {"mode": "swarm", "agents": 3},
+  "team": {"mode": "tree", "agents": 3},
   "tags": ["javascript", "node", "greenfield", "medium", "fixture"],
   "budget": {"steps": 80, "requests": 160, "wall_s": 1800}
 }

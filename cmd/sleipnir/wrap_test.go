@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
 // atWidth makes every writer a terminal of w columns for the length of the test.
@@ -42,8 +44,8 @@ func TestWrapBlock(t *testing.T) {
 		{"text that fits is left as it was, blank lines and the final newline too", "one\n\n  two  words\n", "one\n\n  two  words\n"},
 		{"a long line goes on flush left", "aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii jjjj kkkk", "aaaa bbbb cccc dddd eeee ffff\ngggg hhhh iiii jjjj kkkk"},
 		{"an indented line goes on under its first word", "    aaaa bbbb cccc dddd eeee ffff gggg hhhh iiii", "    aaaa bbbb cccc dddd eeee\n    ffff gggg hhhh iiii"},
-		{"a table row goes on under its text, so the table keeps its columns", "  taskgen    make tasks from git history, compose swarm tasks or mutations",
-			"  taskgen    make tasks from\n             git history,\n             compose swarm\n             tasks or\n             mutations"},
+		{"a table row goes on under its text, so the table keeps its columns", "  taskgen    make tasks from git history, compose multi-part tasks or mutations",
+			"  taskgen    make tasks from\n             git history,\n             compose\n             multi-part tasks\n             or mutations"},
 		{"a usage line goes on under the command", "usage: sleipnir rl rollout --tasks tasks.jsonl --model MODEL", "usage: sleipnir rl rollout\n       --tasks tasks.jsonl\n       --model MODEL"},
 		{"a word wider than the width stays whole", "  /a/very/long/path/that/cannot/be/broken/anywhere/at/all/really and more", "  /a/very/long/path/that/cannot/be/broken/anywhere/at/all/really\n  and more"},
 		// A paragraph broken by hand at the margin, whose last line runs a little over: flowed again, with no word left alone on a line.
@@ -247,6 +249,17 @@ func TestSessionsListSkipsSessionsInWhichNothingWasAsked(t *testing.T) {
 	}
 	if !strings.Contains(o.String(), "the real goal") || strings.Contains(o.String(), "bbbbbb") || strings.Contains(o.String(), "cccccc") {
 		t.Errorf("the listing of one session:\n%s", o.String())
+	}
+	// a name given on the web comes first, as the web's Sessions page shows it
+	if err := session.UpdateMeta(filepath.Join(dir, "20261002-000001-aaaaaa"), func(m *session.Meta) { m.Name = "ledger work" }); err != nil {
+		t.Fatal(err)
+	}
+	o.Reset()
+	if err := printSessions(&o, &n, dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(o.String(), "ledger work · the real goal") {
+		t.Errorf("a named session's line:\n%s", o.String())
 	}
 }
 

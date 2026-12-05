@@ -25,18 +25,18 @@
   /** Seconds since local midnight and hh:mm:ss of an epoch-milliseconds instant. */
   const todOf = ms => { const d = new Date(ms); return d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds() + d.getMilliseconds() / 1000; };
 
-  const DEFAULT_META = { mode: 'default', effort: 'default', budget: 0, swarm: 0, isolation: 'none', verify: '', commit: false, mailman: false, autoDocs: true, managerApproves: true, team: [], trustProject: true, noMcp: false, noMemory: false, roleModels: {}, rules: [], goalText: '', cwd: '', model: '', launch: '', headless: false, running: false, t0: 0, started: '' };
+  const DEFAULT_META = { mode: 'default', effort: 'default', budget: 0, isolation: 'none', verify: '', commit: false, trustProject: true, noMcp: false, noMemory: false, git: '', roleModels: {}, rules: [], goalText: '', cwd: '', model: '', launch: '', headless: false, running: false, t0: 0, started: '' };
 
   class Session {
-    /** spec: {id, name, sid, gen, cwd, headless, pinned (the server reopens it when it starts), meta, roster, recorded (a read-only recorded session), placeholder (no tab)}. */
+    /** spec: {id, name, sid, gen, cwd, headless, pinned (the server reopens it when it starts), run (research, scan or pentest: the run that started in it), meta, roster, recorded (a read-only recorded session), placeholder (no tab)}. */
     constructor(spec) {
-      this.id = spec.id; this.name = spec.name || spec.id; this.sid = spec.sid || ''; this.gen = spec.gen || 0; this.order = spec.order || 0; this.kind = spec.recorded ? 'recorded' : 'live'; this.pinned = !!spec.pinned;
+      this.id = spec.id; this.name = spec.name || spec.id; this.sid = spec.sid || ''; this.gen = spec.gen || 0; this.order = spec.order || 0; this.kind = spec.recorded ? 'recorded' : 'live'; this.pinned = !!spec.pinned; this.run = spec.run || '';
       this.recorded = !!spec.recorded; this.follow = !!spec.follow; this.placeholder = !!spec.placeholder; this.readOnly = this.recorded || this.placeholder;
       this.meta = Object.assign({}, DEFAULT_META, { cwd: spec.cwd || '' }, spec.meta || {}); this.meta.rules = (this.meta.rules || []).slice(); this.meta.roleModels = Object.assign({}, this.meta.roleModels || {});
       if (spec.headless) this.meta.headless = true;
-      this.ui = { chan: 'mgr', view: 'cockpit', scroll: {}, draft: '', planOpen: false, selAg: null, drawer: null, drawerTab: 'log', queued: [] };
+      this.ui = { view: 'chat', scroll: {}, draft: '', planOpen: false, open: {}, queued: [] };
       this.replay = null; this.hist = []; this.metaVer = 0; this.closed = false; this.runs = 0; this.actionLog = [];
-      this.roster = spec.roster || [{ id: 'mgr', role: 'manager', code: 'mgr', nth: 0, k: 0, leg: -1, scope: '-', ro: false, model: this.meta.model, spawn: 0 }];
+      this.roster = SL.model.cleanRoster(spec.roster || [{ id: 'main', depth: 0, model: this.meta.model, spawn: 0 }]);
       this.reset([], 0, 0);
     }
     /** The goal plan's step texts (the plan tool of the agent the person talks to): the view model's when there is one. */
@@ -118,10 +118,10 @@
     openQuestion() { return SL.calc.openQuestion(this.wm); }
     /** run, ask, idle, done or paused: what the tab glyph shows. A turn the server says is running is `run`. */
     state() {
-      const w = this.wm, running = !!w.turn || this.meta.running === true;
-      if ((w.final && !running) || w.goal.state === 'met') return 'done';
+      const w = this.wm, running = !!w.turn || this.meta.running === true || SL.calc.active(w) > 0;   /* a child agent at work keeps the session running after the main agent's turn */
       if (SL.calc.openQuestion(w)) return 'ask';
-      if (w.goal.state === 'paused') return 'paused';
+      if (w.goal.state === 'paused') return 'paused';   /* a goal stopped half way is not done, whatever its last turn said */
+      if ((w.final && !running) || w.goal.state === 'met') return 'done';
       return running || SL.calc.turnRunning(w) ? 'run' : 'idle';
     }
     touch() { this.metaVer++; SL.bus.emit('meta', this); }

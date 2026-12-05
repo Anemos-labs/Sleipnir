@@ -34,7 +34,7 @@ type Identity struct {
 	Run      string `json:"run"`
 	Model    string `json:"model"`
 	Endpoint string `json:"endpoint,omitempty"`
-	Mode     string `json:"mode"` // single, swarm:N, or mixed when the tasks differ
+	Mode     string `json:"mode"` // how the tasks were run: "single", one agent per rollout with the child agents it starts; "solo", delegation off
 	Group    int    `json:"group"`
 	Seed     int64  `json:"seed"`
 	Tasks    int    `json:"tasks"`
@@ -145,7 +145,10 @@ func LoadRun(dir string) (Report, error) {
 	}
 	id.Run, id.Model, id.Endpoint = m.RunID, m.Policy.Model, m.Policy.Endpoint
 	id.Group, id.Seed, id.Tasks = group, m.Config.Seed, len(tasks)
-	id.Mode = modeOf(m)
+	id.Mode = "single"
+	if m.Config.NoAgents {
+		id.Mode = "solo"
+	}
 	id.TasksDigest = tasksDigest(m.Tasks)
 	rep.Identity = &id
 	if a, ok := readAttempts(filepath.Join(dir, LedgerFile)); ok {
@@ -172,24 +175,6 @@ func skippedRollouts(dir string) map[string]int {
 		out[k.Task] += k.Rollouts
 	}
 	return out
-}
-
-// modeOf says how the run's teams were made up.
-func modeOf(m Manifest) string {
-	modes := map[string]bool{}
-	agents := 0
-	for _, t := range m.Tasks {
-		modes[t.Team.Mode] = true
-		agents = max(agents, t.Team.Agents)
-	}
-	agents = max(agents, m.Config.Agents)
-	switch {
-	case len(modes) == 1 && modes["single"], len(modes) == 0:
-		return "single"
-	case len(modes) == 1 && modes["swarm"]:
-		return "swarm:" + strconv.Itoa(agents)
-	}
-	return "mixed"
 }
 
 // tasksDigest identifies a suite by its task ids and verifier versions, independent of order.

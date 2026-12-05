@@ -12,10 +12,11 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 	"github.com/anemos-labs/sleipnir/internal/trust"
 )
 
-// The harness keeps AGENTS.md current for the agents of later sessions (the docs worker's catch-up passes) and saves the memory
+// The harness keeps AGENTS.md current for the agents of later sessions (a docs agent's catch-up passes) and saves the memory
 // tool's project notes beside it. A yes the person gave to the files as they were would be voided by those very edits, and the next
 // session would leave them out. A trusted session that changes only instruction files itself keeps the yes current; anything else is
 // still the person's to answer at the next start.
@@ -70,11 +71,11 @@ func TestTheSessionsOwnEditOfAnInstructionFileKeepsTheProjectTrusted(t *testing.
 	st := r.trustedStart()
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md", "internal/x.go"}, "the team's merge")
+	renew([]string{"AGENTS.md", "internal/x.go"}, "a child's merge")
 	if !r.trusted() {
 		t.Fatal("the session's own edit of AGENTS.md voided the person's yes")
 	}
-	if got := st.sink.all(); !strings.Contains(got, "kept this project trusted: AGENTS.md changed by the team's merge") {
+	if got := st.sink.all(); !strings.Contains(got, "kept this project trusted: AGENTS.md changed by a child's merge") {
 		t.Fatalf("the notice does not say what was renewed: %q", got)
 	}
 	if next := r.start(false, nil); !next.tells() {
@@ -105,7 +106,7 @@ func TestTrustIsNotRenewedForWhatTheSessionDidNotWriteOrCannotRunAsText(t *testi
 			for rel, text := range edit.files {
 				r.write(rel, text)
 			}
-			renew(edit.paths, "the team's merge")
+			renew(edit.paths, "a child's merge")
 			if r.trusted() {
 				t.Fatal("renewed the person's yes for files it does not cover")
 			}
@@ -124,35 +125,43 @@ func TestAYesThePersonTookBackIsNotRenewed(t *testing.T) {
 	}
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"more\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if r.trusted() {
 		t.Fatal("a forgotten yes came back")
 	}
 }
 
-func TestAProjectNoteTheMemoryToolSavesKeepsTheProjectTrusted(t *testing.T) {
-	r := newTrustRig(t)
-	if err := r.ledger().Remember(r.repo, r.footprint(), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	client, model := startMock(t, func(c *mock.Call) mock.Reply {
-		if assistantTurns(c) == 0 {
-			return mock.Reply{ToolCalls: []mock.ToolCall{call("m1", "memory", map[string]any{"action": "add", "scope": "project", "text": "make test needs Go 1.25."})}}
+// A project note of the memory tool is kept under the state directory, outside the repository: the project's files do not change,
+// so the person's yes stands with nothing to renew, and an untrusted project keeps notes too.
+func TestAProjectNoteTheMemoryToolSavesIsKeptOutsideTheRepository(t *testing.T) {
+	t.Setenv("SLEIPNIR_HOME", "")
+	for _, trusted := range []bool{true, false} {
+		r := newTrustRig(t)
+		if trusted {
+			if err := r.ledger().Remember(r.repo, r.footprint(), time.Now()); err != nil {
+				t.Fatal(err)
+			}
 		}
-		return mock.Reply{Text: "saved"}
-	})
-	st := r.startWith(client, model)
-	if _, err := st.s.Run(context.Background(), "remember it"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(r.repo, ".sleipnir", "MEMORY.local.md")); err != nil {
-		t.Fatalf("the note was not saved: %v", err)
-	}
-	if !r.trusted() {
-		t.Fatal("the memory tool's project note voided the person's yes")
-	}
-	if got := st.sink.all(); !strings.Contains(got, "MEMORY.local.md added by a note the memory tool saved") {
-		t.Fatalf("the notice does not say what was renewed: %q", got)
+		client, model := startMock(t, func(c *mock.Call) mock.Reply {
+			if assistantTurns(c) == 0 {
+				return mock.Reply{ToolCalls: []mock.ToolCall{call("m1", "memory", map[string]any{"action": "add", "scope": "project", "text": "make test needs Go 1.25."})}}
+			}
+			return mock.Reply{Text: "saved"}
+		})
+		st := r.startWith(client, model)
+		if _, err := st.s.Run(context.Background(), "remember it"); err != nil {
+			t.Fatal(err)
+		}
+		notes, err := memtool.ReadNotes(session.ProjectNotesPath(r.home, r.repo))
+		if err != nil || len(notes) != 1 || notes[0] != "make test needs Go 1.25." {
+			t.Fatalf("trusted=%v: the note was not saved under the state directory: %v %v", trusted, notes, err)
+		}
+		if _, err := os.Stat(filepath.Join(r.repo, ".sleipnir")); err == nil {
+			t.Fatalf("trusted=%v: the note wrote into the repository", trusted)
+		}
+		if r.trusted() != trusted {
+			t.Fatalf("trusted=%v: the note changed the person's yes", trusted)
+		}
 	}
 }
 
@@ -184,7 +193,7 @@ func TestASessionOnConfirmedFilesRenewsOnlyAYesTheLedgerHolds(t *testing.T) {
 	st := startConfirmed(r)
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if !r.trusted() {
 		t.Fatal("a confirmed session's own edit of AGENTS.md voided the yes the ledger holds")
 	}
@@ -193,7 +202,7 @@ func TestASessionOnConfirmedFilesRenewsOnlyAYesTheLedgerHolds(t *testing.T) {
 	st = startConfirmed(r)
 	renew = st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if r.trusted() {
 		t.Fatal("a yes given for one session was remembered by its own edit")
 	}
@@ -223,8 +232,11 @@ func TestAMemoryNoteDoesNotRenewTheNotesFileSomeoneElseChanged(t *testing.T) {
 			if r.trusted() {
 				t.Fatal("a note of the memory tool renewed the yes for an edit someone else made")
 			}
-			if got := st.sink.all(); strings.Contains(got, "kept this project trusted") {
-				t.Fatalf("said it renewed: %q", got)
+			for _, l := range strings.Split(st.sink.all(), "\n") {
+				// the start's move of the old notes file renews the yes for its marker; the note must not renew it again
+				if strings.Contains(l, "kept this project trusted") && !strings.Contains(l, "marking the old project notes") {
+					t.Fatalf("said it renewed: %q", l)
+				}
 			}
 		})
 	}

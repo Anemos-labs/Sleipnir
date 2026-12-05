@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// The chat can show a page of the whole screen (the cockpit of a team): SetFull puts it on the terminal's alternate screen, redraws only
+// The chat can show a page of the whole screen (the agents page): SetFull puts it on the terminal's alternate screen, redraws only
 // the rows that change, and SetFull(nil) gives the terminal back as it was, the scrollback and the live region of the chat untouched.
 func TestAFullScreenPageIsOnTheAlternateScreenAndTheChatComesBack(t *testing.T) {
 	h := newHarness(t, termCaps(20, 6))
@@ -15,26 +15,26 @@ func TestAFullScreenPageIsOnTheAlternateScreenAndTheChatComesBack(t *testing.T) 
 	h.flush()
 	before := h.all()
 
-	h.r.SetFull(txts("COCKPIT", "agents", "board", "", "", "keys"))
+	h.r.SetFull(txts("AGENTS", "agents", "cache", "", "", "keys"))
 	h.r.SetCursor(5, 0)
 	h.flush()
 	if !h.v.AltScreen() {
 		t.Fatal("a full-screen page is drawn on the alternate screen")
 	}
-	if got, want := h.v.Rows(), []string{"COCKPIT", "agents", "board", "", "", "keys"}; !reflect.DeepEqual(got, want) {
+	if got, want := h.v.Rows(), []string{"AGENTS", "agents", "cache", "", "", "keys"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("the page shows %q, want %q", got, want)
 	}
 
 	// a frame that changes one row writes little, and nothing at all when nothing changes
 	n := h.written()
-	h.r.SetFull(txts("COCKPIT", "agents*", "board", "", "", "keys"))
+	h.r.SetFull(txts("AGENTS", "agents*", "cache", "", "", "keys"))
 	h.r.SetCursor(5, 0)
 	h.flush()
 	if d := h.written() - n; d == 0 || d > 60 {
 		t.Errorf("a changed row wrote %d bytes", d)
 	}
 	n = h.written()
-	h.r.SetFull(txts("COCKPIT", "agents*", "board", "", "", "keys"))
+	h.r.SetFull(txts("AGENTS", "agents*", "cache", "", "", "keys"))
 	h.r.SetCursor(5, 0)
 	h.flush()
 	if d := h.written() - n; d != 0 {
@@ -44,7 +44,7 @@ func TestAFullScreenPageIsOnTheAlternateScreenAndTheChatComesBack(t *testing.T) 
 	// what is printed meanwhile waits for the chat
 	h.r.Print(txt("said while away"))
 	h.flush()
-	if h.v.Rows()[0] != "COCKPIT" {
+	if h.v.Rows()[0] != "AGENTS" {
 		t.Error("a line printed while the page is up must not be written into it")
 	}
 
@@ -64,7 +64,7 @@ func TestClosingWithAFullScreenPageUpLeavesTheAlternateScreen(t *testing.T) {
 	h := newHarness(t, termCaps(20, 6))
 	h.r.SetLive(txts("input"))
 	h.flush()
-	h.r.SetFull(txts("COCKPIT"))
+	h.r.SetFull(txts("AGENTS"))
 	h.flush()
 	if err := h.r.Close(); err != nil {
 		t.Fatal(err)

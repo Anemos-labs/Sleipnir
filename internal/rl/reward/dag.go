@@ -6,20 +6,16 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/rl"
 )
 
-// roleClass maps a role name to the role tag a step trains. The harness names
-// worker roles freely ("backend", "tests"): anything that is not manager,
-// reviewer, compactor or mailman is a worker, so per-role baselines have
-// enough samples and one weight set serves all of them.
+// roleClass maps a role name to the role tag a step trains. Agents are tagged
+// freely ("worker", "readonly", a definition's name): anything that is not
+// reviewer or compactor is a worker, so per-role baselines have enough samples
+// and one weight set serves all of them.
 func roleClass(role string) string {
 	switch strings.ToLower(strings.TrimSpace(role)) {
-	case rl.RoleManager, "orchestrator", "lead":
-		return rl.RoleManager
 	case rl.RoleReviewer:
 		return rl.RoleReviewer
 	case rl.RoleCompactor:
 		return rl.RoleCompactor
-	case rl.RoleMailman, "mail":
-		return rl.RoleMailman
 	}
 	return rl.RoleWorker
 }
@@ -39,11 +35,8 @@ func stepRole(a *rl.Agent, s *rl.Step) string {
 	if s.Role != "" {
 		return roleClass(s.Role)
 	}
-	switch s.Kind {
-	case rl.KindCompactor:
+	if s.Kind == rl.KindCompactor {
 		return rl.RoleCompactor
-	case rl.KindMailman:
-		return rl.RoleMailman
 	}
 	return roleClass(a.Role)
 }
@@ -69,27 +62,24 @@ func sigOr(ep *rl.Episode, name string, def float64) float64 {
 	return def
 }
 
-// workSteps is the number of steps that do the team's work (everything except
-// forks such as compactor and mailman calls).
-func workSteps(ep *rl.Episode) (total, workers int) {
+// workSteps is the number of steps of all agents that do the episode's work
+// (everything except forks such as compactor calls).
+func workSteps(ep *rl.Episode) int {
+	total := 0
 	for ai := range ep.Agents {
 		a := &ep.Agents[ai]
 		for si := range a.Steps {
-			if isFork(&a.Steps[si]) {
-				continue
-			}
-			total++
-			if roleClass(a.Role) != rl.RoleManager {
-				workers++
+			if !isFork(&a.Steps[si]) {
+				total++
 			}
 		}
 	}
-	return total, workers
+	return total
 }
 
 // criticalPath is the length, in steps, of the longest chain through the
-// episode's causal DAG: each agent's steps in order plus the spawn and mail
-// edges between agents. It is what a perfectly parallel team would still have
+// episode's causal DAG: each agent's steps in order plus the spawn edges
+// between agents. It is what perfectly parallel children would still have
 // to wait for. The bool is false when the recorded edges contained a cycle and
 // only the longest single-agent chain could be used.
 func criticalPath(ep *rl.Episode) (int, bool) {
@@ -159,7 +149,7 @@ func criticalPath(ep *rl.Episode) (int, bool) {
 		return n, ok
 	}
 	for _, e := range ep.Edges {
-		if e.Kind != rl.EdgeSpawn && e.Kind != rl.EdgeMail {
+		if e.Kind != rl.EdgeSpawn {
 			continue
 		}
 		f, ok1 := resolve(e.From, false)

@@ -172,7 +172,7 @@ func TestRelativeRulesApplyInsideEveryTree(t *testing.T) {
 	}
 }
 
-// Confine and Unconfine are safe under concurrent checks (a swarm confines workers
+// Confine and Unconfine are safe under concurrent checks (a session confines child agents
 // while others are running).
 func TestConfineIsSafeForConcurrentUse(t *testing.T) {
 	f := newFixture(t)
@@ -193,43 +193,6 @@ func TestConfineIsSafeForConcurrentUse(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-}
-
-func TestVerifiedIntegrationRetainsRulesAndWorkerIsolation(t *testing.T) {
-	f := newFixture(t)
-	mine := filepath.Join(f.base, "manager")
-	if err := os.MkdirAll(mine, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, deny := range []string{"", "Bash(git commit:*)", "Edit(src/a.go)"} {
-		cfg := Config{Root: f.root, Home: f.home, ExtraRoots: []string{mine}, Mode: ModeBypass}
-		if deny != "" {
-			cfg.Deny = []string{deny}
-		}
-		e, err := NewEngine(cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		e.Confine("mgr", mine)
-		r := Request{Agent: "mgr", Role: "manager", Tool: "bash", Command: "git commit -m verified", Cwd: f.root, Writes: true}
-		if d := e.Check(bg, r); d.Allow {
-			t.Fatal("ordinary command escaped confinement")
-		}
-		r.VerifiedIntegration = true
-		if deny == "Edit(src/a.go)" {
-			r.Tool = "task"
-			r.Command = ""
-			r.Paths = []string{filepath.Join(f.root, "src/a.go")}
-		}
-		d := e.Check(bg, r)
-		if d.Allow != (deny == "") {
-			t.Fatalf("rule %q: %+v", deny, d)
-		}
-		r.Role = "backend"
-		if d := e.Check(bg, r); d.Allow {
-			t.Fatal("worker borrowed integration authority")
-		}
-	}
 }
 
 // Files the checkout's version control ignores have no copy in an agent's tree, so a confined agent may read them where they are,
@@ -281,12 +244,12 @@ func TestConfinedAgentReadsIgnoredFilesOfTheCheckout(t *testing.T) {
 				t.Errorf("a read of a tracked file of the checkout should be refused and name the tree's copy: %v %q", d.Allow, d.Reason)
 			}
 			d = as(read(filepath.Join(other, "src")))
-			if d.Allow || !strings.Contains(d.Reason, "another worktree ("+filepath.Base(other)+")") || strings.Contains(d.Reason, "ask the manager") {
+			if d.Allow || !strings.Contains(d.Reason, "another worktree ("+filepath.Base(other)+")") {
 				t.Errorf("a read of another agent's tree: %v %q", d.Allow, d.Reason)
 			}
-			// The directory of the trees is not "another agent's worktree", and the manager is not told to ask itself.
+			// The directory of the trees is not "another agent's worktree".
 			d = as(read(filepath.Dir(other)))
-			if d.Allow || !strings.Contains(d.Reason, "holds every agent's worktree") || strings.Contains(d.Reason, "ask the manager") {
+			if d.Allow || !strings.Contains(d.Reason, "holds every agent's worktree") {
 				t.Errorf("a read of the trees' directory: %v %q", d.Allow, d.Reason)
 			}
 			// The whole checkout is not ignored, so a walk of it is refused.

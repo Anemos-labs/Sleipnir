@@ -50,7 +50,7 @@ func TestSaveMergesIntoAnExistingFileAndKeepsUnknownKeysAtAnyDepth(t *testing.T)
   "models": {"default": "old/model", "future_field": {"deep": [1, 2]}},
   "providers": {"a": {"dialect": "anthropic", "x_experimental": true}},
   "zz_unknown_top": {"keep": "me"},
-  "swarm": {"max_workers": 3,},
+  "agents": {"max_depth": 3,},
 }`), 0o640); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestSaveMergesIntoAnExistingFileAndKeepsUnknownKeysAtAnyDepth(t *testing.T)
 	if a["dialect"] != "anthropic" || a["base_url"] != "https://a.example.com" || a["x_experimental"] != true {
 		t.Errorf("provider a = %v", a)
 	}
-	if !reflect.DeepEqual(v["zz_unknown_top"], map[string]any{"keep": "me"}) || v["swarm"].(map[string]any)["max_workers"] != float64(3) {
+	if !reflect.DeepEqual(v["zz_unknown_top"], map[string]any{"keep": "me"}) || v["agents"].(map[string]any)["max_depth"] != float64(3) {
 		t.Errorf("untouched keys changed: %v", v)
 	}
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o640 {
@@ -136,7 +136,7 @@ func TestSaveAcceptsStructsAndTypedSlicesInPatches(t *testing.T) {
 	patch := map[string]any{
 		"models":      Models{Default: "a/b", Roles: map[string]string{"planner": "c/d"}},
 		"permissions": map[string]any{"allow": []string{"Read"}, "mode": "plan"},
-		"swarm":       map[string]int{"max_workers": 6},
+		"agents":      map[string]int{"max_depth": 6},
 	}
 	if err := Save(path, patch); err != nil {
 		t.Fatal(err)
@@ -148,7 +148,7 @@ func TestSaveAcceptsStructsAndTypedSlicesInPatches(t *testing.T) {
 	_ = cfg
 	var v map[string]any
 	json.Unmarshal([]byte(readFile(t, path)), &v)
-	if v["swarm"].(map[string]any)["max_workers"] != float64(6) || v["models"].(map[string]any)["roles"].(map[string]any)["planner"] != "c/d" {
+	if v["agents"].(map[string]any)["max_depth"] != float64(6) || v["models"].(map[string]any)["roles"].(map[string]any)["planner"] != "c/d" {
 		t.Fatalf("file = %v", v)
 	}
 }
@@ -165,7 +165,7 @@ func TestSaveRefusesToWriteAnInvalidConfiguration(t *testing.T) {
 		want  string
 	}{
 		{"bad enum", map[string]any{"cache": map[string]any{"shared_ttl": "9h"}}, `cache.shared_ttl: must be "5m" or "1h"`},
-		{"wrong type", map[string]any{"swarm": map[string]any{"max_workers": "many"}}, "swarm.max_workers: expected an integer, got a string"},
+		{"wrong type", map[string]any{"agents": map[string]any{"max_depth": "many"}}, "agents.max_depth: expected an integer, got a string"},
 		{"wrong shape", map[string]any{"models": []string{"x"}}, "models: expected an object, got a list"},
 		{"bad model ref", map[string]any{"models": map[string]any{"default": "nomodel"}}, "models.default: must look like"},
 		{"unencodable", map[string]any{"x": make(chan int)}, "cannot be encoded"},
@@ -258,7 +258,7 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 		"models":    map[string]any{"default": "openrouter/vendor/model:free", "roles": map[string]any{"planner": "anthropic/opus"}},
 		"providers": map[string]any{"openrouter": map[string]any{"dialect": "openai-chat", "base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY", "headers": map[string]any{"HTTP-Referer": "https://example.com"}}},
 		"cache":     map[string]any{"shared_ttl": "1h", "affinity_shards": 4},
-		"swarm":     map[string]any{"budget_usd": 12.5, "isolation": "worktree"},
+		"agents":    map[string]any{"max_total": 12, "max_depth": 2},
 		"tools":     map[string]any{"web_allow_hosts": []string{"docs.example.com"}},
 	}
 	if err := Save(path, patch); err != nil {
@@ -269,7 +269,7 @@ func TestSaveThenLoadRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.Models.Default != "openrouter/vendor/model:free" || cfg.Cache.SharedTTL != "1h" || cfg.Cache.AffinityShards != 4 ||
-		cfg.Swarm.BudgetUSD != 12.5 || cfg.Providers["openrouter"].Headers["HTTP-Referer"] != "https://example.com" ||
+		cfg.Agents.MaxTotal != 12 || cfg.Providers["openrouter"].Headers["HTTP-Referer"] != "https://example.com" ||
 		!reflect.DeepEqual(cfg.Tools.WebAllowHosts, []string{"docs.example.com"}) {
 		t.Fatalf("cfg = %+v", cfg)
 	}

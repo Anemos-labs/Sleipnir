@@ -120,3 +120,22 @@ func TestIsEmbedding(t *testing.T) {
 		}
 	}
 }
+
+// A reranker is known by its modality, or, in a catalogue that gives none, by its id.
+func TestIsReranker(t *testing.T) {
+	for _, c := range []struct {
+		id, modality string
+		want         bool
+	}{
+		{"qwen/qwen3-vl-reranker-8b", "text+image+video->rerank", true},
+		{"qwen/qwen3-vl-embedding-8b", "text+image->embeddings", false},
+		{"acme/rerank-looking-chat", "text->text", false},
+		{"bge-reranker-v2-m3", "", true},
+		{"gpt-5", "", false},
+	} {
+		e := Entry{Model: cost.Model{ID: c.id}, Modality: c.modality}
+		if got := e.IsReranker(); got != c.want {
+			t.Errorf("%s (%q): IsReranker = %v, want %v", c.id, c.modality, got, c.want)
+		}
+	}
+}

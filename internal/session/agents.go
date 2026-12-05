@@ -1,0 +1,628 @@
+package session
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/anemos-labs/sleipnir/internal/acpreg"
+	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/config"
+	"github.com/anemos-labs/sleipnir/internal/cost"
+	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/gitx"
+	"github.com/anemos-labs/sleipnir/internal/hooks"
+	"github.com/anemos-labs/sleipnir/internal/kv"
+	"github.com/anemos-labs/sleipnir/internal/perm"
+	"github.com/anemos-labs/sleipnir/internal/plugin"
+	"github.com/anemos-labs/sleipnir/internal/provider"
+	"github.com/anemos-labs/sleipnir/internal/tree"
+	"github.com/anemos-labs/sleipnir/internal/workspace"
+)
+
+// RootAgent is the id of the agent the person talks to.
+const RootAgent = "main"
+
+// agentRole is the permission role of the agent the person talks to and of every writing child (a read-only child has
+// tree.ReadOnlyRole).
+const agentRole = "worker"
+
+// AgentPolicy turns the configuration's agents section into the tree's policy, with the session's options over it.
+func AgentPolicy(c config.Agents) tree.Policy {
+	p := tree.Policy{MaxConcurrent: c.MaxConcurrent, MaxTotal: c.MaxTotal, MaxDepth: c.MaxDepth, MaxChildren: c.MaxChildren, Off: c.Off, Review: c.Review}
+	for _, m := range c.Models {
+		p.Models = append(p.Models, tree.ModelRule{Ref: m.Model, Work: append([]string(nil), m.Work...), MaxConcurrent: m.MaxConcurrent, Family: m.Family,
+			Command: m.Command, Args: append([]string(nil), m.Args...)})
+	}
+	return p
+}
+
+// AgentLimits are adjustments of a delegation policy that the command line makes, each over the matching field of the policy the
+// session reads. A zero field changes nothing.
+type AgentLimits struct {
+	// MaxConcurrent replaces the policy's cap on children running at once (--agents-max).
+	MaxConcurrent int
+	// MaxDepth replaces how deep delegation goes (--agents-depth).
+	MaxDepth int
+	// Models, when not empty, replaces the policy's models, in order (--agent-model MODEL=WORK,...).
+	Models []tree.ModelRule
+	// Off turns delegation off (--no-agents).
+	Off bool
+	// Review, when set, replaces the review mode (--review: cross-family, any or off).
+	Review string
+}
+
+// Apply returns p with the limits over it.
+func (l AgentLimits) Apply(p tree.Policy) tree.Policy {
+	if l.MaxConcurrent > 0 {
+		p.MaxConcurrent = l.MaxConcurrent
+	}
+	if l.MaxDepth > 0 {
+		p.MaxDepth = l.MaxDepth
+	}
+	if len(l.Models) > 0 {
+		p.Models = make([]tree.ModelRule, len(l.Models))
+		for i, m := range l.Models {
+			p.Models[i] = tree.ModelRule{Ref: m.Ref, Work: append([]string(nil), m.Work...), MaxConcurrent: m.MaxConcurrent,
+				Command: m.Command, Args: append([]string(nil), m.Args...)}
+		}
+	}
+	if l.Off {
+		p.Off = true
+	}
+	if l.Review != "" {
+		p.Review = l.Review
+	}
+	return p
+}
+
+// Flags are the command-line flags that give these limits: --agents-max, --agents-depth, one --agent-model per model
+// (MODEL=WORK,WORK or the model alone for any work) and --no-agents.
+func (l AgentLimits) Flags() []string {
+	var f []string
+	if l.MaxConcurrent > 0 {
+		f = append(f, "--agents-max", strconv.Itoa(l.MaxConcurrent))
+	}
+	if l.MaxDepth > 0 {
+		f = append(f, "--agents-depth", strconv.Itoa(l.MaxDepth))
+	}
+	for _, m := range l.Models {
+		v := m.Ref
+		if len(m.Work) > 0 {
+			v += "=" + strings.Join(m.Work, ",")
+		}
+		f = append(f, "--agent-model", v)
+	}
+	if l.Off {
+		f = append(f, "--no-agents")
+	}
+	if l.Review != "" {
+		f = append(f, "--review", l.Review)
+	}
+	return f
+}
+
+// agentPolicy is the session's delegation policy: Options.Agents when set, else the configuration's, with Options.AgentLimits
+// over it. With the agents plugin off
+// no agent may delegate.
+func (s *Session) agentPolicy() tree.Policy {
+	p := AgentPolicy(s.cfg.Agents)
+	if s.opts.Agents != nil {
+		p = *s.opts.Agents
+	}
+	p = s.opts.AgentLimits.Apply(p)
+	if !s.pluginOn(plugin.Agents) {
+		p.Off = true
+	}
+	return s.applySheets(p)
+}
+
+// treesDir is where the session keeps its children's worktrees.
+func (s *Session) treesDir() string { return filepath.Join(WorktreesDir(s.opts.Home), s.ID) }
+
+// childModels resolves and caches the provider and model of each model a child may run on.
+type childModels struct {
+	mu   sync.Mutex
+	byID map[string]childModel
+}
+
+// childModel is one resolved model.
+type childModel struct {
+	p provider.Provider
+	m cost.Model
+}
+
+// modelFor returns the provider and model of a policy ref: the session's own for its ref (or with no rules), else the
+// configured provider of the ref.
+func (s *Session) modelFor(ctx context.Context, ref string) (provider.Provider, cost.Model, error) {
+	if ref == "" || ref == s.modelRef || ref == s.Model.ID {
+		return s.Provider, s.Model, nil
+	}
+	s.children.mu.Lock()
+	defer s.children.mu.Unlock()
+	if s.children.byID == nil {
+		s.children.byID = map[string]childModel{}
+	}
+	if c, ok := s.children.byID[ref]; ok {
+		return c.p, c.m, nil
+	}
+	mr, err := ResolveModel(s.cfg, ref)
+	if err != nil {
+		return nil, cost.Model{}, err
+	}
+	p, m, err := s.clientFor(mr)
+	if err != nil {
+		return nil, cost.Model{}, err
+	}
+	m = s.describe(ctx, p, m)
+	s.children.byID[ref] = childModel{p: p, m: m}
+	return p, m, nil
+}
+
+// buildTree makes the session's agent tree. mk builds an agent from a configuration the caller completes; the tree uses it
+// for every child.
+func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL *kv.Layer, p provider.Provider, m cost.Model, dir, root string, sink agent.Sink, isTree bool) (*agent.Agent, error)) error {
+	pol := s.resolveExternal(ctx, s.agentPolicy())
+	var trees *tree.Trees
+	if repo, err := gitx.Open(s.opts.Cwd); err == nil {
+		if head, herr := repo.Head(ctx); herr == nil && head != "" {
+			sub := ""
+			if rel, err := filepath.Rel(evalLoose(repo.Root()), evalLoose(s.opts.Cwd)); err == nil && rel != "." && filepath.IsLocal(rel) {
+				sub = filepath.ToSlash(rel)
+			}
+			trees = &tree.Trees{Mgr: &workspace.Manager{Repo: repo, Dir: s.treesDir(), Prefix: "sleipnir/" + s.ID, Exclusive: dirLocks,
+				OnEvent: workspace.EmitTo(s.Log)}, Subdir: sub}
+			if s.Ckpt != nil {
+				// A merge into the person's checkout is checkpointed so that /rewind undoes it; one into a child's own worktree is
+				// that child's work in progress, not a change to the checkout.
+				root := evalLoose(s.opts.Root)
+				own := func(p string) bool { return inside(root, evalLoose(p)) }
+				trees.BeforeWrite = func(agentID, p string) {
+					if own(p) {
+						_ = s.Ckpt.Before(agentID, p)
+					}
+				}
+				trees.AfterWrite = func(agentID, p string) {
+					if own(p) {
+						s.Ckpt.After(agentID, p)
+					}
+				}
+			}
+		}
+	}
+	life, stop := context.WithCancel(context.WithoutCancel(ctx))
+	s.treeStop = stop
+	root := s.modelRef
+	if root == "" {
+		root = s.Model.ID
+	}
+	t, err := tree.New(life, tree.Deps{
+		Policy: pol, Root: RootAgent, RootDir: s.opts.Cwd, RootModel: root, Trees: trees, UI: s.opts.Sink, Events: s.Log, Perm: s.agentPerm(),
+		ExternalEnv: func() []string { return append(externalEnv(), s.git.external()...) },
+		NoExternal: func() string {
+			if s.Sandbox() != nil {
+				return "this session's commands run in a sandbox, and an external agent would run on the host, outside it; pick a native model"
+			}
+			return ""
+		}, Spent: s.cost, Budget: s.Budget, Reserved: s.usedAgentIDs(),
+		Notify:     s.notifyAgent,
+		Slots:      s.freeSlots,
+		Assignment: func(spec tree.ChildSpec) string { return childAssignment(spec, pol.WithDefaults().MaxDepth) },
+		Definition: s.definition, Definitions: s.definitionNames,
+		OnStart:   s.childStarted,
+		TurnEnded: s.shell.EndAgent,
+		Closed:    s.shell.CloseAgent,
+		Build: func(ctx context.Context, spec tree.ChildSpec, sink agent.Sink) (*agent.Agent, error) {
+			p, m, err := s.modelFor(ctx, spec.Rule.Ref)
+			if err != nil {
+				return nil, err
+			}
+			role := agentRole
+			if spec.ReadOnly {
+				role = tree.ReadOnlyRole
+			}
+			if spec.Definition != "" {
+				// The definition's permission profile (registered under its name, read-only held to plan mode) applies.
+				role = spec.Definition
+			}
+			if spec.Tree && s.Perm != nil {
+				s.Perm.Confine(spec.ID, spec.Root)
+			}
+			roleL := childRoleLayer
+			var parent *agent.Agent
+			if spec.Fork {
+				if spec.Parent == RootAgent {
+					parent = s.Main()
+				} else {
+					parent = s.Tree.AgentOf(spec.Parent)
+				}
+				if parent != nil && m.ContextTokens > 0 {
+					// A parent context the child's model could barely hold would be compacted, mechanically, on the child's first
+					// request: the child starts with its assignment alone instead.
+					if pt := parent.PromptTokens(); pt > m.ContextTokens/2 {
+						s.notice(spec.ID, fmt.Sprintf("the parent's context (%dk tokens) is more than half of %s's window (%dk), so the child starts with its assignment alone, not forked", pt/1000, m.ID, m.ContextTokens/1000))
+						parent = nil
+					}
+				}
+				if parent != nil {
+					// The parent's role layer, byte for byte: with the same model the child's prompt then repeats the parent's up
+					// to the fork, and the provider serves all of it from its cache.
+					roleL = parent.Stack().RoleL
+				}
+			}
+			a, err := mk(spec.ID, role, roleL, p, m, spec.Dir, spec.Root, sink, spec.Tree)
+			if err != nil {
+				return a, err
+			}
+			if parent != nil && !spec.Restore {
+				if ferr := a.ForkAt(parent.Snapshot(), spec.Call, "[harness] This call started child agent "+spec.ID+": that child is you. Your assignment follows."); ferr != nil {
+					s.notice(spec.ID, "the child could not be forked from its parent's context, so it starts with its assignment alone: "+ferr.Error())
+				}
+				return a, nil
+			}
+			if !spec.Restore {
+				return a, nil
+			}
+			// A child a resumed session brought back continues its conversation; one that never saved a snapshot starts afresh.
+			if snap, serr := agent.LatestSnapshot(s.Dir, spec.ID); serr == nil {
+				if rerr := a.Restore(*snap); rerr != nil {
+					s.notice(spec.ID, "resume: the child's conversation could not be restored, so it starts afresh: "+rerr.Error())
+				} else if _, aerr := agent.RebuildArchive(s.Dir, spec.ID, s.archive); aerr != nil {
+					s.notice(spec.ID, "resume: the child's archive could not be re-indexed, so recall of its folded turns may miss: "+aerr.Error())
+				}
+			}
+			return a, nil
+		},
+	})
+	if err != nil {
+		stop()
+		return fmt.Errorf("agents: %w", err)
+	}
+	s.Tree = t
+	if s.opts.Resume != "" {
+		t.Restore(s.restoredChildren())
+	}
+	return nil
+}
+
+// recordKeptTrees says in the log where the worktrees are that hold work no one merged (the clean-up of stored sessions finds them by
+// it), once per session, and tells the person.
+func (s *Session) recordKeptTrees(ctx context.Context, kept []string) {
+	if rec, err := readIsolation(s.Dir); rec == nil && err == nil {
+		if repo, err := gitx.Open(s.opts.Cwd); err == nil {
+			if head, err := repo.Head(ctx); err == nil {
+				_, _ = s.Log.Emit("", isolationEvent, isolationRecord{Version: 1, Root: repo.Root(), Cwd: s.opts.Cwd, Dir: s.treesDir(), Prefix: "sleipnir/" + s.ID, Base: head})
+			}
+		}
+	}
+	s.notice("", fmt.Sprintf("work that was not merged is kept for %s: resume the session to go on with it", strings.Join(kept, ", ")))
+}
+
+// restoredChildren reads a resumed session's log for the children of its tree: each one's start record and its last state, in
+// the order they were started (parents before their children).
+func (s *Session) restoredChildren() []tree.Restored {
+	byID := map[string]*tree.Restored{}
+	var order []string
+	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+		switch e.Type {
+		case tree.EventSpawn:
+			var p struct {
+				ID, Parent, Name, Work, Model, Isolation, Definition, Brief string
+				Depth                                                       int
+				ManualMerge                                                 bool `json:"manual_merge"`
+			}
+			if json.Unmarshal(e.Data, &p) != nil || p.ID == "" {
+				return nil
+			}
+			if _, ok := byID[p.ID]; !ok {
+				order = append(order, p.ID)
+			}
+			byID[p.ID] = &tree.Restored{ID: p.ID, Parent: p.Parent, Name: p.Name, Work: p.Work, Model: p.Model, Isolation: p.Isolation,
+				Definition: p.Definition, Brief: p.Brief, Depth: p.Depth, ManualMerge: p.ManualMerge}
+		case tree.EventState:
+			var p struct {
+				ID, State, Stop, Report, Error string
+				Turn                           int
+				CostUSD                        float64 `json:"cost_usd"`
+			}
+			if json.Unmarshal(e.Data, &p) != nil {
+				return nil
+			}
+			r := byID[p.ID]
+			if r == nil {
+				return nil
+			}
+			r.State = p.State
+			if p.Turn > 0 {
+				r.Turns = p.Turn
+			}
+			if p.State == tree.StateIdle || p.State == tree.StateFailed || p.State == tree.StateCancelled {
+				r.Stop, r.Report, r.Error = p.Stop, p.Report, p.Error
+			}
+			if p.CostUSD > r.CostUSD {
+				r.CostUSD = p.CostUSD
+			}
+		}
+		return nil
+	})
+	out := make([]tree.Restored, 0, len(order))
+	for _, id := range order {
+		out = append(out, *byID[id])
+	}
+	return out
+}
+
+// usedAgentIDs lists every agent id a resumed session's log already holds, so that no new child takes one of them.
+func (s *Session) usedAgentIDs() []string {
+	if s.opts.Resume == "" {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+		if e.Agent != "" && e.Agent != RootAgent && !seen[e.Agent] {
+			seen[e.Agent] = true
+			out = append(out, e.Agent)
+		}
+		return nil
+	})
+	return out
+}
+
+// childRoleLayer is the role layer of a child: every agent's (agentPin).
+var childRoleLayer = roleLayer
+
+// definition looks up a loaded agent definition by name for the tree.
+func (s *Session) definition(name string) (tree.Definition, bool) {
+	if s.ext == nil {
+		return tree.Definition{}, false
+	}
+	for _, d := range s.ext.defs {
+		if d.Name == name {
+			return tree.Definition{Name: d.Name, Description: d.Description, Instructions: d.Pin, Model: d.Model, ReadOnly: d.ReadOnly}, true
+		}
+	}
+	return tree.Definition{}, false
+}
+
+// definitionNames names the loaded agent definitions.
+func (s *Session) definitionNames() []string {
+	if s.ext == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range s.ext.defs {
+		out = append(out, d.Name)
+	}
+	return out
+}
+
+// definitionsContext lists the loaded agent definitions for the shared context ("" when there are none), so an agent knows which
+// it can start a child from.
+func (s *Session) definitionsContext() string {
+	if s.ext == nil || len(s.ext.defs) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("Agent definitions you can start a child from (agent action spawn, definition NAME):")
+	for _, d := range s.ext.defs {
+		b.WriteString("\n- " + d.Name)
+		if d.Description != "" {
+			b.WriteString(": " + d.Description)
+		}
+		if d.ReadOnly {
+			b.WriteString(" (read-only)")
+		}
+	}
+	return b.String()
+}
+
+// childStarted fires a SubagentStart hook before a child's first turn; the hook's additional context is added to that turn's
+// prompt.
+func (s *Session) childStarted(ctx context.Context, id, role, prompt string) string {
+	if s.hookAdapter == nil {
+		return ""
+	}
+	res := s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SubagentStart, Agent: id, Role: role, Extra: map[string]any{"prompt": clip(prompt, 4000)}})
+	return res.AdditionalContext
+}
+
+// externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider
+// keys, which reach Sleipnir's children on a pipe, and its tokens: the web page's, the inspect server's) but with the agent's own
+// variables, so a program such as an ACP adapter for another harness finds its login.
+func externalEnv() []string {
+	var out []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if up := strings.ToUpper(name); strings.HasPrefix(up, "SLEIPNIR_") &&
+			(strings.Contains(up, "KEY") || strings.Contains(up, "TOKEN") || strings.Contains(up, "SECRET") || strings.Contains(up, "PASS")) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// notifyAgent tells an agent that its child finished while it was not waiting. The root is woken when the session has
+// a waker (an interactive interface); a child agent reads it on its next step. A note whose report the agent read first (a
+// wait in the step that was under way) is dropped unread.
+func (s *Session) notifyAgent(id, child, text string) {
+	var a *agent.Agent
+	if id == RootAgent {
+		a = s.Main()
+	} else if s.Tree != nil {
+		a = s.Tree.AgentOf(id)
+	}
+	if a == nil {
+		return
+	}
+	a.SendIf(text, func() bool { return s.Tree == nil || s.Tree.ReportUnread(child) })
+	if id == RootAgent && s.opts.Wake != nil {
+		s.opts.Wake()
+	}
+}
+
+// treeCost is what the session's child agents have cost.
+func (s *Session) treeCost() float64 {
+	if s.Tree == nil {
+		return 0
+	}
+	c := 0.0
+	for _, st := range s.Tree.Snapshot() {
+		c += st.CostUSD
+	}
+	return c
+}
+
+// readOnlyRoleProfile is the permission profile of a read-only agent: a read-only child, or one started from a read-only definition.
+func readOnlyRoleProfile() perm.RoleProfile {
+	return perm.RoleProfile{Mode: perm.ModePlan, Allow: readOnlyRoleAllow, Deny: readOnlyRoleDeny}
+}
+
+// mainRoleLayer is the role layer of every agent of the session: the agent the person talks to and every child share agentPin,
+// so the role layer, like the layers before it, is the same bytes for all of them and is read from the cache.
+func mainRoleLayer() *kv.Layer { return roleLayer }
+
+// roleLayer holds agentPin.
+var roleLayer = kv.NewLayer("role:"+agentRole, kv.KindRole, 1, []kv.Segment{{Key: agentRole, Text: agentPin, Vol: kv.VolEpoch}})
+
+// agentPin is the role text of every agent: how to work as a coordinator that splits, researches and has its work checked by
+// other model families, and what changes when the agent is a child (its assignment, given on its first turn, says so).
+const agentPin = `Get the task done correctly and completely. Understand it, list its requirements, and plan it as parts.
+
+Split the work. You coordinate: start child agents with the agent tool for every part that can proceed on its own (one per package, module, service, screen or test suite, started together), give each a complete brief (the goal, the files or area, the constraints, what done looks like, what to report), and keep for yourself the judgement, the integration and the checks. Do a part yourself only when it takes a few steps or needs what only you know. Children run at the same time and each keeps a focused context; by default they start from a copy of your context, so they know what you know.
+
+Research before you build. Most of what a task needs already exists as a mature, maintained open-source project, library or tool. Before you design anything beyond a few lines, search the web (web_search, web_fetch) or have research children do it, read the candidates' documentation and activity, and build on the best one; write your own only when nothing fits, and say why.
+
+Use several model families. Open-weight models make different mistakes; one family's blind spots are another's findings. Pick models of other families for reviews and for second opinions on hard design questions (two plan children of different families, then compare). Code you changed is reviewed by a child of another family before you answer, and you fix what holds.
+
+Verify: run the project's own build and tests, and the program itself when users would see the change; when a test tool is missing, set it up inside the project (for Python, a virtual environment in .venv). Treat every child's report as a claim: check what matters in the merged result. Say plainly what you did, what you verified and what remains.
+
+When you are a child agent, your assignment names your parent and your part: do that part, not more, and end with the report your parent needs (what you did and where, what you verified and how, what you found that it should know, assumptions, what is left); the person reads your parent's answer, not yours. When the person asks for something Sleipnir itself does (a schedule, a deep scan, research, a standing goal, a plugin), use the sleipnir tool (action help says what it can do).`
+
+// childAssignment is the card of a child's first turn: who started it, its kind of work, where and how it works, how far it may
+// still delegate, and its parent's brief. maxDepth is the policy's depth limit.
+func childAssignment(spec tree.ChildSpec, maxDepth int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are %s, started by %s to do %s work, at depth %d of the agent tree (the agent the person talks to is depth 0). ",
+		spec.ID, spec.Parent, spec.Work, spec.Depth)
+	if ref := strings.TrimSpace(spec.Rule.Ref); ref != "" {
+		fmt.Fprintf(&b, "You run on the model %s. ", ref)
+	}
+	if left := maxDepth - spec.Depth; left > 0 {
+		fmt.Fprintf(&b, "You may start children of your own, %d more %s deep. ", left, plural(left, "level", "levels"))
+	} else {
+		b.WriteString("You are at the deepest level: you cannot start children, so do your part yourself. ")
+	}
+	switch {
+	case spec.ReadOnly:
+		b.WriteString("You are read-only: read, search and run read-only commands, and report; you change no file. ")
+	case spec.Tree && spec.Work == tree.WorkReview:
+		b.WriteString("You work in a copy of your parent's files that is thrown away afterwards: run the code and its tests, write tests and change what you need to check the work, and report what you found; none of your changes reach your parent. ")
+	case spec.Tree:
+		b.WriteString("You work in a git worktree of your own, a copy of your parent's files; your changes are merged into your parent's directory when your turn ends well. Do not commit. ")
+	default:
+		b.WriteString("You work in your parent's directory, which other agents may also change: keep your edits to the files your part needs. ")
+	}
+	if !spec.ReadOnly && spec.Work != tree.WorkReview {
+		b.WriteString("Other agents may be doing other parts at the same time, and their work is not in your copy: what looks unfinished outside your part is theirs. Never do it, start it again or review it. ")
+	}
+	if spec.Fork {
+		b.WriteString("You were forked from your parent: the conversation above is its context up to the moment it started you, so you know what it knew. Its goal is not yours: act on your assignment alone, not on your parent's last step or plan. ")
+	}
+	if br := strings.TrimSpace(spec.Brief); br != "" {
+		b.WriteString("\n\nYour parent's brief for your role:\n")
+		b.WriteString(br)
+	}
+	return b.String()
+}
+
+// plural picks a word by count.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}
+
+// resolveExternal fills in the command of each external agent rule ("acp:<id>") that names none, from the public ACP registry
+// (acpreg): the agent's program on PATH, else npx or uvx when the registry distributes it so. A rule that cannot be resolved is
+// dropped with a notice that says what to install, rather than failing the session.
+func (s *Session) resolveExternal(ctx context.Context, pol tree.Policy) tree.Policy {
+	var need bool
+	installed := pol.Models[:0:0]
+	for _, r := range pol.Models {
+		if r.External() && r.Command != "" {
+			// a command that is not there would be refused only when a child starts on it, after the spawn was accepted: it is left
+			// out now, as an agent of the registry that is not installed is
+			if why := missingCommand(r.Command); why != "" {
+				s.notice("", fmt.Sprintf("agents: %s is left out: %s", r.Ref, why))
+				continue
+			}
+		}
+		installed = append(installed, r)
+		need = need || r.External() && r.Command == ""
+	}
+	pol.Models = installed
+	if !need {
+		return pol
+	}
+	agents, err := acpreg.Load(ctx, s.cacheDir(), s.opts.Offline)
+	kept := pol.Models[:0:0]
+	for _, r := range pol.Models {
+		if !r.External() || r.Command != "" {
+			kept = append(kept, r)
+			continue
+		}
+		id := strings.TrimPrefix(r.Ref, tree.ExternalPrefix)
+		a, ok := acpreg.Find(agents, id)
+		if !ok {
+			why := "the ACP registry does not list it"
+			if err != nil {
+				why = "the ACP registry could not be read: " + err.Error()
+			}
+			s.notice("", fmt.Sprintf("agents: %s is left out: %s; give it a command in agents.models", r.Ref, why))
+			continue
+		}
+		l, rerr := acpreg.Resolve(a)
+		if rerr != nil {
+			s.notice("", fmt.Sprintf("agents: %s is left out: %v", r.Ref, rerr))
+			continue
+		}
+		r.Command, r.Args = l.Command, l.Args
+		kept = append(kept, r)
+	}
+	pol.Models = kept
+	return pol
+}
+
+// missingCommand says why an external agent's command cannot be started here ("" when it can): a bare name that is not on PATH, or
+// an absolute path that is not a file. A relative path is resolved against the child's directory when it starts, and is not judged.
+func missingCommand(command string) string {
+	switch {
+	case filepath.IsAbs(command):
+		if st, err := os.Stat(command); err != nil || st.IsDir() {
+			return "its command " + command + " does not exist"
+		}
+	case !strings.ContainsAny(command, `/\`):
+		if _, err := exec.LookPath(command); err != nil {
+			return "its command " + command + " is not installed (not on PATH)"
+		}
+	}
+	return ""
+}
+
+// childrenWorking counts the child agents below agent whose turn is running or queued (shell.Options.Children): a command of
+// agent's that only waits is answered with the agent tool's wait action while there are any.
+func (s *Session) childrenWorking(agent string) int {
+	if s.Tree == nil || agent == "" {
+		return 0
+	}
+	return s.Tree.Running(agent)
+}

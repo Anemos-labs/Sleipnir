@@ -18,7 +18,7 @@ const (
 	flashFrames = 18 // a new anomaly is bold
 )
 
-// pick is the agent a view is about: the one named, else the first that is not a service of the harness.
+// pick is the agent a view is about: the one named, else the first of the tree (the main agent).
 func pick(sn *state.Snapshot, id string) *state.Agent {
 	var first *state.Agent
 	for i := range sn.Agents {
@@ -26,12 +26,9 @@ func pick(sn *state.Snapshot, id string) *state.Agent {
 		if id != "" && a.ID == id {
 			return a
 		}
-		if first == nil && !a.Service {
+		if first == nil {
 			first = a
 		}
-	}
-	if first == nil && len(sn.Agents) > 0 {
-		first = &sn.Agents[0]
 	}
 	return first
 }
@@ -43,23 +40,21 @@ func Newest(sn *state.Snapshot) string {
 	}
 	id, seq := "", uint64(0)
 	for _, a := range sn.Agents {
-		if !a.Service && a.Stack.RespSeq > seq {
+		if a.Stack.RespSeq > seq {
 			id, seq = a.ID, a.Stack.RespSeq
 		}
 	}
 	return id
 }
 
-// Agents are the ids the views can be about, in the order the program steps through them.
+// Agents are the ids the views can be about, in the order the program steps through them: the tree's order.
 func Agents(sn *state.Snapshot) []string {
-	var ids []string
 	if sn == nil {
 		return nil
 	}
+	ids := make([]string, 0, len(sn.Agents))
 	for _, a := range sn.Agents {
-		if !a.Service {
-			ids = append(ids, a.ID)
-		}
+		ids = append(ids, a.ID)
 	}
 	return ids
 }
@@ -103,10 +98,8 @@ func cacheView(s Scene) []cell.Line {
 func cacheHeadline(s Scene, a *state.Agent, w int) []cell.Line {
 	st := stylesOf(s.Pal)
 	var l1 row
-	l1.add(roleStyle(s.Pal, a.Role), clean(a.ID))
-	if a.Role != "" {
-		l1.add(st.dim, " "+clean(a.Role))
-	}
+	l1.add(workStyle(s.Pal, workOf(*a)), clean(a.ID))
+	l1.add(st.dim, " "+clean(workOf(*a)))
 	if m := clean(modelOf(a, s.Snap)); m != "" {
 		l1.add(st.dim, " · ").add(cell.Style{}, m)
 	}
@@ -158,13 +151,6 @@ func plural(n int, one, many string) string {
 		return one
 	}
 	return many
-}
-
-// roleStyle selects a role color cyclically from the palette and applies bold; RoleColors must be
-// nonempty.
-func roleStyle(p widget.Palette, role string) cell.Style {
-	i := roleColor(role)
-	return cell.Style{FG: p.RoleColors[i%len(p.RoleColors)], Attr: cell.Bold}
 }
 
 // hitStyle colours a hit ratio the way the sparkline does: green from 85 percent, amber from 50, red below.
@@ -485,7 +471,7 @@ func agentsPanel(s Scene, sel *state.Agent, w, rows int) []cell.Line {
 		width int
 		left  bool
 	}
-	cols := []col{{"", 1, true}, {"AGENT", 8, true}, {"ROLE", 9, true}, {"REQ", 4, false}, {"HIT", 5, false}, {"LAST", 5, false}, {"READ", 7, false}, {"PAID", 7, false}, {"WRITE", 7, false}, {"SAVED", 8, false}}
+	cols := []col{{"", 1, true}, {"AGENT", 8, true}, {"WORK", 9, true}, {"REQ", 4, false}, {"HIT", 5, false}, {"LAST", 5, false}, {"READ", 7, false}, {"PAID", 7, false}, {"WRITE", 7, false}, {"SAVED", 8, false}}
 	total := func(n int) int {
 		t := 0
 		for i := 0; i < n; i++ {
@@ -519,12 +505,10 @@ func agentsPanel(s Scene, sel *state.Agent, w, rows int) []cell.Line {
 	var list []state.Agent
 	selAt := 0
 	for _, ag := range s.Snap.Agents {
-		if !ag.Service {
-			if ag.ID == sel.ID {
-				selAt = len(list)
-			}
-			list = append(list, ag)
+		if ag.ID == sel.ID {
+			selAt = len(list)
 		}
+		list = append(list, ag)
 	}
 	more := 0
 	if rows > 0 && len(list) > rows-1 { // the header is one of the rows; with more agents than room, the last row says how many are left out
@@ -545,7 +529,7 @@ func agentsPanel(s Scene, sel *state.Agent, w, rows int) []cell.Line {
 			t string
 			s cell.Style
 		}{
-			{mark, st.accent}, {clean(ag.ID), idst}, {clean(ag.Role), roleStyle(s.Pal, ag.Role)}, {fmt.Sprint(ag.Requests), cell.Style{}},
+			{mark, st.accent}, {clean(ag.ID), idst}, {clean(workOf(ag)), workStyle(s.Pal, workOf(ag))}, {fmt.Sprint(ag.Requests), cell.Style{}},
 			{widget.Percent(ag.Tokens.HitRatio()), hitStyle(st, ag.Tokens.HitRatio())}, {widget.Percent(ag.Stack.Hit), hitStyle(st, ag.Stack.Hit)},
 			{widget.Tokens(int(ag.Tokens.CacheRead)), st.good}, {widget.Tokens(int(ag.Tokens.Input)), cell.Style{}},
 			{widget.Tokens(int(ag.Tokens.CacheWrite)), st.warn}, {widget.USD(ag.SavedUSD), st.good},

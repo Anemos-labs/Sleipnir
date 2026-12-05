@@ -16,17 +16,16 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/state/statetest"
 )
 
-// The golden tests pin what the State makes of two logs, at three moments of each: the recording of the repository's own demo
-// (statetest.DemoLog, a real session of eight agents and 312 events) and the hand-built swarm of scenario_test.go (86 events that
-// touch every area: mail, merge queue, leases, permissions, anomalies, compactions, a mailman that goes down). A golden file is
+// The golden tests pin what the State makes of two logs, at three moments of each: the recording of a demo of an older release
+// (statetest.DemoLog, a real session of eight agents and 312 events, whose team events are passed over) and the hand-built tree of
+// agents of scenario_test.go (77 events that touch every area: the tree, merges, permissions, anomalies, compactions, a rate limit). A golden file is
 // the whole Snapshot as JSON, laid out for a reader: a change of anything a screen shows fails one named test, and its diff is the
 // change. An intended change means reading docs/BUILDING.md's rules for goldens (read the diff; never update to turn a test
 // green), and then
 //
 //	go test ./internal/tui/state -run Golden -update
 //
-// The recorded demo is a fixture (statetest/demo-4.events.jsonl, how to record it again is written there), so these tests make no
-// session and depend on no clock: the same events fold to the same bytes on every machine.
+// The recorded demo is a fixture (statetest/demo-4.events.jsonl), so these tests make no session and depend on no clock: the same events fold to the same bytes on every machine.
 var update = flag.Bool("update", false, "rewrite golden files under testdata/golden")
 
 // golden compares got with testdata/golden/<name> (or rewrites it with -update).
@@ -110,7 +109,7 @@ func TestGoldenSnapshotsOfTheRecordedDemoSession(t *testing.T) {
 	}
 }
 
-func TestGoldenSnapshotsOfTheHandBuiltSwarm(t *testing.T) {
+func TestGoldenSnapshotsOfTheHandBuiltTree(t *testing.T) {
 	evs := handBuiltSession()
 	for _, c := range []struct {
 		name  string

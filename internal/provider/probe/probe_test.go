@@ -241,3 +241,16 @@ func TestProbeStopsWhenTheEndpointDoesNotAnswerAtAll(t *testing.T) {
 		t.Fatalf("%d steps ran against a dead endpoint: %+v", len(rep.Steps), rep.Steps)
 	}
 }
+
+// A report whose endpoint sent no byte says NO for streaming, without an empty first-byte time.
+func TestStreamingTextLeavesOutAMissingFirstByte(t *testing.T) {
+	if got := probe.StreamingText(probe.Findings{}); got != "NO" {
+		t.Errorf("no byte came: %q", got)
+	}
+	if got := probe.StreamingText(probe.Findings{Streaming: true, TTFB: "12ms"}); got != "yes (first byte 12ms)" {
+		t.Errorf("a stream: %q", got)
+	}
+	if strings.Contains((&probe.Report{Model: "m"}).Text(), "first byte )") {
+		t.Error("the report of an endpoint that never answered has an empty first-byte time")
+	}
+}

@@ -59,12 +59,19 @@ func cleanRel(p string) (string, error) {
 	return filepath.ToSlash(local), nil
 }
 
+// gitDirName reports whether a path segment may name a .git directory on some file system: in any case (macOS and Windows fold
+// it), with the trailing dots and spaces Windows drops, or as Windows' short name (GIT~1).
+func gitDirName(seg string) bool {
+	name := strings.ToLower(strings.TrimRight(seg, ". "))
+	return name == ".git" || strings.HasPrefix(name, "git~")
+}
+
 // hiddenPath reports whether a project path is never served whatever the rules say:
 // git's own directory (of the project or of a nested repository), the state directory
 // and the session's directory.
 func hiddenPath(sess *session.Session, rel string) bool {
 	for _, seg := range strings.Split(rel, "/") {
-		if seg == ".git" {
+		if gitDirName(seg) {
 			return true
 		}
 	}

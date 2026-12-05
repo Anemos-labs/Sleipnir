@@ -17,7 +17,7 @@ import (
 
 // Defaults. They are deliberately finite: a stuck git (a lock held by a dead
 // process, a hook we failed to disable, a filesystem that hangs) must cost one
-// timeout, never a swarm.
+// timeout, never the whole session.
 const (
 	DefaultTimeout   = 2 * time.Minute
 	DefaultMaxOutput = 32 << 20
@@ -275,6 +275,8 @@ type call struct {
 	// args is the subcommand and its arguments, without global options.
 	args  []string
 	stdin io.Reader
+	// stdout, when set, gets the output as it comes instead of the capped buffer.
+	stdout io.Writer
 	// env are extra variables from the small set our own code sets
 	// (GIT_INDEX_FILE, author and committer identity).
 	env []string
@@ -502,6 +504,9 @@ func (s *settings) execOnce(ctx context.Context, c call, op string) (*output, er
 	}
 	stderr := &capWriter{max: maxStderrBytes}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if c.stdout != nil {
+		cmd.Stdout = c.stdout
+	}
 	finish := configureProc(cmd)
 	cmd.WaitDelay = waitDelay
 

@@ -64,7 +64,7 @@ func (u *wireUsage) merge(o wireUsage) {
 // normalize converts to core.Usage: uncached input, cache read, cache write per
 // TTL, output. Every counter is clamped to 0..provider.MaxUsageTokens (a negative
 // or absurd one, from a buggy or hostile gateway, must not reach the agent's or the
-// swarm's spend), and the reasoning share cannot exceed the output.
+// session's spend), and the reasoning share cannot exceed the output.
 func (u wireUsage) normalize() core.Usage {
 	pos := func(n tokens) int { return provider.ClampTokens(int(n)) }
 	total := pos(u.CacheCreationInputTokens)

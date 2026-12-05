@@ -12,9 +12,9 @@
 .rs-act{display:flex;flex-wrap:wrap;gap:6px;flex:none}
 .rs-act a.btn{text-decoration:none}
 .rs-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
-.rs-steps li{display:flex;flex-direction:column;gap:5px;font:600 10.5px/1 var(--f-lab);letter-spacing:.08em;text-transform:uppercase;color:var(--faint);min-width:0}
+.rs-steps li{display:flex;flex-direction:column;gap:5px;font:600 10.5px/1 var(--f-ui);color:var(--faint);min-width:0}
 .rs-steps li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rs-steps li i{display:block;height:4px;border-radius:2px;background:var(--line2)}
+.rs-steps li i{display:block;height:4px;border-radius:var(--r);background:var(--line2)}
 .rs-steps li.done{color:var(--fg2)}
 .rs-steps li.done i{background:var(--ok)}
 .rs-steps li.cur{color:var(--warm)}
@@ -22,10 +22,10 @@
 .rs-nums{font:500 12px/1.4 var(--f-num);color:var(--fg2)}
 .rs-out{margin:0;max-height:320px;overflow:auto;white-space:pre-wrap}
 .rs-exp{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
-.rs-exp input{flex:1 1 220px;min-width:0;background:var(--bg);border:1px solid var(--line2);padding:5px 8px;font:500 12.5px var(--f-num);color:var(--bright);border-radius:2px}
+.rs-exp input{flex:1 1 220px;min-width:0;background:var(--bg);border:1px solid var(--line2);padding:5px 8px;font:500 12.5px var(--f-num);color:var(--bright);border-radius:var(--r)}
 .rs-exp .dim{font-size:12px}
 .rs-new{padding:12px;display:flex;flex-direction:column;gap:10px}
-.rs-new textarea{width:100%;box-sizing:border-box;resize:vertical;background:var(--bg);border:1px solid var(--line2);padding:8px 10px;font:400 13.5px/1.45 var(--f-ui);color:var(--bright);border-radius:2px}
+.rs-new textarea{width:100%;box-sizing:border-box;resize:vertical;background:var(--bg);border:1px solid var(--line2);padding:8px 10px;font:400 13.5px/1.45 var(--f-ui);color:var(--bright);border-radius:var(--r)}
 .rs-new textarea:focus,.rs-exp input:focus{border-color:var(--c-mgr);outline:none}
 .rs-depths{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
 .rs-depth{position:relative;display:flex;flex-direction:column;gap:5px;padding:10px 10px 9px;border:1px solid var(--line2);border-radius:3px;background:var(--panel2);cursor:pointer}
@@ -36,7 +36,7 @@
 .rs-depth.sel{border-color:var(--c-mgr);box-shadow:inset 0 0 0 1px var(--c-mgr)}
 .rs-depth:focus-within{outline:2px solid var(--c-mgr);outline-offset:1px}
 .rs-new .stubnote{margin:0;line-height:1.45}
-@media (max-width:900px){.rs-steps li span{font-size:9px;letter-spacing:.02em}}
+@media (max-width:900px){.rs-steps li span{font-size:9px;}}
 
 /* the depths are three rows of one list, each its name beside what it does (three cards in a narrow panel wrapped to two and one) */
 .rs-depths{grid-template-columns:minmax(0,1fr)}

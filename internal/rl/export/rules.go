@@ -27,7 +27,7 @@ type DropRule struct {
 	// Models matches the step's model (rl.Step.Model).
 	Models []string `json:"models,omitempty"`
 	// Roles matches the step's role or the role of the agent that made the call, so
-	// "frontend" also matches the compactor and mailman calls of a frontend agent.
+	// "frontend" also matches the compactor calls of a frontend agent.
 	Roles []string `json:"roles,omitempty"`
 	// Tags matches the episode's task tags (rl.EnvRef.Tags): the rule holds when any
 	// tag matches any pattern.
@@ -334,8 +334,8 @@ func globMatch(pattern, s string) bool {
 
 // roleTeacherOK reports whether a step's model is allowed by every --role-teacher
 // constraint that applies to it: the one for the step's role and the one for its
-// agent's role (so a constraint on "frontend" also covers the compactor and
-// mailman calls a frontend agent makes).
+// agent's role (so a constraint on "frontend" also covers the compactor calls a
+// frontend agent makes).
 func (x *exporter) roleTeacherOK(c stepCtx) bool {
 	if len(x.o.RoleTeachers) == 0 {
 		return true

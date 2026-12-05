@@ -4,9 +4,10 @@ These synthetic scenarios compare policies under modeled cache behavior. They do
 not predict an endpoint hit rate. See [validation](VALIDATION.md) for measurement.
 
 <!-- SIM:BEGIN -->
-`sleipnir sim` replays one synthetic swarm workload (20 workers, 40 tasks, about 32 work steps per task; an agent
-without a shared pin spends 30k tokens orienting itself in the repository) under a plain harness, the same with
-summary compaction, and the layered policy, pricing every request against an explicit model of the provider's cache.
+`sleipnir sim` replays one synthetic workload of an agent tree (a main agent and 20 child agents working at once
+through 40 tasks, about 32 work steps per task; an agent without a shared pin spends 30k tokens orienting itself in
+the repository) under a plain harness, the same with summary compaction, and the layered policy, pricing every
+request against an explicit model of the provider's cache.
 Costs are in millions of input-token equivalents, lower is better. Regenerate with `make readme-sim`.
 
 Provider with explicit cache breakpoints (reads 0.1x, writes 1.25x, 5 minute TTL):
@@ -15,24 +16,24 @@ Provider with explicit cache breakpoints (reads 0.1x, writes 1.25x, 5 minute TTL
 scenario              naive  naive+sum   sleipnir  vs naive  vs n+sum  ctx n/s wall n/s
 typical               25.4M      22.1M      14.9M      -41%      -33%  68/54 k 100/81 m
 short tasks            8.5M       8.5M       4.3M      -49%      -49%  38/39 k  48/26 m
-long tasks            96.8M      50.7M      47.2M      -51%       -7% 135/72 k 214/201m
-cold launches         25.6M      22.3M      15.0M      -41%      -33%  68/54 k 203/179m
+long tasks            96.8M      50.7M      47.2M      -51%       -7% 135/69 k 214/201m
+cold launches         25.6M      22.3M      15.0M      -41%      -32%  68/54 k 203/179m
 small repo            17.1M      16.4M      14.3M      -16%      -13%  51/52 k  86/81 m
 bloated pins          25.4M      22.1M      20.8M      -18%       -6%  68/96 k 100/81 m
-huge exploration      50.8M      32.5M      16.3M      -68%      -50% 106/60 k 130/81 m
+huge exploration      50.8M      32.5M      16.4M      -68%      -50% 106/59 k 130/81 m
 ```
 
 Provider with an automatic prefix cache (reads 0.25x, no write premium, 3 engines behind a marketplace):
 
 ```
 scenario              naive  naive+sum   sleipnir  vs naive  vs n+sum  ctx n/s wall n/s
-typical               33.1M      28.4M      28.3M      -15%       -1%  68/71 k  99/81 m
+typical               33.1M      28.4M      27.2M      -18%       -4%  68/66 k  99/81 m
 short tasks            9.7M       9.7M       6.1M      -37%      -37%  38/41 k  48/26 m
-long tasks           143.8M      68.5M     130.7M       -9%      +91% 135/131k 210/199m
-cold launches         33.0M      28.4M      27.4M      -17%       -4%  68/70 k 201/178m
-small repo            21.6M      20.5M      26.2M      +21%      +28%  51/65 k  85/81 m
-bloated pins          33.1M      28.4M      42.8M      +30%      +51%  68/112k  99/81 m
-huge exploration      67.6M      39.8M      33.3M      -51%      -16% 106/84 k 128/81 m
+long tasks           143.8M      68.5M      85.4M      -41%      +25% 135/78 k 210/199m
+cold launches         33.0M      28.4M      26.4M      -20%       -7%  68/66 k 201/178m
+small repo            21.6M      20.5M      25.4M      +18%      +24%  51/62 k  85/81 m
+bloated pins          33.1M      28.4M      41.9M      +27%      +47%  68/108k  99/81 m
+huge exploration      67.6M      39.8M      30.8M      -54%      -23% 106/74 k 128/81 m
 ```
 
 Columns: `ctx` is the average context per request in thousands of tokens and `wall` the simulated duration in minutes,

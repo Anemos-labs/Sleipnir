@@ -13,9 +13,10 @@ Every document in this directory, grouped by what it is for.
 | [Terminal interface](UX.md) | The chat program, its views and keys, and the web interface |
 | [Storage](STORAGE.md) | Where sessions, worktrees and other state are kept, and how space is reclaimed |
 | [GitHub delivery](GITHUB-DELIVERY.md) | Auto-fix of CI and reviews, and auto-merge |
+| [Browser](BROWSER.md) | The agents' headless browser, and watching and pointing at it |
 | [Deep research](RESEARCH.md) | The `research` plugin: a question turned into a cited wiki |
-| [Deep scan](SCAN.md) | The `scan` plugin: a team review of a whole repository |
-| [Penetration test](PENTEST.md) | The `pentest` plugin: a team attack on a live target, with recorded evidence |
+| [Deep scan](SCAN.md) | The `scan` plugin: a multi-agent review of a whole repository |
+| [Penetration test](PENTEST.md) | The `pentest` plugin: a multi-agent attack on a live target, with recorded evidence |
 | [Security model](SECURITY.md) | What the setup protects against, OS hardening, and reporting a vulnerability |
 | [Capabilities and limitations](STATUS.md) | What is supported and its known limits |
 
@@ -35,7 +36,7 @@ Every document in this directory, grouped by what it is for.
 | --- | --- |
 | [Design rationale](WHY.md) | Why the harness is built the way it is |
 | [Architecture](ARCHITECTURE.md) | How a session is assembled from its parts |
-| [Swarm protocol](SWARM-PROTOCOL.md) | How a manager and its workers coordinate (normative) |
+| [Agent tree](AGENT-TREE.md) | How agents delegate to child agents: the policy, the `agent` tool, worktrees and merges (normative) |
 | [Prompt and cache design](CACHE-DESIGN.md) | Prompt layering and what makes a cache reusable |
 | [Cache policy simulation](CACHE-ECONOMICS.md) | Modeled comparisons of cache policies |
 | [Parity of the interfaces](PARITY.md) | What the terminal and web interfaces must both offer |

@@ -43,7 +43,7 @@ twice at the prompt, Ctrl-D or /exit quits.
 
 * Fixed: `go test` passes now, `go vet` has one finding left.
 
--- 0s - 4 steps - $0.01
+-- 0s - 5 tool calls - $0.01
 
 > slow
 (cancelled)

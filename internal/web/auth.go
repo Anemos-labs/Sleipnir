@@ -530,6 +530,7 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, info *reqI
 	if safe && r.URL.Path == "/healthz" {
 		return true
 	}
+	var throttle error // a URL token that was not looked at: answered as such only when no good cookie comes with it
 	if safe && r.URL.Path == "/" {
 		if t := r.URL.Query().Get("token"); t != "" {
 			site := r.Header.Get("Sec-Fetch-Site")
@@ -539,10 +540,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, info *reqI
 				s.startSession(w, r, cookie)
 				return false
 			case isThrottle(err):
-				s.throttled(w, err)
-				return false
+				throttle = err
 			}
-			// a wrong token in the URL (a bookmark from an earlier run) does not hide a good cookie
+			// a wrong token in the URL (a bookmark from an earlier run) does not hide a good cookie, and neither does one that
+			// was not looked at because others guessed: the person who is signed in still gets the page
 		}
 	}
 	if h := r.Header.Get("Authorization"); h != "" {
@@ -568,6 +569,10 @@ func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, info *reqI
 			}
 			return true
 		}
+	}
+	if throttle != nil {
+		s.throttled(w, throttle)
+		return false
 	}
 	s.unauthenticated(w, r)
 	return false

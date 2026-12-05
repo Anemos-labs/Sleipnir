@@ -28,10 +28,13 @@ type shellFrame struct {
 	kind   byte
 	sub    bool
 	parens int
+	// arithAt is the parens count at which an arithmetic expression opened in this frame ($(( or the (( command)), 0 for none:
+	// the shell expands what is inside as between double quotes, so a single-quoted argument's $( ) would run there
+	arithAt int
 }
 
 // errShellContext refuses a placeholder whose quoting context has no literal spelling.
-var errShellContext = errors.New("puts an argument inside backquotes, $'...', a comment, after a case inside $( ) or right after a backslash, where it cannot be quoted safely; write the placeholder unquoted or inside plain quotes ('$1', \"$1\")")
+var errShellContext = errors.New("puts an argument inside backquotes, $'...', an arithmetic expression ($(( )), (( ))), a comment, after a case inside $( ) or right after a backslash, where it cannot be quoted safely; write the placeholder unquoted or inside plain quotes ('$1', \"$1\")")
 
 // feed advances the context over the template text s, copied to the command as it is.
 func (c *shellCtx) feed(s string) {
@@ -153,10 +156,18 @@ func (c *shellCtx) step(ch byte) {
 			push(shellFrame{kind: 'b'})
 		case ch == '(' && prev == '$':
 			push(shellFrame{kind: 'n', sub: true})
+		case ch == '(' && prev == '(':
+			top.parens++
+			if top.arithAt == 0 {
+				top.arithAt = top.parens
+			}
 		case ch == '(':
 			top.parens++
 		case ch == ')' && top.parens > 0:
 			top.parens--
+			if top.parens < top.arithAt {
+				top.arithAt = 0
+			}
 		case ch == ')' && top.sub:
 			pop()
 		}
@@ -176,7 +187,7 @@ func (c *shellCtx) quote(words []string) (string, error) {
 		return "", errShellContext
 	}
 	for _, f := range c.stack {
-		if f.kind == 'b' || f.kind == 'a' {
+		if f.kind == 'b' || f.kind == 'a' || f.arithAt > 0 {
 			return "", errShellContext
 		}
 	}

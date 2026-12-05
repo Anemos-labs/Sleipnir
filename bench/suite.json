@@ -1,7 +1,7 @@
 {
   "name": "sleipnir-bench",
   "format": 1,
-  "about": "The recipe of the benchmark suite and, under lock, what building it gave. bench/build.sh builds it; bench/build.sh --check compares a rebuild with the lock. budget_caps bound what a single-agent task may use, whatever its generator derived (swarm tasks keep theirs). Tags: smoke (minutes, about 8 tasks), core (the regular suite), swarm (composite tasks for a manager and workers), long (memory tasks that overflow a small context window).",
+  "about": "The recipe of the benchmark suite and, under lock, what building it gave. bench/build.sh builds it; bench/build.sh --check compares a rebuild with the lock. budget_caps bound what a single-part task may use, whatever its generator derived (tree tasks, of several parts, keep theirs). Tags: smoke (minutes, about 8 tasks), core (the regular suite), tree (composite tasks of several parts, which the agent may split among child agents), long (memory tasks that overflow a small context window).",
   "go": "go1.25.1",
   "stdmini": {
     "packages": "bench/stdmini/packages.txt"
@@ -84,7 +84,7 @@
       "sm": 28,
       "small": 1,
       "smoke": 6,
-      "swarm": 4
+      "tree": 4
     },
     "quarantined": [
       {

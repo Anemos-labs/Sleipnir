@@ -21,6 +21,11 @@ func stdBase(prog string) string {
 	if !strings.Contains(prog, "/") {
 		return prog
 	}
+	if strings.HasPrefix(prog, "/") {
+		// the kernel reads /usr//bin/sudo and /usr/bin/./sudo as /usr/bin/sudo: so is it read here, or a doubled slash would hide the
+		// program's name from every rule and guard keyed by it
+		prog = path.Clean(prog)
+	}
 	dir, base := path.Split(prog)
 	if stdDirs[dir] {
 		return base
@@ -829,4 +834,88 @@ func plainName(b string) bool {
 // stdinDevice reports whether a script operand names the standard input.
 func stdinDevice(p string) bool {
 	return p == "/dev/stdin" || p == "/dev/fd/0" || p == "/proc/self/fd/0"
+}
+
+// runsCommands are the commands a runner that is not peeled runs as programs of their own, as argument vectors: the utility of
+// xargs, each -exec, -execdir, -ok and -okdir of find, the command of flock (its -c string as sh -c), and watch's command, which it
+// hands to sh -c. The words are as written; what the runner adds to them (xargs's input, find's {}) is not known.
+func runsCommands(prog string, args []string) [][]string {
+	switch stdBase(prog) {
+	case "xargs":
+		if u := xargsUtility(args); len(u) > 0 {
+			return [][]string{u}
+		}
+	case "find":
+		var out [][]string
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "-exec", "-execdir", "-ok", "-okdir":
+				j := i + 1
+				for j < len(args) && args[j] != ";" && args[j] != "+" {
+					j++
+				}
+				if j > i+1 {
+					out = append(out, append([]string(nil), args[i+1:j]...))
+				}
+				i = j
+			}
+		}
+		return out
+	case "flock":
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-w" || a == "--timeout" || a == "-E" || a == "--conflict-exit-code":
+				i++
+			case strings.HasPrefix(a, "-"):
+			default: // the lock file or descriptor; then the command, or -c and its string
+				rest := args[i+1:]
+				if len(rest) >= 2 && (rest[0] == "-c" || rest[0] == "--command") {
+					return [][]string{{"sh", "-c", rest[1]}}
+				}
+				if len(rest) > 0 {
+					return [][]string{append([]string(nil), rest...)}
+				}
+				return nil
+			}
+		}
+	case "watch":
+		for i := 0; i < len(args); i++ {
+			a := args[i]
+			switch {
+			case a == "-n" || a == "--interval" || a == "-q" || a == "--equexit":
+				i++
+			case a == "-x" || a == "--exec":
+				if i+1 < len(args) {
+					return [][]string{append([]string(nil), args[i+1:]...)}
+				}
+				return nil
+			case strings.HasPrefix(a, "-"):
+			default:
+				return [][]string{{"sh", "-c", strings.Join(args[i:], " ")}}
+			}
+		}
+	}
+	return nil
+}
+
+// xargsUtility is the utility xargs runs, with its arguments: the words after xargs's own options (and their values).
+func xargsUtility(args []string) []string {
+	withValue := "nILPsdEa"
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			return args[i+1:]
+		case strings.HasPrefix(a, "--") && !strings.Contains(a, "=") && slices.Contains(xargsLongValueOpts, a):
+			i++
+		case strings.HasPrefix(a, "--"):
+		case len(a) == 2 && a[0] == '-' && strings.IndexByte(withValue, a[1]) >= 0:
+			i++
+		case len(a) > 1 && a[0] == '-':
+		default:
+			return args[i:]
+		}
+	}
+	return nil
 }

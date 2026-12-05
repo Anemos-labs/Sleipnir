@@ -62,7 +62,7 @@ var (
 	scpURLRe   = regexp.MustCompile(`^[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^\s]+$`)
 	knownKinds = map[string]bool{
 		rl.TaskFix: true, rl.TaskFeature: true, rl.TaskRefactor: true,
-		rl.TaskSwarm: true, rl.TaskRecall: true, rl.TaskCompaction: true,
+		rl.TaskTree: true, rl.EarlierTree: true, rl.TaskRecall: true, rl.TaskCompaction: true,
 	}
 )
 
@@ -102,7 +102,7 @@ func validateTask(t rl.Task) []*TaskError {
 		add("id", "must match %s (it becomes a directory name)", taskIDRe)
 	}
 	if !knownKinds[t.Kind] {
-		add("kind", "unknown kind %q (want fix, feature, refactor, swarm, recall or compaction)", t.Kind)
+		add("kind", "unknown kind %q (want fix, feature, refactor, tree, recall or compaction)", t.Kind)
 	}
 	if strings.TrimSpace(t.Prompt) == "" {
 		add("prompt", "is required")
@@ -148,14 +148,14 @@ func validateTask(t rl.Task) []*TaskError {
 	}
 
 	// team
-	switch t.Team.Mode {
-	case "", "single":
+	switch {
+	case t.Team.Mode == "" || t.Team.Mode == rl.ModeSingle:
 		if t.Team.Agents > 1 {
 			add("team.agents", "is %d but team.mode is %q", t.Team.Agents, t.Team.Mode)
 		}
-	case "swarm":
+	case rl.IsTree(t.Team.Mode):
 	default:
-		add("team.mode", "unknown mode %q (want single or swarm)", t.Team.Mode)
+		add("team.mode", "unknown mode %q (want single or tree)", t.Team.Mode)
 	}
 	if t.Team.Agents < 0 {
 		add("team.agents", "must not be negative")
@@ -170,7 +170,6 @@ func validateTask(t rl.Task) []*TaskError {
 		}
 		seenRole[r] = true
 	}
-	errs = append(errs, validateOwns(t)...)
 
 	// budget
 	b := t.Budget
@@ -246,57 +245,6 @@ func validateContainer(t rl.Task) []*TaskError {
 	}
 	if c.Memory != "" && !memoryRe.MatchString(c.Memory) {
 		add("memory", "%q must be a number with an optional b, k, m or g", c.Memory)
-	}
-	return errs
-}
-
-// validateOwns checks team.owns: a swarm team only; each role a worker role
-// (not the manager) of the team (a member of team.roles when the task lists
-// them) that owns at least one path; every path a valid glob. Problems are
-// reported in role order.
-func validateOwns(t rl.Task) []*TaskError {
-	if len(t.Team.Owns) == 0 {
-		return nil
-	}
-	var errs []*TaskError
-	add := func(field, format string, args ...any) {
-		errs = append(errs, &TaskError{ID: t.ID, Field: field, Msg: fmt.Sprintf(format, args...)})
-	}
-	if t.Team.Mode != "swarm" {
-		mode := t.Team.Mode
-		if mode == "" {
-			mode = "single"
-		}
-		add("team.owns", "applies to a swarm team only (team.mode is %q)", mode)
-	}
-	roles := make([]string, 0, len(t.Team.Owns))
-	for r := range t.Team.Owns {
-		roles = append(roles, r)
-	}
-	sort.Strings(roles)
-	known := make(map[string]bool, len(t.Team.Roles))
-	for _, r := range t.Team.Roles {
-		known[r] = true
-	}
-	for _, r := range roles {
-		field := fmt.Sprintf("team.owns[%q]", r)
-		switch {
-		case strings.TrimSpace(r) == "" || strings.TrimSpace(r) != r:
-			add(field, "the role name is empty or has surrounding white space")
-		case r == "manager":
-			add(field, "the manager does not write files: name the worker role that does")
-		case len(t.Team.Roles) > 0 && !known[r]:
-			add(field, "role %q is not in team.roles", r)
-		}
-		globs := t.Team.Owns[r]
-		if len(globs) == 0 {
-			add(field, "lists no paths")
-		}
-		for i, g := range globs {
-			if err := ValidateGlob(g); err != nil {
-				add(fmt.Sprintf("team.owns[%q][%d]", r, i), "%v", err)
-			}
-		}
 	}
 	return errs
 }
