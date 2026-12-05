@@ -18,7 +18,7 @@ func doings(evs []map[string]any, id string) []string {
 	return out
 }
 
-// compactionLog starts a team whose worker be-1 has a model request in flight, and returns the harness and its log.
+// compactionLog starts a session (in an older release's log shape) whose agent be-1 has a model request in flight, and returns the harness and its log.
 func compactionLog(t *testing.T) (*harness, *logBuilder) {
 	t.Helper()
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})

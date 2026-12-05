@@ -60,7 +60,7 @@ func TestFileStateAnEditNeedsTheFileToBeTheOneThatWasRead(t *testing.T) {
 	}
 }
 
-// Agents of a swarm read and write the same files at once: the tracker is shared, and under -race it must stay a consistent one.
+// Agents of a session read and write the same files at once: the tracker is shared, and under -race it must stay a consistent one.
 func TestFileStateAgentsWorkingAtOnce(t *testing.T) {
 	f := NewFileState()
 	const agents, rounds = 8, 200

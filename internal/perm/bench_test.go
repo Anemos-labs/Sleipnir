@@ -10,7 +10,7 @@ import (
 
 // Every tool call is judged before it runs, a shell command by parsing it and checking each simple command and every path in it
 // against the workspace, the rules and the built-in protections (which look at the file system). Fifty agents make fifty of these a
-// second in a busy swarm.
+// second in a busy tree of agents.
 func benchEngine(b *testing.B) (*Engine, string) {
 	b.Helper()
 	root := b.TempDir()

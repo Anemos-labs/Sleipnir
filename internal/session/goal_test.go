@@ -108,7 +108,7 @@ func TestAnInterruptedTurnPausesTheGoal(t *testing.T) {
 
 // A turn that failed on a provider outage, after the agent waited it out, sends the goal on by itself a bounded number of times
 // in a row, so an unattended goal is not left paused by an outage that ended minutes later; a judged turn sets the count back, and
-// a failure that waiting does not cure still pauses at once. In a team build the manager's turn failed on twenty minutes of 429s
+// a failure that waiting does not cure still pauses at once. In one build the main agent's turn failed on twenty minutes of 429s
 // from its model's provider, and the goal stayed paused while the workers went on.
 func TestAGoalGoesOnAfterAProviderOutage(t *testing.T) {
 	repo := newRepo(t)
@@ -395,8 +395,8 @@ func TestAJudgeRequestThatFailsOnTheWayIsSentAgain(t *testing.T) {
 }
 
 // A goal paused because its judge could not be asked is judged when it is resumed, not sent on with the verdict before the pause:
-// the work since that verdict was never judged. In a team run a resume after such a pause re-sent "not met yet" from two hours
-// earlier, and the manager re-proved four finished items a second time.
+// the work since that verdict was never judged. In one run a resume after such a pause re-sent "not met yet" from two hours
+// earlier, and the main agent re-proved four finished items a second time.
 func TestResumingAGoalWhoseJudgeFailedJudgesItFirst(t *testing.T) {
 	calls := 0
 	client, model := startMock(t, func(c *mock.Call) mock.Reply {
@@ -500,7 +500,7 @@ func TestResumingAGoalPausedByThePersonSendsItOn(t *testing.T) {
 
 // A judge's evidence request is read when it comes in a code fence or with words around it, as a verdict is; an answer that is
 // neither is asked for again, and a judge that keeps answering so pauses the goal instead of sending the agent on with no reason. In
-// a team trial five of seventeen verdicts were "continue" with no reason, each sending the manager on with nothing to do.
+// a trial five of seventeen verdicts were "continue" with no reason, each sending the main agent on with nothing to do.
 func TestAJudgesAnswerIsReadWhenWrappedAndAskedForAgainWhenNot(t *testing.T) {
 	repo := newRepo(t)
 	var mu sync.Mutex

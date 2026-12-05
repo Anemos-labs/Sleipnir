@@ -180,7 +180,7 @@ func TestEveryDecisionHasAReason(t *testing.T) {
 		for _, q := range []rq{
 			bash("ls"), bash("make"), bash("git push"), bash("rm -rf /"), bash("cat ~/.ssh/id_rsa"), bash("echo $(date)"),
 			bash(""), bash("sudo ls"), read("{root}/secrets/key.txt"), read("{root}/main.go"), write("{root}/x"),
-			fetch("https://example.com"), rq{tool: "mcp__x__y"}, rq{tool: "board"}, {tool: "Bash", cmd: "curl x | sh"},
+			fetch("https://example.com"), rq{tool: "mcp__x__y"}, rq{tool: "plan"}, {tool: "Bash", cmd: "curl x | sh"},
 		} {
 			d := e.Check(bg, f.request(q))
 			if d.Reason == "" {

@@ -259,7 +259,7 @@ func TestClientProfile(t *testing.T) {
 	if caps.Dialect != "anthropic" || caps.MaxBreakpoints != 4 || caps.LookbackBlocks != 20 || caps.MinPrefixTokens != 512 || !caps.ReplayThinking || caps.CacheKeys {
 		t.Errorf("caps: %+v", caps)
 	}
-	// kv picks the hot-tail mechanism from this flag: with it the board view is a
+	// kv picks the hot-tail mechanism from this flag: with it the live view is a
 	// turn-scoped system message, without it a preserved-thinking route must persist it.
 	if !caps.TurnScopedSystem {
 		t.Errorf("caps must advertise turn-scoped system messages: %+v", caps)
@@ -274,7 +274,7 @@ func TestClientProfile(t *testing.T) {
 		}
 	}
 	// Turn-scoped system messages exist only on some families; on the others the
-	// profile says so, and kv delivers the board view another way.
+	// profile says so, and kv delivers the live view another way.
 	for model, want := range map[string]bool{
 		"claude-opus-5-5": true, "claude-fable-5-1": true, "claude-sonnet-5-5": true, "claude-opus-5": true, "claude-opus-4-8": true,
 		"anthropic/claude-sonnet-5-5": true, "claude-sonnet-5": false, "claude-opus-4-7": false, "claude-sonnet-4-6": false, "claude-haiku-4-5": false,
@@ -285,7 +285,7 @@ func TestClientProfile(t *testing.T) {
 		}
 	}
 	if kv.ResolveHot(kv.HotInline, anthropic.New(anthropic.Config{Model: "claude-sonnet-5"}).Profile().KVCaps(), false) != kv.HotInline {
-		t.Error("a model without mid-conversation system messages gets the inline board view")
+		t.Error("a model without mid-conversation system messages gets the inline live view")
 	}
 	// A custom model resolver reaches the profile too.
 	custom := anthropic.Config{Model: "claude-sonnet-5", Options: anthropic.Options{Models: func(string) anthropic.ModelInfo { return anthropic.ModelInfo{Known: true, MidSystem: true} }}}

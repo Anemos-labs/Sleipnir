@@ -12,7 +12,7 @@ func TestParseInterspersedAllowsFlagsAfterPositionals(t *testing.T) {
 		fs := flag.NewFlagSet("t", flag.ContinueOnError)
 		fs.SetOutput(io.Discard)
 		v := fs.String("verify", "", "")
-		n := fs.Int("swarm", 0, "")
+		n := fs.Int("agents-max", 0, "")
 		q := fs.Bool("quiet", false, "")
 		return fs, v, n, q
 	}
@@ -26,7 +26,7 @@ func TestParseInterspersedAllowsFlagsAfterPositionals(t *testing.T) {
 	}{
 		{"flags first", []string{"--verify", "make test", "goal"}, []string{"goal"}, "make test", 0, false},
 		{"flags last", []string{"goal", "--verify", "make test"}, []string{"goal"}, "make test", 0, false},
-		{"flags between", []string{"--swarm", "8", "add pagination", "--verify", "make test", "--quiet"}, []string{"add pagination"}, "make test", 8, true},
+		{"flags between", []string{"--agents-max", "8", "add pagination", "--verify", "make test", "--quiet"}, []string{"add pagination"}, "make test", 8, true},
 		{"several words", []string{"fix", "the", "bug", "--quiet"}, []string{"fix", "the", "bug"}, "", 0, true},
 		{"terminator", []string{"--quiet", "--", "--verify", "x"}, []string{"--verify", "x"}, "", 0, true},
 		{"terminator after positional", []string{"goal", "--", "--quiet"}, []string{"goal", "--quiet"}, "", 0, false},

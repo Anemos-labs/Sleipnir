@@ -80,14 +80,14 @@ type uiInventory struct {
 		Checkboxes  []string `json:"checkboxes"`
 		ControlIDs  []string `json:"controlIds"`
 		CommandLine string   `json:"commandLine"`
-		// CommandLineNamed is the command line of a team loaded from the saved teams and left as it came (--team NAME); Flags are
-		// the flags of both lines.
-		CommandLineNamed string   `json:"commandLineNamed"`
-		Flags            []string `json:"flags"`
-		FlagsMailmanOff  []string `json:"flagsMailmanOff"`
-		LabelFlags       []string `json:"labelFlags"`
-		ControlFlags     []string `json:"controlFlags"`
-		Modes            []string `json:"modes"`
+		// CommandLineNoAgents is the command line of a session with delegation off (--no-agents), and FlagsNoAgents its flags;
+		// Flags are the flags of both lines.
+		CommandLineNoAgents string   `json:"commandLineNoAgents"`
+		Flags               []string `json:"flags"`
+		FlagsNoAgents       []string `json:"flagsNoAgents"`
+		LabelFlags          []string `json:"labelFlags"`
+		ControlFlags        []string `json:"controlFlags"`
+		Modes               []string `json:"modes"`
 	} `json:"newSession"`
 	Resume struct {
 		Title          string   `json:"title"`

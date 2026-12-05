@@ -69,7 +69,7 @@ func TestEveryCommandOfThePaletteIsAnswered(t *testing.T) {
 		}
 		var out strings.Builder
 		if _, ok := (&sessionHost{s: s}).programCommand(context.Background(), "/"+c.name, &out); ok {
-			continue // a command of the terminal program, answered by the host (restart.go): /swarm alone says its usage
+			continue // a command of the terminal program, answered by the host (restart.go)
 		}
 		slashTo(context.Background(), s, "/"+c.name, &out, &out)
 		if strings.Contains(out.String(), "unknown command") {

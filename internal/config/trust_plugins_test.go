@@ -2,7 +2,7 @@ package config
 
 import "testing"
 
-// An untrusted project cannot turn off the user's hooks (directly or by a profile), turn on the manager's approvals by their
+// An untrusted project cannot turn off the user's hooks (directly or by a profile), turn on an earlier version's approvals by their
 // older name, or put settings into a plugin's commands. What only turns something off still applies.
 func TestUntrustedProjectCannotLoosenPluginGuards(t *testing.T) {
 	p := newProj(t)

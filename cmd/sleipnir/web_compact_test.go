@@ -52,7 +52,7 @@ func TestCompactAtIsAShareFrom10To90(t *testing.T) {
 	}
 }
 
-// A session restarted (/restart, /swarm, /model, /new) keeps the share it was started with: it is one of the flags of its shape.
+// A session restarted (/restart, /model, /new) keeps the share it was started with: it is one of the flags of its shape.
 func TestARestartKeepsTheCompactionShare(t *testing.T) {
 	s := chatSessionWith(t, false, nil, func(o *session.Options) { o.CompactAtPercent = 40 }, nil)
 	args, err := restartArgs(s, nil, false)

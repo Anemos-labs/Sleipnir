@@ -205,7 +205,7 @@ func TestSnapshotsAreSafeWhileTheStateFolds(t *testing.T) {
 	t.Run("the recorded demo", func(t *testing.T) {
 		foldWhileRead(t, statetest.DemoEvents(), 4, 40, true)
 	})
-	t.Run("the hand built swarm", func(t *testing.T) {
+	t.Run("the hand built tree", func(t *testing.T) {
 		foldWhileRead(t, handBuiltSession(), 3, 40, false)
 	})
 	t.Run("a long generated log that fills every ring", func(t *testing.T) {

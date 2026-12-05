@@ -78,7 +78,7 @@ func instrument(t *testing.T, l *Log) *countingWriter {
 
 // Group commit used to flush only when the NEXT event arrived more than 5ms after
 // the previous flush; there was no timer. A burst followed by silence (every agent
-// waiting on a long model call, or the manager parked in `wait`) left the tail of
+// waiting on a long model call, or a parent parked in `wait`) left the tail of
 // the burst in the bufio buffer indefinitely: a crash or SIGKILL then lost far
 // more than "a handful of trailing events", and anything tailing the file saw
 // nothing. A timer now flushes the tail when the window ends.
@@ -238,7 +238,7 @@ func TestCloseStopsTheBackgroundFlush(t *testing.T) {
 	}
 }
 
-// A failed write does not stop the log. The disk that filled up on a long swarm
+// A failed write does not stop the log. The disk that filled up on a long run
 // run made a bufio.Writer's sticky error refuse every later event until a
 // restart, so the session silently stopped being recorded. Now the events wait
 // in memory, Flush and Close report the failure while it lasts, and once writes

@@ -87,9 +87,9 @@ func TestSummarizeReadsWhatAListingShows(t *testing.T) {
 	}
 }
 
-// A run that wrote no session.end (it is still running, or its process died) costs what its responses report: a 15-hour team run on a
+// A run that wrote no session.end (it is still running, or its process died) costs what its responses report: a 15-hour run on a
 // ChatGPT plan reads as the plan's figure, not $0.00, and a run resumed after one that ended adds its responses to that end's figures.
-// The agents are the team's: the harness's own writers and its mailman are none of them.
+// The agents are the session's: the harness's own writers, and the mailman of an older release's log, are none of them.
 func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	dir := t.TempDir()
 	t0 := time.Date(2026, 10, 15, 0, 37, 0, 0, time.UTC)

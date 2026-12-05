@@ -465,7 +465,7 @@ func TestACompactorWhosePatchesFailIsBenchedForEveryAgent(t *testing.T) {
 	health := agent.NewCompactorHealth()
 	sink := &noticeSink{}
 
-	// each compaction is another agent of the session, as in a team: they share the record
+	// each compaction is another agent of the session, as with child agents: they share the record
 	compact := func() (own int, r *rig) {
 		pl := tokenPlanner()
 		pl.SoftThreadTokens, pl.HardThreadTokens = 1_000_000, 2_000_000
@@ -527,7 +527,7 @@ func TestACompactorWhosePatchesFailIsBenchedForEveryAgent(t *testing.T) {
 	}
 }
 
-// A team that snapshots every step wrote a full snapshot per step and kept them all: 13 GB in one run, of which a resume reads
+// A session of many agents that snapshot every step wrote a full snapshot per step and kept them all: 13 GB in one run, of which a resume reads
 // each agent's newest. By default a new snapshot replaces the previous one in the blob store, and the request and response
 // payloads only a trajectory export reads are not stored; training logs keep all of it.
 func TestOnlyTrainingLogsKeepEverySnapshotAndPayload(t *testing.T) {

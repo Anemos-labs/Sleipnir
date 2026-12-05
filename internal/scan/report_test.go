@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// mockAgents are the names a team's agents go by: none of them may reach a report.
+// mockAgents are the names agents go by (mgr as an older release's logs have it): none of them may reach a report.
 var mockAgents = []string{"be-1", "be-2", "fe-1", "fe-2", "dv-1", "rv-1", "rv-2", "ts-1", "sc-1", "mgr"}
 
 // bigRun is a finished deep scan of a large codebase: 120 shards, about 1700 points of attack surface, and 160 leads in every
-// status, ruled on and reproduced by a team whose agents have the usual short names.
+// status, ruled on and reproduced by agents that have the usual short names.
 func bigRun() *Run {
 	r := &Run{Slug: "scan-20261031-0400-abcdef1", Name: "orchard", Commit: strings.Repeat("abcdef12", 5), Depth: "deep", Created: "2026-10-31T04:00:00Z", Version: 9000}
 	dirs := []string{"api", "auth", "billing", "storage", "web/src", "worker", "cli", "internal/db", "internal/queue", "plugins"}

@@ -20,7 +20,7 @@ import (
 //
 // One fixed agent, be-1 (role backend, on task T-1), at the moment it sends its fifth
 // request: a constitution, a shared pin, a role pin, notes and a spine, and a thread of
-// nine turns in the order a real worker's has them (task kickoff, tool exchanges with
+// nine turns in the order a real child agent's has them (task kickoff, tool exchanges with
 // thinking, an error result, human steering, a thinking-only reply, peer mail). Nothing in
 // it comes from the machine: the clock is fixed, turn ids are assigned from 7 (the spine
 // says t1-t6 were folded), tool and call ids are constants, and every text is a literal.

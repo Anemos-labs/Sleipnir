@@ -25,7 +25,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/webtest"
 )
 
-// Sessions start goroutines (agents, the swarm, the mock provider's server); a test that
+// Sessions start goroutines (agents, the agent tree, the mock provider's server); a test that
 // leaves one behind fails the package.
 func TestMain(m *testing.M) { os.Exit(testutil.CheckLeaks(m)) }
 

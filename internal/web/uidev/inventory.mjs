@@ -300,10 +300,8 @@ function dialogInventory(SL, chatFlags) {
   const checks = [...ns.body.matchAll(/<label class="chk"><input type="checkbox" data-k="([A-Za-z]+)"[^>]*> ([\s\S]*?)<\/label>/g)].map(m => m[1] + ' ' + m[2].replace(/<[^>]*>/g, '').trim());
   const full = { resume: '20260101-000000-abcdef', cwd: '/p', model: 'a/m', mode: 'plan', agentsMode: 'custom', agents: { models: [{ model: 'a/w', work: ['test'] }], maxConcurrent: '4', maxDepth: '2', off: false }, review: 'any', git: 'fork', gitBase: 'local',
     budget: '5', compactAt: 40, compactAtBase: 25, roleModels: { judge: 'a/w' }, rules: ['tests'], trustProject: true, noMcp: true, noMemory: true, sandbox: 'docker', sandboxNetwork: true, goalText: '' };
-  /* the line of a session with no child agents (--no-agents) is the other line the dialog builds; commandLineNamed and flagsMailmanOff
-     keep their names for the readers of the file */
+  /* the line of a session with no child agents (--no-agents) is the other line the dialog builds */
   const line = ui.dialogs.cliLine(full), lineOff = ui.dialogs.cliLine(Object.assign({}, full, { agentsMode: 'off', agents: Object.assign({}, full.agents, { off: true }) }));
-  const lineNamed = lineOff;
   /* the flags a control of the dialog sets: those its labels and checkboxes name, and a segmented control named after a flag */
   const labelFlags = flagsIn(labels.join(' ') + ' ' + checks.join(' '));
   const segFlags = [...ns.body.matchAll(/data-seg="([a-z-]+)"/g)].map(m => m[1]).filter(f => chatFlags.includes(f));
@@ -315,9 +313,9 @@ function dialogInventory(SL, chatFlags) {
       controlFlags: sortedUniq(labelFlags.concat(segFlags)),
       controlIds: sortedUniq([...ns.body.matchAll(/\bid="(ns[A-Za-z]+)"/g)].map(m => m[1])),
       commandLine: line,
-      flags: sortedUniq(flagsIn(line).concat(flagsIn(lineNamed))),
-      commandLineNamed: lineNamed,
-      flagsMailmanOff: flagsIn(lineOff),
+      flags: sortedUniq(flagsIn(line).concat(flagsIn(lineOff))),
+      commandLineNoAgents: lineOff,
+      flagsNoAgents: flagsIn(lineOff),
       labelFlags,
       modes: sortedUniq([...ns.body.matchAll(/data-nsmode="([a-z-]+)"/g)].map(m => m[1])),
     },

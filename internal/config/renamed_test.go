@@ -6,7 +6,7 @@ import (
 )
 
 // The swarm section of an earlier version loads with a warning that names it, and nothing else of the file is lost: a file
-// written for the fixed team keeps working with the agent tree.
+// written for an earlier version keeps working with the agent tree.
 func TestAnOldSwarmSectionLoadsWithAWarning(t *testing.T) {
 	p := newProj(t)
 	p.user(`{"models": {"default": "a/b"}, "swarm": {"max_workers": 8, "budget_usd": 25, "isolation": "worktree"}}`)

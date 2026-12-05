@@ -89,7 +89,7 @@ func TestACancelledRequestAndItsRunAreOneCancellationNotAFailure(t *testing.T) {
 	}
 }
 
-// A cancel that arrives after the agent had ended for good (the manager answered, the worker failed) does not bring it back to idle.
+// A cancel that arrives after the agent had ended for good (the main agent answered, a child failed) does not bring it back to idle.
 func TestACancelDoesNotBringAnEndedAgentBack(t *testing.T) {
 	for _, c := range []struct {
 		state string

@@ -123,7 +123,7 @@ func TestAConfinedAgentMovesOnlyItsOwnBranch(t *testing.T) {
 			t.Errorf("%s: refused=%v (%s), want %v", tc.cmd, got, d.Reason, tc.refused)
 		}
 	}
-	// The refusal says how to read a branch without moving it: a manager that wanted to review the integration branch had no
+	// The refusal says how to read a branch without moving it: an agent that wanted to review a branch had no
 	// other way named, and fast-forwarded a branch of its own to see the merged files.
 	{
 		r := f.request(bash("git checkout sleipnir/s1/_integration"))

@@ -757,7 +757,7 @@ func TestAnthropicStampedeOverAColdPrefix(t *testing.T) {
 
 func TestAnthropicEntriesAreReadableAtTheFirstByte(t *testing.T) {
 	// The moment a client sees the first byte of request A, request B reads what
-	// A wrote: the contract the swarm's warm gate relies on.
+	// A wrote: the contract a cache warm-up relies on.
 	cfg := AnthropicConfig{MinPrefixTokens: 100}
 	cfg.FirstToken = 60 * time.Millisecond
 	cfg.DecodePer = 20 * time.Millisecond // A keeps streaming long after its first byte

@@ -7,10 +7,10 @@ import (
 	"testing"
 )
 
-// teamRig is a session of a team in worktree isolation as the harness configures it: accept-edits, the places that steer a later
-// session guarded by Ask rules, the harness's own directory with the session's scratch directory inside it, and two workers each
+// treeRig is a session whose child agents work in worktrees, as the harness configures it: accept-edits, the places that steer a later
+// session guarded by Ask rules, the harness's own directory with the session's scratch directory inside it, and two child agents each
 // confined to its own tree.
-type teamRig struct {
+type treeRig struct {
 	f              fixture
 	e              *Engine
 	trees, wtA, wB string
@@ -20,10 +20,10 @@ type teamRig struct {
 // guardedAsk are the Ask rules the session adds for the places that steer a later session (internal/session protectedConfigDirs).
 var guardedAsk = []string{"Edit(./.sleipnir/**)", "Edit(./.claude/**)", "Edit(./.git/hooks/**)", "Edit(./.git/config)", "Edit(~/.sleipnir/**)", "Edit(~/.claude/**)"}
 
-func newTeamRig(t *testing.T, mode Mode, pr Prompter) *teamRig {
+func newTeamRig(t *testing.T, mode Mode, pr Prompter) *treeRig {
 	t.Helper()
 	f := newFixture(t)
-	r := &teamRig{f: f, trees: filepath.Join(f.base, "cache", "wt", "s1")}
+	r := &treeRig{f: f, trees: filepath.Join(f.base, "cache", "wt", "s1")}
 	r.wtA, r.wB = filepath.Join(r.trees, "be-1"), filepath.Join(r.trees, "be-2")
 	for _, d := range []string{r.wtA, r.wB} {
 		for _, sub := range []string{".sleipnir", "cmd/x", "bin", "web"} {
@@ -44,7 +44,7 @@ func newTeamRig(t *testing.T, mode Mode, pr Prompter) *teamRig {
 }
 
 // check runs a command of agent in dir.
-func (r *teamRig) check(agent, dir, cmd string) Decision {
+func (r *treeRig) check(agent, dir, cmd string) Decision {
 	return r.e.Check(bg, Request{Agent: agent, Role: "backend", Tool: "Bash", Command: cmd, Cwd: dir, Summary: "bash"})
 }
 
@@ -90,7 +90,7 @@ func TestARepositoryCommandCanBeRemembered(t *testing.T) {
 		t.Fatalf("the question offered nothing to remember: %+v", rec.requests)
 	}
 	if d := r.check("be-2", r.wB, "git add web/app.js"); !d.Allow || rec.count() != 1 {
-		t.Errorf("the remembered answer did not cover another worker's tree: %+v, %d questions", d, rec.count())
+		t.Errorf("the remembered answer did not cover another child's tree: %+v, %d questions", d, rec.count())
 	}
 }
 
@@ -104,7 +104,7 @@ func TestARememberedCommandCoversEveryWorkersTree(t *testing.T) {
 	}
 	for _, rule := range rec.requests[0].RememberRules {
 		if strings.Contains(rule, r.trees) {
-			t.Errorf("the remembered rule %q names a worker's tree", rule)
+			t.Errorf("the remembered rule %q names a child's tree", rule)
 		}
 	}
 	if d := r.check("be-2", r.wB, "cd "+r.wB+" && PORT=18099 ./bin/app &"); !d.Allow || rec.count() != 1 {
@@ -171,7 +171,7 @@ func TestPlainEnvironmentAssignmentsDoNotAsk(t *testing.T) {
 }
 
 // The session's scratch directory is every agent's: a confined worker writes there without a question, although the directory lies
-// inside the harness's own directory (whose writes ask) and outside the worker's tree. /tmp is outside the workspace and asks, naming
+// inside the harness's own directory (whose writes ask) and outside the child's tree. /tmp is outside the workspace and asks, naming
 // $TMPDIR.
 func TestAConfinedWorkerWritesItsScratchFilesInTMPDIR(t *testing.T) {
 	r := newTeamRig(t, ModeAcceptEdits, nil)

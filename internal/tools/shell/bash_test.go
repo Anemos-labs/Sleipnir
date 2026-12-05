@@ -1356,7 +1356,7 @@ func TestACdToAnInventedDirectoryIsAnsweredWithoutAskingAnyone(t *testing.T) {
 
 // A timeout of 10000 or more is read as milliseconds, and the result says so: models used to shell tools that take milliseconds
 // send 120000 for two minutes, which as seconds was cut to the ten-minute cap, so a command that hung (a test that started a
-// server) held a manager, and with it a whole team, for ten minutes. One bash call in eight with a timeout in a long run did it.
+// server) held an agent, and with it its children, for ten minutes. One bash call in eight with a timeout in a long run did it.
 func TestALargeTimeoutIsMilliseconds(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, Options{KillGrace: 300 * time.Millisecond})
@@ -1394,7 +1394,7 @@ func TestABackgroundJobTimesOutInMilliseconds(t *testing.T) {
 }
 
 // A background process that a command started with its output sent elsewhere holds none of the command's pipes, and nothing kept
-// it in view: it outlived the session. A manager's "nohup tessera serve >log 2>&1 </dev/null &" went on holding 17 GB after the
+// it in view: it outlived the session. An agent's "nohup tessera serve >log 2>&1 </dev/null &" went on holding 17 GB after the
 // web server it ran under was restarted. Its process group, still alive when the command ends, is ended at Shutdown.
 func TestADetachedBackgroundProcessEndsAtShutdown(t *testing.T) {
 	t.Parallel()
@@ -1423,8 +1423,8 @@ func TestADetachedBackgroundProcessEndsAtShutdown(t *testing.T) {
 	}
 }
 
-// A team worker that starts a server with "server &" inside an ordinary command leaves it holding a port long after its task is
-// done, and the next command that needs the port fails. EndAgent, called when the worker's run ends, ends what that worker's
+// A child agent that starts a server with "server &" inside an ordinary command leaves it holding a port long after its task is
+// done, and the next command that needs the port fails. EndAgent, called when an agent's run ends, ends what that agent's
 // commands left, held pipes or not, and leaves another agent's leftovers and every background job running.
 func TestEndAgentEndsWhatTheAgentsCommandsLeftRunning(t *testing.T) {
 	t.Parallel()

@@ -8,7 +8,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider"
 )
 
-// "server; retrying in 877ms" told a person nothing while a swarm waited out a provider that was
+// "server; retrying in 877ms" told a person nothing while the agents waited out a provider that was
 // down: the notice names the failure, its status and what the endpoint said.
 func TestRetryNoticeSaysWhatFailed(t *testing.T) {
 	pe := &provider.Error{Kind: provider.ErrServer, Status: 502,

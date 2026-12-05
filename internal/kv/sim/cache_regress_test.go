@@ -123,7 +123,7 @@ func TestSimHeadlineWithTheFixesStaysInTheDocumentedRange(t *testing.T) {
 }
 
 // A model that enforces preserved thinking cannot take an inline hot tail (every
-// signature after the first would be void), so the route persists the board on
+// signature after the first would be void), so the route persists the live view on
 // change. In the model that costs a few percent, growing with how often it is
 // refreshed; the default interval is 3 requests.
 func TestSimPersistedHotOnAPreservedThinkingRoute(t *testing.T) {
@@ -137,7 +137,7 @@ func TestSimPersistedHotOnAPreservedThinkingRoute(t *testing.T) {
 	t.Logf("inline %.2fM, persisted every 3rd request %.2fM (%+.1f%%), persisted every request %.2fM (%+.1f%%)",
 		inline.ITE/1e6, persist.ITE/1e6, (persist.ITE/inline.ITE-1)*100, each.ITE/1e6, (each.ITE/inline.ITE-1)*100)
 	if d := persist.ITE/inline.ITE - 1; d > 0.06 || d < -0.06 {
-		t.Fatalf("persisting the board every 3rd request should cost within a few percent of inline, got %+.1f%%", d*100)
+		t.Fatalf("persisting the live view every 3rd request should cost within a few percent of inline, got %+.1f%%", d*100)
 	}
 	if persist.ITE >= sum.ITE {
 		t.Fatalf("the preserved-thinking route must still beat plain + summary compaction: %.1fM vs %.1fM", persist.ITE/1e6, sum.ITE/1e6)

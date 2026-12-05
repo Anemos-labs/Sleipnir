@@ -394,7 +394,7 @@ func TestRecon(t *testing.T) {
 	assertRun(t, w.run("", "recon"), 0, []string{"## project", "Layout"}, []string{"tokens,", "files considered]"})
 }
 
-// demo runs a scripted team on the built-in mock and leaves a session that inspect reads.
+// demo runs scripted agents on the built-in mock and leaves a session that inspect reads.
 func TestDemoAndInspect(t *testing.T) {
 	w := newWorld(t, "")
 	dir := filepath.Join(w.tmp, "demo")
@@ -630,7 +630,7 @@ func TestDoctorOfAnEndpointThatIsDown(t *testing.T) {
 }
 
 // The simulator prints its assumptions with its numbers, in a table or as JSON. Its numbers
-// are tested in internal/kv/sim; this is the command around it (a small swarm keeps it quick
+// are tested in internal/kv/sim; this is the command around it (a few agents keep it quick
 // under the race detector).
 func TestSim(t *testing.T) {
 	w := newWorld(t, "")

@@ -122,7 +122,7 @@ func arvBlock(ctx context.Context, ch <-chan struct{}) {
 // Run drains the inbox only before a request and behind tool results. When the
 // model's answer has no tool calls it returns immediately, so anything Send()
 // delivered while that request was in flight is left in the inbox with nothing to
-// wake the agent (swarm.deliver saw the agent as running and did not restart it).
+// wake the agent (a deliverer that saw the agent running did not start another run).
 func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 	gate := make(chan struct{})
 	inflight := make(chan struct{}, 1)
@@ -137,7 +137,7 @@ func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { _, err := a.Run(context.Background(), "do the task"); done <- err }()
 	<-inflight
-	a.Send("[mail m1 contract from mgr] POST /users now returns 201")
+	a.Send("[mail from session s-2] POST /users now returns 201")
 	close(gate)
 	if err := <-done; err != nil {
 		t.Fatal(err)
@@ -149,7 +149,7 @@ func TestConc_RunDoesNotReturnWithMailInTheInbox(t *testing.T) {
 
 // The compactor job is deliberately detached from the caller's context
 // (context.WithoutCancel + 3 minute timeout) and is not tracked by anything the
-// swarm can wait on: after the run is cancelled (Shutdown) it keeps calling the
+// session can wait on: after the run is cancelled (Shutdown) it keeps calling the
 // provider, spending money and writing events into a log that is being closed.
 func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 	compGate := make(chan struct{})
@@ -178,7 +178,7 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 		if n <= 6 {
 			return arvTool(fmt.Sprintf("c%d", n), "big", map[string]any{"n": n}), warm
 		}
-		arvBlock(ctx, mainGate) // the agent is mid-request when the swarm shuts down
+		arvBlock(ctx, mainGate) // the agent is mid-request when the session shuts down
 		return arvText("done"), warm
 	}
 	pl := tokenPlanner()
@@ -197,7 +197,7 @@ func TestConc_CompactorJobEndsWithACancelledRun(t *testing.T) {
 		}
 		t.Fatalf("setup: no compactor call was started (steps taken: %d)", steps.Load())
 	}
-	cancel() // swarm shutdown / user interrupt
+	cancel() // session shutdown / user interrupt
 	select {
 	case <-runDone:
 	case <-time.After(5 * time.Second):

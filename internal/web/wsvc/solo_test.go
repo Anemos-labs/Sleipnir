@@ -599,7 +599,7 @@ func TestTheEnvelopeGuardsEveryRoute(t *testing.T) {
 	// tab ids are checked before any lookup
 	expect(t, e.do(request{method: http.MethodGet, path: "/api/sessions/BAD_ID/ws/index"}), http.StatusBadRequest, "bad_request")
 	expect(t, e.do(request{method: http.MethodGet, path: "/api/sessions/nobody/ws/index"}), http.StatusNotFound, "not_found")
-	// the routes of the fixed team's merge queue are gone
+	// the routes of an older release's merge queue are gone
 	expect(t, e.get("/ws/worktrees", nil), http.StatusNotFound, "")
 	expect(t, e.get("/ws/queue", nil), http.StatusNotFound, "")
 }

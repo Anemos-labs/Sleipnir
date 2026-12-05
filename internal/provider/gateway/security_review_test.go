@@ -11,7 +11,7 @@ import (
 
 // S28b (fixed): catalogue prices are parsed with strconv.ParseFloat, which accepts "NaN", "Inf"
 // and negatives. A NaN or negative price makes every dollar computation NaN/negative, and
-// `spend >= budget` is false for NaN: the per-agent and swarm budget breakers fail open. Parse
+// `spend >= budget` is false for NaN: the per-agent and session budget breakers fail open. Parse
 // now leaves such entries out (the model is priced with cost.Fallback's conservative estimate
 // instead); see catalog_hostile_test.go for the whole family.
 func TestSec_S28b_CatalogueRejectsNaNAndNegativePrices(t *testing.T) {

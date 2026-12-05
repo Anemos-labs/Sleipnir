@@ -26,7 +26,7 @@ func translateLog(tb testing.TB, evs []events.Event, root string, logOnly bool) 
 	return h
 }
 
-// The demo's handbook session (statetest's recording: a manager, scouts, writers and a reviewer, 312 events) translates to the
+// The demo's handbook session (statetest's recording of an older release: eight agents, 312 events) translates to the
 // same UI events on every run, as a hosted session's log and as a followed one. The golden files were read once; a change shows up
 // as its diff.
 func TestGoldenDemoHandbook(t *testing.T) {

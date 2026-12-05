@@ -39,7 +39,7 @@ func TestRecoveryMailIsInFirstRequestAfterFailure(t *testing.T) {
 				return &provider.Response{Turn: core.Turn{Role: core.RoleAssistant, Blocks: []core.Block{core.Text("recovered")}}, Stop: core.StopEnd}, nil
 			}
 			a, _ := cxAgent(t, cxOpts{prov: p, noCompct: true, hotMode: mode,
-				hot: func(string) []core.Block { return []core.Block{core.Text("board unchanged")} },
+				hot: func(string) []core.Block { return []core.Block{core.Text("<live agents>\n</live>")} },
 			})
 			t.Cleanup(func() { _ = a.Close() })
 			if _, err := a.RunTask(context.Background(), "initial task", ""); err != nil {
@@ -50,7 +50,7 @@ func TestRecoveryMailIsInFirstRequestAfterFailure(t *testing.T) {
 			}
 			before := a.Thread().Snapshot()
 			if mode == kv.HotTurnScoped && before.Turns[len(before.Turns)-1].Role != core.RoleSystem {
-				t.Fatal("fixture did not produce a turn-scoped board view")
+				t.Fatal("fixture did not produce a turn-scoped live view")
 			}
 			a.Send("[mail h1 from harness] recovery instructions")
 			if _, err := a.RunTask(context.Background(), "", ""); err != nil {

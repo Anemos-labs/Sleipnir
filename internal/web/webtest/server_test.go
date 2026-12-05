@@ -279,7 +279,7 @@ func TestTheContinuationArrivesOnTheStreamAndEndsInTheSameStateAsTheJournal(t *t
 func TestAMessageAndAnAnswerComeBackAsEvents(t *testing.T) {
 	r := StartT(t, Options{})
 	ch, _ := openStream(t, r, "")
-	// The canned manager is in the middle of a turn: the line waits its turn.
+	// The canned main agent is in the middle of a turn: the line waits its turn.
 	code, b, _ := call(t, r, "POST", "/api/sessions/shop/messages", `{"text":"keep going"}`, nil)
 	var res wire.SendResult
 	strictDecode(t, b, &res)
@@ -330,7 +330,7 @@ func TestAMessageAndAnAnswerComeBackAsEvents(t *testing.T) {
 	if code, b, _ := call(t, r, "POST", "/api/questions/not-a-question/answer", `{"choice":1}`, nil); code != 400 || errorCode(b) != "bad_request" {
 		t.Errorf("bad question id = %d %s", code, b)
 	}
-	// Once the script has run to its end the manager is idle, and a message starts a turn that ends.
+	// Once the script has run to its end the main agent is idle, and a message starts a turn that ends.
 	_, _, _ = call(t, r, "POST", "/api/_fake/play", "", nil)
 	code, b, _ = call(t, r, "POST", "/api/sessions/shop/messages", `{"text":"thanks"}`, nil)
 	strictDecode(t, b, &res)

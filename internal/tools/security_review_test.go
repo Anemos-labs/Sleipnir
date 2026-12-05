@@ -39,7 +39,7 @@ func TestSec_S32_DistinctBlobsNeverShareAHandle(t *testing.T) {
 }
 
 // S46: every constructor used to default a missing Requester to allow-all (tools.Env.Defaults,
-// agent.New, swarm members), so forgetting to wire one silently disabled all permission checks.
+// agent.New, child agents), so forgetting to wire one silently disabled all permission checks.
 // The default is deny now (perm.DenyAll).
 func TestSec_S46_MissingRequesterDeniesEverything(t *testing.T) {
 	env := (&Env{Agent: "be-1"}).Defaults()

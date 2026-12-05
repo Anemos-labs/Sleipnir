@@ -11,7 +11,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
-// A session's budget is what --budget-usd says (the configuration's swarm cap does not apply), and a budget that could not stop
+// A session's budget is what --budget-usd says (an older configuration's team cap does not apply), and a budget that could not stop
 // anything (NaN, negative) is refused instead of quietly meaning "none"; so is a compaction share outside 10 to 90 (--compact-at).
 func TestBudgetFlagAndBadValues(t *testing.T) {
 	repo := newRepo(t)

@@ -656,7 +656,7 @@ func TestRememberSessionOfAnEditInTheProjectIsTheProject(t *testing.T) {
 	}
 }
 
-// A team asks several questions at once and the person answers them one at a time. "Yes, and don't ask again" to the first settles the
+// Several agents ask questions at once and the person answers them one at a time. "Yes, and don't ask again" to the first settles the
 // ones queued behind it that the new rule covers: the person is not asked what they have just answered.
 func TestAQuestionQueuedBehindAnotherIsSettledByItsAnswer(t *testing.T) {
 	f := newFixture(t)

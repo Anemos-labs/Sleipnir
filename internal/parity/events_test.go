@@ -5,7 +5,7 @@ package parity
 // interface has code for and compares the two lists (Differences.Check); what differs is entered, with its reason, in
 // contract/events.json.
 //
-// The terminal interface reads events in one place: the State of internal/tui/state, which the chat program and the cockpit fold
+// The terminal interface reads events in one place: the State of internal/tui/state, which the chat program and the terminal's views fold
 // the log into (internal/tui/app only hands events to it). The web interface reads them in internal/web/translate, which folds the
 // same events into a State of its own as well, and in the log cache of the Workspace pane (internal/web/wsvc). So a type counts as
 // handled by the web interface when the translator has code for it, and also when the translator shows what the State makes of it

@@ -107,7 +107,7 @@ func TestWebHostQueuedLinesSendNowEditAndDrop(t *testing.T) {
 	}
 }
 
-// A message sent while the goal's own turn runs reaches that turn as a steer instead of waiting for its end, which for a team's manager
+// A message sent while the goal's own turn runs reaches that turn as a steer instead of waiting for its end, which for an agent waiting on its children
 // can be hours away; the transcript shows its display, the agent reads its text. A slash line still waits, and so does a message sent
 // while the judge rules on a turn: no run would read a steer then, so it queues and the goal yields to it.
 func TestWebHostAMessageDuringTheGoalsTurnSteersIt(t *testing.T) {

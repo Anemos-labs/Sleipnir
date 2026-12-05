@@ -2498,8 +2498,8 @@
    "sandbox-network",
    "trust-project"
   ],
-  "commandLineNamed": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --git fork --budget-usd 5 --compact-at 40 --role-model judge=a/w --allow tests --no-agents --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
-  "flagsMailmanOff": [
+  "commandLineNoAgents": "sleipnir chat --resume 20260101-000000-abcdef --cwd /p --model a/m --mode plan --git fork --budget-usd 5 --compact-at 40 --role-model judge=a/w --allow tests --no-agents --trust-project --no-mcp --no-memory --sandbox docker --sandbox-network",
+  "flagsNoAgents": [
    "allow",
    "budget-usd",
    "compact-at",

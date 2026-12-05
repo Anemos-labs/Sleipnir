@@ -193,7 +193,7 @@ func TestQuestionsArePairedWithTheirAnswersByWhoWhatAndWhich(t *testing.T) {
 	}
 }
 
-// A question does not outlive its asker: when the agent's run ends (by the swarm's word, by its own end or by a cancellation) or the
+// A question does not outlive its asker: when the agent's run ends (by its parent's word, by its own end or by a cancellation) or the
 // session ends, what it waited for is over. The harness answers "canceled" before a run ends; a log that was cut short does not.
 func TestAQuestionEndsWithTheRunOfItsAgent(t *testing.T) {
 	for _, c := range []struct {

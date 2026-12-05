@@ -113,8 +113,8 @@ func TestTheStatusLineSaysThatTheProviderFails(t *testing.T) {
 	}
 }
 
-// The question about a build or test command has a fourth answer, which allows the builds and tests of every worker for the session: a team of
-// eight asks for go test, go build and gofmt one after the other, and one yes should cover them. Every other question keeps its three.
+// The question about a build or test command has a fourth answer, which allows the builds and tests of every agent for the session: eight
+// agents ask for go test, go build and gofmt one after the other, and one yes should cover them. Every other question keeps its three.
 func TestAQuestionAboutATestCommandOffersToAllowBuildsAndTests(t *testing.T) {
 	plain := perm.Request{Tool: "Bash", Command: "curl https://example.com", RememberRules: []string{"Bash(curl https://example.com)"}}
 	if opts, _ := dialogOptions(plain); len(opts) != 3 {

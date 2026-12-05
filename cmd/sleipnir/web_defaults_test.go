@@ -46,8 +46,8 @@ func TestARequestWaitsForTheSessionToStart(t *testing.T) {
 	}
 }
 
-// A request that outlasts startWait while the start goes on is told to send again, not that the session did not start: an
-// eighteen-agent team resumed after a container restart took six minutes to start, and a goal resumed in that time was refused three
+// A request that outlasts startWait while the start goes on is told to send again, not that the session did not start: a
+// session of eighteen agents resumed after a container restart took six minutes to start, and a goal resumed in that time was refused three
 // times as "the session did not start". A start that ended without a session still says it did not start.
 func TestARequestThatOutlastsAStartIsToldItIsStillStarting(t *testing.T) {
 	tab := &webTab{starting: true}

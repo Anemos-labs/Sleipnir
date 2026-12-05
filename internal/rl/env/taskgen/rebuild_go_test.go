@@ -245,7 +245,7 @@ func TestRebuildSizing(t *testing.T) {
 		if b.WallS != c.wall {
 			t.Errorf("%d lines: wall %d s, want %d", c.loc, b.WallS, c.wall)
 		}
-		// The request budget counts the whole team's requests, so it grows with the team and the wall clock.
+		// The request budget counts the requests of every agent, so it grows with the agents and the wall clock.
 		if want := c.agents * c.wall * teamRequestsPerAgentHour / 3600; b.Requests != max(want, b.Steps*5/2) {
 			t.Errorf("%d lines: %d requests, want %d", c.loc, b.Requests, max(want, b.Steps*5/2))
 		}

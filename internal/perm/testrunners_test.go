@@ -6,7 +6,7 @@ import (
 )
 
 // A test runner given paths reads the tests below them. Judged as an unknown command, "." was a tree it might write, which covered
-// the protected configuration directory, so in a team demo's bypass session every "node --test ." a frontend worker ran stopped for
+// the protected configuration directory, so in a demo's bypass session every "node --test ." a frontend child ran stopped for
 // the person. An option that is not on the runner's list keeps the command unknown, so a path it names may still be written.
 func TestATestRunnerReadsThePathsItIsGiven(t *testing.T) {
 	f := newFixture(t)

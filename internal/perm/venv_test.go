@@ -70,9 +70,9 @@ func makeVenv(t *testing.T, dir string) {
 	}
 }
 
-// venvRig is a team rig whose worker be-1 has a virtual environment .venv in its tree, a requirement file, a constraint file and a
+// venvRig is a tree rig whose child be-1 has a virtual environment .venv in its tree, a requirement file, a constraint file and a
 // project of its own (pyproject.toml), and a second environment outside the workspace.
-func venvRig(t *testing.T, mode Mode, pr Prompter) *teamRig {
+func venvRig(t *testing.T, mode Mode, pr Prompter) *treeRig {
 	t.Helper()
 	r := newTeamRig(t, mode, pr)
 	makeVenv(t, filepath.Join(r.wtA, ".venv"))
@@ -158,7 +158,7 @@ func TestTheTestsPresetAllowsAProjectVirtualEnvironment(t *testing.T) {
 		// copying the interpreter writes through the link bin/python3 already is, to the base python outside
 		{cmd: "python3 -m venv --copies .venv", want: "ask", why: "is not a virtual environment"},
 		{cmd: "python3 -m venv " + r.f.outside + "/v", want: "ask", why: "outside the workspace"},
-		{cmd: "python3 -m venv ../venv", want: "deny", why: "isolation"}, // another place of the workspace than the worker's own tree
+		{cmd: "python3 -m venv ../venv", want: "deny", why: "isolation"}, // another place of the workspace than the child's own tree
 		{cmd: "python3 -m venv a b", want: "ask", why: "one environment"},
 		{cmd: "uv venv --python 3.12", want: "ask", why: "--python"},
 		// installing into one

@@ -156,7 +156,7 @@ func turnsText(ts []core.Turn) string {
 	return sb.String()
 }
 
-// A batch of coordination (a manager creating a task and waiting for it) does
+// A batch of coordination (an agent starting a child and waiting for it) does
 // not hold the barrier: its tools change no file of the work tree.
 func TestCoordinationDoesNotHoldTheBarrier(t *testing.T) {
 	release := make(chan struct{})
@@ -223,7 +223,7 @@ func TestAnyToolThatMayWriteHoldsTheBarrier(t *testing.T) {
 	}
 }
 
-// A batch that cannot write (a team's wait) does not hold the barrier, and a
+// A batch that cannot write (a wait for child agents) does not hold the barrier, and a
 // savepoint taken while it runs records it interrupted where it has got to: the
 // calls that returned with their results, the others as interrupted, and those
 // over the per-turn cap as refused. Once the batch ends, the recoverable state

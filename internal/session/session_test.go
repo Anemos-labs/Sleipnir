@@ -789,7 +789,7 @@ func TestInstructionFilesThatAreSkippedOrCutAreReported(t *testing.T) {
 }
 
 // A turn that is only tool calls, opened by a model with a newline or two, must not leave blank lines
-// on the answer stream (thirty of them preceded the final answer of a small swarm). Blank lines that
+// on the answer stream (thirty of them preceded the final answer of a small tree of agents). Blank lines that
 // begin a message with words in it are dropped too, its indentation and everything after it are not.
 func TestTextSinkDropsBlankLinesThatOnlyOpenAMessage(t *testing.T) {
 	var out, log strings.Builder
@@ -960,7 +960,7 @@ func TestAScratchScriptInTheStateDirectoryAsksNothing(t *testing.T) {
 }
 
 // /model moves the single agent to another model and keeps the conversation: the new endpoint's first request holds the
-// first goal, the old endpoint hears nothing more, and a swarm is refused.
+// first goal, and the old endpoint hears nothing more.
 func TestSwitchModelKeepsTheThreadOnTheNewEndpoint(t *testing.T) {
 	var mu sync.Mutex
 	var seenA, seenB []string

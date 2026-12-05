@@ -25,8 +25,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// teamDefaults are the server's defaults for a manager and two workers in project.
-func teamDefaults(project string) webDefaults {
+// sessionDefaults are the server's defaults for a session in project.
+func sessionDefaults(project string) webDefaults {
 	return webDefaults{Cwd: project, Mode: "accept-edits"}
 }
 
@@ -148,7 +148,7 @@ func TestARestartNeverResumesASessionItCannotHold(t *testing.T) {
 	}
 }
 
-// Ctrl-C does not end the process while a tab's close (an isolated team's work being applied) is still running: the host's close
+// Ctrl-C does not end the process while a tab's close (child agents' work being merged) is still running: the host's close
 // waits for it, and the session is closed whole.
 func TestTheHostWaitsForATabThatIsClosing(t *testing.T) {
 	project := webWorld(t)
@@ -233,7 +233,7 @@ func TestWebThatCannotListenStartsNoSession(t *testing.T) {
 func TestRolesLineRestartsOnceWithEveryRole(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
-	r := newWebRig(t, teamDefaults(project), base)
+	r := newWebRig(t, sessionDefaults(project), base)
 	tab := r.ready("")
 	var res wire.CommandResult
 	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/roles judge=mock/mock-1 compactor=mock/mock-1"}, 200, &res)
@@ -585,7 +585,7 @@ func TestWebDeliveryCommandReportsItsResult(t *testing.T) {
 func TestModelChangesApplyTogetherAndTheGoalGoesOn(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
-	r := newWebRig(t, teamDefaults(project), base)
+	r := newWebRig(t, sessionDefaults(project), base)
 	tab := r.ready("")
 	wt := r.h.tab(tab.ID)
 	s := wt.session()

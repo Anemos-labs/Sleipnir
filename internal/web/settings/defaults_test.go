@@ -41,12 +41,12 @@ func TestDefaultModelIsKeptAndItsSourceShown(t *testing.T) {
 		t.Errorf("the page reads the saved default: %+v", v.Saved)
 	}
 	if _, ok := v.Saved["manager"]; ok {
-		t.Errorf("a role of the fixed team is listed: %+v", v.Saved)
+		t.Errorf("a role of an earlier version is listed: %+v", v.Saved)
 	}
 
 	// a role that is neither the session's default nor a service role is refused
 	if rec := e.do("POST", "/api/models/default", wire.DefaultRequest{Ref: "acme/new", Role: "backend"}, nil); rec.Code != http.StatusBadRequest {
-		t.Errorf("a team role's default: %d %s", rec.Code, rec.Body.String())
+		t.Errorf("an earlier version's role default: %d %s", rec.Code, rec.Body.String())
 	}
 
 	// an untrusted project's file does not choose the model: the person's own default stays the one in use

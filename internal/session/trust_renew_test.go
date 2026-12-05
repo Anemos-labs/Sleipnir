@@ -16,7 +16,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/trust"
 )
 
-// The harness keeps AGENTS.md current for the agents of later sessions (the docs worker's catch-up passes) and saves the memory
+// The harness keeps AGENTS.md current for the agents of later sessions (a docs agent's catch-up passes) and saves the memory
 // tool's project notes beside it. A yes the person gave to the files as they were would be voided by those very edits, and the next
 // session would leave them out. A trusted session that changes only instruction files itself keeps the yes current; anything else is
 // still the person's to answer at the next start.
@@ -71,11 +71,11 @@ func TestTheSessionsOwnEditOfAnInstructionFileKeepsTheProjectTrusted(t *testing.
 	st := r.trustedStart()
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md", "internal/x.go"}, "the team's merge")
+	renew([]string{"AGENTS.md", "internal/x.go"}, "a child's merge")
 	if !r.trusted() {
 		t.Fatal("the session's own edit of AGENTS.md voided the person's yes")
 	}
-	if got := st.sink.all(); !strings.Contains(got, "kept this project trusted: AGENTS.md changed by the team's merge") {
+	if got := st.sink.all(); !strings.Contains(got, "kept this project trusted: AGENTS.md changed by a child's merge") {
 		t.Fatalf("the notice does not say what was renewed: %q", got)
 	}
 	if next := r.start(false, nil); !next.tells() {
@@ -106,7 +106,7 @@ func TestTrustIsNotRenewedForWhatTheSessionDidNotWriteOrCannotRunAsText(t *testi
 			for rel, text := range edit.files {
 				r.write(rel, text)
 			}
-			renew(edit.paths, "the team's merge")
+			renew(edit.paths, "a child's merge")
 			if r.trusted() {
 				t.Fatal("renewed the person's yes for files it does not cover")
 			}
@@ -125,7 +125,7 @@ func TestAYesThePersonTookBackIsNotRenewed(t *testing.T) {
 	}
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"more\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if r.trusted() {
 		t.Fatal("a forgotten yes came back")
 	}
@@ -193,7 +193,7 @@ func TestASessionOnConfirmedFilesRenewsOnlyAYesTheLedgerHolds(t *testing.T) {
 	st := startConfirmed(r)
 	renew := st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if !r.trusted() {
 		t.Fatal("a confirmed session's own edit of AGENTS.md voided the yes the ledger holds")
 	}
@@ -202,7 +202,7 @@ func TestASessionOnConfirmedFilesRenewsOnlyAYesTheLedgerHolds(t *testing.T) {
 	st = startConfirmed(r)
 	renew = st.s.TrustWrite()
 	r.write("AGENTS.md", agentsText+"## Capabilities\n- the merge queue\n")
-	renew([]string{"AGENTS.md"}, "the team's merge")
+	renew([]string{"AGENTS.md"}, "a child's merge")
 	if r.trusted() {
 		t.Fatal("a yes given for one session was remembered by its own edit")
 	}

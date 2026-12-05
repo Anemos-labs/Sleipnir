@@ -411,10 +411,9 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 	m.goals = append(m.goals, goal)
 	// The first message of a session carries the shared pins in front of the goal; later ones
 	// are the goal alone; a goal whose turn was cancelled (nothing answered it) is still in the
-	// message that the next goal is added to, a blank line between; and a swarm's manager is given the board after
+	// message that the next goal is added to, a blank line between; and the live view may follow
 	// the goal. Anything else around it is input that ended up in the goal by mistake (a
-	// half-typed line that was not discarded, for one). Isolated managers also
-	// carry their private integration instructions in my-notes before the goal.
+	// half-typed line that was not discarded, for one).
 	front := text[:at]
 	for name := range m.turns {
 		front = strings.ReplaceAll(front, name, "")
@@ -428,7 +427,7 @@ func (m *scriptedModel) respond(c *mock.Call) mock.Reply {
 		front = strings.TrimRight(front[:i], "\n")
 	}
 	after := text[at+len(goal):]
-	if (front != "" && !strings.HasSuffix(front, "</role-context>") && !strings.HasSuffix(front, "</my-notes>")) || (after != "" && !strings.HasPrefix(after, "<live board=")) {
+	if (front != "" && !strings.HasSuffix(front, "</role-context>") && !strings.HasSuffix(front, "</my-notes>")) || (after != "" && !strings.HasPrefix(after, "<live")) {
 		m.stray = append(m.stray, "…"+front[max(0, len(front)-60):]+"⟦"+goal+"⟧"+oneLineCLI(after, 60))
 	}
 	m.mu.Unlock()

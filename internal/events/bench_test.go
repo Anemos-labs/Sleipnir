@@ -9,7 +9,7 @@ import (
 )
 
 // Every agent emits an event for every request, response, tool call and result, and the log writes each to disk as a JSON line:
-// this is the cost the harness adds to a step. A swarm of fifty agents is fifty of these at once.
+// this is the cost the harness adds to a step. Fifty agents are fifty of these at once.
 
 type payload struct {
 	Req       string  `json:"req"`

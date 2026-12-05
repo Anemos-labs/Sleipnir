@@ -164,7 +164,7 @@ func golden(tb testing.TB, name string, got []byte) {
 	}
 }
 
-// shopEvents is the recorded log of the demo's shop scenario (a manager, scouts, writers in worktrees, a reviewer, the merge queue).
+// shopEvents is the recorded log of the demo's shop scenario (the main agent, read-only scouts, writers in worktrees merged back, a reviewer).
 func shopEvents(tb testing.TB) []events.Event {
 	tb.Helper()
 	b, err := os.ReadFile(filepath.Join("testdata", "shop.events.jsonl"))

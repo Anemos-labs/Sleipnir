@@ -26,7 +26,7 @@ func secRevPrompt(text string) *core.Prompt {
 }
 
 // S26a (fixed): Retry-After used to be parsed as seconds with no upper bound and no overflow
-// check. The governor turns it into a swarm-wide pause (see swarm S26b), and agent.backoff
+// check. agent.backoff
 // sleeps it, so provider.ParseRetryAfter clamps it (and accepts HTTP dates).
 func TestSec_S26a_RetryAfterIsBounded(t *testing.T) {
 	const max = 10 * time.Minute
@@ -42,7 +42,7 @@ func TestSec_S26a_RetryAfterIsBounded(t *testing.T) {
 }
 
 // S28 (fixed): usage numbers used to be trusted verbatim: a negative completion_tokens/cost made
-// the agent's and the swarm's dollar budgets unreachable (fail open). normalize now clamps every
+// the agent's and the session's dollar budgets unreachable (fail open). normalize now clamps every
 // counter and drops a cost that cannot be the charge of one request (the request is then priced
 // from its tokens); more cases in usage_test.go.
 //

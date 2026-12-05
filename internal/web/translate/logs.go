@@ -382,7 +382,7 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			t.sendUse(hid, ts, false)
 		}
 	case events.TypeAgentSpawn, state.TypeAgentMerge, events.TypeCompactReject, events.TypeLayerCommit, "sink.panic", events.TypeToolJob,
-		"swarm.budget", "swarm.budget_low":
+		"swarm.budget", "swarm.budget_low": // the last two: an older release's budget rows, read from its logs
 		t.feedRows(e, ts, at)
 	case "agent.panic", "tool.panic", "supervisor.panic":
 		var p struct {

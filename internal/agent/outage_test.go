@@ -15,8 +15,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
 )
 
-// The first real swarm run on a marketplace endpoint lost a worker to "Database is temporarily unavailable": six attempts over
-// forty seconds, and the task went back to the board. Of 591 benchmark sessions, 53 got as far as the last attempt.
+// A run on a marketplace endpoint lost an agent to "Database is temporarily unavailable": six attempts over
+// forty seconds. Of 591 benchmark sessions, 53 got as far as the last attempt.
 
 func TestAnEndpointThatIsDownForALongTimeIsWaitedOut(t *testing.T) {
 	var n atomic.Int32

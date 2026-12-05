@@ -60,7 +60,7 @@ func TestPlanPromptRunsFromPipeAndTerminalWithoutWriting(t *testing.T) {
 			srv := mock.New(mock.Config{}, func(c *mock.Call) mock.Reply {
 				mu.Lock()
 				defer mu.Unlock()
-				// Team requests append a live board after the tool result.
+				// A live view may follow the tool result.
 				for _, msg := range c.Messages {
 					if msg.Role == "tool" {
 						results = append(results, msg.Content)

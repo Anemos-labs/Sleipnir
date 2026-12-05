@@ -21,8 +21,8 @@ import (
 
 func TestSplitArgsHonoursQuotesAndNothingElse(t *testing.T) {
 	for in, want := range map[string][]string{
-		``:          nil,
-		`--swarm 8`: {"--swarm", "8"},
+		``:               nil,
+		`--agents-max 8`: {"--agents-max", "8"},
 		`--verify "go test {dirs}" --isolation worktree`: {"--verify", "go test {dirs}", "--isolation", "worktree"},
 		`--verify 'make test' x`:                         {"--verify", "make test", "x"},
 		`  a   b  `:                                      {"a", "b"},
@@ -49,7 +49,7 @@ func TestParseBudget(t *testing.T) {
 }
 
 func TestProgramCommandsAnswerWithoutASession(t *testing.T) {
-	h := &sessionHost{} // /verbose, /anim and the usage of /swarm never touch the session
+	h := &sessionHost{} // /verbose and /anim never touch the session
 	var out bytes.Buffer
 	res, ok := h.programCommand(context.Background(), "/verbose", &out)
 	if !ok || res.Verbose != "on" {
@@ -194,7 +194,7 @@ func TestRestartKeepsTheDelegationLimits(t *testing.T) {
 }
 
 // /login cannot be hosted by the program (a key is typed hidden, a browser sign-in prints an address): it ends the chat as a restart that
-// signs in first and then comes back, a single agent or a team's manager with its conversation and its mode.
+// signs in first and then comes back, the main agent with its conversation and its mode.
 func TestLoginInTheChatLeavesItToSignInAndComesBack(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

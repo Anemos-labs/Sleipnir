@@ -1077,7 +1077,7 @@ func TestBuildBetas(t *testing.T) {
 // thinking, so it must not nag there. Where it does harm (a thinking block is
 // replayed above it, on a model that enforces the binding or may) the adapter says so.
 func TestBuildWarnsAboutInlineHotWhereItVoidsThinking(t *testing.T) {
-	inline := core.Text("board view")
+	inline := core.Text("live view")
 	inline.Ephemeral = true
 	mk := func(model string, withThinking bool) *core.Prompt {
 		reply := []core.Block{core.ToolUse("toolu_1", "bash", nil)}
@@ -1114,7 +1114,7 @@ func TestBuildWarnsAboutInlineHotWhereItVoidsThinking(t *testing.T) {
 				t.Errorf("warned = %v, want %v (%v)", got, tc.warn, b.Warnings)
 			}
 			// Either way the block is rendered as given: the adapter never edits the prompt.
-			if !strings.Contains(string(b.Body), `{"type":"text","text":"board view"}`) {
+			if !strings.Contains(string(b.Body), `{"type":"text","text":"live view"}`) {
 				t.Errorf("the inline block must be sent:\n%s", b.Body)
 			}
 		})

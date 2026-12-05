@@ -764,21 +764,21 @@ func TestChatTheNextQuestionIsNotAnsweredByTheKeyThatAnsweredTheOneBefore(t *tes
 	}
 }
 
-// A worker of a swarm outlives the manager's turn, and so does its question: the end of a turn, and Ctrl-C, do not take it away
-// unanswered. The manager's own question goes with the turn.
-func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
+// A child agent outlives the main agent's turn, and so does its question: the end of a turn, and Ctrl-C, do not take it away
+// unanswered. The main agent's own question goes with the turn.
+func TestChatAChildsQuestionOutlivesTheMainAgentsTurn(t *testing.T) {
 	r := startChat(t, rigOpts{mainAgent: "mgr"})
 	worker := make(chan perm.Decision, 1)
 	mgr := make(chan perm.Decision, 1)
 	asked := make(chan struct{})
 	r.host.turn = func(ctx context.Context, goal string) TurnResult {
 		switch goal {
-		case "first": // the manager starts a worker, and the turn ends while the worker waits for an answer
+		case "first": // the main agent starts a child, and the turn ends while the child waits for an answer
 			go func() {
 				worker <- r.prompt(context.Background(), perm.Request{Agent: "be-2", Tool: "bash", Command: "make deploy", Summary: "run a command [not on the allow list]"})
 			}()
 			return TurnResult{Steps: 1}
-		case "second": // the manager asks too, and is cancelled while it waits
+		case "second": // the main agent asks too, and is cancelled while it waits
 			go func() {
 				mgr <- r.prompt(ctx, perm.Request{Agent: "mgr", Tool: "bash", Command: "touch x", Summary: "run a command"})
 			}()
@@ -790,10 +790,10 @@ func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
 	}
 	r.submit("first")
 	r.shows("make deploy", "be-2", "1. Yes")
-	r.submit("second") // typed while the worker's question is open: it is a goal, and its turn runs and ends under the question
+	r.submit("second") // typed while the child's question is open: it is a goal, and its turn runs and ends under the question
 	<-asked
 	r.shows("1 more waiting")
-	r.ctrl('c') // cancels the manager's turn and the manager's question, not the worker's
+	r.ctrl('c') // cancels the main agent's turn and its question, not the child's
 	r.shows("(cancelled)")
 	select {
 	case d := <-mgr:
@@ -801,19 +801,19 @@ func TestChatAWorkersQuestionOutlivesTheManagersTurn(t *testing.T) {
 			t.Errorf("a cancelled question is not an approval: %+v", d)
 		}
 	case <-time.After(time.Minute):
-		t.Fatal("the manager's question was not refused (a hang guard)")
+		t.Fatal("the main agent's question was not refused (a hang guard)")
 	}
 	if s := r.screen(); !strings.Contains(s, "make deploy") || !strings.Contains(s, "1. Yes") {
-		t.Fatalf("the worker's question is still on the screen:\n%s", s)
+		t.Fatalf("the child's question is still on the screen:\n%s", s)
 	}
 	select {
 	case d := <-worker:
-		t.Fatalf("the worker's question was answered by the end of a turn: %+v", d)
+		t.Fatalf("the child's question was answered by the end of a turn: %+v", d)
 	default:
 	}
 	r.press(input.RuneKey('1', 0))
 	if d := decision(t, worker); !d.Allow {
-		t.Errorf("the worker's question is the person's to answer: %+v", d)
+		t.Errorf("the child's question is the person's to answer: %+v", d)
 	}
 }
 
@@ -850,19 +850,19 @@ func TestChatAChildsCallGoesOnWhenTheMainAgentsTurnEnds(t *testing.T) {
 	r.submit("go")
 	s := r.shows("2 tool calls", "be-2 ›", "go test ./...")
 	if n := strings.Count(s, "go test ./..."); n != 1 {
-		t.Errorf("the worker's call is on the screen %d times, once, as running:\n%s", n, s)
+		t.Errorf("the child's call is on the screen %d times, once, as running:\n%s", n, s)
 	}
 	if !strings.Contains(s, "git status") || !strings.Contains(s, "✓ 0s") {
-		t.Errorf("the manager's call that never ended is written:\n%s", s)
+		t.Errorf("the main agent's call that never ended is written:\n%s", s)
 	}
 	r.sink.ToolEnd("be-2", workers, okResult("ok", nil), 2*time.Second)
 	s = r.shows("✓ 2.0s")
 	if n := strings.Count(s, "go test ./..."); n != 1 || !strings.Contains(s, "be-2 › ● Bash go test ./...  ✓ 2.0s") {
-		t.Errorf("the worker's call is written once, when it ended:\n%s", s)
+		t.Errorf("the child's call is written once, when it ended:\n%s", s)
 	}
 }
 
-func TestChatAQuestionFromAnAgentOfASwarmSaysWhoAsks(t *testing.T) {
+func TestChatAQuestionFromAChildAgentSaysWhoAsks(t *testing.T) {
 	r := startChat(t, rigOpts{})
 	ans := r.ask(perm.Request{Agent: "be-2", Tool: "edit", Paths: []string{"/work/proj/x.go"}, Summary: "edit x.go"})
 	r.shows("Edit a file", "be-2", "x.go")
@@ -1246,14 +1246,14 @@ func TestChatACommandCanRestartTheChatWithOtherFlags(t *testing.T) {
 	r := startChat(t, rigOpts{restartTo: &to})
 	r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
 		fmt.Fprintln(out, "restarting")
-		return CommandResult{Restart: []string{"--swarm", "8", "--model", "p/m"}}
+		return CommandResult{Restart: []string{"--agents-max", "8", "--model", "p/m"}}
 	}
-	r.typeText("/swarm 8")
+	r.typeText("/restart --agents-max 8")
 	r.keys <- input.SpecialKey(input.Enter, 0) // the command ends the chat: nothing is taken after it
 	if e := r.wait(); e.end != ChatRestart {
 		t.Fatalf("ended %+v", e)
 	}
-	if strings.Join(to, " ") != "--swarm 8 --model p/m" {
+	if strings.Join(to, " ") != "--agents-max 8 --model p/m" {
 		t.Errorf("the arguments: %v", to)
 	}
 

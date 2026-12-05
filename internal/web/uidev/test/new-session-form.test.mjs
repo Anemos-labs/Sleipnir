@@ -7,7 +7,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, FakeEvent } from './pagedom.mjs';
 
-/** The server's defaults that the dialog reads (the setting the terminal needs to run a team with no cap comes from the server). */
+/** The server's defaults that the dialog reads (the settings the terminal needs come from the server). */
 const DEFAULTS = {};
 async function open(seed, defaults) {
   const L = await boot({ route: (m, p) => (p === '/api/hello' ? { boot: 'b1', streamAfter: 7, server: { addr: '127.0.0.1:7777' }, tabs: [], active: '', ui: {}, defaults: Object.assign({}, DEFAULTS, defaults) } : undefined) });

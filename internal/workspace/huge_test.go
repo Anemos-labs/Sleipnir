@@ -111,7 +111,7 @@ func TestHugeRepositoryTrees(t *testing.T) {
 		t.Fatalf("creating a tree of %d files took %s", total, fullTook)
 	}
 
-	// many sparse trees at once (the swarm start-up case)
+	// many sparse trees at once (many child agents starting at once)
 	const n = 16
 	var wg sync.WaitGroup
 	errs := make([]error, n)

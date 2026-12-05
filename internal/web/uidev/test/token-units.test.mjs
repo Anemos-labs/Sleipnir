@@ -1,5 +1,5 @@
 // token-units.test.mjs: token counts are written as the terminal writes them (widget.Tokens: k, M and B, one decimal above 999), and
-// the footer counts the tokens of every agent of the session, not the manager's alone.
+// the footer counts the tokens of every agent of the session, not the main agent's alone.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './pagedom.mjs';
@@ -19,8 +19,8 @@ test('the footer counts the tokens of every agent of the session', async () => {
   L.SL.model.reduce(S.m, { k: 'req', id: 'be-1', role: 'backend', t: 2, ratio: .5, p: 3_000_000, o: 400_000 }, S);
   await L.step(5); await L.settle();
   const m = S.m, c = L.SL.calc.totals(m), mg = m.ag.mgr;   // the model the page draws (the events above went into it)
-  assert.ok(c.prompt > mg.rd + mg.un && c.out > mg.out, 'the team used more than the manager');
+  assert.ok(c.prompt > mg.rd + mg.un && c.out > mg.out, 'the session used more than the main agent');
   const line = L.$('#statusLine').textContent;
-  assert.ok(line.includes('tokens ' + L.SL.u.fmtK(c.prompt) + ' in (' + c.pct + '% cached) · ' + L.SL.u.fmtK(c.out) + ' out'), 'the footer shows the team\'s tokens and the share the cache served: ' + line);
-  assert.ok(!line.includes('tokens ' + L.SL.u.fmtK(mg.rd + mg.un) + ' in'), 'the footer does not show the manager\'s alone: ' + line);
+  assert.ok(line.includes('tokens ' + L.SL.u.fmtK(c.prompt) + ' in (' + c.pct + '% cached) · ' + L.SL.u.fmtK(c.out) + ' out'), 'the footer shows the session\'s tokens and the share the cache served: ' + line);
+  assert.ok(!line.includes('tokens ' + L.SL.u.fmtK(mg.rd + mg.un) + ' in'), 'the footer does not show the main agent\'s alone: ' + line);
 });

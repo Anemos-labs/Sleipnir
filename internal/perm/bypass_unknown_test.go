@@ -690,7 +690,7 @@ func TestAFailedMktempIsJudgedEmpty(t *testing.T) {
 	}
 }
 
-// A variable set from $(mktemp -d "$TMPDIR/x.XXXX") names a new directory in $TMPDIR, as one set from $(mktemp -d) does: a team's
+// A variable set from $(mktemp -d "$TMPDIR/x.XXXX") names a new directory in $TMPDIR, as one set from $(mktemp -d) does: an agent's
 // smoke test built a server into one, ran it with its data and logs there and removed it in an EXIT trap, and was asked about "a
 // recursive delete of $tmp" each time. The template's own directory, or -p's, is where the name is judged. mktemp leaves the variable
 // empty when it fails, so a target that an empty value makes the root or the working directory's contents ("$tmp/"*, "$tmp"*) is
@@ -899,7 +899,7 @@ func TestAChildShellDoesNotChangeTheLinesVariables(t *testing.T) {
 // file stays unknown.
 func TestALoopOverQuotedWordsNamesItsFiles(t *testing.T) {
 	f := newFixture(t)
-	// A team agent's scratch directory is inside the session's state directory, which the ask rule covers: a name that is not known could
+	// A child agent's scratch directory is inside the session's state directory, which the ask rule covers: a name that is not known could
 	// lead out of the scratch directory into the rest of it.
 	tmp := filepath.Join(f.home, ".sleipnir", "sessions", "s1", "tmp")
 	if err := os.MkdirAll(tmp, 0o700); err != nil {

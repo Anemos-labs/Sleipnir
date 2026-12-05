@@ -113,7 +113,7 @@ func TestJSONSinkClipsHugeOutputOnACharacterBoundary(t *testing.T) {
 	}
 }
 
-// Agents of a swarm write at once: every line is whole.
+// The agents of a session write at once: every line is whole.
 func TestJSONSinkLinesAreWholeWhenAgentsWriteAtOnce(t *testing.T) {
 	var buf bytes.Buffer
 	s := NewJSONSink(&buf)

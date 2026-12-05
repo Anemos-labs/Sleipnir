@@ -80,7 +80,7 @@ type rigOpts struct {
 	capture   bool // ask the (mock) endpoint for token ids and logprobs
 	training  bool // keep training logs (agent.Config.TrainingLogs)
 	hooks     agent.Hooks
-	notes     *kv.Layer  // the agent's notes at the start (a swarm worker's assignment)
+	notes     *kv.Layer  // the agent's notes at the start (a child agent's assignment)
 	sink      agent.Sink // what the person is told; nil means nothing
 
 	verifyHint      string            // the project's test command
@@ -672,7 +672,7 @@ func TestBudgetStopsTheAgent(t *testing.T) {
 	}
 }
 
-// The board and an agent's own status line show how full its context is: the input of its latest answered request, as the provider
+// The agents view and an agent's own status line show how full its context is: the input of its latest answered request, as the provider
 // counted it, cached or not. The harness published 0 there for every agent.
 func TestPromptTokensIsTheLatestRequestsInput(t *testing.T) {
 	r := newRig(t, rigOpts{noCompact: true, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}}, scriptedWork(4, nil))

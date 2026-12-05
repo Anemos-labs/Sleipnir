@@ -509,7 +509,7 @@ func TestResumeKeepsThePermissionsTheSessionHad(t *testing.T) {
 	}
 }
 
-// A /restart starts the session again in the same log: what the latest session.start records (the verify command, the team's slots)
+// A /restart starts the session again in the same log: what the latest session.start records (the verify command, the delegation caps)
 // is what a resume continues, not what the first one recorded.
 func TestLatestStartIsTheLastRecordedStart(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "20260101-000000-aaaaaa")

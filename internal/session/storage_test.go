@@ -215,7 +215,7 @@ func TestIdleRecordedTreesAreReclaimedAndTheHistoryStays(t *testing.T) {
 }
 
 // forgeIsolated records a stored session id of the project at repo, in the sessions directory of home, whose log holds the worktree
-// record (session.isolation) of trees under session.WorktreesDir(home): its directory, the trees' directory, and a manager of them.
+// record (session.isolation) of trees under session.WorktreesDir(home): its directory, the trees' directory, and a workspace manager of them.
 func forgeIsolated(t *testing.T, home, repo, id string) (dir, trees string, m *workspace.Manager) {
 	t.Helper()
 	r, err := gitx.Open(repo)

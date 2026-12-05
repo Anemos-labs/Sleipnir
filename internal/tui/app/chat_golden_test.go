@@ -101,9 +101,9 @@ func liveFixtures(t testing.TB, k *chatLook, cols, rows int) map[string]liveView
 	opts, _ := dialogOptions(req)
 	ask.dlg = &dialogView{title: title, body: body, options: opts, armed: true, cancels: true}
 
-	team := idle // a session with child agents: the footer names the key of the agents page, the status line how many work
-	team.agents = true
-	team.status = statusView{kind: statusAgents, agents: 3}
+	tree := idle // a session with child agents: the footer names the key of the agents page, the status line how many work
+	tree.agents = true
+	tree.status = statusView{kind: statusAgents, agents: 3}
 
 	askEdit := ask
 	call := &toolRun{name: "edit", input: mustJSON(map[string]any{"path": "/work/proj/orders/list.go", "old_string": "offset := page * size", "new_string": "offset := (page - 1) * size"})}
@@ -131,7 +131,7 @@ func liveFixtures(t testing.TB, k *chatLook, cols, rows int) map[string]liveView
 
 	starting := liveView{cols: cols, rows: rows, status: statusView{kind: statusStarting}, ed: chatEditor(t, k, cols, "", nil), mode: "default"}
 
-	return map[string]liveView{"idle": idle, "busy": busy, "ask": ask, "askedit": askEdit, "asktrust": askTrust, "fold": fold, "menu": menu, "starting": starting, "team": team}
+	return map[string]liveView{"idle": idle, "busy": busy, "ask": ask, "askedit": askEdit, "asktrust": askTrust, "fold": fold, "menu": menu, "starting": starting, "tree": tree}
 }
 
 // dump is a live region as the golden file holds it: the rows, and where the cursor is.

@@ -718,7 +718,7 @@ func TestRunEffortFlagSetsTheRequestsEffort(t *testing.T) {
 }
 
 // Ctrl-C while the question is open ends the run like any Ctrl-C: the question goes with it, nothing is written, the run says it was
-// interrupted and the log has its end. (Dogfood 4 left a swarm at a question for two hours; the Ctrl-C that finally came ended its
+// interrupted and the log has its end. (A run once sat at a question for two hours; the Ctrl-C that finally came ended its
 // process with no end in its log.)
 func TestRunCtrlCAtAQuestionEndsTheRun(t *testing.T) {
 	m := startModel(t)

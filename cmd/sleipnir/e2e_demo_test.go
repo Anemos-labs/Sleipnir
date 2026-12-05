@@ -22,11 +22,11 @@ func startDemo(t *testing.T, args ...string) (demoDir string, s *ptytest.Session
 	return demoDir, ptytest.Start(t, cmd, ptytest.Size(36, 100))
 }
 
-// The handbook is over in a second, so the screen that is left is the last one of a finished team: the keys say what q does now, the
+// The handbook is over in a second, so the screen that is left is the last one of finished agents: the keys say what q does now, the
 // other screens can be looked at, and the report is printed on the normal screen after the program has left the alternate one.
-func TestE2EDemoShowsTheTeamAndKeepsTheLastScreenUntilQ(t *testing.T) {
+func TestE2EDemoShowsTheAgentsAndKeepsTheLastScreenUntilQ(t *testing.T) {
 	dir, s := startDemo(t, "--scenario", "handbook", "--topics", "2")
-	scr := waitScreen(t, s, 100, 36, "the team done, its screen kept", shows("SLEIPNIR", "■ ended", "q leave, then the report"))
+	scr := waitScreen(t, s, 100, 36, "the agents done, the screen kept", shows("SLEIPNIR", "■ ended", "q leave, then the report"))
 	if !scr.AltScreen() {
 		t.Error("the live view must be on the alternate screen, so that the report is not written over it")
 	}
@@ -61,13 +61,13 @@ func TestE2EDemoShowsTheTeamAndKeepsTheLastScreenUntilQ(t *testing.T) {
 	}
 }
 
-// Leaving before the team is done stops it: the screen goes, the terminal is as it was, and the run says where what it did is.
+// Leaving before the agents are done stops them: the screen goes, the terminal is as it was, and the run says where what it did is.
 func TestE2EDemoStopsTheTeamWhenThePersonLeavesEarly(t *testing.T) {
 	if !haveCommands("git", "sh") {
 		t.Skip("the shop needs git and sh")
 	}
 	dir, s := startDemo(t, "--scenario", "shop", "--scale", "20")
-	scr := waitScreen(t, s, 100, 36, "the team at work", shows("SLEIPNIR", "● live", "q stop the demo"))
+	scr := waitScreen(t, s, 100, 36, "the agents at work", shows("SLEIPNIR", "● live", "q stop the demo"))
 	if !scr.AltScreen() {
 		t.Error("the live view must be on the alternate screen")
 	}
@@ -84,7 +84,7 @@ func TestE2EDemoStopsTheTeamWhenThePersonLeavesEarly(t *testing.T) {
 		t.Errorf("a demo that did not finish has no report:\n%s", after.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "session", "events.jsonl")); err != nil {
-		t.Errorf("what the team did so far must be kept: %v", err)
+		t.Errorf("what the agents did so far must be kept: %v", err)
 	}
 }
 

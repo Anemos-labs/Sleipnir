@@ -56,7 +56,7 @@ test('the Settings & tools menu: whole words, every page, the palette and help; 
 test('the harness\'s own notices wait in a collapsed line above the conversation', async () => {
   const L = await boot(); await L.step(2); await L.settle();
   await L.event('sys', { glyph: '⚠', text: 'skills: ~/.claude/skills/x/SKILL.md: [startup-hook] the name differs from the directory name "x"; the name is used' });
-  await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · swarm · session 1' });
+  await L.event('sys', { glyph: '◇', text: 'ready: heimdallm/m · default · session 1' });
   await L.step(2); await L.settle();
   assert.doesNotMatch(L.$('#talk').textContent, /name differs|ready: heimdallm/, 'not in the conversation');
   const bar = L.$('#noticeBar'); assert.equal(bar.hidden, false); assert.match(bar.textContent, /Notices.*1 warning/);

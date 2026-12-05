@@ -287,7 +287,7 @@ func TestAChatAsksAgainWhenTheFilesChangedAndSaysWhich(t *testing.T) {
 	}
 }
 
-// A run, a swarm and a rollout have no one to ask: a prompter that is there anyway (the cockpit of a swarm, a test) is not a person at
+// A run and a rollout have no one to ask: a prompter that is there anyway (a terminal view, a test) is not a person at
 // the keyboard of a chat.
 func TestOnlyAChatAsks(t *testing.T) {
 	r := newTrustRig(t)

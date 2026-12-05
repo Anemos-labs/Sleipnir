@@ -34,7 +34,7 @@ func TestSessionsOfThePageHaveNoCapUnlessOneIsAsked(t *testing.T) {
 		t.Errorf("the dialog starts with a budget: %+v", hello.Defaults)
 	}
 	if got := r.startBudget(project, nil); got != 0 {
-		t.Errorf("a team started with no budget in the request has the cap %v", got)
+		t.Errorf("a session started with no budget in the request has the cap %v", got)
 	}
 	zero, twenty := 0.0, 20.0
 	if got := r.startBudget(project, &zero); got != 0 {

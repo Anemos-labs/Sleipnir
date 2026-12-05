@@ -56,7 +56,7 @@ func TestStubTranslatorJournalsWhatItEmits(t *testing.T) {
 	sink.Text("main", " again")
 	sink.Text("be-1", "worker prose is not shown")
 	sink.ToolStart("main", core.Block{ToolName: "bash", Input: json.RawMessage(`{"command":"ls"}`)})
-	sink.Notice("be-1", "warn", "lease conflict")
+	sink.Notice("parser-1", "warn", "merge conflict")
 	tr.Emit(&wire.Turn{S: "end"})
 	_, evs, seq, _ := tr.Journal()
 	if seq != uint64(len(evs)) || len(evs) != 6 {

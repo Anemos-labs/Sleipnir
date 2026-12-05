@@ -198,7 +198,7 @@ func TestBytesEstimatorObserve(t *testing.T) {
 }
 
 // TestBytesEstimatorIsSafeForConcurrentUse: one estimator is shared by every agent of a
-// swarm. Under the race detector this finds an unguarded field; the assertions hold
+// session. Under the race detector this finds an unguarded field; the assertions hold
 // whatever the interleaving.
 func TestBytesEstimatorIsSafeForConcurrentUse(t *testing.T) {
 	e := core.NewBytesEstimator()

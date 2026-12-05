@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The agents' trees of a team in worktree isolation are kept in the state directory (<state>/worktrees/<session>/<agent>), beside
+// The worktrees of child agents are kept in the state directory (<state>/worktrees/<session>/<agent>), beside
 // what the person trusted and every session's record. The protection of the state directory is about what steers a later session;
 // an agent's own tree is its workspace, held to the project's rules (the tree's .sleipnir/ still asks), not to that protection. The
 // rest of the state directory, and the trees of other sessions, are as protected as before.

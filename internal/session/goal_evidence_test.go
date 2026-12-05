@@ -139,7 +139,7 @@ func TestGoalRejectsMissingBoundaryAfterFailedSave(t *testing.T) {
 }
 
 // The judge's search lists the newest matches first (tool output and coordination each), so the last run of a check is what it sees before the runs that came before
-// it; offsets count back from the newest, and the rosters of earlier judgments are not search results. In a team trial the judge's
+// it; offsets count back from the newest, and the rosters of earlier judgments are not search results. In a trial the judge's
 // searches surfaced the first test runs of a long session and it asked again and again for "the final test run", which existed.
 func TestGoalEvidenceListsTheNewestFirst(t *testing.T) {
 	dir := t.TempDir()

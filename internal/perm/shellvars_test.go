@@ -9,9 +9,9 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/shellparse"
 )
 
-// trialScript is a worker's smoke test from a real session: the scratch file is named with the shell's pid and exported, a trap removes
+// trialScript is an agent's smoke test from a real session: the scratch file is named with the shell's pid and exported, a trap removes
 // it, the program under test runs, and stderr goes to the scratch directory. Every part but the program itself (python3 -m todo) is
-// allowed in accept-edits mode; the program asks, as any program does, and the question is the manager's.
+// allowed in accept-edits mode; the program asks, as any program does, and the question is the person's.
 const trialScript = "set -eu\nexport TASKS_FILE=\"$TMPDIR/todo-check-$$.json\"\ntrap 'rm -f \"$TASKS_FILE\"' EXIT\n" +
 	"python3 -m todo add 'buy milk'\npython3 -m todo add 'write tests'\npython3 -m todo list\npython3 -m todo done 1\n" +
 	"python3 -m todo list\npython3 -m todo remove 2\ncat \"$TASKS_FILE\"\n" +

@@ -748,7 +748,7 @@ func TestConcurrentBeforeAcrossManyAgents(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	cp := s.Begin("swarm phase")
+	cp := s.Begin("merge phase")
 
 	var wg sync.WaitGroup
 	for a := 0; a < nAgents; a++ {

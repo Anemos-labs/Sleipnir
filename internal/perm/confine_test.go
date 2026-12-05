@@ -172,7 +172,7 @@ func TestRelativeRulesApplyInsideEveryTree(t *testing.T) {
 	}
 }
 
-// Confine and Unconfine are safe under concurrent checks (a swarm confines workers
+// Confine and Unconfine are safe under concurrent checks (a session confines child agents
 // while others are running).
 func TestConfineIsSafeForConcurrentUse(t *testing.T) {
 	f := newFixture(t)
@@ -244,12 +244,12 @@ func TestConfinedAgentReadsIgnoredFilesOfTheCheckout(t *testing.T) {
 				t.Errorf("a read of a tracked file of the checkout should be refused and name the tree's copy: %v %q", d.Allow, d.Reason)
 			}
 			d = as(read(filepath.Join(other, "src")))
-			if d.Allow || !strings.Contains(d.Reason, "another worktree ("+filepath.Base(other)+")") || strings.Contains(d.Reason, "ask the manager") {
+			if d.Allow || !strings.Contains(d.Reason, "another worktree ("+filepath.Base(other)+")") {
 				t.Errorf("a read of another agent's tree: %v %q", d.Allow, d.Reason)
 			}
-			// The directory of the trees is not "another agent's worktree", and the manager is not told to ask itself.
+			// The directory of the trees is not "another agent's worktree".
 			d = as(read(filepath.Dir(other)))
-			if d.Allow || !strings.Contains(d.Reason, "holds every agent's worktree") || strings.Contains(d.Reason, "ask the manager") {
+			if d.Allow || !strings.Contains(d.Reason, "holds every agent's worktree") {
 				t.Errorf("a read of the trees' directory: %v %q", d.Allow, d.Reason)
 			}
 			// The whole checkout is not ignored, so a walk of it is refused.

@@ -1,7 +1,7 @@
 package main
 
-// `sleipnir run` as a process: what it does with its input, with a directory that is not there, with Ctrl-C, and with a
-// team that did not finish.
+// `sleipnir run` as a process: what it does with its input, with a directory that is not there, with Ctrl-C, and with
+// agents that did not finish.
 
 import (
 	"bytes"

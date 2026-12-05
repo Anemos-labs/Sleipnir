@@ -6,7 +6,7 @@ import { boot } from './pagedom.mjs';
 
 test('splitArgs keeps quoted words together and has no other syntax', async () => {
   const L = await boot(), split = L.SL.u.splitArgs;
-  const cases = [['', []], ['  ', []], ['--swarm 8', ['--swarm', '8']], ['--verify "go test ./..."', ['--verify', 'go test ./...']],
+  const cases = [['', []], ['  ', []], ['--agents-max 8', ['--agents-max', '8']], ['--verify "go test ./..."', ['--verify', 'go test ./...']],
     ["--verify='a && b'", ['--verify=a && b']], ['--verify ""', ['--verify', '']], ['a\tb', ['a', 'b']], ['say "it\'s"', ['say', "it's"]],
     ['$HOME \\x', ['$HOME', '\\x']]];
   for (const [line, want] of cases) assert.deepEqual([...split(line)], want, 'splitArgs(' + JSON.stringify(line) + ')');
@@ -17,6 +17,6 @@ test('/restart sends a quoted --verify command as one flag value', async () => {
   let sent = null;
   SL.ui.confirm = o => o.run();
   SL.act.restart = flags => { sent = [...flags]; return { ok: true }; };
-  SL.palette.runLine('/restart --verify "cargo fmt --check && cargo test" --swarm 4');
-  assert.deepEqual(sent, ['--verify', 'cargo fmt --check && cargo test', '--swarm', '4']);
+  SL.palette.runLine('/restart --verify "cargo fmt --check && cargo test" --agents-max 4');
+  assert.deepEqual(sent, ['--verify', 'cargo fmt --check && cargo test', '--agents-max', '4']);
 });

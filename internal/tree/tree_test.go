@@ -841,8 +841,8 @@ func TestReservedIDsAreNeverReused(t *testing.T) {
 	}
 }
 
-// A wide tree: 150 children, at most 48 at once, every one in a git worktree of its own and merged back. It is the scale the
-// fixed team never reached (8 to 32 workers), and it guards the orchestration's cost: worktrees, merges and the queue.
+// A wide tree: 150 children, at most 48 at once, every one in a git worktree of its own and merged back. It is a scale well past
+// a few dozen agents, and it guards the orchestration's cost: worktrees, merges and the queue.
 func TestScaleOneHundredFiftyChildren(t *testing.T) {
 	if testing.Short() {
 		t.Skip("scale test")

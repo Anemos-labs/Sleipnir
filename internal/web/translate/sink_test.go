@@ -22,8 +22,8 @@ func call(id, name string, input any) core.Block {
 	return core.Block{Kind: core.BlockToolUse, ToolID: id, ToolName: name, Input: raw}
 }
 
-// The manager's streamed text is one say that names its message and more events that continue it, at most one per 100 ms, cut at
-// white space; the message ends on the answer, on a tool start, on a retried request (reset) and at the end of the turn. A worker's
+// The main agent's streamed text is one say that names its message and more events that continue it, at most one per 100 ms, cut at
+// white space; the message ends on the answer, on a tool start, on a retried request (reset) and at the end of the turn. A child's
 // text is a stream.
 func TestSinkMapping(t *testing.T) {
 	h := newHarness(t, Config{Root: "/work", StartedAt: t0})

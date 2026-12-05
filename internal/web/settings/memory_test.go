@@ -186,7 +186,7 @@ func TestMemoryWithoutATabShowsOnlyTheUsersFiles(t *testing.T) {
 
 // The project's notes, kept under the state directory, are on the page whether or not the project is trusted, labelled with their
 // scope, and edited like the user's (scope project) with nothing written into the repository. The file an earlier version kept in
-// the repository is shown as such (scope legacy) and edited with the .gitignore that keeps it out of git. The team's lore by role is
+// the repository is shown as such (scope legacy) and edited with the .gitignore that keeps it out of git. The project's lore by role is
 // read from the state directory, each role in name order.
 func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	e := memEnv(t)

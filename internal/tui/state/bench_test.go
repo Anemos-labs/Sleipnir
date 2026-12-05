@@ -33,7 +33,7 @@ func BenchmarkSnapshot(b *testing.B) {
 	}
 }
 
-// BenchmarkSnapshotOfADemo is the same for the state of an ordinary swarm: eight agents.
+// BenchmarkSnapshotOfADemo is the same for the state of a recorded demo session: eight agents.
 func BenchmarkSnapshotOfADemo(b *testing.B) {
 	st := New()
 	st.ApplyAll(statetest.DemoEvents())
