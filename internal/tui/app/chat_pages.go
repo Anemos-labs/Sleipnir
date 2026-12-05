@@ -1,6 +1,6 @@
 package app
 
-// A question the session asks, and the panels (agents, board, stats) a key opens on demand.
+// A question the session asks, and the panels (agents, stats) a command opens on demand.
 
 import (
 	"fmt"

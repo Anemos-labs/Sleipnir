@@ -15,7 +15,7 @@ import (
 
 // shopScript plays every agent of the shop scenario. Like the handbook's script it is the model and nothing else: the harness around
 // it is real, and what it does with the script's calls (the agent tree, the worktrees and their merges, the compaction planner, the
-// repetition guard) is the harness's own doing. The script is written so that the session has what the cockpit and the cache view
+// repetition guard) is the harness's own doing. The script is written so that the session has what the agents view and the cache view
 // exist to show:
 //
 //	a fan-out:      three read-only scouts read the same prefix at once

@@ -30,7 +30,7 @@ func cmdDemo(ctx context.Context, args []string) error {
 	topics := fs.Int("topics", 8, "handbook: documents to survey and summarise (an even number, 2-32)")
 	dir := fs.String("dir", "", "where to put the workspace and the recorded session, in new subdirectories (default: a temporary directory)")
 	plain := fs.Bool("plain", false, "no live view, even on a terminal: print the report as text when the agents are done")
-	noAnim := fs.Bool("no-anim", false, "with the live view: no animation, the horse stands")
+	noAnim := fs.Bool("no-anim", false, "with the live view: no animation")
 	view := fs.String("view", "agents", "with the live view: the screen to start on: agents or cache (the keys g and c change it)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -50,9 +50,9 @@ func cmdDemo(ctx context.Context, args []string) error {
 	if err != nil {
 		return fmt.Errorf("demo: %w", err)
 	}
-	cockpit := !*plain && app.HaveTerminal(app.TTYOptions{})
-	o := demo.Options{Scenario: pickScenario(*scenario, cockpit, haveCommands("git", "sh")), Scale: *scale, Topics: *topics, Dir: *dir}
-	if !cockpit {
+	watched := !*plain && app.HaveTerminal(app.TTYOptions{})
+	o := demo.Options{Scenario: pickScenario(*scenario, watched, haveCommands("git", "sh")), Scale: *scale, Topics: *topics, Dir: *dir}
+	if !watched {
 		o.Out = os.Stdout
 		if _, err := demo.Run(ctx, o); err != nil {
 			return err
@@ -60,16 +60,16 @@ func cmdDemo(ctx context.Context, args []string) error {
 		fmt.Print(demoTrailer)
 		return nil
 	}
-	return demoInCockpit(ctx, o, v, *noAnim, os.Stdout, os.Stderr)
+	return demoWatched(ctx, o, v, *noAnim, os.Stdout, os.Stderr)
 }
 
-// pickScenario is the scenario to run: the one that was asked for; else the shop where it is watched in the cockpit and the tools it
-// needs are there (the handbook is over in a second or two, too short to watch); else the handbook.
-func pickScenario(asked string, cockpit, tools bool) string {
+// pickScenario is the scenario to run: the one that was asked for; else the shop where it is watched in the terminal's live view
+// and the tools it needs are there (the handbook is over in a second or two, too short to watch); else the handbook.
+func pickScenario(asked string, watched, tools bool) string {
 	switch {
 	case asked != "":
 		return asked
-	case cockpit && tools:
+	case watched && tools:
 		return "shop"
 	}
 	return "handbook"
@@ -85,11 +85,11 @@ func haveCommands(names ...string) bool {
 	return true
 }
 
-// demoInCockpit runs the demo's agents while the person watches them: the cockpit follows the session's event log as the harness writes
-// it, keeps the last screen when the agents are done (the other screens can be looked at, q leaves), and the report is printed after the
+// demoWatched runs the demo's agents while the person watches them: the live view (agents, cache) follows the session's event log as the
+// harness writes it, keeps the last screen when the agents are done (the other screens can be looked at, q leaves), and the report is printed after the
 // screen has been left. A q before the end stops the agents. An error of the run leaves the screen at once: there is nothing to hold
 // it for, and the error is what there is to say.
-func demoInCockpit(ctx context.Context, o demo.Options, view app.View, noAnim bool, stdout, stderr io.Writer) error {
+func demoWatched(ctx context.Context, o demo.Options, view app.View, noAnim bool, stdout, stderr io.Writer) error {
 	if o.Dir == "" {
 		d, err := os.MkdirTemp("", "sleipnir-demo-")
 		if err != nil {

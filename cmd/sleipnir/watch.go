@@ -133,7 +133,7 @@ type screenFlags struct {
 func (s *screenFlags) register(fs *flag.FlagSet, withSize bool) {
 	fs.StringVar(&s.view, "view", "agents", "the screen to start on: agents or cache (the keys g and c change it)")
 	fs.StringVar(&s.agent, "agent", "", "the agent the cache view is about (default: the one that was answered last)")
-	fs.BoolVar(&s.noAnim, "no-anim", false, "no animation: the horse stands and nothing moves")
+	fs.BoolVar(&s.noAnim, "no-anim", false, "no animation: nothing moves")
 	if withSize {
 		fs.IntVar(&s.cols, "cols", 0, "width of the screen in cells (default: the terminal's, else 100)")
 		fs.IntVar(&s.rows, "rows", 0, "height of the screen in lines (default: the terminal's, else 36)")

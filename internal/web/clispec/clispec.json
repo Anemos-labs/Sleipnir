@@ -65,7 +65,7 @@
  ]},
 {"path":["demo"],"usage":"sleipnir demo [flags]","summary":"Runs a scripted session through the real harness against the built-in mock endpoint: no key, no network.","positional":[],"source":"docs/CLI.md § sleipnir demo","mode":"net","flags":[
   {"name":"dir","arg":"string","default":null,"defaultNote":"a temporary directory","repeatable":false,"desc":"where to put the workspace and the recorded session, in new subdirectories (default: a temporary directory)"},
-  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"with the live view: no animation, the horse stands"},
+  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"with the live view: no animation"},
   {"name":"plain","arg":"bool","default":null,"repeatable":false,"desc":"no live view, even on a terminal: print the report as text when the agents are done"},
   {"name":"scale","arg":"float","default":1,"repeatable":false,"desc":"shop: stretch (above 1) or squeeze (below 1) the time it takes, and the lifetime of its cache with it"},
   {"name":"scenario","arg":"string","default":null,"defaultNote":"shop watched live on a terminal, handbook otherwise","repeatable":false,"desc":"what the agents do: handbook (survey a handbook and summarise it, a second or two) | shop (the main agent and its children build a small shop in git worktrees of their own, merged back as each finishes, with a cache that goes cold and a cache break; about twenty seconds; needs git and sh) (default: shop watched live on a terminal, handbook otherwise)","choices":["handbook","shop"]},
@@ -232,7 +232,7 @@
   {"name":"gallery","arg":"string","default":null,"repeatable":false,"desc":"draw every recording listed in this manifest (docs/media/gallery.json) into --out, from the session or, for the chat's, from the transcript the manifest names; the other flags that choose a screen are then the manifest's"},
   {"name":"hold","arg":"duration","default":"4s","repeatable":false,"desc":"with --record: how long the last frame stays before the loop starts again"},
   {"name":"length","arg":"duration","default":null,"defaultNote":"to its end","repeatable":false,"desc":"with --record: record this much of the session from --from (default: to its end)"},
-  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"no animation: the horse stands and nothing moves"},
+  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"no animation: nothing moves"},
   {"name":"out","arg":"string","default":".","repeatable":false,"desc":"with --gallery: the directory the recordings are written to"},
   {"name":"record","arg":"string","default":null,"repeatable":false,"desc":"write an animated SVG of the replay to FILE instead of showing it (needs no terminal)"},
   {"name":"rows","arg":"int","default":null,"defaultNote":"the terminal's, else 36","repeatable":false,"desc":"height of the screen in lines (default: the terminal's, else 36)"},
@@ -946,7 +946,7 @@
 {"path":["version"],"usage":"sleipnir version","summary":"Prints sleipnir <version> (<commit>); also --version and -v.","positional":[],"source":"docs/CLI.md (commands table)","mode":"run","flags":[]},
 {"path":["watch"],"usage":"sleipnir watch [flags] [SESSION]","summary":"sleipnir watch [SESSION] is the terminal's view of a session that is being written: the agents view (the session's tree of agents: how each stands, what it does, what it cost and what came of its merge) and the cache...","positional":[{"name":"SESSION","required":false,"desc":"a session id (or the start of one), a session directory, an events.jsonl, or latest"}],"source":"docs/CLI.md § sleipnir watch","mode":"tty_only","why":"watch needs a terminal: a session's page shows its agents live","flags":[
   {"name":"agent","arg":"string","default":null,"defaultNote":"the one that was answered last","repeatable":false,"desc":"the agent the cache view is about (default: the one that was answered last)"},
-  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"no animation: the horse stands and nothing moves"},
+  {"name":"no-anim","arg":"bool","default":null,"repeatable":false,"desc":"no animation: nothing moves"},
   {"name":"poll","arg":"duration","default":"250ms","repeatable":false,"desc":"how often the log is looked at for new events"},
   {"name":"view","arg":"string","default":"agents","repeatable":false,"desc":"the screen to start on: agents or cache (the keys g and c change it)","choices":["agents","cache"]}
  ]},

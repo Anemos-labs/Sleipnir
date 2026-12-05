@@ -975,7 +975,7 @@ flags:
   -agent string
         the agent the cache view is about (default: the one that was answered last)
   -no-anim
-        no animation: the horse stands and nothing moves
+        no animation: nothing moves
   -poll duration
         how often the log is looked at for new events (default 250ms)
   -view string
@@ -1026,7 +1026,7 @@ flags:
   -length duration
         with --record: record this much of the session from --from (default: to its end)
   -no-anim
-        no animation: the horse stands and nothing moves
+        no animation: nothing moves
   -out string
         with --gallery: the directory the recordings are written to (default ".")
   -record string
@@ -1271,7 +1271,7 @@ Usage of demo:
   -dir string
         where to put the workspace and the recorded session, in new subdirectories (default: a temporary directory)
   -no-anim
-        with the live view: no animation, the horse stands
+        with the live view: no animation
   -plain
         no live view, even on a terminal: print the report as text when the agents are done
   -scale float

@@ -144,7 +144,7 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 // they do for a session that is new.
 const maxPastBytes = 64 << 20
 
-// pastState is what a resumed session had done before this run of the chat, for the pages that show the agents, the board and the bill: the
+// pastState is what a resumed session had done before this run of the chat, for the pages that show the agents and the bill: the
 // log of the earlier runs folded into a state. A session that is new has no past (nil), and neither has one whose log cannot be read.
 func pastState(s *session.Session) *state.State {
 	if !s.Resumed() {

@@ -73,10 +73,9 @@ func TestTheCommittedGalleryIsWhatTheCodeDraws(t *testing.T) {
 	}
 }
 
-// The session the recordings are made from has the story they claim to show: a swarm that fans out over one prefix, mail, an agent the
-// harness tells it is going in circles, a provider that loses its cache (and what that cost), a compaction at a warm moment and one at a
-// cold one, a merge that is sent back and a board that ends merged. If the demo is changed and the session made again, this
-// is what has to stay true of it.
+// The session the recordings are made from has the story they claim to show: a main agent whose children fan out over one prefix, a
+// child the harness tells it is going in circles, a provider that loses its cache (and what that cost), and a compaction at a warm
+// moment and one at a cold one. If the demo is changed and the session made again, this is what has to stay true of it.
 func TestTheShowcaseSessionHasTheStoryTheGalleryTells(t *testing.T) {
 	st, err := state.Fold(repoFile(t, showcaseLog))
 	if err != nil {
