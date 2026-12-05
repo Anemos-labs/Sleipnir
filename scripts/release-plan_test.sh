@@ -447,5 +447,56 @@ reason=injected (#1)" internal/core/core.go
 plan "$d"
 eq "a subject with a newline cannot add a key" 5 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
 
+# --- Release-As: a footer chooses a version above what the rules compute, never below
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 1.0.0' commit "$d" "docs: the 1.0 notes" docs/release.md
+verdict "$d" "Release-As 1.0.0 on a docs-only commit" v1.0.0
+has "Release-As: the reason says so" "Release-As 1.0.0" "$(val reason)"
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: v1.0.0' commit "$d" "feat: something" internal/core/core.go
+verdict "$d" "Release-As with a leading v" v1.0.0
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 0.4.1' commit "$d" "docs: lower" docs/release.md
+verdict "$d" "Release-As below the last release on a docs-only commit does not release" -
+BODY='Release-As: 0.4.1' commit "$d" "fix: lower" internal/core/core.go
+verdict "$d" "Release-As below the last release is ignored" v0.4.76
+has "Release-As below: said on stderr" "ignored" "$err"
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: one point oh' commit "$d" "fix: odd" internal/core/core.go
+verdict "$d" "a malformed Release-As is ignored" v0.4.76
+has "malformed Release-As: said on stderr" "do not name X.Y.Z" "$err"
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 1.0.0' commit "$d" "docs: one" docs/a.md
+BODY='Release-As: 1.2.0' commit "$d" "docs: two" docs/b.md
+verdict "$d" "the highest Release-As wins" v1.2.0
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 2.0.0' commit "$d" "build(deps): bump x from 1 to 2" go.mod
+verdict "$d" "a Release-As pasted into a build(deps) body is not read" v0.4.76
+d=$(newrepo)
+commit "$d" "chore: start" LICENSE docs/a.md
+BODY='Release-As: 0.0.5' commit "$d" "docs: low first" docs/b.md
+verdict "$d" "a Release-As below the first version on a docs-only history does not release" -
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 0.4.76' commit "$d" "docs: equal" docs/release.md
+verdict "$d" "a docs-only Release-As equal to the computed version does not release" -
+d=$(seed)
+released "$d" v1.0.0
+BODY='Release-As: 1.0.0' commit "$d" "fix: again" internal/core/core.go
+verdict "$d" "a Release-As equal to the last release is ignored" v1.0.1
+d=$(seed)
+released "$d" v0.4.75
+BODY='Release-As: 1.0.0
+reason=injected' commit "$d" "fix: evil footer" internal/core/core.go
+plan "$d"
+eq "a Release-As footer cannot add a key" 5 "$(printf '%s\n' "$out" | wc -l | tr -d ' ')"
+eq "a Release-As footer followed by other text still counts" v1.0.0 "$(val tag)"
+
 printf 'release-plan_test.sh: %d checks passed, %d failed\n' "$passed" "$failed"
 [ "$failed" -eq 0 ]

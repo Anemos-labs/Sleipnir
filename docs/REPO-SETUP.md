@@ -96,6 +96,11 @@ amount to identify charges; a fully discounted gross amount is not a bill.
 when the repository variable `AUTO_RELEASE` is `true`. A root `LICENSE` file is
 required. [release-plan.sh](../scripts/release-plan.sh) derives the version from
 conventional commit titles; documentation, test, and CI-only changes do not release.
+Before 1.0 a breaking change bumps the minor version and anything else the patch, so the
+rules never leave 0.x on their own: a `Release-As: X.Y.Z` line in a commit message (in a
+squash merge, the pull request's commit body) asks for that version. It is used when it is
+above both the last release and the computed version, and it releases even a
+documentation-only change; a lower or malformed one is ignored.
 The release workflow produces binaries, generated release notes, SBOMs, and
 provenance attestations.
 
