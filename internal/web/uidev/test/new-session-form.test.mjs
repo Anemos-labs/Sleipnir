@@ -225,3 +225,21 @@ test('Cancel closes the dialog, as the close button in its header does', async (
   L.$('#two').click(); await L.settle();
   assert.equal(L.SL.ui.hasModal(), false, 'a second data-close element closed it too');
 });
+
+test('a Start pressed and then cancelled before the folder check answers starts nothing', async () => {
+  const L = await open();
+  L.$('#nsStart').click();   /* the folder check is in flight */
+  L.doc.querySelectorAll('.nsfoot [data-close]').find(b => b.textContent === 'Cancel').click();
+  await L.settle(); L.advance(200); await L.settle();
+  assert.equal(spec(L), null, 'no session was started after Cancel');
+});
+
+test('closing a dialog that is gone leaves the one opened since alone', async () => {
+  const L = await open();
+  const first = L.SL.ui.modal({ title: 'First', body: '<p>first</p>' });
+  first.close();
+  L.SL.ui.modal({ title: 'Second', body: '<p id="second">second</p>' });
+  first.close();   /* a late answer of the first dialog's request */
+  assert.equal(L.SL.ui.hasModal(), true, 'the second dialog is still open');
+  assert.ok(L.$('#second'));
+});

@@ -467,10 +467,11 @@
           starting = true;
           /* the folder is what the server says it is for the text in the box (asked now when it was not yet): a path that cannot start a session stops here */
           fm.ensure().then(async state => {
+            if (!sc.alive) return;   /* cancelled while the folder was being checked: nothing starts */
             const d = folder.describe(state), typed = st.cwd.trim();
             if (d.level === 'bad') { starting = false; stop(d.lead + ' Choose another folder.'); return; }
             if (!state && !FOLDER_START.test(typed)) { starting = false; stop('The server could not check that folder: write its full path.'); return; }
-            const still = kstart ? await kindTurnOn(st.kind) : ''; if (still) { starting = false; stop(still); return; }
+            const still = kstart ? await kindTurnOn(st.kind) : ''; if (!sc.alive) return; if (still) { starting = false; stop(still); return; }
             const spec = { name: st.name.trim() || undefined, cwd: state ? state.path : typed, model: st.model, mode: st.mode, rules: rulesNow(), trustProject: st.trustProject, noMcp: st.noMcp, noMemory: st.noMemory, sandbox: st.sandbox || undefined, sandboxNetwork: !!st.sandbox && st.sandboxNetwork || undefined, goalText: kstart ? undefined : dialogs.goalSent(st) || undefined, effort: st.effort, roleModels: Object.assign({}, st.roleModels), git: dialogs.gitSent(st) || undefined };
             const ag = dialogs.agentsSent(st); if (ag) spec.agents = ag;   /* absent: the configuration's agents section */
             spec.budget = bud > 0 ? bud : 0;   // 0 is off: the server does not put its own cap on the session
