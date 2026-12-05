@@ -84,6 +84,19 @@
     while (i < n) out.push(['-', a[i++]]); while (j < m) out.push(['+', b[j++]]);
     return out;
   }
+  /** The lines of a patch as [op, text], read by its structure: its headers (`*** Begin Patch`, `*** Update File: x`, a unified diff's
+   *  `diff`, `index`, `--- a/x` and `+++ b/x` before its first hunk) and its hunk marks (`@@`) are said apart; any other line's first
+   *  character is its operation, so a removed `--x` (`---x`) or an added `++x` (`+++x`) inside a hunk stays a change. */
+  function patchRows(ls) {
+    let body = false; const out = [];
+    for (const l of ls) {
+      if (/^\*\*\* /.test(l)) { out.push(['@', l]); body = /^\*\*\* Add File:/.test(l); continue; }   // an added file's lines follow at once
+      if (/^@@/.test(l)) { out.push(['@', l]); body = true; continue; }
+      if (!body && /^(diff |index |--- |\+\+\+ )/.test(l)) { out.push(['@', l]); continue; }
+      const op = l.charAt(0); out.push(op === '+' || op === '-' || op === ' ' ? [op, l.slice(1)] : [' ', l]);
+    }
+    return out;
+  }
   /** The change a call made, from its arguments (wire.ToolDetail): an edit's old and new text (each of its edits), a patch's own lines,
    *  a write's content; null when the arguments say nothing of it. */
   function changeOf(d) {
@@ -91,10 +104,17 @@
     const lines = t => String(t == null ? '' : t).replace(/\n$/, '').split('\n');
     if (d.tool === 'edit') {
       const pairs = Array.isArray(inp.edits) && inp.edits.length ? inp.edits : [inp];
-      const out = []; pairs.forEach((p, k) => { if (!p || p.old_string == null || p.new_string == null) return; if (k) out.push(['@', '…']); out.push(...lineDiff(lines(p.old_string), lines(p.new_string))); });
-      return out.length ? { rows: out, note: inp.replace_all ? 'every place the old text was found' : '' } : null;
+      const nl = t => /\n$/.test(String(t));
+      const out = []; pairs.forEach((p, k) => {
+        if (!p || p.old_string == null || p.new_string == null) return; if (k) out.push(['@', '…']);
+        out.push(...lineDiff(lines(p.old_string), lines(p.new_string)));
+        /* a change of the last line's ending alone draws no changed line: it is said */
+        if (nl(p.old_string) !== nl(p.new_string)) out.push(['@', nl(p.new_string) ? 'a newline added at the end' : 'the newline at the end removed']);
+      });
+      const every = !!inp.replace_all || pairs.some(p => p && p.replace_all);
+      return out.length ? { rows: out, note: every ? 'every place the old text was found' : '' } : null;
     }
-    if (d.tool === 'apply_patch') { const t = inp.patch || inp.input; if (typeof t !== 'string') return null; return { rows: lines(t).map(l => [/^\+(?!\+\+)/.test(l) ? '+' : /^-(?!--)/.test(l) ? '-' : /^(@@|\*\*\*)/.test(l) ? '@' : ' ', /^[+\- ](?!\+\+|--)/.test(l) ? l.slice(1) : l]), note: '' }; }
+    if (d.tool === 'apply_patch') { const t = inp.patch || inp.input; if (typeof t !== 'string') return null; return { rows: patchRows(lines(t)), note: '' }; }
     if (d.tool === 'write' && typeof inp.content === 'string') return { rows: lines(inp.content).map(l => ['+', l]), note: 'the whole file as written' };
     return null;
   }
@@ -282,7 +302,7 @@
     }
     function foldOld() {
       const over = L.rows.length - L.cap; if (over <= 0) return;
-      const gone = L.rows.splice(0, over); gone.forEach(r => { r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.nfold += over;
+      const gone = L.rows.splice(0, over); gone.forEach(r => { const dv = r.el.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove(); r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.nfold += over;
       if (!L.foldEl) { L.foldEl = mk('div', { class: 'msg foldmark' }); el.insertBefore(L.foldEl, el.firstChild); }
       L.foldEl.textContent = L.nfold + ' earlier rows folded (the log keeps them)';
     }

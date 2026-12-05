@@ -52,4 +52,14 @@ test('the change of an edit with several edits, of a patch and of a write', asyn
   const write = changeOf({ tool: 'write', input: JSON.stringify({ path: 'n.go', content: 'package n\n' }) });
   assert.deepEqual(plain(write.rows), [['+', 'package n']]); assert.match(write.note, /whole file/);
   assert.equal(changeOf({ tool: 'edit', input: 'not json' }), null);
+  // the last line's ending alone changed: said, not hidden behind an unchanged line
+  const eol = changeOf({ tool: 'edit', input: JSON.stringify({ path: 'x', old_string: 'a\n', new_string: 'a' }) });
+  assert.deepEqual(plain(eol.rows), [[' ', 'a'], ['@', 'the newline at the end removed']]);
+  // replace_all on one entry of edits is said for the call
+  assert.match(changeOf({ tool: 'edit', input: JSON.stringify({ path: 'x', edits: [{ old_string: 'a', new_string: 'b', replace_all: true }] }) }).note, /every place/);
+  // inside a hunk a line's first character is its operation: ---old removes "--old", +++new adds "++new"; before a hunk they are headers
+  const uni = changeOf({ tool: 'apply_patch', input: JSON.stringify({ patch: '--- a/f\n+++ b/f\n@@ -1 +1 @@\n---old\n+++new\n keep' }) });
+  assert.deepEqual(plain(uni.rows), [['@', '--- a/f'], ['@', '+++ b/f'], ['@', '@@ -1 +1 @@'], ['-', '--old'], ['+', '++new'], [' ', 'keep']]);
+  const add = changeOf({ tool: 'apply_patch', input: JSON.stringify({ patch: '*** Begin Patch\n*** Add File: n.go\n+package n\n+++x\n*** End Patch' }) });
+  assert.deepEqual(plain(add.rows), [['@', '*** Begin Patch'], ['@', '*** Add File: n.go'], ['+', 'package n'], ['+', '++x'], ['@', '*** End Patch']]);
 });
