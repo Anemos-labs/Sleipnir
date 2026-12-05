@@ -150,7 +150,11 @@ they do not indicate whether a change has been released.
   built-in skills name the coordinator and the child agents it starts in
   place of the manager, workers, board and mail, and the constitution's
   untrusted-data list names other agents' messages and reports in place of
-  board and task text.
+  board and task text. A task of several parts is `kind` `tree` and
+  `team.mode` `tree` (task files that spell it `swarm` load and run
+  unchanged), the benchmark suite tags it `tree`, and `scripts/bench.sh`
+  loses `--mode`. A deep scan's JSON (`wire.ScanRun`, the clone answer) names
+  the child agents it asks for at a time `wanted`, where it said `team`.
 
 - `sleipnir acp serve` exposes Sleipnir as an Agent Client Protocol v1 agent. A client can create sessions, choose the model, permission mode and effort, stream messages and tool calls as `session/update` notifications, cancel a turn, and list, load or resume persisted sessions. A turn is a child `sleipnir run --json --delegated` under the server's own roots, mode ceiling, allow rules and job limit; client MCP servers are passed through a private `--mcp-config` file. Provider prompt bytes do not change.
 - A deep scan or review checks **seams**: the edges mappers record between
