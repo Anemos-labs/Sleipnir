@@ -17,8 +17,10 @@ import (
 	"time"
 )
 
-// startTimeout bounds the browser's start: the process running and its debugging port written.
-const startTimeout = 30 * time.Second
+// startTimeout bounds the browser's start: the process running and its debugging port written. A first start on a slow or
+// busy machine (fonts cached, a profile created, a D-Bus call that waits for its own timeout) can take well over half a
+// minute; a variable so a test can shorten it.
+var startTimeout = 90 * time.Second
 
 // process is a running browser: the program, its private profile directory and the address of its protocol endpoint.
 type process struct {
@@ -58,7 +60,10 @@ func launchArgs(profile, origin string, noSandbox bool) []string {
 func launch(ctx context.Context, bin string) (p *process, noSandbox bool, err error) {
 	noSandbox = runtime.GOOS == "linux" && os.Geteuid() == 0 // Chrome refuses to run as root with its sandbox
 	p, err = launchOnce(ctx, bin, noSandbox)
-	if err != nil && !noSandbox && runtime.GOOS == "linux" && strings.Contains(err.Error(), "sandbox") {
+	// Only a browser that exited at its start is judged by what it printed: a hung one's output is quoted in its error too,
+	// and a word in it must not turn the sandbox off.
+	var exited *exitedEarly
+	if err != nil && !noSandbox && runtime.GOOS == "linux" && errors.As(err, &exited) && strings.Contains(exited.out, "sandbox") {
 		noSandbox = true
 		p, err = launchOnce(ctx, bin, true)
 	}
@@ -103,15 +108,29 @@ func launchOnce(ctx context.Context, bin string, noSandbox bool) (*process, erro
 		case <-p.exited:
 			out := strings.TrimSpace(errBuf.String())
 			p.stop()
-			return nil, fmt.Errorf("the browser %s exited before it was ready: %s", bin, clip(lastLines(out, 4), 600))
+			return nil, &exitedEarly{bin: bin, out: out}
 		case <-deadline.C:
+			out := strings.TrimSpace(errBuf.String())
 			p.stop()
-			return nil, fmt.Errorf("the browser %s was not ready after %s", bin, startTimeout)
+			if out == "" {
+				return nil, fmt.Errorf("the browser %s was not ready after %s and printed nothing", bin, startTimeout)
+			}
+			return nil, fmt.Errorf("the browser %s was not ready after %s: %s", bin, startTimeout, clip(lastLines(out, 4), 600))
 		case <-ctx.Done():
 			p.stop()
 			return nil, ctx.Err()
 		}
 	}
+}
+
+// exitedEarly is a browser that exited before it was ready, with what it printed.
+type exitedEarly struct {
+	bin, out string
+}
+
+// Error names the browser and quotes the last lines it printed.
+func (e *exitedEarly) Error() string {
+	return fmt.Sprintf("the browser %s exited before it was ready: %s", e.bin, clip(lastLines(e.out, 4), 600))
 }
 
 // readPortFile reads the DevToolsActivePort file the browser writes into its profile: the port, then the path of the

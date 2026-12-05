@@ -92,7 +92,8 @@ namespaces), the browser runs without it and the start notice says so.
 
 | What | Bound |
 |---|---|
-| Starting the browser (until its protocol answers) | 30 seconds |
+| Starting the browser (until it writes its debugging port) | 90 seconds; a browser that is not ready by then is stopped, and the error quotes the last lines it printed |
+| Its protocol answering, once the port is written | another 90 seconds; the error then says the protocol did not answer |
 | A protocol call | 20 seconds; a page that hangs its renderer leaves the call unanswered, and the agent gets an error that says to reload the page |
 | A script the tool runs in the page | 10 seconds, then the page's script is stopped; a page whose own script keeps it busy is stopped the same way, after 2 seconds, before an `open`, `back`, `forward` or `reload` |
 | A page load | 15 seconds, then reported as still loading; a server that sends no answer at all in that time fails the open, and the tab stops loading it |
