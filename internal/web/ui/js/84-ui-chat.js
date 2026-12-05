@@ -294,7 +294,7 @@
     const nBar = $('#noticeBar'), NT = { pos: 0, m: null, sid: null, list: [], sig: '' };
     function syncNotices(S, m, force) {
       if (!nBar) return; const list = m.chan.main || [];
-      if (force || NT.m !== m || NT.sid !== S.id || list.length < NT.pos) { NT.m = m; NT.sid = S.id; NT.pos = 0; NT.list = []; }
+      if (force || NT.m !== m || NT.sid !== S.id || list.length < NT.pos) { NT.m = m; NT.sid = S.id; NT.pos = 0; NT.list = []; NT.sig = ''; }   /* a rebuilt list (a seek, a folded channel) can hold as many lines as before and still differ */
       while (NT.pos < list.length) { const e = list[NT.pos++]; if (isNotice(e) && !NT.list.some(x => x.text === e.text && x.glyph === e.glyph)) NT.list.push(e); }   /* each start of a resumed or rewound session says its lines again: each one once */
       const open = !!S.ui.noticesOpen, warn = NT.list.filter(e => e.glyph === '⚠').length, sig = S.id + '|' + NT.list.length + '|' + open; if (NT.sig === sig) return; NT.sig = sig;
       /* only a warning earns the line: start-up lines alone (the model and mode the top bar shows) would take room above the message box for nothing to do */
