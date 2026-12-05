@@ -307,11 +307,12 @@
     const nBar = $('#noticeBar'), NT = { pos: 0, m: null, sid: null, list: [], sig: '' };
     function syncNotices(S, m, force) {
       if (!nBar) return; const list = m.chan.main || [];
-      if (force || NT.m !== m || NT.sid !== S.id || list.length < NT.pos) { NT.m = m; NT.sid = S.id; NT.pos = 0; NT.list = []; }
+      if (force || NT.m !== m || NT.sid !== S.id || list.length < NT.pos) { NT.m = m; NT.sid = S.id; NT.pos = 0; NT.list = []; NT.sig = ''; }   /* a rebuilt list (a seek, a folded channel) can hold as many lines as before and still differ */
       while (NT.pos < list.length) { const e = list[NT.pos++]; if (isNotice(e) && !NT.list.some(x => x.text === e.text && x.glyph === e.glyph)) NT.list.push(e); }   /* each start of a resumed or rewound session says its lines again: each one once */
       const open = !!S.ui.noticesOpen, warn = NT.list.filter(e => e.glyph === '⚠').length, sig = S.id + '|' + NT.list.length + '|' + open; if (NT.sig === sig) return; NT.sig = sig;
-      nBar.hidden = !NT.list.length; if (!NT.list.length) { nBar.innerHTML = ''; return; }
-      const sum = warn ? warn + ' warning' + (warn === 1 ? '' : 's') + ' from loading the configuration' : 'start-up messages, nothing to fix';
+      /* only a warning earns the line: start-up lines alone (the model and mode the top bar shows) would take room above the message box for nothing to do */
+      nBar.hidden = !warn; if (!warn) { nBar.innerHTML = ''; return; }
+      const sum = warn + ' warning' + (warn === 1 ? '' : 's') + ' from loading the configuration';
       nBar.classList.toggle('warn', !!warn);
       nBar.innerHTML = '<button type="button" class="nb-tog" data-ntog aria-expanded="' + open + '" aria-controls="noticeList" title="' + (open ? 'Hide' : 'Show') + ' what Sleipnir said while it started this session"><span class="nb-g" aria-hidden="true">' + (warn ? '⚠' : 'ⓘ') + '</span><span class="nb-t">Notices</span><span class="nb-s">' + esc(sum) + '</span><span class="nb-c" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' +
         (open ? '<ul class="nb-list" id="noticeList">' + NT.list.map(e => '<li class="' + (e.glyph === '⚠' ? 'warm' : '') + '"><span class="lg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + '</span></li>').join('') + '</ul>' : '');
