@@ -198,8 +198,8 @@ something, what it and every agent below it cost together (`$0.0038 · $0.02 wit
 the child in a pane of its own, in place of the conversation and its message box: its head, the way back up through its parents
 (`Main agent › cat › tests`, each a link), what its parent told it (its task and its role), its own transcript (its words and its tool
 calls, the steps folded as in the conversation), kept to its end while it runs, its children's cards (where it started them; a click
-opens a child's own pane), its report or its error, how its worktree was merged into its parent's directory (the files, or the
-conflicts left to resolve, which open in Changes) and where it works. The pane has nothing to type into; a question a child asks is
+opens a child's own pane), its report or its error, how its worktree was merged into its parent's directory (the files merged,
+each of which opens in Changes, or the conflicts left to resolve) and where it works. The pane has nothing to type into; a question a child asks is
 still answered under it. `Conversation` (or `Esc`) goes back to the conversation where it was left.
 
 Four or more children side by side that are simply at work or queued are one row (`12 working · 3 queued`) that opens, in the

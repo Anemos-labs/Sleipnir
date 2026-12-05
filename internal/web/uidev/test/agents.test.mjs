@@ -107,6 +107,28 @@ test('a card opens its child in a pane of its own: the task, its transcript, its
   assert.deepEqual(L.errors, []);
 });
 
+test('the pane keeps the focus on its path when its child changes; the conversation\'s ways in leave the pane', async () => {
+  const L = await page(), S = L.SL.sessions.active, P = L.$('#agentPane');
+  L.SL.agents.open('tests'); await L.step(1);
+  const link = P.querySelector('[data-ap-go="cat"]');
+  await send(L, 'agent', { id: 'tests', s: 'idle', turns: 1, report: 'tables pass' }); await L.step(1);
+  assert.match(txt(P.querySelector('.ap-head')), /Done/);
+  assert.equal(P.querySelector('[data-ap-go="cat"]'), link, 'the path\'s links are the same elements: a status change keeps the focus on one');
+  // Show where it started: the conversation comes back with the card
+  L.SL.agents.reveal('cat'); await L.step(1);
+  assert.equal(S.ui.focus, '', 'the pane gave way'); assert.equal(P.hidden, true);
+  // the message box: a way to write to the main agent leaves the pane
+  L.SL.agents.open('cat'); await L.step(1); assert.equal(P.hidden, false);
+  L.SL.ui.messageManager('About cat: '); await L.step(1);
+  assert.equal(P.hidden, true, 'writing to the main agent shows the message box'); assert.equal(L.$('#input').value, 'About cat: ');
+  // the main agent's row of the Agents tab, from another page, is the conversation
+  L.SL.agents.open('cat'); await L.step(1);
+  L.SL.views.show('plugins'); await L.step(0.5); L.SL.ui.panel.show('agents'); await L.step(0.5);
+  L.doc.querySelectorAll('#panelBody .at-row')[0].click(); await L.step(0.5);
+  assert.equal(L.SL.views.current.name, 'chat', 'back to the conversation'); assert.equal(P.hidden, true);
+  assert.deepEqual(L.errors, []);
+});
+
 test('the pane follows its child: a new line of its transcript and its state as they come', async () => {
   const L = await page(), P = L.$('#agentPane');
   card(L, 'cat').querySelector('.ac-h').click(); await L.step(1);

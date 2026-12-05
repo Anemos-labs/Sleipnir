@@ -174,6 +174,7 @@
   function reveal(id) {
     const S = SL.sessions.active, m = S && S.m; if (!m || !m.ag[id] || id === 'main') return false;
     S.ui.open = S.ui.open || {}; for (let p = m.ag[id].parent; p && p !== 'main' && m.ag[p]; p = m.ag[p].parent) S.ui.open[p] = true;
+    if (S.ui.focus) { S.ui.focus = ''; paneSync(S, m, true); }   /* the card is in the conversation, which a child's pane hides */
     if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat');
     if (ui.chat) ui.chat.sync(false); update(S, m);
     const el = $('#talk .acard[data-agent="' + CSS.escape(id) + '"]');
@@ -190,7 +191,7 @@
   /** The child the chat column shows in place of the conversation (S.ui.focus, per session): its head, the way back up through its
    *  parents, then what a card's body shows (the task, its transcript, its children's cards, how it ended), the transcript kept to its
    *  end while it runs. Nothing in it takes typing: the message box is the main agent's and waits under the conversation. */
-  const PANE = { id: '', sid: '', m: null, rec: null, hsig: '' };
+  const PANE = { id: '', sid: '', m: null, rec: null, hsig: '', psig: '' };
   const paneEl = () => $('#agentPane');
   /** The ancestors of id, the main agent first. */
   const ancestors = (m, id) => { const out = []; for (let p = m.ag[id] && m.ag[id].parent, n = 0; p && m.ag[p] && n < 40; p = m.ag[p].parent, n++) out.unshift(p); return out; };
@@ -206,7 +207,10 @@
   }
   /** Back to the conversation, where it was left. */
   function close(S) {
-    S = S || SL.sessions.active; if (!S || !S.ui.focus) return false;
+    S = S || SL.sessions.active; if (!S) return false;
+    if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat');
+    if (ui.panel && ui.panel.phone && ui.panel.phone() && ui.panel.open) ui.panel.close();
+    if (!S.ui.focus) return false;
     S.ui.focus = ''; paneSync(S, S.m, true); SL.loop.dirty = true;
     const t = $('#talk'); if (t) t.focus({ preventScroll: true });
     return true;
@@ -216,7 +220,7 @@
     const el = paneEl(), chat = $('#chat'); if (!el || !chat) return;
     const id = S && m && S.ui.focus && m.ag[S.ui.focus] ? S.ui.focus : '';
     if (!id) {
-      if (force || !el.hidden) { el.hidden = true; el.innerHTML = ''; chat.classList.remove('focus'); Object.assign(PANE, { id: '', sid: '', m: null, rec: null, hsig: '' }); }
+      if (force || !el.hidden) { el.hidden = true; el.innerHTML = ''; chat.classList.remove('focus'); Object.assign(PANE, { id: '', sid: '', m: null, rec: null, hsig: '', psig: '' }); }
       return;
     }
     const A = m.ag[id], life = M().lifeOf(A, m);
@@ -225,16 +229,18 @@
         '<div class="ap-head" data-life="' + life + '" style="--ac:' + agCol(id) + '"></div><div class="ap-line"></div><div class="ap-body" tabindex="0"></div>' +
         '<p class="ap-note">You follow this agent; you write to the main agent. <button type="button" class="lnk" data-ap-back>Back to the conversation</button></p>';
       el.hidden = false; chat.classList.add('focus');
-      Object.assign(PANE, { id, sid: S.id, m, hsig: '', rec: { id, el, pane: true, body: $('.ap-body', el), log: null, sig: '', bsig: '', placed: new Set() } });
+      Object.assign(PANE, { id, sid: S.id, m, hsig: '', psig: '', rec: { id, el, pane: true, body: $('.ap-body', el), log: null, sig: '', bsig: '', placed: new Set() } });
       el.setAttribute('aria-label', label(m, id) + ', a child agent');
     }
     const kids = M().children(m, id).length, cost = spend(m, id), name = label(m, id), line = life === 'running' || life === 'waiting' ? lastLine(m, A, life) : '';
     const path = ancestors(m, id).map(p => '<button type="button" class="ap-crumb" data-ap-go="' + esc(p) + '">' + esc(p === 'main' ? 'Main agent' : label(m, p)) + '</button><span class="ap-sep" aria-hidden="true">›</span>').join('') + '<span class="ap-crumb cur" aria-current="page">' + esc(name) + '</span>';
-    const hsig = life + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model + '|' + path + '|' + line;
+    const hsig = life + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model + '|' + line;
     if (PANE.hsig !== hsig) {
       PANE.hsig = hsig; const h = $('.ap-head', el); h.dataset.life = life; h.innerHTML = headHtml(A, life, name, kids, cost);
-      $('.ap-path', el).innerHTML = path; const l = $('.ap-line', el); l.textContent = clip1(line, 300); l.hidden = !line;
+      const l = $('.ap-line', el); l.textContent = clip1(line, 300); l.hidden = !line;
     }
+    /* the path only when it changed: a status change must not take the focus from one of its links */
+    if (PANE.psig !== path) { PANE.psig = path; $('.ap-path', el).innerHTML = path; }
     body(S, m, PANE.rec, A, life);
   }
   /** The pane's clicks and keys: back, a parent of the path, a child's card (its own pane), the files of a merge, the transcript's rows. */
