@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Two processes that share a work directory (a benchmark running several models at once) may build the same snapshot at
@@ -27,12 +29,15 @@ func TestTwoManagersBuildingTheSameSnapshotDoNotKillEachOthersSetup(t *testing.T
 		newManager(t, func(o *WorkspaceOptions) { o.Root = root }),
 	}
 	errs := make([]error, len(managers))
+	took := make([]time.Duration, len(managers))
 	var wg sync.WaitGroup
 	for i, m := range managers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			start := time.Now()
 			w, err := m.Prepare(ctxT(t), task, fmt.Sprintf("s%d", i))
+			took[i] = time.Since(start)
 			if err == nil {
 				defer func() { _ = w.Cleanup() }()
 			}
@@ -46,6 +51,20 @@ func TestTwoManagersBuildingTheSameSnapshotDoNotKillEachOthersSetup(t *testing.T
 		}
 	}
 	if _, err := os.Stat(filepath.Join(state, "second-survived")); err != nil {
-		t.Errorf("the slower setup was killed before it finished: %v", err)
+		// What ran, for a failure that has not been reproduced: each Prepare's time, the barrier's files and every setup log
+		// the shared root holds.
+		var names []string
+		if ents, derr := os.ReadDir(state); derr == nil {
+			for _, e := range ents {
+				names = append(names, e.Name())
+			}
+		}
+		logs, _ := filepath.Glob(filepath.Join(root, "snaps", "*", "setup.log"))
+		var b strings.Builder
+		for _, l := range logs {
+			raw, _ := os.ReadFile(l)
+			fmt.Fprintf(&b, "\n%s:\n%s", l, raw)
+		}
+		t.Errorf("the slower setup was killed before it finished: %v\nPrepare took %v; state holds %v; setup logs:%s", err, took, names, b.String())
 	}
 }
