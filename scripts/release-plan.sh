@@ -27,6 +27,10 @@
 #      (fix, perf, refactor, subjects that are not conventional commits) = patch. Squash merges carry the pull request title
 #      as the subject: type(scope)!: subject (#123). A footer is not read in a build(deps) commit: Dependabot pastes the
 #      dependency's own release notes into its bodies (write build(deps)!: to declare a dependency update breaking).
+#   4a. A "Release-As: X.Y.Z" footer line (or vX.Y.Z) in a commit since previous asks for that version: the highest one
+#      named is used when it is above both previous and the version rule 4 computed, and the release then happens even
+#      when rule 3 found nothing user-facing. A lower or malformed one is ignored and said so on stderr. This is how a
+#      major version (1.0.0 above all) is chosen: the rules above never leave 0.x on their own.
 #   5. The tag already exists on a commit that is not in this history: release=false.
 #   6. AUTO_RELEASE is not exactly "true": release=false. Nothing publishes itself until the owner sets that variable.
 #   7. No LICENSE, LICENSE.md or LICENSE.txt in the commit's root: release=false, "no LICENSE file: choose one before the
@@ -134,7 +138,36 @@ n_user=$(printf '%s\n' "$files" | awk '
   END { print n + 0 }')
 note "since $since: $ncommits commits; $n_break breaking subjects, $footer breaking footer, $n_feat feat, $n_fix fix/perf/revert, $n_conv other conventional, $n_other not conventional; $n_user user-facing files"
 
-if [ "$n_user" -eq 0 ] && [ $((n_feat + n_fix + breaking)) -eq 0 ]; then
+# 4a. Release-As footers since previous: the highest well-formed version named.
+release_as=$(git log --no-merges --format='%x1e%B' "$range" | awk -v RS='\036' '
+  {
+    n = split($0, l, "\n")
+    for (i = 2; i <= n; i++) {
+      line = l[i]; sub(/\r$/, "", line)
+      if (line ~ /^Release-As: v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/) { v = line; sub(/^Release-As: v?/, "", v); print v }
+      else if (line ~ /^Release-As:/) bad++
+    }
+  }
+  END { if (bad) printf "malformed %d\n", bad }' | {
+    best=""
+    while IFS= read -r v; do
+      case $v in malformed*) printf 'release-plan: ignored %s Release-As line(s) that do not name X.Y.Z\n' "${v#malformed }" >&2; continue ;; esac
+      if [ -z "$best" ] || [ "$(printf '%s\n%s\n' "$best" "$v" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$v" ]; then best=$v; fi
+    done
+    printf '%s' "$best"
+  })
+
+# above returns 0 when version $1 is strictly above $2 (both X.Y.Z; an empty $2 is below everything).
+above() {
+  [ -z "$2" ] && return 0
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)" = "$1" ]
+}
+if [ -n "$release_as" ] && ! above "$release_as" "${previous#v}"; then
+  note "Release-As $release_as is not above $previous: ignored"
+  release_as=""
+fi
+
+if [ -z "$release_as" ] && [ "$n_user" -eq 0 ] && [ $((n_feat + n_fix + breaking)) -eq 0 ]; then
   emit false "" "" "$previous" "docs/tests/CI only since $since: nothing user-facing changed"
   exit 0
 fi
@@ -161,8 +194,18 @@ else
     *) next="$major.$minor.$((patch + 1))" ;;
   esac
 fi
+if [ -n "$release_as" ]; then
+  if above "$release_as" "$next"; then
+    bump=release-as
+    next=$release_as
+  elif [ "$release_as" != "$next" ]; then
+    note "Release-As $release_as is not above v$next: ignored"
+  fi
+fi
 tag=v$next
-if [ "$bump" = first ]; then
+if [ "$bump" = release-as ]; then
+  why="Release-As $next since ${previous:-the first commit} ($ncommits commits, $n_user user-facing files)"
+elif [ "$bump" = first ]; then
   why="first release"
 else
   why="$bump bump since $previous ($ncommits commits, $n_user user-facing files)"
