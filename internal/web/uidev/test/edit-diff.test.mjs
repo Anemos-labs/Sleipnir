@@ -68,12 +68,13 @@ test('the change of an edit with several edits, of a patch and of a write', asyn
 });
 
 test('a write too large for the call\'s shown arguments says so, with the whole file a click away', async () => {
-  const big = '{\n  "path": "big.json",\n  "content": "' + 'x'.repeat(260 << 10);   /* cut by the server: not JSON any more */
+  /* cut by the server, which says so: not JSON any more, and multibyte, fewer characters than the limit is in bytes */
+  const big = '{\n  "path": "big.json",\n  "content": "' + 'ж'.repeat(120000);
   const events = [
     { seq: 1, t: 1, k: 'say', who: 'you', text: 'write it' },
     { seq: 2, t: 2, k: 'tool', id: 'main', name: 'Write', arg: 'big.json', out: 'Created', ok: true, file: 'big.json', add: 1, tid: 'w1' },
   ];
-  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? snapshot(events) : p === '/api/sessions/a/tools/main/w1' ? { agent: 'main', tid: 'w1', tool: 'write', name: 'Write', input: big } : undefined });
+  const L = await boot({ route: (m, p) => p === '/api/sessions/a/snapshot' ? snapshot(events) : p === '/api/sessions/a/tools/main/w1' ? { agent: 'main', tid: 'w1', tool: 'write', name: 'Write', input: big, inputCut: true } : undefined });
   await L.step(3);
   const row = L.$('#talk .msg.tool[data-file="big.json"]');
   row.querySelector('[data-tdiff]').click(); await L.settle(); L.advance(100); await L.settle();

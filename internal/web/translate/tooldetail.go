@@ -117,7 +117,7 @@ func ToolDetail(ctx context.Context, path string, blobs events.Blobs, root, agen
 	in := decodeInput(raw)
 	d.Name = displayName(d.Tool)
 	d.Arg, _ = headTail(argOf(root, d.Tool, &in, ""), DetailMaxInput)
-	d.Input = indentInput(raw)
+	d.Input, d.InputCut = indentInput(raw)
 	if ref != "" && blobs != nil && events.ValidHash(ref) {
 		if b, err := blobs.GetMax(ref, detailMaxBlob); err == nil {
 			out, hasR, d.Full = string(b), true, true
@@ -128,18 +128,19 @@ func ToolDetail(ctx context.Context, path string, blobs events.Blobs, root, agen
 	return d, nil
 }
 
-// indentInput is a call's arguments as indented JSON, at most DetailMaxInput bytes; arguments that are not JSON are shown as they are.
-func indentInput(raw json.RawMessage) string {
+// indentInput is a call's arguments as indented JSON, at most DetailMaxInput bytes, and whether they were cut to fit; arguments that
+// are not JSON are shown as they are.
+func indentInput(raw json.RawMessage) (string, bool) {
 	if len(raw) == 0 {
-		return ""
+		return "", false
 	}
 	var b bytes.Buffer
 	if len(raw) > DetailMaxInput || json.Indent(&b, raw, "", "  ") != nil {
 		b.Reset()
 		b.Write(raw)
 	}
-	s, _ := headTail(strings.ToValidUTF8(b.String(), "�"), DetailMaxInput)
-	return s
+	s, cut := headTail(strings.ToValidUTF8(b.String(), "�"), DetailMaxInput)
+	return s, cut > 0
 }
 
 // headTail keeps s whole when it fits in max bytes, else its first quarter and its last three quarters with a line between

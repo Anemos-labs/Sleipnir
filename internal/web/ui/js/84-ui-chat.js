@@ -122,8 +122,6 @@
     return null;
   }
   const DIFF_MAX = 600;
-  /** How much of a call's arguments the server shows (translate.DetailMaxInput, less its marks): arguments this long were cut. */
-  const INPUT_SHOWN = 250 << 10;
   /** The markup of a change under its row: its file (which opens whole in Changes) and its lines. */
   function changeHtml(file, ch) {
     const rows = ch.rows.slice(0, DIFF_MAX), more = ch.rows.length - rows.length, cls = { '+': 'add', '-': 'del', '@': 'hunk', ' ': '' };
@@ -140,8 +138,8 @@
     SL.api.get(SL.api.tab(S.id) + '/tools/' + SL.api.seg(row.dataset.ag) + '/' + SL.api.seg(row.dataset.tid), { timeout: 60000 }).then(r => {
       if (!box.isConnected) return;
       const ch = r.ok ? changeOf(r.data || {}) : null;
-      /* the server shows at most 256 KB of a call's arguments: a larger write or patch is cut and cannot be read here */
-      const cut = r.ok && !ch && String((r.data && r.data.input) || '').length >= INPUT_SHOWN;
+      /* the server shows at most 256 KB of a call's arguments and says when it cut them (inputCut): a larger write or patch cannot be read here */
+      const cut = r.ok && !ch && !!(r.data && r.data.inputCut);
       box.innerHTML = ch ? changeHtml(row.dataset.file, ch) : '<p class="stubnote">' + esc(cut ? 'this change is too large to show here' : r.ok ? 'this call’s arguments do not say what it changed' : (r.message || 'the call could not be read')) + (r.ok ? ': <button class="lnk" type="button" data-tdiff-file="' + esc(row.dataset.file) + '">open the whole file</button>' : '') + '</p>';
     });
   }
