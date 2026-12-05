@@ -236,7 +236,7 @@ A person's message that started a turn is a `say` with `who: "you"` and `point`,
 `continues` is the session it goes on from, so that a total over several sessions counts what a fork of that session carried once. The main agent's prose is the conversation: `say` with `who: "main"`, continued by `more`. A child's prose is a `stream` whose `id`
 names the child, continued by `more` with its `mid`: a page shows it in the child's card, as the child's own transcript. A tool call
 of any agent is a `tool` row whose `id` names it (the main agent's `agent` tool calls are rows named `Agent`, with the action and the
-child as `arg`; a call that returned pictures, a read image or a browser screenshot, names them in `images` by their blob, served by
+child as `arg`; a call that returned pictures, a read image or a browser screenshot, names the first eight in `images` by their blob, served by
 `GET /api/sessions/{id}/images/{ref}`, or for a replayed or followed session by `GET /api/recorded/{sid}/images/{ref}`), and a file being written is a `stream` with `code` whatever agent writes it. A child's start, end and merge are also
 `sys` rows of the main agent's channel (below).
 
