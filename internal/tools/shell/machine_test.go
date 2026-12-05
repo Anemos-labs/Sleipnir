@@ -5,6 +5,7 @@ package shell
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -147,5 +148,33 @@ func TestCommandsRunUnderTheHardMemoryCeiling(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(log); strings.Count(string(b), "x") != 2 {
 		t.Errorf("the prefix ran %d times for 2 commands", strings.Count(string(b), "x"))
+	}
+}
+
+// The hard ceiling as the system holds it (Linux with a systemd user manager; run with SLEIPNIR_TEST_SYSTEMD=1, which changes the
+// person's sleipnir-agents.slice for the test and lifts it after): on a 4 GiB machine one command may hold 1.5 GiB, and one that takes
+// 2 GiB is killed by the kernel, with the note, while the machine keeps its memory.
+func TestTheSystemHoldsTheHardMemoryCeiling(t *testing.T) {
+	if runtime.GOOS != "linux" || os.Getenv("SLEIPNIR_TEST_SYSTEMD") != "1" {
+		t.Skip("set SLEIPNIR_TEST_SYSTEMD=1 on a Linux desktop to try the systemd user slice")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3 to take memory with")
+	}
+	b := machine.Fixed(machine.Settings{MemoryReserveMB: 1024}, "", 4, 4<<30, nil)
+	if b.MemoryPrefix() == nil {
+		t.Fatal("no hard ceiling: is a systemd user manager running?")
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("systemctl", "--user", "set-property", "--runtime", "sleipnir-agents.slice", "MemoryMax=infinity").Run()
+	})
+	h := newHarness(t, Options{Machine: b})
+	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "python3 -c 'b = bytearray(2 << 30); print(len(b))'"})
+	if strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, "1.5 GB") {
+		t.Fatalf("a command over its limit: %q", res.Text)
+	}
+	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "cat /proc/self/cgroup"})
+	if !strings.Contains(res.Text, "sleipnir-agents.slice") {
+		t.Errorf("the command did not run in the slice: %q", res.Text)
 	}
 }

@@ -34,11 +34,11 @@ var limitSetUp = platformLimit
 // MemoryPrefix is what goes before a command's program so that it runs inside the hard memory ceiling of the agents' commands, or nil
 // where there is none (no limit chosen, an unknown machine size, a system that cannot hold one). It is found once per Budget.
 func (b *Budget) MemoryPrefix() []string {
-	if b == nil || !b.hard || b.memory <= 0 {
+	if b == nil || !b.hard || b.host <= 0 {
 		return nil
 	}
 	b.lim.once.Do(func() {
-		ceiling := b.memory - max(b.reserve, 1<<30)
+		ceiling := b.host - max(reserveOf(b.set, b.host), 1<<30)
 		if ceiling < 1<<30 {
 			return // a machine too small to give the agents a ceiling of their own: the guard decides
 		}

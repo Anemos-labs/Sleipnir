@@ -72,6 +72,8 @@ type Budget struct {
 	memWait time.Duration
 
 	hard bool     // a hard memory ceiling is wanted (MemoryPrefix)
+	host int64    // bytes of memory of the whole machine, which the hard ceiling is sized on (New; Fixed: memory)
+	set  Settings // the person's choices, for the reserve of the hard ceiling
 	lim  memLimit // the ceiling, found the first time a command starts
 
 	mu   sync.Mutex
@@ -92,7 +94,11 @@ func New(s Settings, dir string) *Budget {
 	}
 	total := cpuCount()
 	memory, _ := totalMemory()
-	return newBudget(s, dir, total, memory, availableMemory)
+	b := newBudget(s, dir, total, memory, availableMemory)
+	if host, ok := hostMemory(); ok {
+		b.host = host // the hard ceiling is sized on the machine, not on the cgroup this process may run in
+	}
+	return b
 }
 
 // Fixed returns the budget for a machine the caller describes instead of the one detected: cores, memory bytes (0: unknown)
@@ -123,22 +129,27 @@ func newBudget(s Settings, dir string, total int, memory int64, avail func() (in
 		slots = cpus / 4
 	}
 	slots = max(1, min(slots, cpus))
-	var reserve int64
-	if memory > 0 {
-		if s.MemoryReserveMB > 0 {
-			reserve = int64(s.MemoryReserveMB) << 20
-		} else {
-			reserve = min(max(memory*15/100, 1<<30), 8<<30)
-		}
-		reserve = min(reserve, memory/2) // a reserve larger than half the machine would stop every heavy command
-	}
+	reserve := reserveOf(s, memory)
 	return &Budget{
 		cpus: cpus, total: total, slots: slots, jobs: max(1, cpus/slots),
 		reserve: reserve, memory: memory,
-		low: s.Priority != "normal", dir: dir, hard: !s.NoMemoryLimit,
+		low: s.Priority != "normal", dir: dir, hard: !s.NoMemoryLimit, host: memory, set: s,
 		avail: avail, poll: 500 * time.Millisecond, memWait: 2 * time.Minute,
 		held: map[int]holder{},
 	}
+}
+
+// reserveOf is the memory kept free for the rest of a machine of memory bytes (0: unknown, none): memory_reserve_mb, else 15% of
+// it between 1 and 8 GiB, never more than half of it (a larger reserve would stop every heavy command).
+func reserveOf(s Settings, memory int64) int64 {
+	if memory <= 0 {
+		return 0
+	}
+	reserve := min(max(memory*15/100, 1<<30), 8<<30)
+	if s.MemoryReserveMB > 0 {
+		reserve = int64(s.MemoryReserveMB) << 20
+	}
+	return min(reserve, memory/2)
 }
 
 // cpuCount is the number of cores the harness may use: the CPUs it is allowed to run on, within the CPU limit of its cgroup

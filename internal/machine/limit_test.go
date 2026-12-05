@@ -62,3 +62,18 @@ func TestNoHardMemoryCeilingWhereThereCanBeNone(t *testing.T) {
 		t.Errorf("a system without a ceiling: prefix %q note %q", p, b.MemoryKilledNote())
 	}
 }
+
+// The ceiling is sized on the whole machine, not on the cgroup the process that sets it runs in: every Sleipnir process gives the
+// shared slice the same size, and one run under a small limit (a test, a container) does not shrink every other's.
+func TestTheHardCeilingIsSizedOnTheMachine(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	b := Fixed(Settings{}, t.TempDir(), 8, 6<<30, nil) // the process's own view: a 6 GiB cgroup
+	b.host = 64 << 30                                  // the machine: 64 GiB
+	b.MemoryPrefix()
+	if asked[0] != 56<<30 {
+		t.Errorf("ceiling %d GiB, want 56 (64 less an 8 GiB reserve), not one sized on the 6 GiB cgroup", asked[0]>>30)
+	}
+	if b.Reserve() != 1<<30 {
+		t.Errorf("the guard's reserve is still the cgroup's (%d), want 1 GiB", b.Reserve())
+	}
+}

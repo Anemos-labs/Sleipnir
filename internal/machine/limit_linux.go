@@ -30,6 +30,8 @@ func platformLimit(ceiling, perCmd int64) ([]string, error) {
 	if out, err := set.CombinedOutput(); err != nil {
 		return nil, fmt.Errorf("the systemd user manager did not take the ceiling: %v %s", err, out)
 	}
+	// OOMPolicy=continue: the kernel kills the process over the limit and the rest of the command goes on, as after any out-of-memory
+	// kill; systemd's default would stop the whole scope, the shell that ran the command included.
 	return []string{run, "--user", "--scope", "--quiet", "--collect", "--slice=" + limitSlice,
-		"-p", "MemoryMax=" + strconv.FormatInt(perCmd, 10), "-p", "MemorySwapMax=0", "--"}, nil
+		"-p", "MemoryMax=" + strconv.FormatInt(perCmd, 10), "-p", "MemorySwapMax=0", "-p", "OOMPolicy=continue", "--"}, nil
 }

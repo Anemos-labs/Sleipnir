@@ -5,6 +5,9 @@ package machine
 // totalMemory is not read on this platform: memory is not watched.
 func totalMemory() (int64, bool) { return 0, false }
 
+// hostMemory is not read on this platform.
+func hostMemory() (int64, bool) { return 0, false }
+
 // availableMemory is not read on this platform.
 func availableMemory() (int64, bool) { return 0, false }
 
