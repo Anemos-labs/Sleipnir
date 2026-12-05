@@ -237,7 +237,7 @@ A person's message that started a turn is a `say` with `who: "you"` and `point`,
 names the child, continued by `more` with its `mid`: a page shows it in the child's card, as the child's own transcript. A tool call
 of any agent is a `tool` row whose `id` names it (the main agent's `agent` tool calls are rows named `Agent`, with the action and the
 child as `arg`; a call that returned pictures, a read image or a browser screenshot, names them in `images` by their blob, served by
-`GET /api/sessions/{id}/images/{ref}`), and a file being written is a `stream` with `code` whatever agent writes it. A child's start, end and merge are also
+`GET /api/sessions/{id}/images/{ref}`, or for a replayed or followed session by `GET /api/recorded/{sid}/images/{ref}`), and a file being written is a `stream` with `code` whatever agent writes it. A child's start, end and merge are also
 `sys` rows of the main agent's channel (below).
 
 Kinds and fields that the server adds to the base vocabulary are in `internal/web/translate/events.go`: the kind `tally`, and extra
@@ -516,6 +516,7 @@ reached; `version` is the page's format (2: cards on every page).
 | `POST` | `/api/recorded/prune` | `wire.PruneRequest`: the plan of `sleipnir sessions prune`, or with `apply` its deletion; `olderThan` and `keep` left out are the CLI's `30d` and `20`. Sessions open in a tab (one that restarts included) or locked by a process are kept | `prune:<d16>` for `apply` |
 | `POST` | `/api/recorded/delete` | `wire.DeleteRecordedRequest`: deletes the named sessions (1,000 at most), with prune's safety; `409 hosted` or `409 locked` for one in use | `delete:<d16>` |
 | `GET` | `/api/recorded/{sid}/events` | `?from=&limit=`: a recorded session's history as events, a page at a time; `next` is where the next page starts | - |
+| `GET` | `/api/recorded/{sid}/images/{ref}` | a picture of a recorded session's blob store (attached to a message or returned by a tool), for a replayed or followed tab; a blob that is not a picture is `404`, and nothing is created for a session without a store | - |
 | `POST` | `/api/recorded/{sid}/watch` | Follows a session another process is writing, read-only, in a tab of its own: `201 {tab}`, or `200` when already followed. The tab carries the `model` and the permission `mode` the session's log says it runs with, and `meta` frames bring their changes | - |
 | `DELETE` | `/api/recorded/{sid}/watch` | Stops following it and removes the tab | - |
 | `GET` | `/api/recorded/watching` | `{tabs}`: the tabs that follow a session | - |

@@ -30,3 +30,19 @@ test('a picture a tool returned is shown under its row, in view, and opens at fu
   assert.match(L.$('.uimg-full').getAttribute('src'), new RegExp(REF));
   assert.deepEqual(L.errors, []);
 });
+
+test('a replayed session\'s pictures come from the recorded session\'s own store', async () => {
+  const SID = '20261205-160000-abcdef';
+  const events = [
+    { seq: 1, t: 1, k: 'say', who: 'you', text: 'look' },
+    { seq: 2, t: 2, k: 'tool', id: 'main', name: 'Read', arg: 'shots/look.png', out: 'Image shots/look.png', ok: true, images: [REF] },
+  ];
+  const L = await boot({ route: (m, p) => p.startsWith('/api/recorded/' + SID + '/events') ? { events, next: null } : undefined });
+  await L.step(1);
+  const r = await L.SL.act.openRecorded(SID).done; assert.equal(r.ok, true);
+  await L.step(3);
+  const img = L.doc.querySelectorAll('#talk .msg.toolimg img')[0];
+  assert.ok(img, 'the picture is shown in the replay');
+  assert.equal(img.getAttribute('src'), '/api/recorded/' + SID + '/images/' + REF, 'served by the recorded route, the replay having no live session');
+  assert.deepEqual(L.errors, []);
+});

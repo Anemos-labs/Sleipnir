@@ -17,17 +17,20 @@
   const pasteChips = t => esc(t).replace(/\[pasted text #\d+ \+\d+ lines\]/g, m => '<span class="pastechip">' + m + '</span>');
   /** An image a person attached, as a message carries it ([[image:REF|name]], agent.ImageToken). */
   const IMG_TOK = /\[\[image:([0-9a-f]{64})(?:\|([^\]\n]{0,200}))?\]\]/g;
+  /** Where a picture of the session's blob store is served: by the live session (GET /api/sessions/{id}/images/{ref}), or, for a
+   *  replayed or followed tab, which has none, from the recorded session's own store (GET /api/recorded/{sid}/images/{ref}). */
+  const imgSrc = (S, ref) => S.recorded && S.sid ? '/api/recorded/' + SL.api.seg(S.sid) + '/images/' + ref : SL.api.tab(S.id) + '/images/' + ref;
   /** The picture of an attached image in the person's row: served by the session (GET /images/{ref}); the name stays as a chip. */
   function imgHtml(S, ref, name) {
     const label = '<span class="pastechip">image' + (name ? ': ' + esc(name) : '') + '</span>';
     if (!S || S.id == null || S.id === '' || S.placeholder || !SL.api) return label;
-    return '<span class="uimg"><img src="' + esc(SL.api.tab(S.id) + '/images/' + ref) + '" alt="' + esc(name || 'attached image') + '" loading="lazy" decoding="async">' + label + '</span>';
+    return '<span class="uimg"><img src="' + esc(imgSrc(S, ref)) + '" alt="' + esc(name || 'attached image') + '" loading="lazy" decoding="async">' + label + '</span>';
   }
   /** The pictures a tool call returned (a read image, a screenshot), served by the session like an attached one; one the session no
    *  longer has is taken out of the page. */
   function toolImgs(S, e) {
     if (!S || S.id == null || S.id === '' || S.placeholder || !SL.api) return '';
-    return '<span class="uimgs timgs">' + e.images.map(ref => '<span class="uimg timg"><img src="' + esc(SL.api.tab(S.id) + '/images/' + ref) + '" alt="' + esc('what ' + (e.name || 'the tool') + ' returned' + (e.arg ? ': ' + e.arg : '')) + '" loading="lazy" decoding="async"></span>').join('') + '</span>';
+    return '<span class="uimgs timgs">' + e.images.map(ref => '<span class="uimg timg"><img src="' + esc(imgSrc(S, ref)) + '" alt="' + esc('what ' + (e.name || 'the tool') + ' returned' + (e.arg ? ': ' + e.arg : '')) + '" loading="lazy" decoding="async"></span>').join('') + '</span>';
   }
   /** A person's text with its paste chips, and its attached images as pictures. */
   const chip = (t, S) => {
