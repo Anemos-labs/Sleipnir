@@ -922,7 +922,6 @@ func (s *Session) buildShared(ctx context.Context) error {
 	}
 	// The machine and the agents' share of it, so that an agent can choose a build, a test run or a model that fits: frozen for the
 	// session; near the end of the layer, as its rounded free disk is what changes most often from one session to the next.
-	s.machine.MemoryPrefix() // the ceiling the commands will run under, set up now so that the text names it
 	segs = append(segs, kv.Segment{Key: "machine", Text: s.machine.Context(machine.Detect(s.opts.Root)), Vol: kv.VolFrozen})
 	// What the session lets its agents delegate: fixed for the session, like the runtime.
 	agents := s.agentPolicy().Context()

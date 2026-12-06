@@ -48,7 +48,7 @@ func Detect(dir string) Facts {
 }
 
 // Context is the text that tells every agent of a session about the machine and the share of it their commands have, in a few
-// lines. It asks the system nothing: the memory ceiling it names is the one set up (MemoryPrefix, which a session runs first), or,
+// lines. It asks the system nothing: the memory ceiling it names is the one set up (MemoryPrefix, which the first command runs), or,
 // before any set-up, the planned one, said as such. Its numbers that change while the machine runs (the free disk) are rounded to one significant figure, so that the text,
 // which is part of the cached prompt, stays the same from one session to the next unless something really changed. b may be nil
 // (resources.unlimited).
@@ -139,7 +139,9 @@ func gpus() []string {
 func run(d time.Duration, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), d)
 	defer cancel()
-	return exec.CommandContext(ctx, name, args...).Output()
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = time.Second // a child the program left holding its output open does not hold the caller past the limit
+	return cmd.Output()
 }
 
 // clean makes a name read from the system one line of at most 80 printable characters.

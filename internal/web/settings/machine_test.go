@@ -2,6 +2,8 @@ package settings
 
 import (
 	"net/http"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,7 +28,11 @@ func TestMachineSettingsAreShownAndSaved(t *testing.T) {
 	if !r.OK || r.Over != "" || r.View.Resources.CPUs != 4 || r.View.Resources.HeavySlots != 2 || r.View.Resources.MemoryLimit != "off" {
 		t.Fatalf("saved = %+v", r)
 	}
-	cpus := min(4, r.View.Facts.Threads) // a machine of fewer cores (a CI runner of 3) gives the commands what it has
+	total := runtime.NumCPU() // the cores the budget sees (machine.cpuCount): fewer under a GOMAXPROCS a runtime set from a CPU limit
+	if os.Getenv("GOMAXPROCS") == "" {
+		total = min(total, runtime.GOMAXPROCS(0))
+	}
+	cpus := min(4, total) // a machine of fewer cores (a CI runner of 3) gives the commands what it has
 	if slots := min(2, cpus); r.View.Share.CPUs != cpus || r.View.Share.Slots != slots || r.View.Share.Jobs != max(1, cpus/slots) ||
 		r.View.Share.Ceiling != 0 || r.View.Sources["resources.cpus"] != r.View.File {
 		t.Errorf("the share after the save: %+v, sources %v", r.View.Share, r.View.Sources)
