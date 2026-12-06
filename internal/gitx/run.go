@@ -399,7 +399,7 @@ func (s *settings) exec(ctx context.Context, c call) (*output, error) {
 	for {
 		out, err := s.execOnce(ctx, c, op)
 		race := s.lockWait > 0 && races < refDirRetries && refDirVanished(err)
-		if !race && s.lockWait > 0 && races < objectRetries && objectWriters[c.args[0]] && objectFileBusy(err) {
+		if !race && s.lockWait > 0 && races < objectRetries && objectWriters[c.args[0]] && (objectFileBusy(err) || c.args[0] == "add" && fileVanished(err)) {
 			race = true
 		}
 		if !race && (err == nil || KindOf(err) != KindLocked || !time.Now().Before(deadline)) {
@@ -485,6 +485,18 @@ func objectFileBusy(err error) bool {
 	}
 	l := strings.ToLower(strings.ReplaceAll(e.Stderr, `\`, "/"))
 	return strings.Contains(l, "unable to write file ") && strings.Contains(l, "objects/") && strings.Contains(l, "permission denied")
+}
+
+// fileVanished reports whether err is git add's "unable to stat '<path>': No such file or directory": a file it listed was gone when it
+// read it (a merge's temporary file renamed into place, a build's scratch file), and the next scan of the work tree does not list it.
+// Only a git that exited with the failure counts.
+func fileVanished(err error) bool {
+	var e *Error
+	if err == nil || !errors.As(err, &e) || e.ExitCode <= 0 {
+		return false
+	}
+	l := strings.ToLower(e.Stderr)
+	return strings.Contains(l, "unable to stat '") && strings.Contains(l, "no such file or directory")
 }
 
 // opName extracts a readable Git operation, including supported subcommands; args must be
