@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -424,9 +425,14 @@ func withinDir(dir string, paths []string) bool {
 	}
 	root := realOrClean(dir)
 	for _, p := range paths {
-		p = strings.TrimPrefix(strings.TrimSpace(p), "file://")
+		p = strings.TrimPrefix(p, "file://")
 		if p == "" {
 			continue
+		}
+		// a path with blanks at its ends, or with a .. in it, is refused rather than interpreted: trimmed or cleaned it could name
+		// another file than the one opened (a sibling "dir ", a link followed by ..)
+		if strings.TrimSpace(p) != p || slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
+			return false
 		}
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(dir, p)

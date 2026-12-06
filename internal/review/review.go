@@ -165,7 +165,7 @@ var risky = []*regexp.Regexp{
 
 // overwrites reports whether command holds a redirection that overwrites a file other than /dev/null: >, >|, 1>, 2>, &>, >&file and
 // the like, with the word that follows it (quotes read as the shell reads them). An append (>>) and a descriptor duplication (2>&1,
-// >&2, >&-: a word of digits alone, or -) write no file.
+// >&2, >&-, 1>&2-: a word of digits alone, with or without a trailing -, or -) write no file.
 func overwrites(command string) bool {
 	for i := 0; i < len(command); i++ {
 		if command[i] != '>' || i > 0 && command[i-1] == '>' {
@@ -187,7 +187,7 @@ func overwrites(command string) bool {
 			j++
 		}
 		target := shellWord(command[j:])
-		if dup && (target == "-" || target != "" && strings.Trim(target, "0123456789") == "") {
+		if dup && (target == "-" || target != "" && strings.Trim(strings.TrimSuffix(target, "-"), "0123456789") == "") {
 			continue // a descriptor duplication
 		}
 		if target != "" && target != "/dev/null" {

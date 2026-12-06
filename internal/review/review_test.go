@@ -28,7 +28,7 @@ func TestRiskyTakesWhatCanDestroyAndLeavesWhatReads(t *testing.T) {
 	for _, c := range []string{
 		`ls -la src/`, `go test ./...`, `npm install --save-dev vitest`, `git status --short`, `grep -rn retry internal/`, `cat Makefile`,
 		`git commit -m 'docs: fix'`, `go build -o bin/app ./cmd/app`, `curl -s http://127.0.0.1:5173/health`, `go test ./... 2>&1 | tail`,
-		`make test >/dev/null 2>&1`, `echo $PATH >> /tmp/log`, `git push -u origin feat/x`, `go vet ./... > /dev/null`, `echo err >&2`, `make 2>/dev/null`, `cmd &>/dev/null`, `exec 3>&-`, `go test ./... 2>&1 | tail`,
+		`make test >/dev/null 2>&1`, `echo $PATH >> /tmp/log`, `git push -u origin feat/x`, `go vet ./... > /dev/null`, `echo err >&2`, `make 2>/dev/null`, `cmd &>/dev/null`, `exec 3>&-`, `printf x 1>&2-`, `go test ./... 2>&1 | tail`,
 	} {
 		if Risky(c) {
 			t.Errorf("taken: %s", c)

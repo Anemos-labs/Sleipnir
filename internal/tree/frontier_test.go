@@ -325,19 +325,22 @@ func TestReadAccessKeepsTheFrontierAgentInItsDirectory(t *testing.T) {
 		}
 		return acp.RequestPermissionRequest{ToolCall: tc, Options: opts}
 	}
+	in := func(k, v string) string { b, _ := json.Marshal(map[string]string{k: v}); return string(b) }
 	for _, c := range []struct {
 		name string
 		r    acp.RequestPermissionRequest
 		want string
 	}{
-		{"a file of the directory", req("read", `{"file_path":"`+filepath.Join(dir, "a.go")+`"}`), "yes"},
+		{"a file of the directory", req("read", in("file_path", filepath.Join(dir, "a.go"))), "yes"},
 		{"a relative path", req("read", `{"path":"src/a.go"}`), "yes"},
 		{"a search with no path", req("search", `{"pattern":"TODO"}`), "yes"},
-		{"a key outside", req("read", `{"file_path":"/home/u/.ssh/id_ed25519"}`), "no"},
+		{"a key outside", req("read", in("file_path", filepath.Join(outside, ".ssh", "id_ed25519"))), "no"},
+		{"a sibling with a trailing blank", req("read", in("path", dir+" ")), "no"},
+		{"a link followed by ..", req("read", in("path", filepath.Join(dir, "out")+"/../secret")), "no"},
 		{"up and out", req("read", `{"path":"../../etc/passwd"}`), "no"},
 		{"through a link", req("read", `{"path":"out/secret"}`), "no"},
 		{"a location outside", req("read", `{}`, filepath.Join(outside, "x")), "no"},
-		{"a search of the home folder", req("search", `{"pattern":"key","path":"/home"}`), "no"},
+		{"a search of another folder", req("search", in("path", outside)), "no"},
 		{"an edit", req("edit", `{"path":"a.go"}`), "no"},
 	} {
 		if got := askPermission(c.r, true, dir); got != c.want {
