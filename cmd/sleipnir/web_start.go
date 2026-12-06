@@ -266,6 +266,20 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 		_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name })
 	} else if m, err := session.LoadMeta(s.Dir); err == nil && m.Name != "" && s.Resumed() {
 		name = m.Name
+	} else {
+		// No name was given and the log kept none: the tab's own name (the folder it works in, or the one given when it was made)
+		// becomes the session's, kept in the sidecar so that every list that reads the recording — the sidebar's Recent, the
+		// Sessions view, the resume dialog, sleipnir sessions — shows what the live tab shows, not the session's id.
+		t.mu.Lock()
+		name = t.name
+		t.mu.Unlock()
+		if name != "" && validName(name) == nil {
+			_ = session.UpdateMeta(s.Dir, func(m *session.Meta) {
+				if m.Name == "" {
+					m.Name = name
+				}
+			})
+		}
 	}
 	t.mu.Lock()
 	if name != "" && validName(name) == nil {

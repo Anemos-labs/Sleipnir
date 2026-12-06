@@ -487,9 +487,13 @@ func (s *Session) childStarted(ctx context.Context, id, role, prompt string) str
 // externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider
 // keys, which reach Sleipnir's children on a pipe, and its tokens: the web page's, the inspect server's) but with the agent's own
 // variables, so a program such as an ACP adapter for another harness finds its login.
-func externalEnv() []string {
+func externalEnv() []string { return externalEnvFrom(os.Environ()) }
+
+// externalEnvFrom is externalEnv over env given, so a test can judge the rule over an environment of its own instead of the one
+// the process happens to run in.
+func externalEnvFrom(env []string) []string {
 	var out []string
-	for _, kv := range os.Environ() {
+	for _, kv := range env {
 		name, _, _ := strings.Cut(kv, "=")
 		if up := strings.ToUpper(name); strings.HasPrefix(up, "SLEIPNIR_") &&
 			(strings.Contains(up, "KEY") || strings.Contains(up, "TOKEN") || strings.Contains(up, "SECRET") || strings.Contains(up, "PASS")) {
