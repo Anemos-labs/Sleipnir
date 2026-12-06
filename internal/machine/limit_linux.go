@@ -30,22 +30,32 @@ func platformLimit(want int64) ([]string, int64, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	held := want
-	if out, err := exec.CommandContext(ctx, ctl, "--user", "show", "--property=MemoryMax", "--value", limitSlice).Output(); err == nil {
-		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil && n > 0 && n < held {
-			held = n
-		}
-	}
-	set := exec.CommandContext(ctx, ctl, "--user", "set-property", "--runtime", limitSlice,
-		"MemoryMax="+strconv.FormatInt(held, 10), "MemorySwapMax=0")
-	if out, err := set.CombinedOutput(); err != nil {
-		return nil, 0, fmt.Errorf("the systemd user manager did not take the ceiling: %v %s", err, out)
+	held, err := setSliceCeiling(want, func(args ...string) ([]byte, error) {
+		return exec.CommandContext(ctx, ctl, append([]string{"--user"}, args...)...).CombinedOutput()
+	})
+	if err != nil {
+		return nil, 0, err
 	}
 	prefix, err := scopePrefix(run, held/2, func(args []string) error { return exec.CommandContext(ctx, args[0], append(args[1:], "true")...).Run() })
 	if err != nil {
 		return nil, 0, err
 	}
 	return prefix, held, nil
+}
+
+// setSliceCeiling gives limitSlice a ceiling of at most want through ctl (systemctl --user with the arguments given) and returns the
+// ceiling it holds: a lower finite one the slice already has (another Sleipnir process's) is kept.
+func setSliceCeiling(want int64, ctl func(args ...string) ([]byte, error)) (int64, error) {
+	held := want
+	if out, err := ctl("show", "--property=MemoryMax", "--value", limitSlice); err == nil {
+		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil && n > 0 && n < held {
+			held = n
+		}
+	}
+	if out, err := ctl("set-property", "--runtime", limitSlice, "MemoryMax="+strconv.FormatInt(held, 10), "MemorySwapMax=0"); err != nil {
+		return 0, fmt.Errorf("the systemd user manager did not take the ceiling: %v %s", err, out)
+	}
+	return held, nil
 }
 
 // scopePrefix is the prefix that starts a command in a scope of limitSlice with perCmd as its limit, the first of its forms that try

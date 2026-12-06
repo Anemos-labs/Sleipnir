@@ -5,6 +5,7 @@ package machine
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -30,5 +31,48 @@ func TestTheScopePrefixFitsTheSystemdThatRunsIt(t *testing.T) {
 	}
 	if p, err = scopePrefix("systemd-run", 1<<30, none); err == nil || p != nil {
 		t.Fatalf("no scope: %q %v", p, err)
+	}
+}
+
+// The shared slice keeps a lower ceiling another process set: asked for 56 GiB where 32 is held, the set-up writes 32 back and the
+// command limit is 16; where the slice has none ("infinity") or a higher one, the ceiling asked for is written.
+func TestTheSliceKeepsALowerCeilingAnotherProcessSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, current string
+		want, held    int64
+	}{
+		{"lower held", "34359738368\n", 56 << 30, 32 << 30},
+		{"none", "infinity\n", 56 << 30, 56 << 30},
+		{"higher held", "68719476736\n", 56 << 30, 56 << 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var set []string
+			held, err := setSliceCeiling(tc.want, func(args ...string) ([]byte, error) {
+				switch args[0] {
+				case "show":
+					return []byte(tc.current), nil
+				case "set-property":
+					set = args
+				}
+				return nil, nil
+			})
+			if err != nil || held != tc.held {
+				t.Fatalf("held %d GiB, want %d: %v", held>>30, tc.held>>30, err)
+			}
+			if !slices.Contains(set, "MemoryMax="+strconv.FormatInt(tc.held, 10)) || !slices.Contains(set, "MemorySwapMax=0") {
+				t.Errorf("written %q", set)
+			}
+			if p, _ := scopePrefix("systemd-run", held/2, func([]string) error { return nil }); !slices.Contains(p, "MemoryMax="+strconv.FormatInt(tc.held/2, 10)) {
+				t.Errorf("the command limit is not half of the held ceiling: %q", p)
+			}
+		})
+	}
+	if _, err := setSliceCeiling(1<<30, func(args ...string) ([]byte, error) {
+		if args[0] == "set-property" {
+			return []byte("Access denied"), errors.New("exit status 1")
+		}
+		return nil, errors.New("no unit")
+	}); err == nil {
+		t.Error("a manager that refuses the ceiling gives no hard limit")
 	}
 }

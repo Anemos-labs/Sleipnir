@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -213,10 +214,12 @@ func TestTheSystemHoldsTheHardMemoryCeiling(t *testing.T) {
 	if b.MemoryPrefix() == nil {
 		t.Fatal("no hard ceiling: is a systemd user manager running?")
 	}
+	// 1.5 GiB per command, or half of a lower ceiling a running session holds on the shared slice
+	_, per, _ := b.MemoryLimits()
 	h := newHarness(t, Options{Machine: b})
 	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "python3 -c 'b = bytearray(2 << 30); print(len(b))'"})
-	if strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, "1.5 GiB") {
-		t.Fatalf("a command over its limit: %q", res.Text)
+	if want := strconv.FormatFloat(float64(per)/(1<<30), 'f', 1, 64) + " GiB"; strings.Contains(res.Text, "2147483648") || !strings.Contains(res.Text, want) {
+		t.Fatalf("a command over its limit (%s): %q", want, res.Text)
 	}
 	res, _ = h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "cat /proc/self/cgroup"})
 	if !strings.Contains(res.Text, "sleipnir-agents.slice") {
