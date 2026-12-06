@@ -3,6 +3,7 @@ package env
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,7 +23,7 @@ func TestTwoManagersBuildingTheSameSnapshotDoNotKillEachOthersSetup(t *testing.T
 	// Both setups start before either goes on (a barrier, not a delay); the first to pass it finishes at once, the other
 	// keeps running for a while, as a slow `go mod download` would, while the first one's manager cleans up after its setup.
 	task.Setup = []string{fmt.Sprintf(`s=%[1]s; touch "$s/started.$$"; while [ "$(ls "$s" | grep -c '^started')" -lt 2 ]; do sleep 0.02; done; `+
-		`if mkdir "$s/first" 2>/dev/null; then exit 0; fi; sleep 2; touch "$s/second-survived"`, state)}
+		`if %[2]s; then exit 0; fi; sleep 2; touch "$s/second-survived"`, state, firstToArrive(`$s/first`))}
 
 	managers := []*Workspaces{
 		newManager(t, func(o *WorkspaceOptions) { o.Root = root }),
@@ -66,5 +67,52 @@ func TestTwoManagersBuildingTheSameSnapshotDoNotKillEachOthersSetup(t *testing.T
 			fmt.Fprintf(&b, "\n%s:\n%s", l, raw)
 		}
 		t.Errorf("the slower setup was killed before it finished: %v\nPrepare took %v; state holds %v; setup logs:%s", err, took, names, b.String())
+	}
+}
+
+// firstToArrive is a shell condition that holds for exactly one of the shells that evaluate it with the same path: the
+// shell itself creates the file with O_EXCL (noclobber), so no external program decides. `mkdir` is not such a lock
+// everywhere: uutils coreutils (the mkdir of Ubuntu 26.04) checks whether the path exists before creating it, and two
+// shells that reach it together both succeed.
+func firstToArrive(path string) string {
+	return fmt.Sprintf(`(set -C; : > "%s") 2>/dev/null`, path)
+}
+
+// The lock the test above relies on must not depend on how the host's coreutils create a directory: here every mkdir
+// succeeds, as two racing uutils mkdirs on one path both do, and still exactly one of the shells that arrive together wins.
+func TestFirstToArriveHasOneWinnerWhenMkdirIsNotALock(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mkdir"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for round := range 20 {
+		state := t.TempDir()
+		script := fmt.Sprintf(`s=%[1]s; touch "$s/started.$$"; while [ "$(ls "$s" | grep -c '^started')" -lt 2 ]; do sleep 0.01; done; `+
+			`if %[2]s; then echo won; fi`, state, firstToArrive(`$s/first`))
+		outs := make([][]byte, 2)
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		for i := range outs {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				cmd := exec.Command("/bin/sh", "-c", script)
+				cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+				outs[i], errs[i] = cmd.Output()
+			}()
+		}
+		wg.Wait()
+		won := 0
+		for i := range outs {
+			if errs[i] != nil {
+				t.Fatalf("round %d, shell %d: %v", round, i, errs[i])
+			}
+			if strings.TrimSpace(string(outs[i])) == "won" {
+				won++
+			}
+		}
+		if won != 1 {
+			t.Fatalf("round %d: %d shells won, want exactly 1", round, won)
+		}
 	}
 }
