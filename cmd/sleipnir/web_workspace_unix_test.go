@@ -5,16 +5,22 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
-// A start canceled while git runs in the workspace (here a git that waits) stops it and makes no first commit.
+// A start canceled while git makes the workspace's repository (here an init or commit that waits) stops it and makes no first commit.
 func TestACanceledStartStopsTheGitItRuns(t *testing.T) {
 	bin := t.TempDir()
 	started := filepath.Join(bin, "started")
-	shim := "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'git version 2.45.0'; exit 0; fi\n: > '" + started + "'\nexec sleep 30\n"
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("no git:", err)
+	}
+	// the repository probes go to the real git; making the repository (init, commit) waits, as a git stuck on a lock would
+	shim := "#!/bin/sh\ncase \" $* \" in *\" init \"*|*\" commit \"*) : > '" + started + "'; exec sleep 30;; esac\nexec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
