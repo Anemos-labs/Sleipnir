@@ -82,8 +82,11 @@
 //     still asks, except the browser opening a page of this machine (a dev
 //     server), as does every other way to reach the network.
 //   - ModePlan: read-only. Anything that writes, reaches the network or is not a
-//     provably read-only command is denied with a message that says so. Allow
-//     rules still carve exceptions (say, Edit(docs/plan.md)).
+//     provably read-only command is denied with a message that says so, except
+//     reading public websites with web_search and web_fetch (as accept-edits
+//     allows it: never this machine, the local network or a metadata service; the
+//     browser, which can click and submit, stays refused). Allow rules still carve
+//     exceptions (say, Edit(docs/plan.md)).
 //   - ModeBypass: never asks. Allows everything except hard denies, Deny
 //     rules, guarded paths without an Allow rule, Ask rules, and the
 //     high-risk class below, which it refuses with the reason they were
@@ -257,6 +260,9 @@ type Request struct {
 	Writes  bool     `json:"writes,omitempty"`  // mutates workspace or system
 	Network bool     `json:"network,omitempty"` // reaches the network
 	Risk    Risk     `json:"risk,omitempty"`
+	// RiskWhy says why the tool marked the request high risk (a command reviewer's reason); the question says it in place of the
+	// generic reason. Empty: the generic one.
+	RiskWhy string `json:"risk_why,omitempty"`
 
 	// Remembers is set by the engine on a question: what a yes for the rest of the session would remember when it is more than this
 	// exact request, in words ("go test" commands, edits in this project). Empty: the exact request.

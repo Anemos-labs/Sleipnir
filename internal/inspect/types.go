@@ -14,7 +14,7 @@ var LayerKeys = [7]string{"G0", "G1", "G2", "G3", "G4", "G5", "G6"}
 
 // LayerTitles describes each layer in one phrase.
 var LayerTitles = [7]string{
-	"constitution + tools", "shared pin", "role pin", "notes", "spine", "thread", "hot tail",
+	"constitution + tools", "shared pin", "agent pin", "notes", "spine", "thread", "hot tail",
 }
 
 // sectionLayer maps the section names model.request records to layer indexes.

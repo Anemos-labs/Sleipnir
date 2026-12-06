@@ -88,7 +88,24 @@ type Policy struct {
 	// Review says which review an agent's changed code needs before the agent answers: ReviewCrossFamily (the default, empty),
 	// ReviewAny or ReviewOff.
 	Review string `json:"review,omitempty"`
+	// Frontier says whether and how the agents may ask external frontier agents a question (frontier.go); off by default.
+	Frontier FrontierPolicy `json:"frontier,omitzero"`
 }
+
+// FrontierPolicy is frontier help as the person sets it: on or off, which external agents (ACP registry ids, "claude-acp", or the
+// installed ones of DefaultFrontierAgents when empty), what they may see, how many questions and when to ask. The session resolves
+// it into a Frontier (Deps.Frontier).
+type FrontierPolicy struct {
+	On       bool     `json:"enabled,omitempty"`
+	Agents   []string `json:"agents,omitempty"`
+	Access   string   `json:"access,omitempty"`
+	MaxCalls int      `json:"max_calls,omitempty"`
+	Guidance string   `json:"guidance,omitempty"`
+}
+
+// DefaultFrontierAgents are the external agents frontier help asks when the person names none, each with the program that must be
+// installed (and signed in) for it to count: Claude Code and Codex.
+var DefaultFrontierAgents = [][2]string{{"claude-acp", "claude"}, {"codex-acp", "codex"}}
 
 // Defaults for unset caps.
 const (
@@ -121,6 +138,14 @@ func (p Policy) Validate() error {
 	case "", ReviewCrossFamily, ReviewAny, ReviewOff:
 	default:
 		return fmt.Errorf("agents.review %q: want %s, %s or %s", p.Review, ReviewCrossFamily, ReviewAny, ReviewOff)
+	}
+	switch strings.ToLower(strings.TrimSpace(p.Frontier.Access)) {
+	case "", AccessQuestion, AccessRead:
+	default:
+		return fmt.Errorf("agents.frontier.access %q: want %s or %s", p.Frontier.Access, AccessQuestion, AccessRead)
+	}
+	if p.Frontier.MaxCalls < 0 {
+		return errors.New("agents.frontier.max_calls is negative")
 	}
 	for i, r := range p.Models {
 		if strings.TrimSpace(r.Ref) == "" {

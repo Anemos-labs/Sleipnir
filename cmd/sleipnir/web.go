@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/gitx"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/web"
 )
@@ -123,7 +124,7 @@ func cmdWeb(ctx context.Context, args []string) error {
 	fs := newFlagSet("web", flag.ExitOnError)
 	addr := fs.String("addr", web.DefaultAddr, "listen address; only a loopback address is accepted (127.0.0.1:0 picks a free port)")
 	open := fs.Bool("open", false, "open the page in the default browser, with a link that works once for 30 seconds (the run token stays out of the opener's arguments)")
-	cwd := fs.String("cwd", "", "working directory of the sessions started in the page (default: the current directory)")
+	cwd := fs.String("cwd", "", "working directory of the sessions started in the page (default: the current directory when it is in a git project, else the workspace of the state directory, a git repository made on first use)")
 	model := fs.String("model", "", "default model of new sessions: provider/model or a bare id for the default provider")
 	mode := fs.String("mode", "", "default permissions of new sessions: default | accept-edits | plan | bypass | yolo")
 	trust := fs.Bool("trust-project", false, trustProjectHelp)
@@ -199,7 +200,7 @@ flags:
 	if err != nil {
 		return usageError(fs, "web: "+err.Error())
 	}
-	dir, err := webCwd(*cwd)
+	dir, workspace, err := webCwd(ctx, *cwd)
 	if err != nil {
 		return err
 	}
@@ -218,6 +219,16 @@ flags:
 		return err
 	}
 	defer ln.Close()
+	if workspace {
+		ours, err := defaultWorkspace(ctx, dir)
+		if err != nil {
+			return fmt.Errorf("web: the default workspace: %w", err)
+		}
+		// chosen by sleipnir web itself (no --cwd, started outside a project), the default workspace's sessions start trusted while it
+		// is the repository Sleipnir made; another one put there (a clone) is trusted as any project is, and so is the folder named
+		// with --cwd
+		d.TrustProject = d.TrustProject || ours
+	}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, "sleipnir web: "+f+"\n", a...) }
 	cfg := web.Config{Addr: *addr, Logf: logf, Hub: webHubConfig}
 	start := func() {}
@@ -257,23 +268,110 @@ flags:
 	return srv.Serve(ctx, ln)
 }
 
-// webCwd is the absolute working directory for sessions: --cwd, else the current directory. It
-// must exist.
-func webCwd(arg string) (string, error) {
-	dir := arg
+// webCwd is the absolute working directory for sessions: --cwd, else the current directory when it is in a git work tree (a
+// project), else the default workspace (session.DefaultWorkspace), which workspace reports and which the caller makes
+// (defaultWorkspace) once the address is bound. Any other directory must exist.
+func webCwd(ctx context.Context, arg string) (dir string, workspace bool, err error) {
+	dir = arg
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("web: %w", err)
+			return "", false, fmt.Errorf("web: %w", err)
 		}
 		dir = wd
+		if repo, err := gitx.OpenContext(ctx, wd); err != nil || repo.IsBare() {
+			if ctx.Err() != nil {
+				return "", false, fmt.Errorf("web: %w", ctx.Err())
+			}
+			home, herr := os.UserHomeDir()
+			if herr != nil {
+				return "", false, fmt.Errorf("web: %w", herr)
+			}
+			return session.DefaultWorkspace(home), true, nil
+		}
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return "", fmt.Errorf("web: %w", err)
+		return "", false, fmt.Errorf("web: %w", err)
 	}
 	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("web: --cwd %s is not a directory", abs)
+		return "", false, fmt.Errorf("web: --cwd %s is not a directory", abs)
 	}
-	return abs, nil
+	return abs, false, nil
+}
+
+// defaultWorkspace makes dir, the folder the page's sessions work in when sleipnir web starts outside a project with no --cwd, a git
+// repository with an empty first commit, so that what its agents write is listed, diffed and checkpointed as in any project rather
+// than lost in the folder the server happened to start in. A repository of its own that has a commit is kept as it is; one left
+// without a first commit (an interrupted start) gets it, unless something is staged in it: that is someone's work, and the
+// repository is left as it is rather than have it committed. ours reports whether the repository is the one Sleipnir made there
+// (madeHere), whose sessions start trusted.
+func defaultWorkspace(ctx context.Context, dir string) (ours bool, err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var repo *gitx.Repo
+	if real, err := filepath.EvalSymlinks(dir); err == nil {
+		if r, err := gitx.OpenContext(ctx, real); err == nil && !r.IsBare() && r.Root() == real {
+			if _, err := r.Head(ctx); err == nil {
+				return madeHere(ctx, r), nil
+			}
+			if st, err := r.Status(ctx); err != nil || len(st.Staged) > 0 {
+				return false, err // staged work (or a status that cannot be read) in a repository with no commit: left as it is
+			}
+			repo = r // a repository of its own with no commit yet
+		} else if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+	}
+	// files that were in the folder before Sleipnir made its repository there came from someone else: the first commit then says so,
+	// and the workspace is not taken for Sleipnir's own (madeHere) on this start or any later one
+	msg, fresh := firstCommit, onlyGit(dir)
+	if !fresh {
+		msg = workspaceFoundFiles
+	}
+	if repo == nil { // not a repository, or a folder inside another one (a state directory in a repository)
+		repo, err = gitx.Init(ctx, dir, false)
+	}
+	if err == nil {
+		_, err = repo.CommitEmpty(ctx, msg, gitx.DefaultAuthor)
+	}
+	if err != nil {
+		return false, fmt.Errorf("a git repository could not be made in %s: %w", dir, err)
+	}
+	return fresh, nil
+}
+
+// workspaceFoundFiles is the first commit of a default workspace whose folder held files before its repository was made.
+const workspaceFoundFiles = "Start of the workspace, in a folder that held files already"
+
+// onlyGit reports whether dir holds nothing but, at most, a .git folder.
+func onlyGit(dir string) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.Name() != ".git" {
+			return false
+		}
+	}
+	return true
+}
+
+// emptyTree is git's tree of no files.
+const emptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+// madeHere reports whether repo's history starts with the commit defaultWorkspace makes: no files, Sleipnir's author, firstCommit's
+// message. A repository cloned or copied into the workspace does not, and is trusted as any project is.
+func madeHere(ctx context.Context, repo *gitx.Repo) bool {
+	const max = 10000
+	log, err := repo.Log(ctx, gitx.LogOptions{FirstParent: true, Max: max})
+	if err != nil || len(log) == 0 || len(log) == max {
+		return false
+	}
+	root := log[len(log)-1]
+	return len(root.Parents) == 0 && root.Tree == emptyTree && root.Subject == firstCommit && root.Author.Email == gitx.DefaultAuthor.Email
 }

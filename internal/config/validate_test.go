@@ -18,6 +18,26 @@ func TestValidate(t *testing.T) {
 	}{
 		{name: "defaults are valid", mutate: func(*Config) {}},
 		{
+			name: "the command reviewer's model is provider/model, without spaces or invisible characters",
+			mutate: func(c *Config) {
+				c.Permissions.Review = CommandReview{Level: "all", Model: "no-slash"}
+			},
+			wantErr: []string{"permissions.review.model"},
+		},
+		{
+			name: "a reviewer model with an invisible character",
+			mutate: func(c *Config) {
+				c.Permissions.Review = CommandReview{Level: "risky", Model: "heimdallm/m\u200b"}
+			},
+			wantErr: []string{"permissions.review.model"},
+		},
+		{
+			name: "a marketplace reviewer model with more slashes",
+			mutate: func(c *Config) {
+				c.Permissions.Review = CommandReview{Level: "risky", Model: "heimdallm/openai/gpt-oss-20b"}
+			},
+		},
+		{
 			name:   "a full valid configuration",
 			mutate: func(c *Config) { *c = *validFull() },
 		},

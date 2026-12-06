@@ -161,7 +161,7 @@ class El extends Target {
       set: (t, k, v) => { if (styles[k] !== String(v)) { styles[k] = String(v); self._log('style ' + String(k)); } return true; },
     });
     this.classList = { add: (...c) => self._cls(s => c.forEach(x => s.add(x))), remove: (...c) => self._cls(s => c.forEach(x => s.delete(x))), contains: c => self._classes().has(c), toggle(c, force) { let on; self._cls(s => { on = force === undefined ? !s.has(c) : !!force; if (on) s.add(c); else s.delete(c); }); return on; } };
-    this.dataset = new Proxy({}, { get: (_, k) => typeof k === 'string' && self._attrs.has('data-' + kebab(k)) ? self._attrs.get('data-' + kebab(k)) : undefined, set: (_, k, v) => { self.setAttribute('data-' + kebab(String(k)), v); return true; }, has: (_, k) => self._attrs.has('data-' + kebab(String(k))) });
+    this.dataset = new Proxy({}, { get: (_, k) => typeof k === 'string' && self._attrs.has('data-' + kebab(k)) ? self._attrs.get('data-' + kebab(k)) : undefined, set: (_, k, v) => { self.setAttribute('data-' + kebab(String(k)), v); return true; }, has: (_, k) => self._attrs.has('data-' + kebab(String(k))), deleteProperty: (_, k) => { self.removeAttribute('data-' + kebab(String(k))); return true; } });
     if (this.localName === 'template') this.content = linksHidden(new Frag(doc));
   }
   _up() { return this.parentNode; }

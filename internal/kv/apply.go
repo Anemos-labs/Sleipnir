@@ -1,6 +1,8 @@
 package kv
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -42,6 +44,8 @@ type ApplyPolicy struct {
 	// behind a marker. The compactor is asked to consolidate well before that.
 	MaxSectionTokens int
 	MaxNotesTokens   int
+	// MaxReadsTokens bounds the ledger of reads (ReadsKey): past it the oldest entries collapse into one line that counts them.
+	MaxReadsTokens int
 	// UserInstructionKey is the notes section that receives user-authored text
 	// automatically, so human instructions survive any compaction. The harness
 	// owns it: patch ops on it (and on "assignment") are ignored.
@@ -97,6 +101,7 @@ func DefaultApplyPolicy() ApplyPolicy {
 		StripThinking:            true,
 		MaxSectionTokens:         1500,
 		MaxNotesTokens:           6000,
+		MaxReadsTokens:           3000,
 		UserInstructionKey:       "instructions",
 		UserInstructionMaxTokens: 2000,
 		TaskMaxTokens:            8000,
@@ -128,6 +133,9 @@ func (p ApplyPolicy) WithDefaults() ApplyPolicy {
 	}
 	p.Caps = caps
 	d := DefaultApplyPolicy()
+	if p.MaxReadsTokens == 0 {
+		p.MaxReadsTokens = d.MaxReadsTokens
+	}
 	if p.MaxSpineLineChars == 0 {
 		p.MaxSpineLineChars = d.MaxSpineLineChars
 	}
@@ -583,6 +591,7 @@ func firstArg(in json.RawMessage) string {
 // notesDefaults gives known sections their volatility class.
 var notesDefaults = map[string]Volatility{
 	"assignment":   VolFrozen,
+	ReadsKey:       VolSlow,
 	"instructions": VolEpoch,
 	"constraints":  VolSlow,
 	"decisions":    VolSlow,
@@ -598,7 +607,7 @@ var notesDefaults = map[string]Volatility{
 // and the assignment. A model-written patch (steerable by whatever the agent
 // read) must not be able to replace them.
 func harnessKeys(pol ApplyPolicy) map[string]bool {
-	m := map[string]bool{"assignment": true}
+	m := map[string]bool{"assignment": true, ReadsKey: true}
 	if k := strings.ToLower(strings.TrimSpace(pol.UserInstructionKey)); k != "" {
 		m[k] = true
 	}
@@ -774,6 +783,15 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 			warns = append(warns, "assignment kept as beginning and end only (full text: recall): "+cut)
 		}
 	}
+	// What the folded turns read (the read tool's files, web_fetch's pages) joins the ledger of reads, which the harness keeps: after
+	// any number of compactions the agent knows what it has read, and recalls it instead of reading it again.
+	if reads := readsOf(turns, old); len(reads) > 0 {
+		sg := get(ReadsKey)
+		if text := mergeReads(sg.Text, reads, est, pol.MaxReadsTokens); text != sg.Text {
+			sg.Text = text
+			changed = true
+		}
+	}
 	if !changed {
 		return s.Notes, false, false, nil, warns, cuts
 	}
@@ -802,7 +820,7 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 	for _, k := range order {
 		sg := segs[k]
 		switch {
-		case strings.TrimSpace(sg.Text) == "" || k == "assignment":
+		case strings.TrimSpace(sg.Text) == "" || k == "assignment" || k == ReadsKey:
 		case k == instrKey && instrKey != "":
 			if est.Tokens(sg.Text) > pol.MaxInstructionTokens {
 				trim(k, pol.MaxInstructionTokens)
@@ -820,7 +838,7 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 		big := 0
 		for _, k := range order {
 			sg := segs[k]
-			if strings.TrimSpace(sg.Text) == "" || k == instrKey || k == "assignment" {
+			if strings.TrimSpace(sg.Text) == "" || k == instrKey || k == "assignment" || k == ReadsKey {
 				continue
 			}
 			t := est.Tokens(sg.Text)
@@ -1261,4 +1279,164 @@ func MaskOnly(s *Stack, est core.Estimator, pol ApplyPolicy) (*ApplyResult, erro
 		return nil, ErrNothingToMask
 	}
 	return res, nil
+}
+
+// ReadsKey is the notes section that holds the ledger of reads: the files an agent read with the read tool and the pages it fetched
+// with web_fetch, each once, with the turn of its newest read and the size of what it got. Only the harness writes it.
+const ReadsKey = "reads"
+
+// readsHead is the first line of the ledger: what it is, and where the text of what it lists is.
+const readsHead = "Read before these notes (the text is in the archive: recall tN finds it; read a file again only if it may have changed):"
+
+// ToolNameOf is the tool a call's name runs ("Read", "read_file" and "WebFetch" run read and web_fetch), so that a read made under
+// another harness's name is listed too. The agent package sets it to its own resolution of names; by default a name is its tool.
+var ToolNameOf = func(name string) string { return name }
+
+// readTools are the tools whose calls the ledger lists, by name, with the argument that names what was read.
+var readTools = map[string]string{"read": "path", "web_fetch": "url"}
+
+// aRead is one read of the folded turns: what was read as the ledger names it (target), the turn that holds what the read got (the
+// call's turn when its result is not folded with it), and the lines of its result (0: not known).
+type aRead struct {
+	what  string
+	turn  core.TurnID
+	lines int
+}
+
+// digestForm matches a name that ends as readsTarget's digest form does: such a name takes the digest form itself, so that it is never
+// taken for another target's.
+var digestForm = regexp.MustCompile(` #[0-9a-f]{8}$`)
+
+// readsTarget is how the ledger names what was read: the target defused for a notes line (one line, its whitespace collapsed). A target
+// the line cannot show as it is (one longer than 160 runes, cut; one whose whitespace the line changed, "a  b.txt" or " a.txt"; one
+// that ends as a digest does) ends in a short digest of the whole target, so that two targets stay two entries.
+func readsTarget(what string) string {
+	norm := strings.Join(strings.Fields(what), " ")
+	full := EscapeLine(norm, 0)
+	if utf8.RuneCountInString(full) <= 160 && norm == what && !digestForm.MatchString(norm) {
+		return full
+	}
+	sum := sha256.Sum256([]byte(what))
+	return EscapeLine(norm, 150) + " #" + hex.EncodeToString(sum[:4])
+}
+
+// readsOf lists the reads of the folded units, in order: a call of a read tool with what it names, and the lines of its result when the
+// result is in the folded turns and was not masked before. A call that failed is not a read.
+func readsOf(turns []core.Turn, old []Unit) []aRead {
+	results := map[string]core.Block{}
+	resultTurn := map[string]core.TurnID{}
+	for _, u := range old {
+		for _, tr := range turns[u.Start:u.End] {
+			for _, b := range tr.Blocks {
+				if b.Kind == core.BlockToolResult {
+					results[b.ToolID] = b
+					resultTurn[b.ToolID] = tr.ID
+				}
+			}
+		}
+	}
+	var out []aRead
+	for _, u := range old {
+		for _, tr := range turns[u.Start:u.End] {
+			for _, b := range tr.Blocks {
+				arg, ok := readTools[ToolNameOf(b.ToolName)]
+				if b.Kind != core.BlockToolUse || !ok {
+					continue
+				}
+				var in map[string]any
+				if json.Unmarshal(b.Input, &in) != nil {
+					continue
+				}
+				what, _ := in[arg].(string)
+				if what == "" {
+					what, _ = in["file_path"].(string)
+				}
+				if strings.TrimSpace(what) == "" {
+					continue
+				}
+				r := aRead{what: readsTarget(what), turn: tr.ID}
+				if res, ok := results[b.ToolID]; ok {
+					if res.IsError {
+						continue
+					}
+					r.turn = resultTurn[b.ToolID] // recall of this turn shows what the read got
+					if !isMasked(res) {
+						text := ""
+						for _, c := range res.Result {
+							text += c.PlainText()
+						}
+						if text != "" {
+							r.lines = strings.Count(text, "\n") + 1
+						}
+					}
+				}
+				out = append(out, r)
+			}
+		}
+	}
+	return out
+}
+
+// readsEntry is one line of the ledger: the turn and the size first, the target last, so that whatever the target holds it is read back
+// whole (readsLine).
+func readsEntry(r aRead) string {
+	size := "? lines"
+	if r.lines > 0 {
+		size = fmt.Sprintf("%d lines", r.lines)
+	}
+	return fmt.Sprintf("- t%d · %s · %s", r.turn, size, r.what)
+}
+
+// readsLine matches an entry of the ledger (readsEntry); its second group is the target.
+var readsLine = regexp.MustCompile(`^- t\d+ · (\d+|\?) lines · (.+)$`)
+
+// readsCount matches the whole line that counts the entries the bound collapsed.
+var readsCount = regexp.MustCompile(`^- \.\.\. (\d+) earlier reads, in the archive \(recall\)$`)
+
+// mergeReads adds reads to the ledger text: one entry per thing read, a newer read replacing the line of an older one and moving it to
+// the end, the head line first; past max tokens the oldest entries collapse into one counting line, which keeps its count.
+func mergeReads(text string, reads []aRead, est core.Estimator, bound int) string {
+	var entries []string
+	earlier := 0
+	for _, l := range splitLines(text) {
+		switch {
+		case l == readsHead || strings.TrimSpace(l) == "":
+		case readsCount.MatchString(l):
+			n, _ := strconv.Atoi(readsCount.FindStringSubmatch(l)[1])
+			earlier += n
+		default:
+			entries = append(entries, l)
+		}
+	}
+	key := func(e string) string {
+		if m := readsLine.FindStringSubmatch(e); m != nil {
+			return m[2]
+		}
+		return "\x00" + e // a line the harness did not write names nothing a read replaces
+	}
+	for _, r := range reads {
+		kept := entries[:0]
+		for _, e := range entries {
+			if key(e) != r.what {
+				kept = append(kept, e)
+			}
+		}
+		entries = append(kept, readsEntry(r))
+	}
+	render := func() string {
+		lines := []string{readsHead}
+		if earlier > 0 {
+			lines = append(lines, fmt.Sprintf("- ... %d earlier reads, in the archive (recall)", earlier))
+		}
+		return strings.Join(append(lines, entries...), "\n")
+	}
+	if bound <= 0 {
+		bound = 3000
+	}
+	for len(entries) > 1 && est.Tokens(render()) > bound {
+		drop := max(len(entries)/4, 1)
+		earlier += drop
+		entries = entries[drop:]
+	}
+	return render()
 }

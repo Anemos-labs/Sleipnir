@@ -171,18 +171,22 @@ func (t *Translator) tick(now time.Time) {
 }
 
 // hostEvent journals an event of the host: the person's messages and actions, the goal loop, turns. It ends
-// the main agent's open message at a turn's end, sends a goal or verdict state once whichever of the host and the log says it, and
+// the main agent's open message and reasoning at a turn's end, sends a goal or verdict state once whichever of the host and the log says it, and
 // cleans the text it carries.
 func (t *Translator) hostEvent(e wire.Event, ts float64) {
 	switch v := e.(type) {
 	case *wire.Turn:
 		if v.S == "end" {
+			// a turn cancelled or failed before the main agent's words or a tool call leaves its reasoning open: it ends with the turn
+			// (a child's stays open, as the child may go on working)
+			t.endThink(mainID, ts)
 			t.endMsg(mainID, ts, false)
 		}
 		if v.S == "start" {
 			t.d.turnOpen = true
 		}
 	case *wire.Final:
+		t.endThink(mainID, ts)
 		t.endMsg(mainID, ts, false)
 		if v.Spent == nil {
 			v.Spent = t.spentNow()

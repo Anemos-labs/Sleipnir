@@ -122,6 +122,30 @@ func (k *chatLook) childGutter(agent string) string {
 	return k.agentTag(agent) + " " + chevron + " "
 }
 
+// thoughtLine is the faint line an agent's reasoning leaves in the scrollback (behind a child's id), with its word count, and the
+// reasoning itself for ctrl+o.
+func (k *chatLook) thoughtLine(agent, text string, width int, child bool) (cell.Line, *expandable) {
+	n := len(strings.Fields(text))
+	lead := k.g.ellipsis + " "
+	if child {
+		lead = k.childGutter(agent)
+	}
+	var lines []string
+	for _, para := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		if strings.TrimSpace(para) != "" {
+			lines = append(lines, clean(para))
+		}
+	}
+	if len(lines) > expandLimit {
+		lines = lines[:expandLimit]
+	}
+	words := "words"
+	if n == 1 {
+		words = "word"
+	}
+	return k.fit(cell.Styled(k.st.dim, fmt.Sprintf("%sthought, %d %s (ctrl+o to read)", lead, n, words)), width), &expandable{title: agent + " thought", lines: lines, wrap: true}
+}
+
 // childLines lays out a complete message of a child agent for the scrollback: at most maxChildRows lines of it, wrapped at width
 // under the gutter, the first one behind its id. When there is more, the last line says how much and the whole message is the
 // second result, for ctrl+o.

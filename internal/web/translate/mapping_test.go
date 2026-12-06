@@ -372,3 +372,165 @@ func TestFrameClasses(t *testing.T) {
 		t.Fatalf("ckpt frames: %+v", ckpts)
 	}
 }
+
+// A model's reasoning is a stream that names its agent with think set (the main agent's too), ended when its answer or its next tool
+// call begins; the answer is the conversation's say as before.
+func TestReasoningIsAThinkStreamEndedByTheAnswer(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "The user wants a list. ")
+	s.Thinking("main", "I will read the file first.")
+	s.Text("main", "Here it is.")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, says, mores := ofKind(evs, "stream"), ofKind(evs, "say"), ofKind(evs, "more")
+	if len(streams) != 1 || streams[0]["id"] != "main" || streams[0]["think"] != true {
+		t.Fatalf("streams: %v", streams)
+	}
+	ended, whole := false, streams[0]["text"].(string)
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			whole += m["text"].(string)
+			ended = ended || m["end"] == true
+		}
+	}
+	if whole != "The user wants a list. I will read the file first." {
+		t.Errorf("the reasoning: %q", whole)
+	}
+	if !ended || len(says) != 1 {
+		t.Fatalf("the reasoning did not end before the answer: mores %v, says %v", mores, says)
+	}
+	answer := says[0]["text"].(string)
+	for _, m := range mores {
+		if m["mid"] == says[0]["mid"] {
+			answer += m["text"].(string)
+		}
+	}
+	if answer != "Here it is." || says[0]["seq"].(float64) < streams[0]["seq"].(float64) {
+		t.Errorf("the answer: %q (seq %v after the reasoning's %v)", answer, says[0]["seq"], streams[0]["seq"])
+	}
+}
+
+// Reasoning left open when a turn ends (cancelled, or failed before any answer or tool call) ends with the turn: the next turn's
+// reasoning is a stream of its own, not more of the old one.
+func TestReasoningEndsWithACancelledTurn(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "reasoning of the cancelled turn")
+	h.drain()
+	h.advance(time.Second)
+	h.tr.Emit(&wire.Turn{S: "end"})
+	h.drain()
+	h.tr.Emit(&wire.Turn{S: "start"})
+	s.Thinking("main", "reasoning of the next turn")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, mores := ofKind(evs, "stream"), ofKind(evs, "more")
+	if len(streams) != 2 || streams[0]["think"] != true || streams[1]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			ended = ended || m["end"] == true
+			if func() bool { s, _ := m["text"].(string); return strings.Contains(s, "next turn") }() {
+				t.Errorf("the next turn's reasoning joined the cancelled one: %v", m)
+			}
+		}
+	}
+	if !ended {
+		t.Errorf("the cancelled turn's reasoning did not end: %v", mores)
+	}
+}
+
+// A turn that ends while its reasoning is still in the sink queue: the end is applied after the queued reasoning, which it closes, and
+// the next turn's reasoning opens a stream of its own.
+func TestATurnEndIsOrderedAfterItsQueuedReasoning(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "reasoning still queued")
+	h.tr.Emit(&wire.Turn{S: "end"}) // before any drain
+	h.tr.Emit(&wire.Turn{S: "start"})
+	s.Thinking("main", "reasoning of the next turn")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, mores := ofKind(evs, "stream"), ofKind(evs, "more")
+	if len(streams) != 2 || streams[0]["think"] != true || streams[1]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			ended = ended || m["end"] == true
+			if s, _ := m["text"].(string); strings.Contains(s, "next turn") {
+				t.Errorf("the next turn's reasoning joined the ended one: %v", m)
+			}
+		}
+	}
+	if !ended {
+		t.Errorf("the ended turn's reasoning stayed open: %v", mores)
+	}
+}
+
+// A child's reasoning ends with a terminal state of its turn (an external agent cancelled before it answered); a running child's stays open.
+func TestAChildsReasoningEndsWithItsTerminalState(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		ends  bool
+	}{{"cancelled", true}, {"failed", true}, {"idle", true}, {"running", false}} {
+		h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+		b := newLog(t0)
+		b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+		h.feed(b.evs...)
+		h.tr.NewSink("c1").Thinking("c1", "the child weighs it")
+		h.drain()
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": tc.state, "turn": 1})
+		h.feed(b.evs[1:]...)
+		h.advance(time.Second)
+		evs := h.decoded()
+		streams := ofKind(evs, "stream")
+		if len(streams) != 1 || streams[0]["think"] != true {
+			t.Fatalf("%s: think streams: %v", tc.state, streams)
+		}
+		ended := false
+		for _, m := range ofKind(evs, "more") {
+			if m["mid"] == streams[0]["mid"] && m["end"] == true {
+				ended = true
+			}
+		}
+		if ended != tc.ends {
+			t.Errorf("%s: the reasoning ended %v, want %v", tc.state, ended, tc.ends)
+		}
+	}
+}
+
+// A child's reasoning still queued when its terminal state arrives is applied first, and ends with the turn: it does not open a stream
+// that stays open after the child stopped.
+func TestAChildsQueuedReasoningEndsWithItsTerminalState(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+	h.feed(b.evs...)
+	h.tr.NewSink("c1").Thinking("c1", "the child weighs it") // queued: no drain before the state
+	b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "cancelled", "turn": 1})
+	h.feed(b.evs[1:]...)
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams := ofKind(evs, "stream")
+	if len(streams) != 1 || streams[0]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range ofKind(evs, "more") {
+		if m["mid"] == streams[0]["mid"] && m["end"] == true {
+			ended = true
+		}
+	}
+	if !ended {
+		t.Error("the queued reasoning stayed open after the child's turn ended")
+	}
+}

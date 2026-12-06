@@ -117,6 +117,14 @@ not a guarantee that the current interface or performance matches a capture.
 has no session, or whose session has ended (24 hours without use, logout, or a rotation of the token), shows a short page that says to
 open the address again; nothing is shown from the session until then.
 
+Its sessions work in `--cwd`, else in the folder it was started in when that is in a git project, else in the default workspace,
+`workspace` in the state directory (`~/.sleipnir/workspace`), a git repository made with an empty first commit on first use. What
+the agents write there is listed in Files and Changes and checkpointed, as in any project, and the state directory's write
+protection does not reach into it (its own `.sleipnir` folder stays protected). Chosen this way, its sessions start trusted
+(`--trust-project`) while it is the repository Sleipnir made there (its history starts with Sleipnir's empty first commit);
+a repository put there otherwise (a clone), and the same folder named with `--cwd`, are trusted as any project is (`--trust-project`, or the person's earlier trust of its unchanged files). It is made once the address is
+bound, so a run that cannot listen leaves nothing behind.
+
 - The page follows a session through an event stream. When the connection drops, the browser reconnects and the server
   replays what was missed from its recent history; when the browser has been away longer than that history reaches, or the
   server restarted, the page is told and fetches the current state instead of guessing.
@@ -155,7 +163,9 @@ right that opens when it is wanted.
   click opens the Agents panel), `bypass` or `yolo` when the session asks nothing, what the session spent against its budget (a click or a tap opens its cost, tokens, cache hit and
   the saving the cache made, with the Budget and Cache pages a step away), the session menu (`⋯`: rename, pin, stop the run, start
   it again, close) and the side panel's button.
-- **The conversation** shows what the person writes (on the right), what the main agent says (Markdown, typed as it streams), the
+- **The conversation** shows what the person writes (on the right), what the main agent says (Markdown, typed as it streams; a
+  finished message and each of its code blocks have a `Copy` button, the message's copying it as it was written; a model's reasoning
+  is one faint folded line, `Thinking… 40 words` while it streams and `Thought` after, that opens to the reasoning), the
   steps of its work and its child agents as cards. Steps that follow one another between two messages (tool calls, the files it
   writes, the lines about its children's ends and merges) are one collapsed line that says how many there are and which tools ran
   (`› 6 steps  Read 3 · Edit 2 · Bash`), and which children the lines are about (`21 updates of 12 child agents: search-1, audit-1,
@@ -174,7 +184,9 @@ right that opens when it is wanted.
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first
   one filled, and the rule answer 2 would remember); what runs now (`Working · 2 child agents at work`, with `Stop all` and
   `Interrupt`); and the message box. The message box queues a line while a turn runs (each
-  queued line has `Send now`, `Edit` and `×`), takes images (attached, pasted or dropped), completes commands after `/` and paths
+  queued line has `Send now`, `Edit` and `×`), takes images (attached, pasted or dropped), shows text pasted in five lines or more as
+  a chip (`[pasted text #1 +20 lines]`; the message sent and the conversation have the text itself, a message of more than 12 lines
+  folded there with `Show all`), completes commands after `/` and paths
   after `@`, and has the permission mode as a dropdown (`default`, `accept-edits`, `plan`; the dangerous modes are set by typing
   their name in a dialog, never by a click) and the two GitHub switches of the next message (`Auto-fix CI`, `Auto-merge`), toggle
   chips that show `+` off and `✓` on; they are off, with `Needs full GitHub access` beside them, while the session's GitHub access is not
@@ -238,7 +250,9 @@ session only, with its review mode, which the dialog's command line carries as `
 The side panel has five tabs: **Agents** (above), **Changes** (the files the agents changed, by agent or flat, with the diff, its
 per-line authorship and hunk revert), **Files** (the project as of any checkpoint, with a preview of images, Markdown, diagrams and
 tables), **Checkpoints** (diff and restore, with a preview and a confirmation) and **Browser** (below). The time-travel scrubber shows any checkpoint.
-In a narrow panel the list and the file take turns; the panel's `<>` widens it so that they sit side by side. A click on a line
+In a narrow panel the list and the file take turns; the panel's `<>` widens it so that they sit side by side. Its left edge resizes
+it to any width that leaves the conversation 440 px (a drag, or the arrow keys on the focused edge, 24 px a press); the width is kept
+for this browser, and a double-click on the edge gives the default back. A click on a line
 number of a diff or of a whole file comments that line; while comments wait, `Send N comments` puts them in the message box, each as
 `path:line`, the line and the comment, for the person to read and send.
 
@@ -303,7 +317,7 @@ plugin is off is left out (docs/PLUGINS.md).
 
 | Page | What it is for |
 |---|---|
-| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents, Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
+| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
 | Plugins | every plugin by category with a switch, its state, what it adds and its settings |
 | Commands | every `sleipnir` command line, with a form built from its real flags; the runner, Doctor and Schedule |
 | Memory | the agents' notes, the project's notes, the lessons, the lore and the instruction files, and how a memory search ranks what it finds (`memory.semantic`: by meaning with an embedder and a reranker, or by keyword) |

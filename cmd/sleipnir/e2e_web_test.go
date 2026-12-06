@@ -252,7 +252,8 @@ func TestWebServesTheInterfaceBehindATokenAndStopsOnInterrupt(t *testing.T) {
 		t.Errorf("standard output after the address: %q: the address is the only thing on it", rest)
 	}
 	stderr := r.stderr.String()
-	for _, want := range []string{"sessions started in the page work in " + physicalDir(w.project), "Ctrl-C to stop", "token for this run only"} {
+	// started outside a project with no --cwd, the page's sessions work in the default workspace of the state directory
+	for _, want := range []string{"sessions started in the page work in " + filepath.Join(w.state, "workspace"), "Ctrl-C to stop", "token for this run only"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}
@@ -570,7 +571,7 @@ func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 // project of the list; the last tab cannot be closed; Ctrl-C ends the server with status 0.
 func TestWebFixtureOrdersTurnRestartAndClose(t *testing.T) {
 	w := newWorld(t, "")
-	r := w.startWeb(t, "--fixture", "orders")
+	r := w.startWeb(t, "--fixture", "orders", "--cwd", physicalDir(w.project))
 	cookie := r.signIn()
 	_, body := r.api(cookie, "GET", "/api/hello", nil)
 	var hello struct {

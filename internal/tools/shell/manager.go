@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -16,6 +17,10 @@ import (
 
 // Options tunes a Manager. The zero value is what production uses.
 type Options struct {
+	// Review, when set, is asked about each command before the permission check (the command reviewer, permissions.review): true
+	// marks the command high risk, so that the engine puts it to the person with the reason given, even in a mode that asks nothing
+	// else. It is never asked about a command in a sandbox's wrapper's container.
+	Review func(ctx context.Context, agent, command string) (bool, string)
 	// PassEnv lists environment variable names (case-insensitive, path.Match
 	// wildcards allowed) that are handed to commands even though they look like
 	// secrets. Everything else matching the secret pattern is scrubbed.
@@ -149,6 +154,9 @@ func NewManager(opts ...Options) *Manager {
 		}
 		if x.Tmp != "" {
 			o.Tmp = x.Tmp
+		}
+		if x.Review != nil {
+			o.Review = x.Review
 		}
 		if x.MaxOutputBytes != 0 {
 			o.MaxOutputBytes = x.MaxOutputBytes

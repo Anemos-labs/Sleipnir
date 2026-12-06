@@ -408,7 +408,8 @@ UTF-8 and ASCII otherwise.
 (`[pasted text #1 +50 lines]`) that is sent whole. Up, Down and `ctrl+r` recall the history, which is kept in `history.jsonl` in the
 state directory. `/` opens the palette of commands, `@` completes a path, `shift+tab` steps through the permission modes (never into
 `bypass`), `ctrl+t` writes the stats page into the scrollback (the same as `/stats`), `ctrl+g` the agents page (the tree of child agents with each one's work, model, state and cost, on a screen of its own, over the prompt; `/agents` writes the tree into the scrollback), and `ctrl+o` writes the whole of the newest output
-that was shown collapsed (a tool's long output is its first and last lines).
+that was shown collapsed (a tool's long output is its first and last lines; a model's reasoning is one faint line, `… thought, 120
+words (ctrl+o to read)`, printed when the agent goes on to its words or a tool call).
 
 **Approvals.** A tool that needs approval puts a box in the live region: the command, or the change as a diff, and why it asks.
 `1` is yes, `2` is yes and do not ask again for this exact request for the rest of the session (a test or build command such as `go test ./a`: the command, not the arguments; an edit inside the project: edits inside it; the box says which), offered only when the rule it adds would let the same request through, `3` is yes and allow the builds and tests of most projects for the session, when the question is about one of them, and no is `4` when `3` is offered and `3` otherwise (the numbers do not shift when `2` is absent): no and tell Sleipnir what
@@ -466,6 +467,14 @@ Usage of chat:
         continue this project's newest session (same as --resume latest)
   -cwd string
         working directory
+  -frontier
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent: a preset (stuck, architect, critic, knowledge) or your own words (empty: config agents.frontier.guidance, else stuck)
   -git string
         GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -mode string
@@ -616,7 +625,15 @@ flags:
   -continue
         continue this project's newest session (same as --resume latest)
   -cwd string
-        working directory of the sessions started in the page (default: the current directory)
+        working directory of the sessions started in the page (default: the current directory when it is in a git project, else the workspace of the state directory, a git repository made on first use)
+  -frontier
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent: a preset (stuck, architect, critic, knowledge) or your own words (empty: config agents.frontier.guidance, else stuck)
   -mode string
         default permissions of new sessions: default | accept-edits | plan | bypass | yolo
   -model string
@@ -717,6 +734,14 @@ flags:
         another program chose this run's goal and --resume (sleipnir mcp serve sets it): a resume brings back no recorded allow rules and no wider mode
   -effort string
         reasoning effort of the requests: default | none | minimal | low | medium | high | xhigh | max; each model uses its closest supported level, as /effort does (unset: the provider's own default, or what a resumed session had)
+  -frontier
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent: a preset (stuck, architect, critic, knowledge) or your own words (empty: config agents.frontier.guidance, else stuck)
   -git string
         GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -json

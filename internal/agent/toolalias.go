@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/anemos-labs/sleipnir/internal/kv"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -201,4 +202,22 @@ func jsonTypeIs(t any, v json.RawMessage) bool {
 		}
 	}
 	return false
+}
+
+func init() { kv.ToolNameOf = canonicalToolName }
+
+// canonicalToolName is the tool a call's name runs: the name itself, the tool it names written to another convention ("Read",
+// "WebFetch"), or the tool it is an alias of ("read_file", "fetch_url"). Whether the arguments fit is decided where the call runs; a
+// call that did not fit failed, and its result says so.
+func canonicalToolName(name string) string {
+	f := foldToolName(name)
+	for t := range toolAliasNames {
+		if foldToolName(t) == f {
+			return t
+		}
+	}
+	if t := toolAliases[f]; t != "" {
+		return t
+	}
+	return name
 }

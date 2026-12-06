@@ -322,7 +322,8 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 	usd, share := 5.0, 40
 	args := argsFor(wire.NewSessionRequest{Cwd: "/p", Model: "a/m", Mode: "plan", Budget: &usd, CompactAt: &share, Rules: []string{"tests"}, TrustProject: true,
 		NoMcp: true, NoMemory: true, RoleModels: map[string]string{"judge": "a/j"}, Sandbox: "docker", SandboxNetwork: true, Git: "fork",
-		Agents: &wire.AgentPolicy{MaxConcurrent: 4, Models: []wire.AgentModel{{Model: "a/w", Work: []string{"code"}}}}})
+		Agents:   &wire.AgentPolicy{MaxConcurrent: 4, Models: []wire.AgentModel{{Model: "a/w", Work: []string{"code"}}}},
+		Frontier: &wire.AgentFrontier{Enabled: true, Access: "read", MaxCalls: 3, Guidance: "architect"}})
 	var made []string
 	for _, a := range args {
 		if strings.HasPrefix(a, "--") {

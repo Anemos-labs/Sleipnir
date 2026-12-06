@@ -105,10 +105,16 @@ func (e *Engine) evaluate(v *view, r Request) verdict {
 	ev := &evaluator{e: e, v: v, rs: e.rs, r: r, globBudget: 20000}
 	res := ev.run()
 	if r.Risk == RiskHigh && res.kind == vAllow && !res.explicit && v.mode != ModeYolo {
-		if v.mode == ModePlan {
-			return deny(planReason("the tool marked this action high risk"))
+		why := "the tool marked this action high risk"
+		if r.RiskWhy != "" {
+			why = r.RiskWhy
 		}
-		return ask("the tool marked this action high risk", nil).protected(TierGuarded)
+		if v.mode == ModePlan {
+			return deny(planReason(why))
+		}
+		q := ask(why, nil).protected(TierGuarded)
+		q.reviewed = r.RiskWhy != ""
+		return q
 	}
 	res.index = ev.index
 	return res

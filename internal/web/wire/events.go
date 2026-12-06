@@ -397,8 +397,10 @@ type Stream struct {
 	Text string `json:"text"`
 	Rate int    `json:"rate"`
 	Code bool   `json:"code,omitempty"`
-	File string `json:"file,omitempty"`
-	Mid  string `json:"mid,omitempty"`
+	// Think marks the model's reasoning (of any agent, the main one included): the page shows it folded, on demand.
+	Think bool   `json:"think,omitempty"`
+	File  string `json:"file,omitempty"`
+	Mid   string `json:"mid,omitempty"`
 }
 
 // Diff says a write to File is complete when Done is true (the page stops the "being written" caret).

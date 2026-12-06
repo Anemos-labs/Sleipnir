@@ -142,7 +142,7 @@ func (t *bashTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 	if !sh.posix && (!plainWords(command) || !samePosixMeaning(command)) {
 		risk = perm.RiskHigh
 	}
-	dec := env.Perm.Check(ctx, perm.Request{
+	req := perm.Request{
 		Risk:    risk,
 		Agent:   env.Agent,
 		Role:    env.Role,
@@ -152,7 +152,18 @@ func (t *bashTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 		Command: command,
 		Cwd:     m.startDir(env, base),
 		Writes:  true,
-	})
+	}
+	// The reviewer's flag only turns an allowed command into a question: a command the rules refuse or ask about already is not
+	// sent to it (no request to pay for, no wait).
+	if m.opts.Review != nil && len(m.opts.Wrap) == 0 && risk != perm.RiskHigh && rulesAllow(env.Perm, req) {
+		if flag, why := m.opts.Review(ctx, env.Agent, command); flag {
+			req.Risk, req.RiskWhy = perm.RiskHigh, why
+		}
+		if ctx.Err() != nil { // canceled while the reviewer read it: the command had not started, and does not
+			return fail(env, "[cancelled] bash: not run: the call was canceled while the command was reviewed"), nil
+		}
+	}
+	dec := env.Perm.Check(ctx, req)
 	if !dec.Allow {
 		if dec.Reason != "" {
 			return fail(env, "permission denied: %s", dec.Reason), nil
@@ -524,4 +535,13 @@ var knownVerbs = map[string]bool{
 func pythonName(w string) bool {
 	rest, ok := strings.CutPrefix(w, "python")
 	return ok && strings.Trim(rest, "0123456789.") == ""
+}
+
+// rulesAllow reports whether the requester would let r through without asking anyone; a requester that cannot say so without asking
+// is taken to allow it, so that the command reviewer still reads the command.
+func rulesAllow(p perm.Requester, r perm.Request) bool {
+	c, ok := p.(interface {
+		Classify(perm.Request) perm.Classification
+	})
+	return !ok || c.Classify(r).Verdict == perm.Allow
 }

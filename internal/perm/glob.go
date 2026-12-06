@@ -30,6 +30,8 @@ type resolver struct {
 	treeParents []string
 	// treeParentsLex are the tree parents as given, cleaned (for the lexical form of an access).
 	treeParentsLex []string
+	// stateWork and stateWorkReal are Config.StateWorkspace as given (cleaned) and resolved; "" when there is none.
+	stateWork, stateWorkReal string
 	// shipped are the resolved directories of code the harness ships (Config.ShippedDirs).
 	shipped []string
 }
@@ -68,7 +70,7 @@ func (rs *resolver) addTreeParents(parents []string) {
 	}
 }
 
-// inTree reports whether an access lies inside an agent's tree, below a tree parent, in both its forms: the path it resolves to
+// inTree reports whether an access lies inside an agent's tree, below a tree parent, or inside the default workspace (Config.StateWorkspace), in both its forms: the path it resolves to
 // and, when it was named, the path as named. An access that cannot be resolved, or that names the tree parent itself or something
 // above it, is not inside a tree; neither is one whose name is only known when the command runs (a "../" in it could lead out).
 func (rs *resolver) inTree(a access) bool {
@@ -82,6 +84,10 @@ func (rs *resolver) inTree(a access) bool {
 			}
 		}
 		return false
+	}
+	if rs.stateWorkReal != "" && inside(rs.stateWorkReal, a.real) &&
+		(a.lex == "" || inside(rs.stateWork, a.lex) || inside(rs.stateWorkReal, a.lex)) {
+		return true // the default workspace: a project of its own inside the state directory
 	}
 	if !below(rs.treeParents, a.real) {
 		return false

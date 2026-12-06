@@ -35,7 +35,9 @@ const agentRole = "worker"
 
 // AgentPolicy turns the configuration's agents section into the tree's policy, with the session's options over it.
 func AgentPolicy(c config.Agents) tree.Policy {
-	p := tree.Policy{MaxConcurrent: c.MaxConcurrent, MaxTotal: c.MaxTotal, MaxDepth: c.MaxDepth, MaxChildren: c.MaxChildren, Off: c.Off, Review: c.Review}
+	p := tree.Policy{MaxConcurrent: c.MaxConcurrent, MaxTotal: c.MaxTotal, MaxDepth: c.MaxDepth, MaxChildren: c.MaxChildren, Off: c.Off, Review: c.Review,
+		Frontier: tree.FrontierPolicy{On: c.Frontier.Enabled, Agents: append([]string(nil), c.Frontier.Agents...), Access: c.Frontier.Access,
+			MaxCalls: c.Frontier.MaxCalls, Guidance: c.Frontier.Guidance}}
 	for _, m := range c.Models {
 		p.Models = append(p.Models, tree.ModelRule{Ref: m.Model, Work: append([]string(nil), m.Work...), MaxConcurrent: m.MaxConcurrent, Family: m.Family,
 			Command: m.Command, Args: append([]string(nil), m.Args...)})
@@ -56,6 +58,12 @@ type AgentLimits struct {
 	Off bool
 	// Review, when set, replaces the review mode (--review: cross-family, any or off).
 	Review string
+	// Frontier turns frontier help on (--frontier); FrontierAccess, FrontierCalls and FrontierGuidance, when set, replace what it
+	// lets the frontier agent see (--frontier-access), how many questions (--frontier-calls) and when to ask (--frontier-guidance).
+	Frontier         bool
+	FrontierAccess   string
+	FrontierCalls    int
+	FrontierGuidance string
 }
 
 // Apply returns p with the limits over it.
@@ -78,6 +86,18 @@ func (l AgentLimits) Apply(p tree.Policy) tree.Policy {
 	}
 	if l.Review != "" {
 		p.Review = l.Review
+	}
+	if l.Frontier {
+		p.Frontier.On = true
+	}
+	if l.FrontierAccess != "" {
+		p.Frontier.Access = l.FrontierAccess
+	}
+	if l.FrontierCalls > 0 {
+		p.Frontier.MaxCalls = l.FrontierCalls
+	}
+	if g := strings.TrimSpace(l.FrontierGuidance); g != "" {
+		p.Frontier.Guidance = g
 	}
 	return p
 }
@@ -105,16 +125,30 @@ func (l AgentLimits) Flags() []string {
 	if l.Review != "" {
 		f = append(f, "--review", l.Review)
 	}
+	if l.Frontier {
+		f = append(f, "--frontier")
+	}
+	if l.FrontierAccess != "" {
+		f = append(f, "--frontier-access", l.FrontierAccess)
+	}
+	if l.FrontierCalls > 0 {
+		f = append(f, "--frontier-calls", strconv.Itoa(l.FrontierCalls))
+	}
+	if g := strings.TrimSpace(l.FrontierGuidance); g != "" {
+		f = append(f, "--frontier-guidance", g)
+	}
 	return f
 }
 
 // agentPolicy is the session's delegation policy: Options.Agents when set, else the configuration's, with Options.AgentLimits
-// over it. With the agents plugin off
-// no agent may delegate.
+// over it. Frontier help is the configuration's whatever Options.Agents holds (only the person's file and the session's limits set
+// it). With the agents plugin off no agent may delegate.
 func (s *Session) agentPolicy() tree.Policy {
 	p := AgentPolicy(s.cfg.Agents)
 	if s.opts.Agents != nil {
+		frontier := p.Frontier
 		p = *s.opts.Agents
+		p.Frontier = frontier
 	}
 	p = s.opts.AgentLimits.Apply(p)
 	if !s.pluginOn(plugin.Agents) {
@@ -203,7 +237,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 		root = s.Model.ID
 	}
 	t, err := tree.New(life, tree.Deps{
-		Policy: pol, Root: RootAgent, RootDir: s.opts.Cwd, RootModel: root, Trees: trees, UI: s.opts.Sink, Events: s.Log, Perm: s.agentPerm(),
+		Policy: pol, Frontier: s.frontierHelp(ctx), Root: RootAgent, RootDir: s.opts.Cwd, RootModel: root, Trees: trees, UI: s.opts.Sink, Events: s.Log, Perm: s.agentPerm(),
 		ExternalEnv: func() []string { return append(externalEnv(), s.git.external()...) },
 		NoExternal: func() string {
 			if s.Sandbox() != nil {
@@ -287,6 +321,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 	s.Tree = t
 	if s.opts.Resume != "" {
 		t.Restore(s.restoredChildren())
+		t.RestoreAsked(s.restoredAsks())
 	}
 	return nil
 }
@@ -306,6 +341,22 @@ func (s *Session) recordKeptTrees(ctx context.Context, kept []string) {
 
 // restoredChildren reads a resumed session's log for the children of its tree: each one's start record and its last state, in
 // the order they were started (parents before their children).
+// restoredAsks are the frontier agents of the questions the session's log records it spent (tree.EventAsk), in order.
+func (s *Session) restoredAsks() []string {
+	var out []string
+	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+		if e.Type != tree.EventAsk {
+			return nil
+		}
+		var p struct{ Frontier string }
+		if json.Unmarshal(e.Data, &p) == nil {
+			out = append(out, p.Frontier)
+		}
+		return nil
+	})
+	return out
+}
+
 func (s *Session) restoredChildren() []tree.Restored {
 	byID := map[string]*tree.Restored{}
 	var order []string
@@ -625,4 +676,36 @@ func (s *Session) childrenWorking(agent string) int {
 		return 0
 	}
 	return s.Tree.Running(agent)
+}
+
+// frontierHelp is the session's frontier help, resolved once: off (the zero value) unless the policy turns it on and an agent it names
+// can be started. Each agent is an ACP registry id; with none named, those of DefaultFrontierAgents whose program is installed. An
+// agent that cannot be resolved is left out with a notice.
+func (s *Session) frontierHelp(ctx context.Context) tree.Frontier {
+	s.frontierOnce.Do(func() {
+		pol := s.agentPolicy()
+		fp := pol.Frontier
+		if !fp.On || pol.Off { // the agents plugin off: no agent action at all, a question included
+			return
+		}
+		ids := fp.Agents
+		if len(ids) == 0 {
+			for _, d := range tree.DefaultFrontierAgents {
+				if _, err := exec.LookPath(d[1]); err == nil {
+					ids = append(ids, d[0])
+				}
+			}
+			if len(ids) == 0 {
+				s.notice("", "frontier help is on, but neither Claude Code (claude) nor Codex (codex) is installed: install one, or name agents in agents.frontier.agents")
+				return
+			}
+		}
+		var rules []tree.ModelRule
+		for _, id := range ids {
+			rules = append(rules, tree.ModelRule{Ref: tree.ExternalPrefix + strings.TrimPrefix(strings.TrimSpace(id), tree.ExternalPrefix)})
+		}
+		got := s.resolveExternal(ctx, tree.Policy{Models: rules})
+		s.frontier = tree.Frontier{Agents: got.Models, Access: fp.Access, MaxCalls: fp.MaxCalls, Guidance: fp.Guidance}
+	})
+	return s.frontier
 }

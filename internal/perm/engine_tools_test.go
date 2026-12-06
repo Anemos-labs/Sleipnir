@@ -131,7 +131,7 @@ func TestToolRequests(t *testing.T) {
 		{name: "fetch asks in default", req: fetch("https://example.com/x"), want: "ask", why: "example.com"},
 		{name: "fetch of a public host allowed in accept-edits", mode: ModeAcceptEdits, req: fetch("https://example.com/x"), want: "allow", why: "accept-edits mode: reading a public website"},
 		{name: "fetch of a loopback host asks in accept-edits", mode: ModeAcceptEdits, req: fetch("http://127.0.0.1:8080/x"), want: "ask", why: "127.0.0.1"},
-		{name: "fetch denied in plan", mode: ModePlan, req: fetch("https://example.com/x"), want: "deny", why: "plan mode"},
+		{name: "fetch of a public site read in plan", mode: ModePlan, req: fetch("https://example.com/x"), want: "allow", why: "plan mode"},
 		{name: "fetch allowed in bypass", mode: ModeBypass, req: fetch("https://example.com/x"), want: "allow"},
 		{name: "network flag on other tool", req: rq{tool: "Download", network: true}, want: "ask"},
 		{name: "fetch domain rule", allow: []string{"WebFetch(domain:example.com)"}, req: fetch("https://example.com/a"), want: "allow", why: "allowed by rule"},
@@ -240,7 +240,7 @@ func TestRequestsAsTheBuiltinToolsSendThem(t *testing.T) {
 		{name: "web_search asks", req: rq{tool: "web_search", network: true, input: `{"query":"go generics"}`}, want: "ask"},
 		{name: "web_search allowed by name", allow: []string{"WebSearch"}, req: rq{tool: "web_search", network: true, input: `{"query":"go generics"}`}, want: "allow"},
 		{name: "web_search rule does not allow fetch", allow: []string{"WebSearch"}, req: rq{tool: "web_fetch", network: true, input: `{"url":"https://example.com"}`}, want: "ask"},
-		{name: "web_search denied in plan", mode: ModePlan, req: rq{tool: "web_search", network: true, input: `{"query":"x"}`}, want: "deny"},
+		{name: "web_search read in plan", mode: ModePlan, req: rq{tool: "web_search", network: true, input: `{"query":"x"}`}, want: "allow"},
 	}
 	runCases(t, f, cases)
 }

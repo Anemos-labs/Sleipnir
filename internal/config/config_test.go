@@ -102,25 +102,27 @@ func TestEveryJSONTagIsSnakeCase(t *testing.T) {
 
 func TestSectionsMatchTheSpecifiedFields(t *testing.T) {
 	want := map[string][]string{
-		"Cache":       {"instruction_max_tokens", "shared_ttl", "min_layer_for_breakpoint", "compact_at_percent", "compact_threshold_tokens", "thread_soft_limit_tokens", "compaction_mode", "attached_images", "describe_images", "hot_max_tokens", "affinity_shards"},
-		"Tools":       {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "browser_path", "builtin_skills"},
-		"Models":      {"default", "roles", "favorites"},
-		"Permissions": {"mode", "git", "allow", "ask", "deny", "roles"},
-		"Provider":    {"dialect", "base_url", "api_key_env", "auth", "headers", "options", "allow_hosts", "allow_insecure_http", "suggested_model"},
-		"Agents":      {"models", "max_concurrent", "max_total", "max_depth", "max_children", "off", "review"},
-		"AgentModel":  {"model", "work", "max_concurrent", "family", "command", "args"},
-		"Config":      {"providers", "models", "permissions", "cache", "agents", "tools", "resources", "storage", "memory", "plugins", "hooks", "mcp"},
-		"Resources":   {"cpus", "heavy_slots", "memory_reserve_mb", "priority", "memory_limit", "unlimited"},
-		"Storage":     {"clean", "worktree_idle"},
-		"Memory":      {"semantic"},
-		"Plugins":     {"profile", "enabled", "settings"},
+		"Cache":         {"instruction_max_tokens", "shared_ttl", "min_layer_for_breakpoint", "compact_at_percent", "compact_threshold_tokens", "thread_soft_limit_tokens", "compaction_mode", "attached_images", "describe_images", "hot_max_tokens", "affinity_shards"},
+		"Tools":         {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "browser_path", "builtin_skills"},
+		"Models":        {"default", "roles", "favorites"},
+		"Permissions":   {"mode", "git", "allow", "ask", "deny", "roles", "review"},
+		"CommandReview": {"level", "model", "reasoning", "threshold"},
+		"Provider":      {"dialect", "base_url", "api_key_env", "auth", "headers", "options", "allow_hosts", "allow_insecure_http", "suggested_model"},
+		"Agents":        {"models", "max_concurrent", "max_total", "max_depth", "max_children", "off", "review", "frontier"},
+		"AgentFrontier": {"enabled", "agents", "access", "max_calls", "guidance"},
+		"AgentModel":    {"model", "work", "max_concurrent", "family", "command", "args"},
+		"Config":        {"providers", "models", "permissions", "cache", "agents", "tools", "resources", "storage", "memory", "plugins", "hooks", "mcp"},
+		"Resources":     {"cpus", "heavy_slots", "memory_reserve_mb", "priority", "memory_limit", "unlimited"},
+		"Storage":       {"clean", "worktree_idle"},
+		"Memory":        {"semantic"},
+		"Plugins":       {"profile", "enabled", "settings"},
 	}
 	types := map[string]reflect.Type{
 		"Cache": reflect.TypeOf(Cache{}), "Tools": reflect.TypeOf(Tools{}),
 		"Models":      reflect.TypeOf(Models{}),
 		"Permissions": reflect.TypeOf(Permissions{}), "Provider": reflect.TypeOf(Provider{}), "Config": reflect.TypeOf(Config{}),
 		"Plugins": reflect.TypeOf(Plugins{}), "Resources": reflect.TypeOf(Resources{}), "Storage": reflect.TypeOf(Storage{}), "Memory": reflect.TypeOf(Memory{}),
-		"Agents": reflect.TypeOf(Agents{}), "AgentModel": reflect.TypeOf(AgentModel{}),
+		"Agents": reflect.TypeOf(Agents{}), "AgentModel": reflect.TypeOf(AgentModel{}), "AgentFrontier": reflect.TypeOf(AgentFrontier{}), "CommandReview": reflect.TypeOf(CommandReview{}),
 	}
 	for name, fields := range want {
 		var got []string

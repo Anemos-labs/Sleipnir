@@ -35,6 +35,15 @@ func Open(path string, opts ...Option) (*Repo, error) {
 	return open(context.Background(), s, path)
 }
 
+// OpenContext is Open bounded by ctx: a canceled ctx stops the git it runs to find the repository and to check its version.
+func OpenContext(ctx context.Context, path string, opts ...Option) (*Repo, error) {
+	s, err := newSettingsContext(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return open(ctx, s, path)
+}
+
 func open(ctx context.Context, s settings, path string) (*Repo, error) {
 	if path == "" {
 		return nil, newErr(KindInvalid, "open", "empty path")

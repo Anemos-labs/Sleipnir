@@ -17,6 +17,7 @@ type deriveState struct {
 	ros      rosterOut
 	msgs     map[string]*message // the open prose message of an agent
 	codes    map[string]*message // the open code stream of a write (callKey of the agent and the tool call id)
+	thinks   map[string]*message // the open reasoning of an agent (a stream with Think set)
 	runs     map[string]*toolRun // open tool calls seen through the sink (callKey of the agent and the tool call id)
 	qs       map[string]*openQ   // open questions (question id)
 	qorder   []string
@@ -84,6 +85,7 @@ func (d *deriveState) init() {
 	d.ros.known = map[string]bool{}
 	d.msgs = map[string]*message{}
 	d.codes = map[string]*message{}
+	d.thinks = map[string]*message{}
 	d.runs = map[string]*toolRun{}
 	d.qs = map[string]*openQ{}
 	d.reqSide = map[string]bool{}

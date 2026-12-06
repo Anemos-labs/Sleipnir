@@ -592,6 +592,11 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
+	if os.Getenv("TREE_FAKE_ACP") == "ask" { // a frontier agent that reports what it could do and see
+		conn := acp.NewAgentConn(os.Stdin, os.Stdout, acp.Implementation{Name: "ask"}, &askAgent{})
+		_ = conn.Serve(context.Background())
+		os.Exit(0)
+	}
 	if mode := os.Getenv("TREE_FAKE_ACP"); mode == "1" || mode == "lazy" {
 		h := &extAgent{lazy: mode == "lazy"}
 		if h.lazy {

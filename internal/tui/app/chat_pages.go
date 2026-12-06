@@ -183,6 +183,10 @@ func (m *chatModel) expandLast() {
 	m.expand = m.expand[:len(m.expand)-1]
 	out := []cell.Line{cell.Styled(m.k.st.dim, "  "+m.k.g.result+" "+clean(e.title)+" (whole output)")}
 	for _, l := range e.lines {
+		if e.wrap {
+			out = append(out, wrapWithPrefix(cell.Text("    "), "    ", cell.Text(l), m.cols)...)
+			continue
+		}
 		out = append(out, cell.Join(cell.Text("    "), cell.Text(cutCells(l, max(m.cols-4, 1), m.k.g.ellipsis))))
 	}
 	m.syncStream()

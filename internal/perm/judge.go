@@ -37,6 +37,9 @@ type verdict struct {
 	rule, origin, tier string
 	// index marks a request that installs packages into a virtual environment of the workspace: it reaches the package index.
 	index bool
+	// reviewed marks a question the command reviewer raised alone (Request.RiskWhy): bypass mode puts it to the person as well,
+	// rather than refusing it as it refuses the questions of the rules.
+	reviewed bool
 	// tests marks a question about a command the tests preset covers that its exact rule does not name (a venv install): the
 	// question offers the preset as an answer.
 	tests bool
@@ -88,6 +91,7 @@ func combine(a, b verdict) verdict {
 		a.askRule = a.askRule || b.askRule
 		a.tests = a.tests || b.tests
 		a.index = a.index || b.index
+		a.reviewed = a.reviewed && b.reviewed // a rule's question with it is a question bypass refuses
 		if tierRank(b.tier) > tierRank(a.tier) {
 			a.tier, a.origin, a.rule = b.tier, b.origin, b.rule
 		}
@@ -561,7 +565,13 @@ func (ev *evaluator) decideTool(u *unit) verdict {
 		case ModeBypass, ModeYolo:
 			res = allow(string(mode) + " mode")
 		case ModePlan:
-			res = deny(planReason(what + " is not allowed"))
+			// reading the public web changes nothing, and a plan is better for what it finds; the browser can click and submit,
+			// and this machine, the local network and a metadata service are never a plan's to reach
+			if normTool(r.Tool) != "browser" && publicWebRead(r) == "" {
+				res = allow(ev.modeReason("reading a public website"))
+			} else {
+				res = deny(planReason(what + " is not allowed: plan mode reads public websites with web_search and web_fetch only"))
+			}
 		case ModeAcceptEdits:
 			if why := publicWebRead(r); why != "" {
 				res = ask(what+" needs approval: "+why, ev.remember(u))

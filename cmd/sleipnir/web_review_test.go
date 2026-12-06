@@ -227,6 +227,9 @@ func TestWebThatCannotListenStartsNoSession(t *testing.T) {
 		}
 		t.Errorf("a run that could not listen left sessions behind: %v", names)
 	}
+	if _, err := os.Stat(filepath.Join(w.state, "workspace")); err == nil {
+		t.Error("a run that could not listen made the default workspace")
+	}
 }
 
 // /roles with several roles restarts the session once, with every role, as the terminal does.

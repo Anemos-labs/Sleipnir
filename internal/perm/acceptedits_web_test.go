@@ -13,8 +13,9 @@ func webSearch(query string) rq {
 }
 
 // accept-edits mode reads public websites with the web tools without asking. A host on this machine, the local network or a cloud
-// metadata service still asks; so does every other way to reach the network. default mode still asks, plan mode still refuses, and
-// a deny rule still wins.
+// metadata service still asks; so does every other way to reach the network. default mode still asks, and a deny rule still wins.
+// Plan mode reads public websites too (a plan is better for what it finds), and refuses this machine, the local network, a metadata
+// service and the browser, which can click and submit.
 func TestAcceptEditsReadsPublicWebsites(t *testing.T) {
 	f := newFixture(t)
 	const reading = "accept-edits mode: reading a public website"
@@ -27,8 +28,11 @@ func TestAcceptEditsReadsPublicWebsites(t *testing.T) {
 
 		{name: "default mode asks for a public host", req: webFetch("https://example.com"), want: "ask", why: "example.com needs approval"},
 		{name: "default mode asks for a search", req: webSearch("x"), want: "ask"},
-		{name: "plan mode refuses a public host", mode: ModePlan, req: webFetch("https://example.com"), want: "deny", why: "plan mode"},
-		{name: "plan mode refuses a search", mode: ModePlan, req: webSearch("x"), want: "deny", why: "plan mode"},
+		{name: "plan mode reads a public host", mode: ModePlan, req: webFetch("https://example.com"), want: "allow", why: "plan mode: reading a public website"},
+		{name: "plan mode searches", mode: ModePlan, req: webSearch("x"), want: "allow", why: "plan mode: reading a public website"},
+		{name: "plan mode refuses this machine", mode: ModePlan, req: webFetch("http://127.0.0.1:8080/admin"), want: "deny", why: "plan mode"},
+		{name: "plan mode refuses a metadata service", mode: ModePlan, req: webFetch("http://169.254.169.254/latest"), want: "deny", why: "plan mode"},
+		{name: "plan mode refuses the browser", mode: ModePlan, req: browserOpen("https://example.com/"), want: "deny", why: "plan mode"},
 
 		{name: "a deny rule for the domain wins", mode: ModeAcceptEdits, deny: []string{"WebFetch(domain:example.com)"}, req: webFetch("https://example.com/x"), want: "deny", why: "denied by rule"},
 		{name: "a deny rule for an address covers its other spellings", mode: ModeAcceptEdits, deny: []string{"WebFetch(domain:2001:4860::8888)"}, req: webFetch("https://[2001:4860:0:0:0:0:0:8888]/x"), want: "deny", why: "denied by rule"},

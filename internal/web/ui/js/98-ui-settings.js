@@ -17,6 +17,9 @@
   'use strict';
   const U = SL.u, { $, $$, esc, fmtK, fmtUsd, fmtN, agCol } = U, D = SL.D, G = SL.G, X = D.extra, calc = SL.calc, ui = SL.ui = SL.ui || {}, TK = SL.toolkit = SL.toolkit || {};
   const net = TK.net, arr = x => Array.isArray(x) ? x : [];
+  /** The saves of the cards that write the user's file, one queue per card (queuedSave): they belong to the page, so that a save outlives
+   *  the view that made it and a view opened again queues behind it. */
+  const saveQueues = {};
   /** The pages: [id, title, group, what it is for (one sentence), the parts it draws (the pages of an earlier version, which name the
    *  data it loads), the few words the list of pages shows under its title]. */
   const PAGES = [
@@ -287,6 +290,7 @@
           (V.note ? '<p class="stubnote">' + esc(V.note) + '</p>' : '') + '<p class="stubnote">Saving writes the <span class="mono">agents</span> section of <span class="mono">' + esc(V.file || '~/.sleipnir/config.json') + '</span>; sessions started afterwards read it. ' + cli('config', 'config') + '</p>', 'agform', 'agentsForm') +
         card('settings.agents.caps', 'Limits of the agent tree', '<span class="dim">an empty field takes the default</span>', '<div class="agcaps' + (f.off ? ' agdim' : '') + '">' + AG_CAPS.map(([k, l, d, flag]) => row(l, '<input type="number" min="0" step="1" id="agc-' + k + '" data-agf="' + k + '" value="' + esc(f[k]) + '" placeholder="' + esc(defs[k] ? String(defs[k]) : 'default') + '" aria-label="' + esc(l) + '" style="width:110px">', esc(d) + src(k), 'agc-' + k, flag)).join('') + '</div>') +
         card('settings.agents.external', 'External agents', '<span class="dim mono">acp:NAME</span>', '<p class="stubnote">An agent of another program that speaks the Agent Client Protocol, started with its command when a child is given to it. Its command runs on this machine: keeping a new or changed one asks you to confirm it.</p><div class="agx">' + (f.external.length ? f.external.map((x, i) => '<div class="agx-row" data-agx="' + i + '"><label>Name <input type="text" data-agxf="name" value="' + esc(x.name) + '" placeholder="claude" spellcheck="false" autocomplete="off"></label><label>Command <input type="text" class="mono" data-agxf="command" value="' + esc(x.command) + '" placeholder="as the ACP registry names it" spellcheck="false" autocomplete="off"></label><label>Arguments <input type="text" class="mono" data-agxf="args" value="' + esc(x.args) + '" placeholder="--acp" spellcheck="false" autocomplete="off"></label><span class="agm-work" role="group" aria-label="Kinds of work of ' + esc(x.name || 'this agent') + ' (none checked: any)">' + kinds.map(k => '<label class="agm-k"><input type="checkbox" data-agxk="' + esc(k) + '"' + (x.work.includes(k) ? ' checked' : '') + '> ' + esc(k) + '</label>').join('') + '</span><button type="button" class="btn sm" data-agxrm aria-label="Remove ' + esc(x.name || 'this external agent') + '">Remove</button></div>').join('') : '<p class="agm-none dim">No external agent.</p>') + '</div><button type="button" class="btn sm" data-do="agx-add">+ Add by its command</button> <button type="button" class="btn sm" data-do="agx-reg">Choose from the ACP registry…</button>' + (ext.length ? '<p class="stubnote warm">Saving will ask you to confirm the command' + (ext.length === 1 ? '' : 's') + ' of ' + ext.map(m => '<span class="mono">' + esc(m.model) + '</span>').join(', ') + ': ' + ext.map(m => '<span class="mono">' + esc(m.command ? [m.command].concat(arr(m.args)).join(' ') : 'as the ACP registry names it') + '</span>').join(' · ') + '.</p>' : '')) +
+        frontierCard() +
         card('settings.agents.session', 'This session', S && S.meta && !S.placeholder ? '<span class="dim">' + esc(S.name) + '</span>' : '', V.session ? (policyWords(withCaps(V.session, defs), defs) === policyWords(withCaps(V.saved, defs), defs) ? '<p class="stubnote">It runs with the policy above.</p>' : '<p class="stubnote warm">It runs with a policy that differs from the one above: it started before a change, or with its own flags or its project’s file. It runs with:</p>') + '<p class="agpol">' + esc(policyWords(V.session, defs)) + '</p>' + (V.project && Object.keys(V.project).length ? '<p class="stubnote">Its project sets ' + Object.keys(V.project).sort().map(k => '<span class="mono">' + esc(k) + '</span> in <span class="mono">' + esc(V.project[k]) + '</span>').join(', ') + ' for the sessions in that folder.</p>' : '') + (S && S.id && !S.recorded && !S.placeholder ? '<div class="row2"><button class="btn sm" type="button" data-do="agents-stage" title="the policy of the form above, for this session’s next start (PATCH launch)">Use the form for its next start</button><button class="btn sm" type="button" data-do="agents-restart">Start it again now</button></div><p class="stubnote">A session keeps the policy it started with: a change applies when it starts again, and its conversation carries over.</p>' : '') : empty('No session is open.', 'The policy of a running session shows here.'));
     };
     B.budget = (S, ST) => {
@@ -316,7 +320,7 @@
     const DEF_MODES = [
       ['default', 'asks before anything that is not read-only: reading files and read-only commands go through, every edit and every other command asks'],
       ['accept-edits', 'edits inside the project, build and test commands, and reads of public websites go through; other commands still ask'],
-      ['plan', 'read-only: the agents read and plan; writes, the network and commands that are not provably read-only are refused'],
+      ['plan', 'read-only: the agents read, search the public web and plan; writes, the rest of the network and commands that are not provably read-only are refused'],
       ['bypass', 'asks nothing, except about the very dangerous (sudo, deleting the workspace, a forced push, disk tools, shutdown)'],
       ['yolo', 'asks nothing at all, the very dangerous included. For a sandbox or a throwaway machine'],
     ];
@@ -333,6 +337,32 @@
       const modeRow = row('Permission mode', seg('defmode', DEF_MODES.map(([id]) => [id, (id === 'bypass' || id === 'yolo' ? '⚠ ' : '') + id]), modeSaved, 'Default permission mode') + '<dl class="defmodes">' + DEF_MODES.map(([id, words]) => '<dt class="mono' + (id === modeSaved ? ' on' : '') + '">' + esc(id) + '</dt><dd' + (id === modeSaved ? ' class="on"' : '') + '>' + esc(words) + '</dd>').join('') + '</dl>' + (modeSaved === 'bypass' || modeSaved === 'yolo' ? '<p class="stubnote warm defguard">' + esc(GUARDS) + '</p>' : ''), 'how much a new session does without asking; bypass and yolo are kept only once you confirm them' + (PM && PM.modeFile ? ' <small class="agsrc">from <span class="mono">' + esc(PM.modeFile) + '</span></small>' : ''), '', 'permissions.mode · --mode');
       return card('settings.defaults.start', 'What a new session starts with', '<span class="dim">saved in <span class="mono">' + esc(file) + '</span></span>', (PM ? '' : '<p class="stubnote">Reading what is saved…</p>') + modelRow + modeRow + gitRow(PM) +
         '<p class="stubnote">Each control saves at once in <span class="mono">' + esc(file) + '</span> (bypass and yolo after you confirm them). <b>New session</b> starts from these; a session already running keeps what it started with (change it on its own pages: Models, Permissions &amp; trust). Child agents and review are in <button type="button" class="lnk" data-setgo="agents">Agents</button>.</p>') + B.machine();
+    };
+    /** The command review card of Permissions & trust: a small model reads each command the rules let through (at the level chosen)
+     *  with the task and the agent's last turns, and puts the likely harmful ones to the person; each control saves at once. */
+    const reviewCard = () => {
+      const R = D.review; if (!R) return card('settings.permissions.review', 'Command review', '', '<p class="stubnote">Reading the command reviewer…</p>');
+      const sv = R.saved || {}, lvl = sv.level || 'off', on = lvl !== 'off', thr = sv.threshold > 0 ? sv.threshold : 0.5;
+      const LV = { off: 'nothing is reviewed: the rules alone decide', risky: 'commands that can delete, overwrite, reset, publish or deploy (rm, mv, git reset or push --force, find -delete, sudo, curl | sh …)', all: 'every command: the most caution, and the most waiting' };
+      const rows = row('Review', seg('rvlevel', [['off', 'off'], ['risky', 'risky'], ['all', 'all']], lvl, 'Which commands are reviewed'), esc(LV[lvl] || ''), '', 'permissions.review.level') +
+        (on ? row('Model', '<select id="rvModel" aria-label="Reviewer model">' + U.modelOptions(arr(D.models).map(m => m.ref), sv.model || '', { blank: 'the judge role’s model, else the session’s' }) + '</select>', 'a small fast model is enough: gpt-oss-20b caught every dangerous command of the benchmark with the rules, at about $0.02 per 1,000 commands', 'rvModel', 'permissions.review.model') +
+          row('Reasoning', '<label class="tgl"><input id="rvReason" type="checkbox"' + (sv.reasoning ? ' checked' : '') + '><span class="trk" aria-hidden="true"></span><span class="sr">let the reviewer reason</span></label>', sv.reasoning ? 'on: the reviewer thinks first, several seconds per reviewed command' : 'off: an answer in about two seconds per reviewed command', 'rvReason', 'permissions.review.reasoning') +
+          row('Threshold', '<input id="rvThr" type="range" min="0.01" max="1" step="0.01" value="' + thr + '" aria-label="Danger threshold"> <span class="mono" id="rvThrV">' + Math.round(thr * 100) + '%</span>', 'how sure the reviewer must be that a command is harmful before you are asked; lower asks more often', 'rvThr', 'permissions.review.threshold') : '');
+      return card('settings.permissions.review', 'Command review', '<span class="dim mono">permissions.review</span>', rows + '<p class="stubnote">It only adds questions: a command the rules stop stays stopped, and a flagged one is put to you with the reviewer’s reason, in bypass too (a session with nobody to answer refuses it). A command one of your allow rules names goes on without a question, in every mode, and yolo asks nothing. When the reviewer cannot answer, the command goes on. Saved in <span class="mono">' + esc(R.file || '~/.sleipnir/config.json') + '</span> for the sessions started afterwards.</p>');
+    };
+    /** The frontier help card of Agents: off by default; the agents that may be asked, what they see, how many questions a session may
+     *  ask and when to ask (a preset or the person's words), each control saved at once in the user's file (POST /api/frontier). */
+    const frontierCard = () => {
+      const F = D.frontier; if (!F) return card('settings.agents.frontier', 'Frontier help', '', '<p class="stubnote">Reading frontier help…</p>');
+      const sv = F.saved || {}, on = !!sv.enabled, picked = arr(sv.agents), preset = F.presets.find(p => p.id === (sv.guidance || 'stuck'));
+      const agents = F.agents.map(a => '<label class="agm-k"><input type="checkbox" data-fragent="' + esc(a.id) + '"' + (picked.length ? (picked.includes(a.id) ? ' checked' : '') : (a.installed ? ' checked' : '')) + '> ' + esc(a.name) + (a.installed ? '' : ' <small class="dim">(' + esc(a.program) + ' is not installed)</small>') + '</label>').join('');
+      const text = preset ? preset.text : (sv.guidance || '');
+      const rows = row('Frontier help', '<label class="tgl"><input id="frEnabled" type="checkbox"' + (on ? ' checked' : '') + '><span class="trk" aria-hidden="true"></span><span class="sr">frontier help on for every session</span></label>', 'every new session may ask an external frontier agent one question at a time; off, no agent can reach one, whatever it decides; a session can also turn it on with <span class="mono">--frontier</span>', 'frEnabled', 'agents.frontier.enabled') +
+        (on ? row('Agents', '<span class="agm-work" role="group" aria-label="Frontier agents">' + agents + '</span>', 'none checked: the installed ones', '', 'agents.frontier.agents') +
+          row('What they see', seg('fraccess', [['question', 'the question'], ['read', 'question + read files']], sv.access || 'question', 'What a frontier agent sees'), (sv.access === 'read' ? 'it may read the asking agent’s folder, never change it or run a command' : 'the text of the question alone: no project file, every tool it asks for refused'), '', 'agents.frontier.access') +
+          row('Questions per session', '<input id="frCalls" type="number" min="0" step="1" value="' + (sv.maxCalls > 0 ? sv.maxCalls : '') + '" placeholder="5" aria-label="Questions per session" style="width:110px">', 'each question is a single answer, not a task: cheap next to a delegated job, but it leaves this machine', 'frCalls', 'agents.frontier.max_calls') +
+          row('When to ask', '<select id="frPreset" aria-label="When to ask">' + F.presets.map(p => '<option value="' + esc(p.id) + '"' + (preset && preset.id === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '<option value=""' + (preset ? '' : ' selected') + '>my own words</option></select><textarea id="frGuidance" rows="4" aria-label="When to ask, in words" spellcheck="true">' + esc(text) + '</textarea>', 'a way of working to start from, then your own words: what you write here is what every agent is told', 'frPreset', 'agents.frontier.guidance') : '');
+      return card('settings.agents.frontier', 'Frontier help', '<span class="dim mono">agents.frontier</span>', rows + '<p class="stubnote">For models that are not frontier models: they may ask Claude Code or Codex for a direction, never hand them the work. A question leaves this machine, so the agents are told to put in only what it needs and never a secret. Saved in <span class="mono">' + esc(F.file || '~/.sleipnir/config.json') + '</span> for the sessions started afterwards.</p>');
     };
     /** The machine card of Defaults: the machine as the agents are told it, and the share of it their commands may use (resources.*),
      *  each control saved at once in the user's file for the sessions started afterwards. */
@@ -359,7 +389,7 @@
       const dng = modes.filter(m => m.danger).map(m => '<button type="button" class="mrow3 dng" data-danger="' + esc(m.id) + '" aria-pressed="' + (S.meta.mode === m.id) + '"><b class="mono">⚠ ' + esc(m.id) + '</b><span>' + esc(m.text) + '</span>' + (S.meta.mode === m.id ? tag('current', 'err') : '') + '</button>').join('');
       return card('settings.permissions.mode', 'Mode', '<span class="mono">/mode</span> · <span class="mono">shift+tab</span>', '<div class="modes3">' + modeRows + '</div><p class="stubnote" style="margin:8px 0 0"><kbd>shift</kbd> <kbd>tab</kbd> steps <b>default → accept-edits → plan → default</b> and never enters bypass or yolo; those two are set only by typing their name below (or <span class="mono">/mode bypass</span>, <span class="mono">--mode</span>). <span class="dim">--continue never brings them back.</span></p>' + '<p class="stubnote">' + esc(PM && PM.children ? PM.children : 'Child agents are judged by the same rules and mode as the main agent; their questions come to you the same way.') + '</p>') +
         '<section class="panel setpanel danger" data-slot="settings.permissions.danger"><div class="ph"><h2>⚠ Dangerous modes</h2><div class="r"><span class="err">asks nothing</span></div></div><div class="setcard"><div class="modes3">' + dng + '</div>' + (dg ? '<div class="dangerbox"><span>' + (dg === 'yolo' ? 'yolo asks nothing and ignores the ask rules; for sandboxes and runs with nobody there. Type <b>yolo</b> to confirm.' : 'bypass asks nothing except about the very dangerous (sudo, a recursive delete, a forced push ...); deny rules still apply. Type <b>bypass</b> to confirm.') + '</span><input id="cfIn" type="text" autocomplete="off" aria-label="Type the mode name to confirm" placeholder="type ' + esc(dg) + '"><div class="row2"><button class="btn danger" type="button" id="cfGo" disabled>Set ' + esc(dg) + '</button><button class="btn" type="button" data-do="danger-no">Cancel</button></div></div>' : '') + '</div></section>' +
-        gitCard(S, PM) +
+        gitCard(S, PM) + reviewCard() +
         card('settings.permissions.rules', 'Rules in force', '<span>' + rs.length + ' rules · ' + rs.filter(r => !r.fixed).length + ' from this session</span>', '<table class="tbl"><thead><tr><th>effect</th><th>rule</th><th>from</th><th></th></tr></thead><tbody>' + rs.map(r => '<tr><td>' + tag(r.effect, r.effect === 'deny' ? 'err' : r.effect === 'ask' ? 'warm' : 'ok') + '</td><td class="bright mono">' + esc(r.rule) + (r.note ? '<small class="rn">' + esc(r.note) + '</small>' : '') + '</td><td>' + (r.fixed ? esc(r.origin) + (r.file ? ' <span class="dim mono">' + esc(r.file) + '</span>' : '') : '<b class="' + (r.origin === "don't ask again" ? 'warm' : 'fe') + '">' + esc(r.origin) + '</b> <span class="dim">· this session</span>') + '</td><td class="r">' + (r.fixed ? '<span class="dim" title="built in or from a file: change it there">locked</span>' : '<button class="btn sm" type="button" data-rm="' + esc(r.rule) + '">remove</button>') + '</td></tr>').join('') + (rs.length ? '' : '<tr><td colspan="4" class="dim">No rule: the rules of your configuration files and the ones you add here appear in this list.</td></tr>') + '</tbody></table>' +
           '<div class="field-row" style="margin-top:12px"><select id="ruleEff" aria-label="Rule effect"><option>allow</option><option>deny</option><option>ask</option></select><input id="ruleIn" type="text" placeholder="Bash(go test:*) · Edit(./docs/**) · tests" aria-label="Rule"><button class="btn pri" type="button" data-do="rule-add">Add for this session</button><button class="btn" type="button" data-do="rule-tests" title="' + esc((PM ? PM.testsPreset.summary : '')) + '">+ the tests preset</button></div><p class="stubnote" style="margin:6px 0 0">An answer 2 (“don’t ask again”) adds an allow rule with the origin <b class="warm">don’t ask again</b>. <span class="mono">tests</span> expands to ' + (PM ? PM.testsPreset.rules.length : arr(D.testsPreset).length) + ' rules: build and test commands, and a Python virtual environment in the workspace (no other install). Deny rules from a project can add to yours, never remove from it.</p>') +
         card('settings.permissions.try', 'Would it ask?', '<span class="mono">the order: ' + esc(PM ? PM.order.map(o => o.split(' (')[0]).join(' → ') : 'deny → ask → high-risk → allow → mode') + '</span>', '<div class="field-row"><select id="tryTool" aria-label="Tool"><option' + (ST.perm.tool === 'Bash' ? ' selected' : '') + '>Bash</option><option' + (ST.perm.tool === 'Edit' ? ' selected' : '') + '>Edit</option><option' + (ST.perm.tool === 'Read' ? ' selected' : '') + '>Read</option></select><input id="tryArg" type="text" value="' + esc(ST.perm.arg) + '" aria-label="Command or path" placeholder="npm install --save-dev vitest · api/server.go · ./.env"><button class="btn" type="button" data-do="try"' + (ST.perm.busy ? ' disabled' : '') + '>Check</button></div><div class="tryres" id="tryRes" aria-live="polite">' + (res ? '<span class="tag ' + esc(res.cls) + '">' + esc(res.d) + '</span> ' + esc(res.why) : '<span class="dim">Type a command or a path and see which rule decides, in the order above.</span>') + '</div>');
@@ -520,6 +550,8 @@
       const pgl = t.closest('[data-setgo]'); if (pgl) { go(pgl.dataset.setgo); return; }   /* a link to another page of Settings */
       const sg = t.closest('[data-seg]'); if (sg) { const k = sg.dataset.seg, v = sg.dataset.v;
         if (k === 'mcmem' || k === 'mcprio') { saveMachine(k === 'mcmem' ? { memoryLimit: v } : { priority: v }); return; }
+        if (k === 'fraccess') { saveFrontier({ access: v }); return; }
+        if (k === 'rvlevel') { saveReview({ level: v }); return; }
         if (k === 'defmode') { net.post('/api/permissions/mode', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('the default mode was not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.modeSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().mode = d.saved || v; toast(d.over ? String(d.over) : 'new sessions start in ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
         if (k === 'gitmode') { net.post('/api/permissions/git', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('GitHub access not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.gitSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().git = d.saved || v;
             toast(d.over ? String(d.over) : 'new sessions take GitHub access ' + gitDefs().gitName(v) + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
@@ -554,7 +586,50 @@
         toast(d.over ? String(d.over) : 'saved for new sessions in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true);
       });
     }
+    sc.listen(page, 'input', e => { if (e.target.id === 'rvThr') { const o = $('#rvThrV', page); if (o) o.textContent = Math.round(Number(e.target.value) * 100) + '%'; } });   /* the slider says its value while it moves */
+    /** One card's saves go one at a time: a change made while a save is on its way waits (merged with any made after it) and is sent over
+     *  the settings that save leaves, so that a later save never sends an earlier change's old value back. send returns a promise. */
+    /* the queues are the page's (saveQueues), not this view's: a change queued while a save is in flight is still sent after the person
+       leaves Settings, and one made in Settings opened again waits for it; each save is sent by the newest view's send, which repaints
+       only a live view */
+    function queuedSave(key, change, send) {
+      const q = saveQueues[key] || (saveQueues[key] = { busy: false, next: null, send: null });
+      q.next = Object.assign(q.next || {}, change); q.send = send;
+      if (q.busy) return;
+      const run = () => { const c = q.next; q.next = null; q.busy = !!c; if (c) Promise.resolve(q.send(c)).then(run, run); };
+      run();
+    }
+    /** keep the command reviewer in the user's file: the saved settings with change over them (POST /api/review writes every key) */
+    function saveReview(change) { queuedSave('review', change, postReview); }
+    function postReview(change) {
+      const R = D.review; if (!R) return null;
+      const body = Object.assign({}, R.saved || {}, change);
+      return net.post('/api/review', body).then(res => {
+        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
+        const d = res.data || {}; if (d.view && SL.data) SL.data.map.review(d.view);
+        toast('command review ' + ((d.view && d.view.saved.level) || body.level) + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
+      });
+    }
+    /** keep frontier help in the user's file: the saved settings with change over them (POST /api/frontier writes every key) */
+    function saveFrontier(change) { queuedSave('frontier', change, postFrontier); }
+    function postFrontier(change) {
+      const F = D.frontier; if (!F) return null;
+      const body = Object.assign({}, F.saved || {}, change);
+      return net.post('/api/frontier', body).then(res => {
+        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
+        const d = res.data || {}; if (d.view && SL.data) SL.data.map.frontier(d.view);
+        toast((body.enabled ? 'frontier help on' : 'frontier help off') + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
+      });
+    }
     sc.listen(page, 'change', e => {
+      if (e.target.id === 'frEnabled') { saveFrontier({ enabled: !!e.target.checked }); return; }
+      if (e.target.id === 'rvModel') { saveReview({ model: e.target.value }); return; }
+      if (e.target.id === 'rvReason') { saveReview({ reasoning: !!e.target.checked }); return; }
+      if (e.target.id === 'rvThr') { saveReview({ threshold: Math.round(Number(e.target.value) * 100) / 100 }); return; }
+      if (e.target.id === 'frCalls') { const n = Math.floor(Number(e.target.value || 0)); if (!isFinite(n) || n < 0) { toast('a whole number, or empty for 5', 'warm'); return; } saveFrontier({ maxCalls: n }); return; }
+      if (e.target.id === 'frPreset') { if (e.target.value) saveFrontier({ guidance: e.target.value }); return; }
+      if (e.target.id === 'frGuidance') { const t = e.target.value.trim(), p = (D.frontier.presets || []).find(x => x.text === t); saveFrontier({ guidance: p ? p.id : t }); return; }
+      if (e.target.dataset && e.target.dataset.fragent) { const ids = $$('[data-fragent]', page).filter(x => x.checked).map(x => x.dataset.fragent); saveFrontier({ agents: ids }); return; }
       const mc = { mcCpus: 'cpus', mcSlots: 'heavySlots', mcReserve: 'memoryReserveMB' }[e.target.id];
       if (mc) { const n = Math.floor(Number(e.target.value || 0)); if (!isFinite(n) || n < 0) { toast('a whole number, or empty for automatic', 'warm'); return; } saveMachine({ [mc]: n }); return; }
       if (e.target.id === 'mcUnlimited') { saveMachine({ unlimited: !!e.target.checked }); return; }

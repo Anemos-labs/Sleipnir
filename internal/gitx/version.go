@@ -23,14 +23,20 @@ var versionRE = regexp.MustCompile(`git version (\d+)\.(\d+)`)
 var versionCache sync.Map // path -> error (nil when acceptable)
 
 // checkVersion runs `git --version` once per binary path.
-func checkVersion(git string) error {
+func checkVersion(git string) error { return checkVersionContext(context.Background(), git) }
+
+// checkVersionContext is checkVersion bounded by ctx: a probe that ctx canceled is not remembered, so the next call probes again.
+func checkVersionContext(ctx context.Context, git string) error {
 	if v, ok := versionCache.Load(git); ok {
 		if v == nil {
 			return nil
 		}
 		return v.(error)
 	}
-	err := probeVersion(git)
+	err := probeVersion(ctx, git)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err() // the caller gave up: says nothing about the binary
+	}
 	if err == nil {
 		versionCache.Store(git, nil)
 	} else {
@@ -39,8 +45,8 @@ func checkVersion(git string) error {
 	return err
 }
 
-func probeVersion(git string) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+func probeVersion(ctx context.Context, git string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, git, "--version")
 	cmd.Env = []string{"LC_ALL=C", "PATH=" + os.Getenv("PATH")}

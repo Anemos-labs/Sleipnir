@@ -723,3 +723,64 @@ type MachineSaved struct {
 	View MachineView `json:"view"`
 	Over string      `json:"over,omitempty"`
 }
+
+// AgentFrontier is frontier help (config agents.frontier): whether the agents may ask an external frontier agent a question, which
+// agents (ACP registry ids; empty: the installed ones of Claude Code and Codex), what it sees (question or read), how many questions
+// a session may ask (0: 5) and when to ask (a preset id or the person's words; empty: the first preset).
+type AgentFrontier struct {
+	Enabled  bool     `json:"enabled"`
+	Agents   []string `json:"agents,omitempty"`
+	Access   string   `json:"access,omitempty"`
+	MaxCalls int      `json:"maxCalls,omitempty"`
+	Guidance string   `json:"guidance,omitempty"`
+}
+
+// FrontierPreset is a ready-made answer to when the agents should ask.
+type FrontierPreset struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
+// FrontierAgent is an agent frontier help can ask: its registry id, its name, the program that must be installed and whether it is.
+type FrontierAgent struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Program   string `json:"program"`
+	Installed bool   `json:"installed"`
+}
+
+// FrontierView is the answer of GET /api/frontier: what the user's configuration saves, the presets, the agents and the file.
+type FrontierView struct {
+	Saved   AgentFrontier    `json:"saved"`
+	Presets []FrontierPreset `json:"presets"`
+	Agents  []FrontierAgent  `json:"agents"`
+	File    string           `json:"file"`
+}
+
+// FrontierSaved is the answer of POST /api/frontier (body: AgentFrontier): the view as a new session now reads it.
+type FrontierSaved struct {
+	OK   bool         `json:"ok"`
+	View FrontierView `json:"view"`
+}
+
+// CommandReview is the command reviewer (config permissions.review): its level (off, risky or all), its model (provider/model; ""
+// the judge role's, else the session's), whether it reasons (slower) and its threshold (0: 0.5).
+type CommandReview struct {
+	Level     string  `json:"level"`
+	Model     string  `json:"model,omitempty"`
+	Reasoning bool    `json:"reasoning,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
+}
+
+// ReviewView is the answer of GET /api/review: what the user's configuration saves and the file.
+type ReviewView struct {
+	Saved CommandReview `json:"saved"`
+	File  string        `json:"file"`
+}
+
+// ReviewSaved is the answer of POST /api/review (body: CommandReview): the view as a new session now reads it.
+type ReviewSaved struct {
+	OK   bool       `json:"ok"`
+	View ReviewView `json:"view"`
+}

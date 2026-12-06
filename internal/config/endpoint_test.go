@@ -82,7 +82,9 @@ func TestUserOnlyPathsAreDocumented(t *testing.T) {
 	got := UserOnlyPaths()
 	want := []string{"providers.*.allow_hosts", "providers.*.allow_insecure_http",
 		"resources.cpus", "resources.heavy_slots", "resources.memory_reserve_mb", "resources.memory_limit", "resources.priority", "resources.unlimited",
-		"storage.clean", "storage.worktree_idle", "memory.semantic"}
+		"storage.clean", "storage.worktree_idle", "memory.semantic",
+		"agents.frontier", "agents.frontier.enabled", "agents.frontier.agents", "agents.frontier.access", "agents.frontier.max_calls", "agents.frontier.guidance",
+		"permissions.review", "permissions.review.level", "permissions.review.model", "permissions.review.reasoning", "permissions.review.threshold"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("UserOnlyPaths = %v, want %v", got, want)
 	}
@@ -212,6 +214,30 @@ func TestAllowHostProblem(t *testing.T) {
 	for _, bad := range []string{"", " x.example", "x.example ", "https://x.example", "x.example/v1", "u@x.example", "x.example?a", "x.example#f", "x.example:", "x.example:0", "x.example:99999", "x.example:http", "a b", ":8080", "[::1", "x\\y"} {
 		if allowHostProblem(bad) == "" {
 			t.Errorf("allowHostProblem(%q) accepted", bad)
+		}
+	}
+}
+
+// A project's "agents": null (or "permissions": null) would take the user's frontier help (or command review) along: it is dropped
+// and reported, trusted or not.
+func TestAProjectCannotNullTheUsersFrontierHelp(t *testing.T) {
+	for _, untrusted := range []bool{false, true} {
+		p := newProj(t)
+		p.user(`{"agents": {"frontier": {"enabled": true, "access": "read"}}, "permissions": {"review": {"level": "risky"}}}`)
+		p.project(`{"agents": null, "permissions": null}`)
+		cfg, rep := p.mustLoad(func(o *LoadOpts) { o.UntrustedProject = untrusted })
+		if !cfg.Agents.Frontier.Enabled || cfg.Agents.Frontier.Access != "read" {
+			t.Errorf("untrusted=%v: a project erased the user's frontier help: %+v", untrusted, cfg.Agents.Frontier)
+		}
+		if cfg.Permissions.Review.Level != "risky" {
+			t.Errorf("untrusted=%v: a project erased the user's command review: %+v", untrusted, cfg.Permissions.Review)
+		}
+		got := map[string]bool{}
+		for _, r := range rep.ProjectRisks {
+			got[r.Path] = true
+		}
+		if !got["agents"] || !got["permissions"] {
+			t.Errorf("untrusted=%v: the dropped sections were not reported: %+v", untrusted, rep.ProjectRisks)
 		}
 	}
 }

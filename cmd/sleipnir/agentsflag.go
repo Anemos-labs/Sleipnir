@@ -12,13 +12,17 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
-// agentFlagSet is the delegation policy's flags (--agents-max, --agents-depth, --agent-model, --no-agents, --review), registered the same way
-// on chat, run and web.
+// agentFlagSet is the delegation policy's flags (--agents-max, --agents-depth, --agent-model, --no-agents, --review, and frontier help's
+// --frontier, --frontier-access, --frontier-calls and --frontier-guidance), registered the same way on chat, run and web.
 type agentFlagSet struct {
 	max, depth *int
 	models     *agentModelFlag
 	off        *bool
 	review     *string
+	frontier   *bool
+	fAccess    *string
+	fCalls     *int
+	fGuidance  *string
 }
 
 // Help texts of the delegation flags.
@@ -28,6 +32,10 @@ const (
 	agentModelHelp  = "MODEL=WORK[,WORK...], repeatable: a model child agents may run on and the kinds of work it may do (plan, code, test, review, research, docs, any; MODEL alone is any), in order of preference; given, these replace config agents.models"
 	noAgentsHelp    = "delegation off: the agent tool refuses to start child agents"
 	reviewHelp      = "the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)"
+	frontierHelp    = "frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly"
+	fAccessHelp     = "what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this"
+	fCallsHelp      = "the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)"
+	fGuidanceHelp   = "when the agents should ask a frontier agent: a preset (stuck, architect, critic, knowledge) or your own words (empty: config agents.frontier.guidance, else stuck)"
 )
 
 // registerAgentFlags defines the delegation flags on fs.
@@ -38,6 +46,10 @@ func registerAgentFlags(fs *flag.FlagSet) *agentFlagSet {
 	fs.Var(f.models, "agent-model", agentModelHelp)
 	f.off = fs.Bool("no-agents", false, noAgentsHelp)
 	f.review = fs.String("review", "", reviewHelp)
+	f.frontier = fs.Bool("frontier", false, frontierHelp)
+	f.fAccess = fs.String("frontier-access", "", fAccessHelp)
+	f.fCalls = fs.Int("frontier-calls", 0, fCallsHelp)
+	f.fGuidance = fs.String("frontier-guidance", "", fGuidanceHelp)
 	return f
 }
 
@@ -54,7 +66,16 @@ func (f *agentFlagSet) limits() (session.AgentLimits, error) {
 	default:
 		return session.AgentLimits{}, fmt.Errorf("--review %q: want %s, %s or %s", *f.review, tree.ReviewCrossFamily, tree.ReviewAny, tree.ReviewOff)
 	}
-	return session.AgentLimits{MaxConcurrent: *f.max, MaxDepth: *f.depth, Models: slices.Clone(f.models.rules), Off: *f.off, Review: *f.review}, nil
+	switch *f.fAccess {
+	case "", tree.AccessQuestion, tree.AccessRead:
+	default:
+		return session.AgentLimits{}, fmt.Errorf("--frontier-access %q: want %s or %s", *f.fAccess, tree.AccessQuestion, tree.AccessRead)
+	}
+	if *f.fCalls < 0 {
+		return session.AgentLimits{}, errors.New("--frontier-calls must not be negative")
+	}
+	return session.AgentLimits{MaxConcurrent: *f.max, MaxDepth: *f.depth, Models: slices.Clone(f.models.rules), Off: *f.off, Review: *f.review,
+		Frontier: *f.frontier, FrontierAccess: *f.fAccess, FrontierCalls: *f.fCalls, FrontierGuidance: *f.fGuidance}, nil
 }
 
 // agentModelFlag is --agent-model, repeatable, in the order given.

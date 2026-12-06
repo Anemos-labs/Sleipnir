@@ -68,7 +68,8 @@ func harmlessValue(segs []string, v any) bool {
 // userOnlyPaths are settings that only the user's own file may make. A project
 // file that carries one has it dropped, whether or not the project is trusted:
 // they are how the user tells the harness "this provider's key may go to that
-// host" and "this much of my machine is the agents'", and a repository must not be able to say that on the user's behalf. (The
+// host", "this much of my machine is the agents'" and "my agents may send questions to a frontier lab", and a repository must not
+// be able to say that on the user's behalf. (The
 // sensitive paths above are what a trusted project may set; these it never can.)
 var userOnlyPaths = [][]string{
 	{"providers", "*", "allow_hosts"},
@@ -82,11 +83,23 @@ var userOnlyPaths = [][]string{
 	{"storage", "clean"},
 	{"storage", "worktree_idle"},
 	{"memory", "semantic"},
+	{"agents", "frontier"},
+	{"agents", "frontier", "enabled"},
+	{"agents", "frontier", "agents"},
+	{"agents", "frontier", "access"},
+	{"agents", "frontier", "max_calls"},
+	{"agents", "frontier", "guidance"},
+	{"permissions", "review"},
+	{"permissions", "review", "level"},
+	{"permissions", "review", "model"},
+	{"permissions", "review", "reasoning"},
+	{"permissions", "review", "threshold"},
 }
 
-// userOnlySections are the sections made only of user-only settings: a project file cannot replace one as a whole either.
-// (A provider entry is not one: a trusted project may remove a provider, and its allow_hosts goes with it.)
-var userOnlySections = [][]string{{"resources"}, {"storage"}, {"memory"}}
+// userOnlySections are the sections that hold user-only settings: a project file cannot replace one with null or anything that is
+// not an object, which would take the user's own choices in it along ("agents": null and the user's frontier help); an object
+// merges as usual. (A provider entry is not one: a trusted project may remove a provider, and its allow_hosts goes with it.)
+var userOnlySections = [][]string{{"resources"}, {"storage"}, {"memory"}, {"agents"}, {"permissions"}}
 
 // matchPath reports whether segs is exactly one of the patterns ("*" matches any
 // one segment).
@@ -147,7 +160,7 @@ func (l *layer) dropUserOnly() []Issue {
 		for _, k := range sortedKeys(m) {
 			p := cloneSegs(segs, k)
 			_, object := m[k].(map[string]any)
-			// null, or any value that is not an object, in place of a section made only of user-only settings would replace the
+			// null, or any value that is not an object, in place of a section that holds user-only settings would replace the
 			// whole section, the user's own choices in it included ("resources": null).
 			if matchPath(userOnlyPaths, p) || !object && matchPath(userOnlySections, p) {
 				is := Issue{Severity: SeverityWarning, Source: l.source, Path: fmtPath(p), segs: p}

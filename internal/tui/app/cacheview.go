@@ -165,7 +165,7 @@ func hitStyle(st styles, r float64) cell.Style {
 }
 
 // layerRank orders the sections of a request the way the prompt is laid out, stable layers first.
-var layerNames = map[string]string{"shared": "G1 shared", "role": "G2 role", "notes": "G3 notes", "spine": "G4 spine"}
+var layerNames = map[string]string{"shared": "G1 shared", "role": "G2 agent", "notes": "G3 notes", "spine": "G4 spine"}
 
 // promptLayers are the layers of an agent's latest prompt for the stack bar. The request sizes G1 to G4 (the sections); what it
 // does not size, the constitution and the tools, the thread and the hot tail, is left as one amount, which is split into G0 by

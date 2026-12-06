@@ -3,8 +3,8 @@
    data-panel-wide, data-pv (chat: the conversation shows; page: a page covers it). */
 #app{height:100%;display:grid;grid-template-columns:var(--side) minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr);grid-template-areas:"side main panel";background:var(--bg)}
 #app[data-side="closed"]{grid-template-columns:0 minmax(0,1fr) 0}
-#app[data-panel="open"]{grid-template-columns:var(--side) minmax(440px,1fr) minmax(300px,var(--panelw))}
-#app[data-panel="open"][data-side="closed"]{grid-template-columns:0 minmax(440px,1fr) minmax(300px,var(--panelw))}
+#app[data-panel="open"]{grid-template-columns:var(--side) minmax(440px,1fr) minmax(200px,var(--panelw))}
+#app[data-panel="open"][data-side="closed"]{grid-template-columns:0 minmax(440px,1fr) minmax(200px,var(--panelw))}
 #app[data-panel-wide="1"]{--panelw:min(860px,56vw)}
 
 /* ---------- the sessions sidebar ---------- */
@@ -125,3 +125,8 @@ body.resizing,body.resizing *{cursor:col-resize!important;user-select:none!impor
 .skind[data-kind="research"]{color:var(--info)}.skind[data-kind="scan"]{color:var(--warm)}.skind[data-kind="pentest"]{color:var(--err)}
 .tok .tokc{color:var(--dim)}
 .top-m .tm-mode{font:600 12px/18px var(--f-ui);color:var(--err);border:1px solid currentColor;border-radius:999px;padding:0 8px;white-space:nowrap}
+#panel{position:relative}
+#panelGrip{position:absolute;left:-3px;top:0;bottom:0;width:7px;cursor:col-resize;z-index:5;touch-action:none;outline:none}
+#panelGrip::after{content:'';position:absolute;left:3px;top:0;bottom:0;width:1px;background:transparent;transition:background .12s}
+#panelGrip:hover::after,#panelGrip:focus-visible::after,body.resizing #panelGrip::after{background:var(--accent);width:2px}
+@media (max-width:900px){#panelGrip{display:none}}

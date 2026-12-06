@@ -207,12 +207,26 @@
   }
   /** Whether a tool row can open the whole call (ui.toolDetail): it has the call's id and its tab is a live session the server reads. */
   const detailable = (e, S) => !!(e && e.tid && e.ag && S && S.id != null && S.id !== '' && !S.placeholder && !S.recorded && !S.follow && !S.replay && SL.api);
+  /** The number of lines of a message of the person's that the conversation folds (a pasted log, a script): 0 for one short enough
+   *  to show whole. */
+  const longLines = t => { const n = String(t == null ? '' : t).split('\n').length; return n > 12 ? n : 0; };
+  /** Markup with the typing caret at the end of its last block (before the closing tags it ends with), not on a line of its own. */
+  const withCaret = h => { const c = '<span class="caret" aria-hidden="true">▍</span>', m = /(?:<\/[a-z0-9]+>\s*)+$/i.exec(h); return m ? h.slice(0, m.index) + c + h.slice(m.index) : h + c; };
+  /** Words of a model's reasoning, as its folded row counts them. */
+  const words = t => (String(t || '').match(/\S+/g) || []).length;
+  /** The folded row of a model's reasoning: one faint line (Thinking… while it streams, Thought after, with its word count) that opens
+   *  on demand to the reasoning itself; it is often noise, so it is never open by itself. */
+  const thinkHtml = (e, at) => '<details class="msg think"' + at + (e.done ? '' : ' data-live') + '><summary><span class="tk-l">' + (e.done ? 'Thought' : 'Thinking…') + '</span><span class="tk-n">' + words(e.text) + ' words</span></summary><div class="tk-b">' + esc(e.text) + '</div></details>';
+  /** The line under an agent's finished message: its Copy button, which copies the message as it was written (its Markdown). */
+  const copyBar = text => '<div class="sft"><button type="button" class="lnk msgcopy" data-copymsg="' + esc(text) + '" title="Copy the message as it was written (Markdown)" aria-label="Copy the message">Copy</button></div>';
   /** The markup of one transcript entry (an entry of m.chan). Every string of the server is escaped. */
   function rowHtml(e, S, m) {
     const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"';
     switch (e.k) {
-      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + '">' + chip(e.text, S) + '</div><div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
-      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div></div>';
+      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + (longLines(e.text) ? ' clamp' : '') + '">' + chip(e.text, S) + '</div>' +
+        (longLines(e.text) ? '<button type="button" class="lnk ufold" data-ufold aria-expanded="false">Show all ' + longLines(e.text) + ' lines</button>' : '') + '<div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
+      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div>' +
+        (e.stream ? '' : copyBar(e.text)) + '</div>';
       case 'sys': if (e.origin) return '<div class="msg origin"><span aria-hidden="true">' + esc(e.glyph) + '</span><span>' + esc(e.text) + '</span></div>';
         /* the row that counts the notices the rate limit held back (wire.Sys.More) opens to list them */
         if (e.more) return '<div class="msg sys smore"><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><details' + (e.mOpen ? ' open' : '') + '><summary>' + esc(e.text) + '</summary><ul>' + e.more.map(l => '<li><span class="sg" aria-hidden="true">' + esc((l && l.glyph) || '◇') + '</span><span>' + (l && l.ag && String(l.text).indexOf(l.ag) < 0 ? '<b>' + esc(l.ag) + '</b> ' : '') + esc(l && l.text) + '</span></li>').join('') + '</ul></details></div>';
@@ -229,7 +243,7 @@
       /* a quiet break (wire.Break.Quiet) is drawn with qbrk: the log shows it only with /verbose on */
       case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ', layer ' + esc(e.layer) : ''; return '<div class="msg break' + qb + '"' + at + ' title="' + esc(ui.breakTitle ? ui.breakTitle(e) : '') + '"><span aria-hidden="true">⚠</span><b>cache break</b><span>' + esc(e.ag) + ' · ' + esc(e.kind) + lay + ' · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected' + '<span class="qfull"> · extra ≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span></span><em>' + esc(e.why) + '</em></div>'; }
       case 'compact': { const note = calc.compactNote(e, false); return '<div class="msg compact"' + at + '><span aria-hidden="true">◆</span><b>compacted</b><span class="num">' + fmtK(nm(e.from)) + ' → ' + fmtK(nm(e.to)) + '</span><span>' + (nm(e.pct) > 0 ? '+' : '−') + Math.abs(nm(e.pct)) + '%' + (e.ag && e.ag !== 'main' ? ' · ' + esc(e.ag) : '') + (note ? ' · ' + note : '') + (e.fallback ? ' · folded by the harness: the compactor’s patch could not be used' : '') + '</span></div>'; }
-      case 'stream': return e.code ? '<div class="msg stream code"' + at + (e.file ? ' data-file="' + esc(e.file) + '"' : '') + '><div class="who">' + TOOL_IC.edit + '<span>' + esc(e.file || 'writing') + '</span></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>'
+      case 'stream': if (e.think) return thinkHtml(e, at); return e.code ? '<div class="msg stream code"' + at + (e.file ? ' data-file="' + esc(e.file) + '"' : '') + '><div class="who">' + TOOL_IC.edit + '<span>' + esc(e.file || 'writing') + '</span></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>'
         : '<div class="msg say"' + at + '><div class="mt md" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></div></div>';
       /* how long the turn ran, the tool calls every agent made while it ran (none is not said), what the session has spent: the terminal's
          line under a turn says the same */
@@ -277,7 +291,7 @@
    * frame(vt), stick, newCount, toEdge()}.
    */
   function makeLog(el, opts) {
-    const L = { el, ch: opts.ch || 'main', cap: opts.cap || ROW_CAP, pos: 0, m: null, sid: null, mode: null, vb: null, rows: [], stream: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null };
+    const L = { el, ch: opts.ch || 'main', cap: opts.cap || ROW_CAP, pos: 0, m: null, sid: null, mode: null, vb: null, rows: [], stream: [], think: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null };
     const want = e => (opts.want ? opts.want(e) : true);
     const scroller = () => opts.scroller ? opts.scroller() : el;
     const atEdge = () => { const s = scroller(); return s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
@@ -313,7 +327,8 @@
       if (!card && isStep(e)) { const g = groupFor(e, S); g.body.appendChild(node); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
       else { el.appendChild(node); L.grp = null; }
       L.rows.push(rec);
-      if (!card && (e.k === 'stream' || (e.k === 'say' && e.stream))) { const t = $('.st,.mt', node); if (t) { rec.t = t; L.stream.push(rec); } }
+      if (!card && e.k === 'stream' && e.think) { if (!e.done) L.think.push(rec); }
+      else if (!card && (e.k === 'stream' || (e.k === 'say' && e.stream))) { const t = $('.st,.mt', node); if (t) { rec.t = t; L.stream.push(rec); } }
       if (!card && e.k === 'sys' && e.open) $$('[data-open-page]', node).forEach(b => b.addEventListener('click', () => ui.settingsPage(b.dataset.openPage)));
       if (!card && e.k === 'sys' && e.more) $$('details', node).forEach(d => d.addEventListener('toggle', () => { e.mOpen = d.open; }));   /* a rebuilt log keeps it open */
       if (!card && e.k === 'peer') $$('[data-peer-tab]', node).forEach(b => b.addEventListener('click', () => { if (Object.prototype.hasOwnProperty.call(SL.sessions.reg.byId, b.dataset.peerTab)) SL.sessions.activate(b.dataset.peerTab); }));
@@ -321,7 +336,7 @@
     }
     function foldOld() {
       const over = L.rows.length - L.cap; if (over <= 0) return;
-      const gone = L.rows.splice(0, over); gone.forEach(r => { const dv = r.el.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove(); r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.nfold += over;
+      const gone = L.rows.splice(0, over); gone.forEach(r => { const dv = r.el.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove(); r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.think = L.think.filter(r => L.rows.includes(r)); L.nfold += over;
       if (!L.foldEl) { L.foldEl = mk('div', { class: 'msg foldmark' }); el.insertBefore(L.foldEl, el.firstChild); }
       L.foldEl.textContent = L.nfold + ' earlier rows folded (the log keeps them)';
     }
@@ -329,7 +344,7 @@
     L.sync = function (S, m, force) {
       const list = m.chan[L.ch] || [], mode = SL.settings.cache;
       if (force || L.m !== m || L.sid !== S.id || L.mode !== mode || list.length < L.pos || L.vb !== S.ui.verbose) {
-        L.vb = S.ui.verbose; el.innerHTML = ''; L.rows = []; L.stream = []; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
+        L.vb = S.ui.verbose; el.innerHTML = ''; L.rows = []; L.stream = []; L.think = []; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
         if (opts.reset) opts.reset();
         el.classList.toggle('verbose', S.ui.verbose === true);
         let start = list.length; for (let n = 0, i = list.length - 1; i >= 0 && n < L.cap; i--) { start = i; if (want(list[i])) n++; }
@@ -345,11 +360,33 @@
     };
     /** Streaming text: each growing row shows what has been typed by view time vt. */
     L.frame = function (vt) {
+      /* reasoning that streams: its count grows on its folded line, and its text when it is open; it ends as Thought */
+      for (let i = L.think.length - 1; i >= 0; i--) {
+        const r = L.think[i], d = r.el, txt = r.e.text;
+        if (r.n !== txt.length) { r.n = txt.length; const n = $('.tk-n', d); if (n) n.textContent = words(txt) + ' words'; }
+        /* the open text follows its own count: what came while the row was closed shows as soon as it opens */
+        if (d.open && r.bn !== txt.length) { r.bn = txt.length; const b = $('.tk-b', d); if (b) b.textContent = txt; }
+        if (r.e.done) { const l = $('.tk-l', d); if (l) l.textContent = 'Thought'; d.removeAttribute('data-live'); const b = $('.tk-b', d); if (b) b.textContent = txt; L.think.splice(i, 1); }
+      }
       for (let i = L.stream.length - 1; i >= 0; i--) {
         const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
         const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt), done = typedAll && !growing;
-        const shown = s + (done ? '' : '▍'); if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
-        if (done) { if (t.classList.contains('md')) { t.innerHTML = prose(full); t._t = null; if (L.stick) L.toEdge(); } L.stream.splice(i, 1); }
+        const shown = s + (done ? '' : '▍');
+        if (t._t !== shown && !done && t.classList.contains('md')) {
+          /* prose is drawn as Markdown while it streams, so its headings, lists and code do not jump into shape at the end: again at a
+             line's end and at most every 120 ms between (each draw reads the whole text), the caret after it */
+          const line = s.endsWith('\n') && s.length !== t._mdLen;
+          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; t.innerHTML = withCaret(prose(s)); if (L.stick) L.toEdge(); }
+        } else if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
+        if (done) {
+          if (t.classList.contains('md')) {
+            t.innerHTML = prose(full); t._t = null;
+            /* a finished message gets its Copy button, as one drawn whole has it */
+            const row = t.parentNode; if (row && row.classList.contains('say') && !row.querySelector('[data-copymsg]')) row.insertAdjacentHTML('beforeend', copyBar(full));
+            if (L.stick) L.toEdge();
+          }
+          L.stream.splice(i, 1);
+        }
       }
     };
     return L;
@@ -415,6 +452,11 @@
       if (b.dataset.ch === 'stopall') { ui.confirm({ title: 'Stop all', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S), ok: 'Stop all', danger: true, run: () => { const r2 = SL.act.stopAll(); if (r2 && r2.ok === false) ui.toast(r2.why || 'nothing was running', 'warm'); } }); return; }
       if (b.dataset.ch === 'model') { ui.outage.switchModel(S); return; }
       const r = SL.act.interrupt('turn'); ui.toast(r.ok ? SL.interruptText(S) : (r.why || 'nothing to interrupt'), r.ok ? 'warm' : ''); });
+    /** Copies an agent's message as it was written (its Markdown, read from the transcript entry the row was drawn from), else as it reads. */
+    function copyMessage(b) {
+      const row = b.closest('.msg'), mt = row && row.querySelector('.mt'), raw = b.dataset.copymsg;
+      if (SL.media && SL.media.copied) SL.media.copied(b, U.copy(raw || (mt ? mt.textContent : ''))); else U.copy(raw || (mt ? mt.textContent : ''));
+    }
     /** A click in a log: a group opens or closes, a tool row opens its whole call or its file. */
     function logClick(L, e) {
       if (ui.toolDetailClick(e)) return true;
@@ -422,6 +464,8 @@
       const gh = e.target.closest('[data-agrp]'); if (gh) { L.toggleGroup(gh.parentNode, SL.sessions.active); return true; }
       const c = e.target.closest('[data-cli]'); if (c) { ui.runCli([c.dataset.cli], null, true); return true; }
       const df = e.target.closest('[data-tdiff]'); if (df) { inlineDiff(df, SL.sessions.active); return true; }
+      const cm = e.target.closest('[data-copymsg]'); if (cm) { copyMessage(cm); return true; }
+      const uf = e.target.closest('[data-ufold]'); if (uf) { const ub = uf.parentNode.querySelector('.ub'), open = ub.classList.toggle('open'); uf.setAttribute('aria-expanded', String(open)); uf.textContent = open ? 'Show less' : 'Show all ' + longLines(ub.textContent) + ' lines'; return true; }
       const wf = e.target.closest('[data-tdiff-file]'); if (wf && ui.ws) { ui.ws.open(wf.dataset.tdiffFile, 'changes'); return true; }
       const r = e.target.closest('.msg.tool[data-file],.msg.stream.code[data-file]'); if (r && !window.getSelection().toString() && ui.ws) { ui.ws.open(r.dataset.file, 'changes'); return true; }
       return false;
@@ -565,10 +609,11 @@
       const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
       /* a slash line that is an action of the session (/goal TEXT) comes back into the composer when it is refused, as a message does */
       if (v.charAt(0) === '/') { const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
-      /* the agent gets the pasted text; the transcript keeps the chips */
+      /* the agent and the transcript get the pasted text: the composer alone shows a chip in its place (a long message folds in the
+         conversation instead, ufold) */
       const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
-      const r = SL.act.send(vs, undefined, Object.assign({ text: full }, delivery));
+      const r = SL.act.send(full, undefined, Object.assign({ text: full }, delivery));
       if (r && r.ok !== false) { S.ui.delivery = {}; $('#autoFixCI').checked = false; $('#autoMergePR').checked = false; }
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
       if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }

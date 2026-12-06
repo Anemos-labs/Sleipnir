@@ -363,6 +363,9 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		if t.d.logOnly {
 			t.flushPendOf(uiID(hid), ts)
 		}
+		if !nonAgent(hid) {
+			t.endThink(uiID(hid), ts) // a run that ended or was cancelled mid-reasoning: its reasoning ends with it
+		}
 	case events.TypeAgentState:
 		// A child's turn ends with its state, not with a request or an agent.end: its last tool rows are complete then.
 		if t.d.logOnly {
@@ -374,6 +377,16 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			}
 		}
 		t.feedRows(e, ts, at)
+		var st struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal(e.Data, &st) == nil && st.ID != "" && !nonAgent(st.ID) && st.State != "" && st.State != "queued" && st.State != "running" {
+			if !t.d.history {
+				t.applyQueued() // the reasoning the child sent before its turn ended, still queued, first: it ends with the turn too
+			}
+			t.endThink(uiID(st.ID), ts) // a child's turn ended (done, failed, cancelled, closed): its reasoning ends with it
+		}
 		var c struct {
 			Cost float64 `json:"cost_usd"`
 		}

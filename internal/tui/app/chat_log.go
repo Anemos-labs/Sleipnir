@@ -3,6 +3,8 @@ package app
 // The session's log as the chat reads it: events folded into the state and the blocks they print.
 
 import (
+	"encoding/json"
+
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
@@ -10,10 +12,21 @@ import (
 
 // ---- the log ----
 
-// event applies an event to chat state and invalidates the cached snapshot.
+// event applies an event to chat state and invalidates the cached snapshot. A child's turn that ended (done, failed, cancelled, closed)
+// ends its reasoning too: a child cancelled while it reasoned says nothing more that would.
 func (m *chatModel) event(e events.Event) {
 	m.st.Apply(e)
 	m.snapOK = false
+	if e.Type == events.TypeAgentState {
+		var p struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal(e.Data, &p) == nil && p.ID != "" && !m.isMain(p.ID) && p.State != "" && p.State != "queued" && p.State != "running" {
+			m.drainQueued() // every message sent before the child's turn ended (its reasoning among them) first
+			m.thoughtEnds(p.ID)
+		}
+	}
 }
 
 // snapshot is the state as of now, taken once per change.

@@ -11,10 +11,19 @@ var layerMeaning = map[string]string{
 	"tools":  "The tool list changed. Every agent, in every role, must send the same tools array byte for byte; a per-role, reordered or re-serialised list forks the prefix at byte 0 for everyone.",
 	"const":  "The constitution (system prompt) changed. It is frozen for the session, so something is interpolating per-request or per-agent text into it.",
 	"shared": "The shared pin changed outside a declared epoch. Pins change only when the session installs a new shared layer, which every agent then reports as a shared-sync.",
-	"role":   "The role pin changed outside a declared epoch.",
+	"role":   "The agent pin (the instructions every agent is given) changed outside a declared epoch.",
 	"notes":  "The agent's notes changed outside a major compaction commit.",
 	"spine":  "The spine changed outside a compaction commit. Spine lines are append-only and only commits add them.",
 	"thread": "An earlier turn of the thread was rewritten or removed outside a commit: thinking blocks stripped, a tool result masked, or two turns merged.",
+}
+
+// layerName is the name a person reads for a layer's key: the agent pin (G2) is "agent", its internal key "role"; the others are
+// their keys.
+func layerName(key string) string {
+	if key == "role" {
+		return "agent"
+	}
+	return key
 }
 
 // anomalyTitles is the one-line explanation of each kind of cache anomaly the harness reports (internal/agent request.go and
@@ -67,7 +76,7 @@ func (s *Session) explainLocked(an *anomaly) Anomaly {
 
 	switch out.Kind {
 	case "drift":
-		layer := firstNonEmpty(out.Diverged, "the prompt")
+		layer := firstNonEmpty(layerName(out.Diverged), "the prompt")
 		out.Title = "Prefix drift in " + layer
 		out.Explain = append(out.Explain,
 			fmt.Sprintf("The exact prefix this agent shares with its previous request shrank to %d block(s) although no compaction commit or shared-layer sync was declared between the two requests. The first block that differs belongs to %s.", out.SharedBlocks, layer))
@@ -84,7 +93,7 @@ func (s *Session) explainLocked(an *anomaly) Anomaly {
 			fmt.Sprintf("The guard saw the prefix unchanged, so the provider should have served about %s tokens from cache, but it reported reading %s (below 70%% of the expectation).", fmtK(out.Expected), fmtK(out.Actual)))
 		out.Causes = s.lowHitCauses(out, r, prev)
 	case "undeclared":
-		layer := firstNonEmpty(out.Diverged, "a layer")
+		layer := firstNonEmpty(layerName(out.Diverged), "a layer")
 		out.Title = "Layer " + layer + " changed without a declared rebase"
 		out.Explain = append(out.Explain,
 			fmt.Sprintf("Comparing consecutive requests of %s, the bytes of %s differ from the previous request, but no compaction commit or shared-layer sync was logged in between. The guard did not flag it.", out.Agent, strings.Join(out.Changed, ", ")))

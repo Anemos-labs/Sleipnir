@@ -84,6 +84,14 @@ a placeholder that `recall` restores) and results to `keep`, which stay
 verbatim where the harness would otherwise mask old bulky results by age. The
 mechanical fallback keeps the same budget, never more than half the thread.
 
+The harness keeps a ledger of reads in the notes (section `reads`): every file the folded turns read with the `read` tool and every
+page they fetched with `web_fetch`, once each, with the turn that holds what its newest read returned and the number of lines; a
+failed read is not listed. An entry ends with the target, so any name reads back whole; a target longer than 160 characters is cut
+and ends in a short digest of the whole name. Its head line says that the text is in the archive and how to recall it. A compactor's patch cannot write the section,
+and it outlives every compaction, so an agent working through a long list knows what it has read and recalls it instead of
+reading it again. It is bounded (`MaxReadsTokens`, 3,000 by default): past it the oldest entries collapse into one line that
+counts them.
+
 Committing a patch changes private prefix bytes and can require a cache rewrite.
 The archive and `recall` retain older conversation content. Compaction can reduce
 total input even when the immediate hit rate falls.
