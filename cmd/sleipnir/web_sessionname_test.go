@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/session"
@@ -50,5 +51,46 @@ func TestAGivenNameIsKeptInItsSidecar(t *testing.T) {
 	}
 	if got.Name != "my session" {
 		t.Errorf("the tab is named %q, want %q", got.Name, "my session")
+	}
+}
+
+// A rename that lands while a start reads its name owns the tab's name: the name the start read (from the tab or the sidecar)
+// is older than it and is not written back over it. A name given when the session was made is the start's own and takes.
+func TestARenameDuringAStartOwnsTheTabsName(t *testing.T) {
+	// The fallback path reads the tab's name and writes it back: a rename in between wins.
+	t1 := &webTab{name: "old name"}
+	t1.adoptName("old name", "old name", false)
+	if t1.name != "old name" {
+		t.Errorf("adoptName wrote %q, want %q", t1.name, "old name")
+	}
+	t2 := &webTab{name: "renamed meanwhile"}
+	t2.adoptName("old name", "old name", false)
+	if t2.name != "renamed meanwhile" {
+		t.Errorf("a rename during the start was undone: tab name = %q, want %q", t2.name, "renamed meanwhile")
+	}
+	// The resumed path reads the sidecar's name: same rule, the rename wins.
+	t3 := &webTab{name: "renamed meanwhile"}
+	t3.adoptName("kept name", "folder name", false)
+	if t3.name != "renamed meanwhile" {
+		t.Errorf("a rename during the start was undone: tab name = %q, want %q", t3.name, "renamed meanwhile")
+	}
+	// No rename meanwhile: the name the start read takes.
+	t4 := &webTab{name: "folder name"}
+	t4.adoptName("kept name", "folder name", false)
+	if t4.name != "kept name" {
+		t.Errorf("tab name = %q, want %q", t4.name, "kept name")
+	}
+	// A name given when the session was made takes even if the tab changed meanwhile.
+	t5 := &webTab{name: "renamed meanwhile"}
+	t5.adoptName("my session", "folder name", true)
+	if t5.name != "my session" {
+		t.Errorf("tab name = %q, want %q", t5.name, "my session")
+	}
+	// An invalid or empty name never takes.
+	t6 := &webTab{name: "kept"}
+	t6.adoptName("", "kept", true)
+	t6.adoptName(strings.Repeat("x", maxNameLen+1), "kept", true)
+	if t6.name != "kept" {
+		t.Errorf("an invalid name took: tab name = %q", t6.name)
 	}
 }

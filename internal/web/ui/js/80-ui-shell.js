@@ -324,7 +324,7 @@
       close(refocus) { const p = $('#effMenu'); if (p && p._off) p._off(refocus); },
       toggle() {
         const old = $('#effMenu'); if (old) { old._off(true); return; }
-        const S = SL.sessions.active, app = $('#app'), cur = S.meta.effort || 'default';
+        const S = SL.sessions.active, sid = S.id, app = $('#app'), cur = S.meta.effort || 'default';
         const p = mk('div', { class: 'popover modemenu effmenu', id: 'effMenu', role: 'menu', 'aria-label': 'Reasoning effort' },
           effLevels().map(id => '<button role="menuitemradio" type="button" data-eff="' + esc(id) + '" aria-checked="' + (cur === id) + '" tabindex="-1"><i class="ck" aria-hidden="true">' + (cur === id ? '✓' : '') + '</i><span class="mn">' + esc(id) + '</span></button>').join('') +
           '<p class="md efcn">How long the models think before they answer, from now on; the cached prefix never changes. A model takes the closest level it supports.</p>');
@@ -347,8 +347,8 @@
         p.addEventListener('click', e => {
           const it = e.target.closest('[data-eff]'); if (!it) return;
           const lv = it.dataset.eff; off(true);
-          if (lv === (SL.sessions.active.meta.effort || 'default')) return;
-          const res = SL.act.setEffort(lv);
+          const T = SL.sessions.get(sid); if (!T || lv === (T.meta.effort || 'default')) return;
+          const res = SL.act.setEffort(lv, sid);
           if (res && res.ok === false) { if (res.why) ui.toast(res.why, 'warm'); return; }
           if (res && res.done) res.done.then(x => { if (x && x.ok) { const d = x.data || {}; ui.toast('effort: ' + (d.requested || lv) + (d.applied && d.applied !== (d.requested || lv) ? ' · this model: ' + d.applied : '')); } });
         });

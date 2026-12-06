@@ -57,3 +57,23 @@ test('the effort chip: a model the catalogue does not know shows the chip rather
   SL.loop.dirty = true; L.step(2); await L.settle();
   assert.equal(L.$('#effBtn').hidden, false, 'an unknown model still shows the chip');
 });
+test('the effort menu applies a pick to the session it opened on, even if another session became active', async () => {
+  const L = await boot({ two: true }); await L.step(3); await L.settle();
+  const SL = L.SL;
+  const mm = SL.D.models.find(m => m.ref === SL.sessions.active.meta.model);
+  if (mm) mm.reasoning = true;
+  SL.loop.dirty = true; L.step(2); await L.settle();
+  const openId = SL.sessions.active.id;
+  L.$('#effBtn').click(); await L.settle();
+  // another session becomes active without a pointer press outside the menu (a deferred switch, a notification click)
+  const other = SL.sessions.list.find(S => S.id !== openId);
+  assert.ok(other, 'the page has a second session');
+  SL.sessions.activate(other.id); await L.settle();
+  assert.equal(SL.sessions.active.id, other.id, 'the switch took');
+  assert.ok(L.$('#effMenu'), 'the effort menu stayed open over the switch');
+  const item = [...L.$('#effMenu').querySelectorAll('[data-eff]')].find(b => b.dataset.eff === 'high');
+  item.click(); await L.settle();
+  const post = L.posts.find(p => p.path === '/api/sessions/' + openId + '/effort');
+  assert.ok(post, 'the pick went to the session the menu opened on, not the active one');
+  assert.equal(post.body.level, 'high');
+});

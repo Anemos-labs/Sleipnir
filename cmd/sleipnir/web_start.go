@@ -261,8 +261,12 @@ func (t *webTab) startGen(spec startSpec) error {
 // the New session dialog, and the tab's frames.
 func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 	t.noteTrust(s, spec.trusted)
+	// The name the tab had when the start began: a rename that lands while the start reads its name owns the tab's name from
+	// then on, and the start does not write a name it read back over it.
+	t.mu.Lock()
+	before := t.name
+	t.mu.Unlock()
 	name := strings.TrimSpace(spec.name)
-	fromTab := false
 	if name != "" {
 		_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name })
 	} else if m, err := session.LoadMeta(s.Dir); err == nil && m.Name != "" && s.Resumed() {
@@ -274,7 +278,6 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 		t.mu.Lock()
 		name = t.name
 		t.mu.Unlock()
-		fromTab = true
 		if name != "" && validName(name) == nil {
 			_ = session.UpdateMeta(s.Dir, func(m *session.Meta) {
 				if m.Name == "" {
@@ -283,13 +286,7 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 			})
 		}
 	}
-	// A name read from the tab is not written back: a rename that landed while the session was starting owns the tab's name
-	// now, and writing the older one back would undo it.
-	t.mu.Lock()
-	if !fromTab && name != "" && validName(name) == nil {
-		t.name = name
-	}
-	t.mu.Unlock()
+	t.adoptName(name, before, strings.TrimSpace(spec.name) != "")
 	t.notePinned(s)
 	t.goals.Load(s)
 	if g := t.goals.State(); g != nil {
