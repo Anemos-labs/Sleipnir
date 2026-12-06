@@ -380,3 +380,20 @@ func TestAChildsRoleThatDeniesQuestionsStartsNoFrontierAgent(t *testing.T) {
 		t.Errorf("the main agent's allowed question started %d agents, want 1", starts)
 	}
 }
+
+// A path with blanks at either end is refused, not trimmed: " /work/x" and "/work/x " name other files than the ones they look like.
+func TestReadAccessRefusesPaddedPaths(t *testing.T) {
+	dir := t.TempDir()
+	opts := []acp.PermissionOption{{OptionID: "yes", Kind: acp.AllowOnce}, {OptionID: "no", Kind: acp.RejectOnce}}
+	for _, p := range []string{" " + filepath.Join(dir, "a.go"), filepath.Join(dir, "a.go") + " ", dir + " ", "\ta.go"} {
+		in, _ := json.Marshal(map[string]string{"path": p})
+		r := acp.RequestPermissionRequest{ToolCall: acp.ToolCallRef{Kind: "read", RawInput: in}, Options: opts}
+		if got := askPermission(r, true, dir); got != "no" {
+			t.Errorf("%q: %q, want no", p, got)
+		}
+	}
+	in, _ := json.Marshal(map[string]string{"path": filepath.Join(dir, "a.go")})
+	if got := askPermission(acp.RequestPermissionRequest{ToolCall: acp.ToolCallRef{Kind: "read", RawInput: in}, Options: opts}, true, dir); got != "yes" {
+		t.Errorf("the plain path: %q", got)
+	}
+}
