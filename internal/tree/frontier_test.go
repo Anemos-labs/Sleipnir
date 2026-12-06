@@ -87,7 +87,7 @@ func TestAskGivesTheQuestionAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"files=0", "read=reject", "execute=reject", "fsread=false", `question="why does the build fail?"`, "no access to its project"} {
+	for _, want := range []string{"files=0", "read=reject", "execute=reject", "fsread=false", `question="why does the build fail?"`, "no access to its project", "do not read, list or search any file or folder on this machine"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
 		}
@@ -107,7 +107,7 @@ func TestAskWithReadAccessReadsAndChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"cwd=" + r.dir, "read=allow", "execute=reject", "fsread=true", `content="project secret"`, "may read the files"} {
+	for _, want := range []string{"cwd=" + r.dir, "read=allow", "execute=reject", "fsread=true", `content="project secret"`, "may read the files", "nothing outside it: do not read, list or search any other folder"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
 		}

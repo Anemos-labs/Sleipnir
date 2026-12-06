@@ -126,12 +126,15 @@ func (f Frontier) Context() string {
 
 // Limits of a question and its answer.
 const (
-	maxQuestion  = 16000 // characters (code points) of a question: a question, not a project
-	maxAnswer    = 30000 // characters of an answer kept for the asking agent
-	askTimeout   = 10 * time.Minute
-	askPreamble  = "Another coding agent, which works with weaker models, consults you. Answer its question below concisely and concretely: what to do, and why. "
-	askNoFiles   = "You have no access to its project: answer from the question alone, and do not use tools; every tool request will be refused.\n\n"
-	askReadFiles = "You may read the files of your working directory, which is its project; you may not change anything or run commands.\n\n"
+	maxQuestion = 16000 // characters (code points) of a question: a question, not a project
+	maxAnswer   = 30000 // characters of an answer kept for the asking agent
+	askTimeout  = 10 * time.Minute
+	askPreamble = "Another coding agent, which works with weaker models, consults you. Answer its question below concisely and concretely: what to do, and why. "
+	askNoFiles  = "You have no access to its project: answer from the question alone. Do not use tools, and do not read, list or search " +
+		"any file or folder on this machine, in your working directory or outside it; every tool request will be refused.\n\n"
+	askReadFiles = "You may read the files of your working directory, which is its project, and nothing outside it: do not read, list or " +
+		"search any other folder of this machine (the home folder, other projects, configuration, credentials). You may not change " +
+		"anything or run commands.\n\n"
 )
 
 // AskTool is the tool name of a question to a frontier agent in a permission request: it leaves this machine, so the session's
