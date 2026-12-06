@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1135,6 +1136,9 @@ func TestAnIdsOnlyCatalogueDoesNotWipeWhatIsKnown(t *testing.T) {
 // A session's start sets up no memory ceiling (the shared slice of every host session of the person is left as it is): the first
 // command the agent runs on the host does.
 func TestTheFirstCommandSetsUpTheMemoryCeilingNotTheStart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the hard memory ceiling is Linux's (a systemd user slice): elsewhere no command sets one up")
+	}
 	var setUps atomic.Int32
 	defer machine.StubLimitSetUp(func(int64) ([]string, int64, error) {
 		setUps.Add(1)
