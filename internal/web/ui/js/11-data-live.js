@@ -21,7 +21,7 @@
   const LAYERS = [
     { id: 'G0', name: 'constitution', note: 'the constitution and the universal tool list (every agent sends the same tools array, byte for byte)', col: 'var(--mgr)' },
     { id: 'G1', name: 'shared pin', note: 'the project map (recon) and the instruction files: AGENTS.md, the skills listing', col: 'var(--be)' },
-    { id: 'G2', name: 'role pin', note: 'the role instructions (one per kind of work: the agents of one kind share one)', col: 'var(--fe)' },
+    { id: 'G2', name: 'agent pin', note: 'the instructions every agent is given, the same bytes for every agent (a child agent\'s own assignment comes in its first turn)', col: 'var(--fe)' },
     { id: 'G3', name: 'notes', note: "the agent's private notes, rewritten at a compaction", col: 'var(--ts)' },
     { id: 'G4', name: 'spine', note: 'the summary spine: what compactions folded away', col: 'var(--warm)' },
     { id: 'G5', name: 'thread', note: 'the conversation and tool results, verbatim, append-only between rebases', col: 'var(--rv)' },

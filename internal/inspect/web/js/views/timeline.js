@@ -85,7 +85,7 @@ export function create() {
     mount(legendBox, h('div', { class: 'legend' },
       cMode() === 'cache'
         ? [it('sw read', 'served from cache'), it('sw write', 'written to cache'), it('sw fresh', 'processed uncached')]
-        : [0, 1, 2, 3, 4, 5, 6].map(i => it('sw g' + i, 'G' + i + ' ' + ['constitution + tools', 'shared pin', 'role pin', 'notes', 'spine', 'thread', 'hot tail'][i])),
+        : [0, 1, 2, 3, 4, 5, 6].map(i => it('sw g' + i, 'G' + i + ' ' + ['constitution + tools', 'shared pin', 'agent pin', 'notes', 'spine', 'thread', 'hot tail'][i])),
       it('sw diamond', 'compaction commit'), it('sw tri', 'cache anomaly'),
       h('span', { class: 'it' }, h('span', { class: 'sw line', css: { background: 'var(--c-read)' } }), 'hit ratio')));
   }

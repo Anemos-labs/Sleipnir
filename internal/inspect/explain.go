@@ -11,7 +11,7 @@ var layerMeaning = map[string]string{
 	"tools":  "The tool list changed. Every agent, in every role, must send the same tools array byte for byte; a per-role, reordered or re-serialised list forks the prefix at byte 0 for everyone.",
 	"const":  "The constitution (system prompt) changed. It is frozen for the session, so something is interpolating per-request or per-agent text into it.",
 	"shared": "The shared pin changed outside a declared epoch. Pins change only when the session installs a new shared layer, which every agent then reports as a shared-sync.",
-	"role":   "The role pin changed outside a declared epoch.",
+	"role":   "The agent pin (the instructions every agent is given) changed outside a declared epoch.",
 	"notes":  "The agent's notes changed outside a major compaction commit.",
 	"spine":  "The spine changed outside a compaction commit. Spine lines are append-only and only commits add them.",
 	"thread": "An earlier turn of the thread was rewritten or removed outside a commit: thinking blocks stripped, a tool result masked, or two turns merged.",

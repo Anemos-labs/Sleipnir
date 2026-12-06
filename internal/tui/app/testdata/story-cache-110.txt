@@ -9,7 +9,7 @@
 │    layer       tokens share cache            hash     epoch                                                │
 │    █ G0 const    5.0k   52% ████████ cached               0                                                │
 │ ▏  █ G1 shared    900    9% ████████ cached  shared-…     0                                                │
-│ ▏  █ G2 role      300    3% ████████ cached  role-ha…     0                                                │
+│ ▏  █ G2 agent     300    3% ████████ cached  role-ha…     0                                                │
 │    █ G3 notes     120    1% ████████ cached  notes-h…     0                                                │
 │    █ G4 spine      60    1% ████████ cached  spine-h…     0                                                │
 │    █ G5 thread   3.2k   33% ██▓░░░░░ partial              0                                                │

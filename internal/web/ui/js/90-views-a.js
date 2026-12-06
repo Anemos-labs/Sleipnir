@@ -74,7 +74,7 @@
   const LAYER_WORDS = {
     G0: ['Rules & tools', 'the working rules and the tool list: the same bytes for every agent'],
     G1: ['Shared instructions', 'the project map and the instruction files (AGENTS.md, the skills listing): the same for every agent'],
-    G2: ['This role\u2019s instructions', 'what the agent\u2019s role is told: shared by the agents of one role'],
+    G2: ['Agent instructions', 'how every agent works: the same bytes for every agent (a child agent\u2019s own assignment comes in its first turn)'],
     G3: ['Private notes', 'the agent\u2019s own notes, rewritten when its conversation is folded'],
     G4: ['Summary of earlier work', 'what folding the conversation kept of the older turns'],
     G5: ['Conversation', 'the messages and tool results, added to at the end'],

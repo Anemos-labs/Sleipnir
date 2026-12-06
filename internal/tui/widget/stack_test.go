@@ -17,7 +17,7 @@ func showChatLayers() []widget.Layer {
 	return []widget.Layer{
 		{Name: "G0 const", Tokens: 9100, Breakpoint: true, Hash: "3fa9c1d2", Epoch: 0},
 		{Name: "G1 shared", Tokens: 12400, Hash: "b71e04aa", Epoch: 0},
-		{Name: "G2 role", Tokens: 6000, Breakpoint: true, Hash: "0c5de9f1", Epoch: 1},
+		{Name: "G2 agent", Tokens: 6000, Breakpoint: true, Hash: "0c5de9f1", Epoch: 1},
 		{Name: "G3", Tokens: 3200, Hash: "9a2b7c30", Epoch: 2},
 		{Name: "G4", Tokens: 1800, Hash: "e4410d6b", Epoch: 2},
 		{Name: "G5 thread", Tokens: 14600, Breakpoint: true, Hash: "51d8a3ee", Epoch: 3},
