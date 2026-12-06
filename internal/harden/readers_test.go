@@ -31,6 +31,7 @@ var notCredentials = map[string]string{
 	"cmd/sleipnir/provider.go:v":                        "<PROVIDER>_BASE_URL: a URL the provider's key may be sent to, judged by provider.CheckEndpoint",
 	"internal/session/providers.go:envBaseURLVar(name)": "<PROVIDER>_BASE_URL, as above",
 	"internal/tools/web/fetch.go:k":                     "HTTPS_PROXY and friends: never moved (LooksSecret exempts them, and net/http reads them itself)",
+	"internal/machine/limit.go:k":                       "XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS (reachVars): where the user manager listens, given to systemd-run alone",
 	"internal/plugin/needs.go:v":                        "a ${VAR} in a need's declared install location (ProgramFiles, USERPROFILE): only a directory to look in, never sent anywhere",
 	"internal/plugin/needs.go:name":                     "a variable an install method works out (InstallMethod.Env): only whether it is set is checked; the value stays in the commands' inherited environment and is never printed or sent",
 	"cmd/sleipnir/schedule.go:session.GitModeVar":       "SLEIPNIR_GIT_MODE: the session's git mode (local, fork or github), which a job added from it may not loosen",

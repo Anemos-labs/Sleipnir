@@ -76,6 +76,7 @@ var userOnlyPaths = [][]string{
 	{"resources", "cpus"},
 	{"resources", "heavy_slots"},
 	{"resources", "memory_reserve_mb"},
+	{"resources", "memory_limit"},
 	{"resources", "priority"},
 	{"resources", "unlimited"},
 	{"storage", "clean"},

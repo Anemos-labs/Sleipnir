@@ -671,7 +671,8 @@ func newID(t time.Time) string {
 // stateRoot is where sessions are stored: $SLEIPNIR_HOME, else ~/.sleipnir.
 // machineSettings are the machine-share settings of the resources configuration.
 func machineSettings(r config.Resources) machine.Settings {
-	return machine.Settings{CPUs: r.CPUs, HeavySlots: r.HeavySlots, MemoryReserveMB: r.MemoryReserveMB, Priority: r.Priority, Unlimited: r.Unlimited}
+	return machine.Settings{CPUs: r.CPUs, HeavySlots: r.HeavySlots, MemoryReserveMB: r.MemoryReserveMB, Priority: r.Priority, Unlimited: r.Unlimited,
+		NoMemoryLimit: r.MemoryLimit == "off"}
 }
 
 func stateRoot(home string) string {

@@ -492,12 +492,29 @@ using it keeps a machine that answers:
   resident memory, at least 64 MiB, is stopped, one at a time with a pause of five seconds; its result says why
   (`[stopped by Sleipnir: the machine was running out of memory ...]`) and a job's status reads
   `killed (the machine was running out of memory)`.
+- **Memory has a hard ceiling** (Linux, with a systemd user manager: a desktop session). Every agent command, in every
+  session and every Sleipnir process of the user, runs in a scope of the user slice `sleipnir-agents.slice`, whose limit
+  is the machine's memory less a reserve, without swap; one command may hold at most half of it. The reserve is worked out
+  on the whole machine, not on the cgroup Sleipnir runs in (whose memory the guard above uses): `memory_reserve_mb`, or 15%
+  of the machine between 1 and 8 GiB, at most half of the machine and at least 1 GiB (64 GiB: a 56 GiB ceiling; 16 GiB
+  with `memory_reserve_mb` at 12288: 8 GiB). The slice is shared, so a process keeps a lower ceiling another one set and
+  says that one; the lowest stays until the user manager ends (a log-out) or
+  `systemctl --user set-property --runtime sleipnir-agents.slice MemoryMax=infinity`. The guard looks once a second; the
+  ceiling is the kernel's, so a command that grows faster than the guard can act, or many that grow together, are killed
+  inside the slice instead of the machine running out of memory. A command or background job killed that way says so in
+  its result (`[killed: if it ran out of memory, one command may hold 28.0 GiB ...]`). With systemd before 253 the whole
+  command is stopped when one of its processes goes over, not that process alone. The ceiling is set up when the first
+  command starts; where that fails (no `systemd-run`, a user manager that does not answer or refuses), the commands run
+  without it and the guard is all there is. `memory_limit: "off"` turns it off. A command run inside a container sandbox
+  is held by the container instead.
+  Without `systemd-run` or a user manager (a container, a server without a session, macOS, Windows) the guard is all there is.
 
 | Key | Type | Default | Applied | Meaning |
 |---|---|---|---|---|
 | `cpus` | integer | all but a quarter of the cores, at least two left free | at start | Cores the agents' commands may use together. The cores are those the harness may run on, within its cgroup's CPU limit |
 | `heavy_slots` | integer | `cpus / 4`, at least 1 | at start | Builds, test runs, installs and verification runs at once on the machine |
 | `memory_reserve_mb` | integer | 15% of the memory, between 1024 and 8192, at most half of it | at start | Memory kept free for the rest of the machine (MiB) |
+| `memory_limit` | `"on"` or `"off"` | `"on"` | at start | The hard memory ceiling of the agents' commands, where the system can hold one |
 | `priority` | `"low"` or `"normal"` | `"low"` | at start | Scheduling and I/O priority of the agents' commands |
 | `unlimited` | boolean | `false` | at start | Turns every limit above off |
 

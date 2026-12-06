@@ -50,11 +50,12 @@ type sinkItem struct {
 
 	// a tool result
 	isErr          bool
-	out            string // the first line, or "<n> lines"
-	reason         string // the start of an error's text
-	refused        bool   // a refusal (permission, hook, too many calls; lease and scope in an older release's logs)
-	nobody         bool   // a refusal for want of anyone to answer
-	memory         string // the memory tool changed the agents' notes: added or removed (memtool.MetaChange)
+	out            string   // the first line, or "<n> lines"
+	reason         string   // the start of an error's text
+	refused        bool     // a refusal (permission, hook, too many calls; lease and scope in an older release's logs)
+	nobody         bool     // a refusal for want of anyone to answer
+	memory         string   // the memory tool changed the agents' notes: added or removed (memtool.MetaChange)
+	images         []string // the blob references of the pictures the call returned
 	add, del       int
 	created, plain bool // write: the file was new; the result carried counts
 	took           time.Duration
@@ -243,6 +244,11 @@ func (s *sink) ToolEnd(agentID string, call core.Block, res *tools.Result, took 
 	var meta map[string]any
 	if res != nil {
 		txt, meta, it.isErr = res.Text, res.Meta, res.IsError
+		for _, b := range res.Blocks {
+			if b.Kind == core.BlockImage && b.MediaRef != "" {
+				it.images = append(it.images, b.MediaRef)
+			}
+		}
 	}
 	if call.ToolName == "agent" && !it.isErr {
 		it.spawned = str(meta["id"]) // the child an agent tool's spawn started (internal/tree Tool)

@@ -18,20 +18,22 @@ import (
 
 // The caps, in runes for one-line fields and in bytes for messages.
 const (
-	capArg     = 160   // tool.arg, refuse.arg
-	capOut     = 200   // tool.out
-	capReason  = 300   // tool.reason, refuse.reason, sys.text
-	capDoing   = 120   // state.doing
-	capReport  = 2000  // agent.report
-	capPrompt  = 600   // agent.prompt
-	capNote    = 160   // note.text, verdict left items
-	capWhy     = 200   // break.why
-	capPlan    = 160   // a plan step
-	capID      = 64    // an id, a name, a kind
-	capPath    = 300   // a file path
-	capEvent   = 16384 // the text of one say, stream or more event
-	capMessage = 65536 // the whole of one streamed message
-	capCode    = 65536 // the content of a write shown as a code stream
+	capArg = 160 // tool.arg, refuse.arg
+	capOut = 200 // tool.out
+	// maxToolImages is how many pictures of one call a tool row carries (wire.Tool.Images).
+	maxToolImages = 8
+	capReason     = 300   // tool.reason, refuse.reason, sys.text
+	capDoing      = 120   // state.doing
+	capReport     = 2000  // agent.report
+	capPrompt     = 600   // agent.prompt
+	capNote       = 160   // note.text, verdict left items
+	capWhy        = 200   // break.why
+	capPlan       = 160   // a plan step
+	capID         = 64    // an id, a name, a kind
+	capPath       = 300   // a file path
+	capEvent      = 16384 // the text of one say, stream or more event
+	capMessage    = 65536 // the whole of one streamed message
+	capCode       = 65536 // the content of a write shown as a code stream
 
 	capMilestone  = 600 // the text of a goal milestone (goal.MaxMilestoneRunes)
 	capMilestones = 24  // milestones of a goal (goal.MaxMilestones)

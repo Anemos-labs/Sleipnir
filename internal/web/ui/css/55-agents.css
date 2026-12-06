@@ -86,3 +86,31 @@
 /* a narrow conversation: the card's head keeps its name, its state mark and its cost */
 @container talk (max-width:560px){.acard .ac-m,.acard .ac-k{display:none}.ac-b{padding-left:14px}.ac-l{padding-left:12px}}
 @container talk (max-width:420px){.acard .ac-s{display:none}}
+
+/* ---------- a child in a pane of its own: in place of the conversation and its message box, the questions still below ---------- */
+.chatpane.focus>.talkwrap,.chatpane.focus .dstrip,.chatpane.focus .chhead,.chatpane.focus .composer{display:none}
+.agentpane{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;padding:8px 24px 0}
+.agentpane[hidden]{display:none}
+.agentpane>*{width:100%;max-width:var(--chatw)}
+.ap-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:2px 0 8px}
+.ap-back{display:inline-flex;align-items:center;gap:6px;padding:4px 10px 4px 8px;border:1px solid var(--line);border-radius:999px;font:500 12.5px var(--f-ui);color:var(--fg2);background:var(--panel)}
+.ap-back:hover{color:var(--fg);border-color:var(--line2)}
+.ap-back span{font-size:15px;line-height:1}
+.ap-path{display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;font:400 12.5px var(--f-ui);color:var(--dim)}
+.ap-crumb{color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:22ch}
+button.ap-crumb:hover{color:var(--fg);text-decoration:underline}
+.ap-crumb.cur{color:var(--fg)}
+.ap-sep{color:var(--faint)}
+.ap-head{display:flex;align-items:center;gap:8px;min-width:0;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-lg) var(--r-lg) 0 0;background:var(--panel);border-left:3px solid var(--ac,var(--line))}
+.ap-head .ac-n{font-size:15px}
+.ap-head[data-life="running"] .ac-st{color:var(--accent)}
+.ap-head[data-life="waiting"] .ac-st,.ap-head[data-life="waiting"] .ac-s{color:var(--warm)}
+.ap-head[data-life="idle"] .ac-st{color:var(--ok)}
+.ap-head[data-life="failed"] .ac-st,.ap-head[data-life="failed"] .ac-s{color:var(--err)}
+.ap-line{padding:6px 12px 8px;border:1px solid var(--line);border-top:0;border-left:3px solid var(--ac,var(--line));background:var(--panel);font:400 13px/1.45 var(--f-ui);color:var(--fg);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-line[hidden]{display:none}
+.ap-body{flex:1;min-height:0;overflow-y:auto;padding:4px 14px 16px;border:1px solid var(--line);border-top:0;border-radius:0 0 var(--r-lg) var(--r-lg);background:var(--bg)}
+.ap-body .ac-log>.msg.say{font-size:14.5px}
+.ap-note{margin:8px 0 10px;font:400 12.5px var(--f-ui);color:var(--dim);text-align:center}
+.at-row.cur{background:var(--raise);box-shadow:inset 2px 0 0 var(--ac,var(--accent))}
+@media (max-width:640px){.agentpane{padding:6px 10px 0}.ap-head .ac-m,.ap-head .ac-k{display:none}}

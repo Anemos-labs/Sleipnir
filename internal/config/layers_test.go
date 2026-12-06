@@ -211,6 +211,12 @@ func TestValuesSayWhereEachValueCameFromAndWhatItReplaced(t *testing.T) {
 	if v, ok := by["tools.max_output_chars"]; !ok || v.Layer != "defaults" || v.File != "" || v.Below != nil {
 		t.Errorf("a default: %+v (present %v)", v, ok)
 	}
+	// a default whose zero value is a word is listed with the word, not left out
+	for k, want := range map[string]string{"resources.memory_limit": "on", "resources.priority": "low"} {
+		if v, ok := by[k]; !ok || v.Value != want || v.Layer != "defaults" {
+			t.Errorf("%s: %+v (present %v), want %q from the defaults", k, v, ok, want)
+		}
+	}
 	if !sort.SliceIsSorted(vals, func(i, j int) bool { return vals[i].Key < vals[j].Key }) {
 		t.Error("rows are sorted by key")
 	}

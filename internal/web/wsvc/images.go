@@ -71,12 +71,19 @@ func (s *service) handleImage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ref := core.Hash(r.PathValue("ref"))
-	if !events.ValidHash(ref) || sess.Blobs == nil {
+	ServeBlobImage(w, r, sess.Blobs, core.Hash(r.PathValue("ref")))
+}
+
+// ServeBlobImage answers with the picture stored under ref in b, served like a workspace image (sandboxed, loading nothing, cached
+// for a day: the bytes of a ref never change). A ref that is not a blob hash, a missing blob and a blob that is not a picture are 404,
+// so nothing else of the store is served. GET /api/sessions/{id}/images/{ref} serves a live session's pictures with it, and GET
+// /api/recorded/{sid}/images/{ref} a recorded one's.
+func ServeBlobImage(w http.ResponseWriter, r *http.Request, b events.Blobs, ref core.Hash) {
+	if !events.ValidHash(ref) || b == nil {
 		fail(w, werr(http.StatusNotFound, "not_found", "no such picture"))
 		return
 	}
-	data, err := sess.Blobs.GetMax(ref, MaxImageUpload)
+	data, err := b.GetMax(ref, MaxImageUpload)
 	mt := ""
 	if err == nil {
 		mt = imageType(data)

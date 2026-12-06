@@ -259,12 +259,14 @@ type Job struct {
 // bytes left out of the middle of a very long one, Chars the length of the complete result. HasOutput is false when the log
 // holds no result text yet; Running while the call has no result. At is the epoch milliseconds the call started at.
 type ToolDetail struct {
-	Agent     string `json:"agent"`
-	TID       string `json:"tid"`
-	Tool      string `json:"tool"`
-	Name      string `json:"name"`
-	Arg       string `json:"arg"`
-	Input     string `json:"input"`
+	Agent string `json:"agent"`
+	TID   string `json:"tid"`
+	Tool  string `json:"tool"`
+	Name  string `json:"name"`
+	Arg   string `json:"arg"`
+	Input string `json:"input"`
+	// InputCut says Input was cut to translate.DetailMaxInput bytes: it is not the whole of the arguments (nor, then, JSON).
+	InputCut  bool   `json:"inputCut,omitempty"`
 	Output    string `json:"output"`
 	HasOutput bool   `json:"hasOutput"`
 	Full      bool   `json:"full,omitempty"`

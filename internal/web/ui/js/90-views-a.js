@@ -35,6 +35,7 @@
   /** Write to the main agent: the conversation is shown and its message box focused; text is put in it when given. */
   ui.messageManager = function (text) {
     if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat');
+    if (SL.agents && SL.agents.focused) SL.agents.close();   /* a child's pane hides the message box: back to the conversation */
     const inp = document.getElementById('input'); if (!inp) return;
     if (text && !inp.value.trim()) { inp.value = text; inp.dispatchEvent(new Event('input', { bubbles: true })); }
     inp.focus(); if (inp.setSelectionRange) inp.setSelectionRange(inp.value.length, inp.value.length);

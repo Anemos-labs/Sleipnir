@@ -40,6 +40,7 @@
   function compose(text, replace) {
     const i = $('#input'); if (!i || i.disabled) { ui.toast('the message box is not available here', 'warm'); return; }
     if (SL.views.current && SL.views.current.name !== 'chat') SL.views.show('chat');
+    if (SL.agents && SL.agents.focused) SL.agents.close();   /* a child's pane hides the message box: back to the conversation */
     const cur = replace ? '' : i.value; i.value = cur + (cur && !/\s$/.test(cur) ? ' ' : '') + text;
     i.dispatchEvent(new Event('input', { bubbles: true }));
     setTimeout(() => { if (i.disabled) return; i.focus(); const n = i.value.length; try { i.setSelectionRange(n, n); } catch (e) { /* not a text field */ } }, 40);
@@ -92,7 +93,8 @@
     const q = S.wm && S.wm.qs ? S.wm.qs.find(x => !x.answered && x.agent === id) : null, A = S.m.ag[id];
     return { title: 'Agent · ' + (A.name || id), items: [
       q ? { label: 'Answer its question', sub: U.clip1(q.cmd || '', 60), act: () => ui.approvals.goto(S.id, q.id) } : null,
-      { label: 'Show its card', act: () => SL.agents && SL.agents.reveal(id) },
+      { label: 'Open it', sub: 'its own pane', act: () => SL.agents && SL.agents.open(id) },
+      { label: 'Show where it started', act: () => SL.agents && SL.agents.reveal(id) },
       { label: 'Ask the main agent about it', act: () => compose('About ' + (A.name || id) + ': ') },
       { label: 'Copy its name', act: () => copy(A.name || id, 'name') },
     ].filter(Boolean) };
@@ -114,14 +116,16 @@
       { label: 'Copy the path', act: () => copy(path, 'path') },
     ] };
   }
-  function messageSection(row, S) {
-    const text = rowText(row), mine = row.classList.contains('you'); if (!text) return null;
+  /** A message's section; one of a child agent's pane (inPane) is copied or quoted to the main agent, never edited, rewound or forked
+   *  from, which are the main conversation's. */
+  function messageSection(row, S, inPane) {
+    const text = rowText(row), mine = row.classList.contains('you') && !inPane; if (!text) return null;
     const ro = !S || S.replay || S.recorded || S.placeholder, go = k => { const b = row.querySelector('[data-' + k + ']'); return b && ui.rewind ? { label: k === 'rewind' ? 'Rewind to before it…' : 'Fork from before it', act: () => b.click() } : null; };
     return { title: mine ? 'Your message' : 'Message', items: [
       { label: 'Copy the text', act: () => copy(text, 'text') },
       { label: 'Quote it in a reply', off: ro, act: () => compose(text.split('\n').map(l => '> ' + l).join('\n') + '\n\n') },
       mine ? { label: 'Edit and send again', off: ro, act: () => compose(text, true) } : null,
-      go('rewind'), go('fork'),
+      inPane ? null : go('rewind'), inPane ? null : go('fork'),
     ].filter(Boolean) };
   }
   function pageSection(S) {
@@ -142,7 +146,7 @@
     for (let el = t; el && el !== document.body; el = el.parentElement) {
       if (!el.dataset) continue;
       if (el.dataset.sid && el.classList.contains('stab')) push('sid', sessionSection(el));
-      if (el.classList.contains('msg') && el.closest('#talk')) push('msg', messageSection(el, S));
+      if (el.classList.contains('msg') && el.closest('#talk,#agentPane')) push('msg', messageSection(el, S, !!el.closest('#agentPane')));
       if (el.dataset.file) push('file', fileSection(el));
       if (el.dataset.dir) push('dir', dirSection(el));
       if (el.dataset.ag) push('ag', agentSection(el, S));

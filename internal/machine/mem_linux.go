@@ -20,6 +20,10 @@ func totalMemory() (int64, bool) {
 	return total, true
 }
 
+// hostMemory is the whole machine's memory (MemTotal), whatever cgroup the harness runs in: the hard ceiling of the agents'
+// commands is a slice of the user's manager, outside that cgroup, and every Sleipnir process must give it the same size.
+func hostMemory() (int64, bool) { return meminfo("MemTotal:") }
+
 // availableMemory is the memory that can be had now without swapping (MemAvailable), or what the cgroup's limit leaves when
 // that is less.
 func availableMemory() (int64, bool) {

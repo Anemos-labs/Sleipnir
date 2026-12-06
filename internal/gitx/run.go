@@ -399,6 +399,9 @@ func (s *settings) exec(ctx context.Context, c call) (*output, error) {
 	for {
 		out, err := s.execOnce(ctx, c, op)
 		race := s.lockWait > 0 && races < refDirRetries && refDirVanished(err)
+		if !race && s.lockWait > 0 && races < objectRetries && objectWriters[c.args[0]] && objectFileBusy(err) {
+			race = true
+		}
 		if !race && (err == nil || KindOf(err) != KindLocked || !time.Now().Before(deadline)) {
 			return out, err
 		}
@@ -456,6 +459,32 @@ func refDirVanished(err error) bool {
 	}
 	l := strings.ToLower(e.Stderr)
 	return strings.Contains(l, "cannot lock ref 'refs/") && strings.Contains(l, "unable to create directory for ")
+}
+
+// objectRetries bounds the retries of an object write that another git process
+// held up (objectFileBusy): waits of 25 ms doubling to 400 ms, under a second in
+// all. It shares the race count with refDirRetries; one command meets one race.
+const objectRetries = 5
+
+// objectWriters are the commands that write only objects (and a private index)
+// and leave nothing else changed when an object write fails, so running one
+// again is safe.
+var objectWriters = map[string]bool{"write-tree": true, "commit-tree": true, "mktree": true, "add": true, "update-index": true}
+
+// objectFileBusy reports whether err is git's "unable to write file
+// <.git/objects/xx/...>: Permission denied". On Windows, git processes that write
+// the same loose object at once (children recording one parent's files) can find
+// the file held open by another one; the object is there or will be a moment
+// later, and the next attempt succeeds. A permission problem that does not clear
+// reads the same, so exec retries it only objectRetries times. Only a git that
+// exited with the failure counts.
+func objectFileBusy(err error) bool {
+	var e *Error
+	if err == nil || !errors.As(err, &e) || e.Kind != KindOther || e.ExitCode <= 0 {
+		return false
+	}
+	l := strings.ToLower(strings.ReplaceAll(e.Stderr, `\`, "/"))
+	return strings.Contains(l, "unable to write file ") && strings.Contains(l, "objects/") && strings.Contains(l, "permission denied")
 }
 
 // opName extracts a readable Git operation, including supported subcommands; args must be

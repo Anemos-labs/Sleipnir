@@ -14,10 +14,13 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/anemos-labs/sleipnir/internal/core"
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/runner"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
+	"github.com/anemos-labs/sleipnir/internal/web/wsvc"
 )
 
 // recordedRow is a recorded session as the Sessions view and the Resume dialog read it: wire.RecordedSession, plus whether it is
@@ -57,6 +60,7 @@ func (s *service) registerRecorded() {
 	s.srv.HandleFunc("POST /api/recorded/prune", s.handlePrune, web.RouteOpts{WriteTimeout: 10 * time.Minute})
 	s.srv.HandleFunc("POST /api/recorded/delete", s.handleDelete, web.RouteOpts{WriteTimeout: 10 * time.Minute})
 	s.srv.HandleFunc("GET /api/recorded/{sid}/events", s.handleEvents, web.RouteOpts{WriteTimeout: 60 * time.Second})
+	s.srv.HandleFunc("GET /api/recorded/{sid}/images/{ref}", s.handleImage, web.RouteOpts{})
 	s.srv.HandleFunc("POST /api/recorded/{sid}/watch", s.handleWatch, web.RouteOpts{NoBody: true})
 	s.srv.HandleFunc("DELETE /api/recorded/{sid}/watch", s.handleUnwatch, web.RouteOpts{NoBody: true})
 	s.srv.HandleFunc("GET /api/recorded/watching", func(w http.ResponseWriter, _ *http.Request) {
@@ -292,6 +296,28 @@ func clip(s string, n int) string {
 		return strings.ToValidUTF8(s[:n], "") + "..."
 	}
 	return s
+}
+
+// handleImage is GET /api/recorded/{sid}/images/{ref}: a picture of a recorded session's blob store (one a person attached, one a
+// tool returned), for a replayed or followed tab, which has no live session to serve it. Nothing is created: a session without a blob
+// store has no picture.
+func (s *service) handleImage(w http.ResponseWriter, r *http.Request) {
+	dir, err := s.sessionDir(r.PathValue("sid"))
+	if err != nil {
+		web.WriteError(w, err)
+		return
+	}
+	bdir := filepath.Join(dir, "blobs")
+	if fi, err := os.Lstat(bdir); err != nil || !fi.IsDir() {
+		web.Error(w, http.StatusNotFound, "not_found", "no such picture")
+		return
+	}
+	b, err := events.NewDirBlobs(bdir)
+	if err != nil {
+		web.Error(w, http.StatusNotFound, "not_found", "no such picture")
+		return
+	}
+	wsvc.ServeBlobImage(w, r, b, core.Hash(r.PathValue("ref")))
 }
 
 // sessionDir resolves a {sid} path parameter: a valid id of a session directory of the state directory.
