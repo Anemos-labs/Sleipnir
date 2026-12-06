@@ -141,12 +141,14 @@ func (l AgentLimits) Flags() []string {
 }
 
 // agentPolicy is the session's delegation policy: Options.Agents when set, else the configuration's, with Options.AgentLimits
-// over it. With the agents plugin off
-// no agent may delegate.
+// over it. Frontier help is the configuration's whatever Options.Agents holds (only the person's file and the session's limits set
+// it). With the agents plugin off no agent may delegate.
 func (s *Session) agentPolicy() tree.Policy {
 	p := AgentPolicy(s.cfg.Agents)
 	if s.opts.Agents != nil {
+		frontier := p.Frontier
 		p = *s.opts.Agents
+		p.Frontier = frontier
 	}
 	p = s.opts.AgentLimits.Apply(p)
 	if !s.pluginOn(plugin.Agents) {
@@ -664,8 +666,9 @@ func (s *Session) childrenWorking(agent string) int {
 // agent that cannot be resolved is left out with a notice.
 func (s *Session) frontierHelp(ctx context.Context) tree.Frontier {
 	s.frontierOnce.Do(func() {
-		fp := s.agentPolicy().Frontier
-		if !fp.On {
+		pol := s.agentPolicy()
+		fp := pol.Frontier
+		if !fp.On || pol.Off { // the agents plugin off: no agent action at all, a question included
 			return
 		}
 		ids := fp.Agents

@@ -36,11 +36,11 @@ func (s *Session) buildReviewer(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("reviewer model %s: %w", rc.Model, err)
 		}
-		j.P, j.Model = p, m.ID
+		j.P, j.Model, s.reviewPrice = p, m.ID, m.Price
 	case s.judgeP != nil:
-		j.P, j.Model = s.judgeP, s.judgeModel.ID
+		j.P, j.Model, s.reviewPrice = s.judgeP, s.judgeModel.ID, s.judgeModel.Price
 	default:
-		j.P, j.Model = s.Provider, s.Model.ID
+		j.P, j.Model, s.reviewPrice = s.Provider, s.Model.ID, s.Model.Price
 	}
 	s.reviewer, s.reviewLevel = j, level
 	return nil
@@ -56,7 +56,7 @@ func (s *Session) reviewCommand(ctx context.Context, agentID, command string) (b
 	}
 	v, resp, err := j.Assess(ctx, review.Context{Task: s.recent.task(), Recent: s.recent.of(agentID), Command: command})
 	if resp != nil {
-		usd := s.Model.Price.USD(resp.Usage)
+		usd := s.reviewPrice.USD(resp.Usage) // the reviewer's model, which need not be the session's
 		if resp.CostUSD != nil {
 			usd = *resp.CostUSD
 		}
@@ -145,6 +145,13 @@ func (r *recentTurns) close(agentID string) {
 	r.done[agentID] = d
 }
 
+// reset drops an agent's turn in progress (a failed attempt the retry replaces); its finished turns stay.
+func (r *recentTurns) reset(agentID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.cur, agentID)
+}
+
 // of is an agent's last turns, oldest first.
 func (r *recentTurns) of(agentID string) []string {
 	r.mu.Lock()
@@ -192,8 +199,10 @@ func (s recentSink) Response(a string, r *provider.Response, hit float64) {
 // Notice passes a notice on.
 func (s recentSink) Notice(a, level, msg string) { s.next.Notice(a, level, msg) }
 
-// Reset passes a retried response on to a sink that can take back what it showed.
+// Reset drops the agent's turn in progress, which the retry replaces, and passes the reset on to a sink that can take back what it
+// showed.
 func (s recentSink) Reset(a string) {
+	s.r.reset(a)
 	if r, ok := s.next.(agent.Resetter); ok {
 		r.Reset(a)
 	}

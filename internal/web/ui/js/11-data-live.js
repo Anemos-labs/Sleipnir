@@ -19,9 +19,9 @@
   ];
   /** The six prompt layers G0..G5 as the page draws them (the hot tail is folded into G5). Token sizes come from the model. */
   const LAYERS = [
-    { id: 'G0', name: 'constitution', note: 'the constitution and the universal tool list (every agent sends the same tools array, byte for byte)', col: 'var(--mgr)' },
+    { id: 'G0', name: 'constitution', note: 'the constitution and the universal tool list (every agent Sleipnir runs sends the same tools array, byte for byte)', col: 'var(--mgr)' },
     { id: 'G1', name: 'shared pin', note: 'the project map (recon) and the instruction files: AGENTS.md, the skills listing', col: 'var(--be)' },
-    { id: 'G2', name: 'agent pin', note: 'the instructions every agent is given, the same bytes for every agent (a child agent\'s own assignment comes in its first turn)', col: 'var(--fe)' },
+    { id: 'G2', name: 'agent pin', note: 'the instructions every agent Sleipnir runs is given, the same bytes for each of them (a child agent\'s own assignment comes in its first turn; an external ACP agent runs in its own process, with its own prompt)', col: 'var(--fe)' },
     { id: 'G3', name: 'notes', note: "the agent's private notes, rewritten at a compaction", col: 'var(--ts)' },
     { id: 'G4', name: 'spine', note: 'the summary spine: what compactions folded away', col: 'var(--warm)' },
     { id: 'G5', name: 'thread', note: 'the conversation and tool results, verbatim, append-only between rebases', col: 'var(--rv)' },
@@ -70,7 +70,7 @@
     spec: { commands: [], chatSlash: [], exitCodes: [] },
     /** The slash commands of the active tab (GET .../slash), else the spec's built-ins. */
     get slash() { const S = SL.sessions && SL.sessions.active; const own = S && slashOf[S.id]; return own || D.spec.chatSlash || []; },
-    /** The six layers with the active tab's main agent's latest token sizes (G0..G2 are shared by every agent). */
+    /** The six layers with the active tab's main agent's latest token sizes (G0..G2 are shared by every agent Sleipnir runs; an external ACP agent has its own prompt). */
     get layers() { const t = toks(curModel(), 'main') || ZERO6; return LAYERS.map((l, i) => ({ id: l.id, name: l.name, tok: t[i], note: l.note, col: l.col })); },
     /** G5 by agent: {id: tokens}. */
     get g5() { const m = curModel(), out = {}; if (m) m.order.forEach(id => { const t = toks(m, id); if (t) out[id] = t[5]; }); return out; },

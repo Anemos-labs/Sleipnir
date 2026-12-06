@@ -330,7 +330,7 @@ func (e *Engine) lead(ctx context.Context, key, skey string, p *pending, r Reque
 		// a deny rule or a stricter mode added while the person was asked wins over their yes, as it would have before the question
 		if nv := again(); nv.kind == vDeny {
 			return Decision{Reason: changedWhileAsked + nv.reason, by: "policy"}
-		} else if nv.kind == vAsk && e.Mode() == ModeBypass {
+		} else if nv.kind == vAsk && e.Mode() == ModeBypass && !nv.reviewed {
 			return Decision{Reason: bypassRefusal(nv.reason), by: "policy"}
 		}
 	}

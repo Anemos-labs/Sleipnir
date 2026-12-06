@@ -30,3 +30,26 @@ test('the card turns review on, picks its model and reasoning, and moves its thr
   assert.equal(posts().at(-1).threshold, 0.7);
   assert.deepEqual(L.errors, []);
 });
+
+test('saves of the card go one at a time, each over what the previous one saved', async () => {
+  let saved = view({ level: 'risky' }), release = null;
+  const L = await boot({ route: (m, p, init) => {
+    if (m === 'GET' && p === '/api/review') return saved;
+    if (m === 'POST' && p === '/api/review') {
+      const v = view(JSON.parse(init.body));
+      return new Promise(res => { release = () => { saved = v; res({ ok: true, view: v }); }; });
+    }
+    return undefined;
+  } });
+  await L.step(1); L.SL.ui.settingsPage('permissions'); L.advance(100); await L.settle(); await L.step(1); await L.settle();
+  const posts = () => L.posts.filter(p => p.path === '/api/review').map(p => p.body);
+  assert.equal(L.$('#rvThr').getAttribute('max'), '1', 'the slider reaches every threshold the file accepts');
+  const rs = L.$('#rvReason'); rs.checked = true; rs.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  const th = L.$('#rvThr'); th.value = '0.7'; th.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  assert.equal(posts().length, 1, 'the second change waits for the first save');
+  release(); await L.settle(); await L.settle();
+  assert.equal(posts().length, 2);
+  assert.deepEqual([posts()[1].reasoning, posts()[1].threshold], [true, 0.7], 'the second save keeps the first one\'s change');
+  release(); await L.settle();
+  assert.deepEqual(L.errors, []);
+});

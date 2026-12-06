@@ -200,12 +200,9 @@ flags:
 	if err != nil {
 		return usageError(fs, "web: "+err.Error())
 	}
-	dir, err := webCwd(*cwd)
+	dir, workspace, err := webCwd(*cwd)
 	if err != nil {
 		return err
-	}
-	if inDefaultWorkspace(dir) {
-		*trust = true // the default workspace is Sleipnir's own folder: nothing in it came from anyone else
 	}
 	d := webDefaults{
 		Cwd: dir, Model: *model, Mode: *mode, Agents: limits, TrustProject: *trust, BudgetUSD: *budget, CompactAtPercent: *compactAt,
@@ -222,6 +219,14 @@ flags:
 		return err
 	}
 	defer ln.Close()
+	if workspace {
+		if err := defaultWorkspace(ctx, dir); err != nil {
+			return fmt.Errorf("web: the default workspace: %w", err)
+		}
+		// chosen by sleipnir web itself (no --cwd, started outside a project), the default workspace is Sleipnir's own folder and its
+		// sessions start trusted; the same folder named with --cwd is trusted only with --trust-project
+		d.TrustProject = true
+	}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, "sleipnir web: "+f+"\n", a...) }
 	cfg := web.Config{Addr: *addr, Logf: logf, Hub: webHubConfig}
 	start := func() {}
@@ -262,62 +267,62 @@ flags:
 }
 
 // webCwd is the absolute working directory for sessions: --cwd, else the current directory when it is in a git work tree (a
-// project), else the default workspace (defaultWorkspace). It must exist.
-func webCwd(arg string) (string, error) {
-	dir := arg
+// project), else the default workspace (session.DefaultWorkspace), which workspace reports and which the caller makes
+// (defaultWorkspace) once the address is bound. Any other directory must exist.
+func webCwd(arg string) (dir string, workspace bool, err error) {
+	dir = arg
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			return "", fmt.Errorf("web: %w", err)
+			return "", false, fmt.Errorf("web: %w", err)
 		}
 		dir = wd
 		if repo, err := gitx.Open(wd); err != nil || repo.IsBare() {
 			home, herr := os.UserHomeDir()
 			if herr != nil {
-				return "", fmt.Errorf("web: %w", herr)
+				return "", false, fmt.Errorf("web: %w", herr)
 			}
-			if dir, err = defaultWorkspace(stateDir(home)); err != nil {
-				return "", fmt.Errorf("web: the default workspace: %w", err)
-			}
+			return session.DefaultWorkspace(home), true, nil
 		}
 	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
-		return "", fmt.Errorf("web: %w", err)
+		return "", false, fmt.Errorf("web: %w", err)
 	}
 	if fi, err := os.Stat(abs); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("web: --cwd %s is not a directory", abs)
+		return "", false, fmt.Errorf("web: --cwd %s is not a directory", abs)
 	}
-	return abs, nil
+	return abs, false, nil
 }
 
-// defaultWorkspace is the folder the page's sessions work in when sleipnir web starts outside a project with no --cwd: workspace in
-// the state directory, made a git repository with an empty first commit on first use, so that what its agents write is listed,
-// diffed and checkpointed as in any project rather than lost in the folder the server happened to start in.
-func defaultWorkspace(state string) (string, error) {
-	dir := filepath.Join(state, "workspace")
+// defaultWorkspace makes dir, the folder the page's sessions work in when sleipnir web starts outside a project with no --cwd, a git
+// repository with an empty first commit, so that what its agents write is listed, diffed and checkpointed as in any project rather
+// than lost in the folder the server happened to start in. A repository of its own that has a commit is kept as it is; one left
+// without a first commit (an interrupted start) gets it.
+func defaultWorkspace(ctx context.Context, dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
+		return err
 	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var repo *gitx.Repo
 	if real, err := filepath.EvalSymlinks(dir); err == nil {
-		if repo, err := gitx.Open(real); err == nil && !repo.IsBare() && repo.Root() == real {
-			return dir, nil // a repository of its own, not a folder inside another one (a state directory in a repository)
+		if r, err := gitx.Open(real); err == nil && !r.IsBare() && r.Root() == real {
+			if _, err := r.Head(ctx); err == nil {
+				return nil
+			}
+			repo = r // a repository of its own with no commit yet
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	repo, err := gitx.Init(ctx, dir, false)
+	var err error
+	if repo == nil { // not a repository, or a folder inside another one (a state directory in a repository)
+		repo, err = gitx.Init(ctx, dir, false)
+	}
 	if err == nil {
 		_, err = repo.CommitEmpty(ctx, firstCommit, gitx.DefaultAuthor)
 	}
 	if err != nil {
-		return "", fmt.Errorf("a git repository could not be made in %s: %w", dir, err)
+		return fmt.Errorf("a git repository could not be made in %s: %w", dir, err)
 	}
-	return dir, nil
-}
-
-// inDefaultWorkspace reports whether dir is the default workspace (defaultWorkspace), whose sessions start trusted.
-func inDefaultWorkspace(dir string) bool {
-	home, err := os.UserHomeDir()
-	return err == nil && dir == filepath.Join(stateDir(home), "workspace")
+	return nil
 }

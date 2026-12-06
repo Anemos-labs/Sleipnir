@@ -239,7 +239,7 @@ type Tree struct {
 }
 
 // leastUsed is the model a child whose spawn names none starts on: of the models allowed for work (that can see, when vision is set),
-// the one the fewest of the session's agents run on, the first in the person's order on a tie. An external agent is chosen only when
+// the one the fewest of the session's open agents run on, the first in the person's order on a tie. An external agent is chosen only when
 // it is all there is. "" leaves the choice to Pick.
 func (t *Tree) leastUsed(work string, vision bool) string {
 	var cands []ModelRule
@@ -255,7 +255,9 @@ func (t *Tree) leastUsed(work string, vision bool) string {
 	defer t.mu.Unlock()
 	count := map[string]int{}
 	for _, n := range t.nodes {
-		count[n.Model]++
+		if n.state != StateClosed { // a closed child runs on nothing any more
+			count[n.Model]++
+		}
 	}
 	best := cands[0]
 	for _, r := range cands[1:] {

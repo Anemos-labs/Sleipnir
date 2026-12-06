@@ -53,7 +53,7 @@ func (s *service) handleReviewSave(w http.ResponseWriter, r *http.Request) {
 	level := strings.ToLower(strings.TrimSpace(req.Level))
 	model := strings.TrimSpace(req.Model)
 	okLevel := level == "" || level == review.LevelOff || level == review.LevelRisky || level == review.LevelAll
-	if !okLevel || req.Threshold < 0 || req.Threshold > 1 || model != "" && (!strings.Contains(model, "/") || strings.ContainsAny(model, " \t\r\n")) {
+	if !okLevel || req.Threshold < 0 || req.Threshold > 1 || model != "" && !config.ValidModelRef(model) {
 		reply(w, nil, fail(http.StatusBadRequest, "bad_request", "the level is off, risky or all, the threshold above 0 and at most 1, and the model provider/model"))
 		return
 	}

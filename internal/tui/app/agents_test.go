@@ -286,3 +286,52 @@ func TestChatReasoningIsOneLineAndCtrlOReadsIt(t *testing.T) {
 	r.ctrl('o')
 	r.shows("main thought", "I will read the file first.")
 }
+
+// ctrl+o lays a long paragraph of reasoning out over as many rows as it needs: its end is there, at a normal and a narrow width.
+func TestChatReasoningWrapsWhenCtrlOReadsIt(t *testing.T) {
+	for _, cols := range []int{80, 40} {
+		r := startChat(t, rigOpts{cols: cols, rows: 40, mainAgent: "main"})
+		r.sink.Thinking("main", strings.Repeat("the list must be sorted by date before it is shown, ", 4)+"ENDOFTHOUGHT")
+		r.sink.Text("main", "Sorted.")
+		r.sink.Response("main", nil, 0)
+		r.shows("thought, ", "Sorted.")
+		r.ctrl('o')
+		r.shows("main thought", "ENDOFTHOUGHT")
+	}
+}
+
+// A retried attempt keeps its reasoning as one faint line, as the web page keeps it as a row; the retry's words follow.
+func TestChatReasoningOfARetriedAttemptStays(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 80, rows: 30, mainAgent: "main"})
+	r.sink.Thinking("main", "first try reasoning")
+	r.sink.Reset("main")
+	r.sink.Text("main", "The retry answered.")
+	r.sink.Response("main", nil, 0)
+	r.shows("thought, 3 words (ctrl+o to read)", "The retry answered.")
+}
+
+// Reasoning left unfinished when a turn ends (cancelled, or failed before any words) is the turn's own line: the next turn's words
+// do not carry it.
+func TestChatReasoningOfAnEndedTurnDoesNotJoinTheNext(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 80, rows: 30, mainAgent: "main"})
+	n := 0
+	r.host.mu.Lock()
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		n++
+		if n == 1 {
+			r.sink.Thinking("main", "stale reasoning of the first turn")
+			return TurnResult{Steps: 1, Err: context.Canceled}
+		}
+		r.sink.Text("main", "Second answer.")
+		r.sink.Response("main", nil, 0)
+		return TurnResult{Steps: 1}
+	}
+	r.host.mu.Unlock()
+	r.submit("first")
+	r.shows("thought, 6 words (ctrl+o to read)")
+	r.submit("second")
+	s := r.shows("Second answer.")
+	if c := strings.Count(s, "thought, "); c != 1 {
+		t.Errorf("%d thought lines, want the first turn's only:\n%s", c, s)
+	}
+}

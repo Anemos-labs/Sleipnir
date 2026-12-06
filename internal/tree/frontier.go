@@ -2,20 +2,25 @@ package tree
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 )
 
 // Frontier help: the agents of a session, which run on the models the person chose (often open-weight ones), may ask an external
 // frontier agent (Claude Code, Codex, any ACP agent the person names) one question at a time, when the person allowed it for the
 // session. It is off unless turned on: while off, no agent can reach a frontier agent by itself, whatever its tool list holds. A
 // question is cheap where a delegated task is not, and it carries only what the asking agent wrote: by default the frontier agent
-// starts in an empty folder, gets no file access from Sleipnir, and has every tool it asks for refused.
+// starts in an empty folder, gets no file access from Sleipnir, and has every tool it asks for refused. The frontier agent is a host
+// process with the person's own permissions, which Sleipnir does not confine: these limits hold for what it asks Sleipnir for.
 
 // Frontier access levels.
 const (
@@ -121,7 +126,7 @@ func (f Frontier) Context() string {
 
 // Limits of a question and its answer.
 const (
-	maxQuestion  = 16000 // characters of a question: a question, not a project
+	maxQuestion  = 16000 // characters (code points) of a question: a question, not a project
 	maxAnswer    = 30000 // characters of an answer kept for the asking agent
 	askTimeout   = 10 * time.Minute
 	askPreamble  = "Another coding agent, which works with weaker models, consults you. Answer its question below concisely and concretely: what to do, and why. "
@@ -129,20 +134,24 @@ const (
 	askReadFiles = "You may read the files of your working directory, which is its project; you may not change anything or run commands.\n\n"
 )
 
+// AskTool is the tool name of a question to a frontier agent in a permission request: it leaves this machine, so the session's
+// permissions judge it as network access before the frontier agent starts.
+const AskTool = "frontier_ask"
+
 // Ask puts one question from caller to a frontier agent (model: its name, with or without the acp: prefix; "": the one asked least)
-// and returns the answer. It is refused while frontier help is off, once the session's questions are used up, and for a question
-// that is empty or too long.
+// and returns the answer. It is refused while frontier help or delegation is off, once the session's questions are used up, for a
+// question that is empty or too long, and when the session's permissions refuse it (Deps.Perm, asked before anything starts).
 func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string, error) {
 	f := t.d.Frontier
-	if !f.On() {
+	if !f.On() || t.pol.Off {
 		return "", errors.New("asking a frontier agent is off in this session; the person turns it on for a session (Frontier help in New session, or agents.frontier.enabled). Work it out with the models you have")
 	}
 	question = strings.TrimSpace(question)
 	if question == "" {
 		return "", errors.New("ask needs a prompt: the question, with what the frontier agent needs to answer it")
 	}
-	if len(question) > maxQuestion {
-		return "", fmt.Errorf("the question has %d characters; at most %d: ask a question, not a project, and put in only what it needs", len(question), maxQuestion)
+	if n := utf8.RuneCountInString(question); n > maxQuestion {
+		return "", fmt.Errorf("the question has %d characters; at most %d: ask a question, not a project, and put in only what it needs", n, maxQuestion)
 	}
 	if t.d.NoExternal != nil {
 		if why := t.d.NoExternal(); why != "" {
@@ -159,11 +168,6 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		t.mu.Unlock()
 		return "", err
 	}
-	t.asked++
-	if t.askedBy == nil {
-		t.askedBy = map[string]int{}
-	}
-	t.askedBy[rule.Ref]++
 	dir := ""
 	if f.read() {
 		if n := t.nodes[caller]; n != nil {
@@ -173,7 +177,45 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		}
 	}
 	t.mu.Unlock()
+	if err := t.askAllowed(ctx, caller, rule, question, dir); err != nil {
+		return "", err
+	}
+	t.mu.Lock()
+	if t.asked >= f.calls() { // another agent asked while this one waited for the answer to its permission request
+		t.mu.Unlock()
+		return "", fmt.Errorf("this session has asked its %d questions; the person allows more in the session's settings. Work it out with the models you have", f.calls())
+	}
+	t.asked++
+	if t.askedBy == nil {
+		t.askedBy = map[string]int{}
+	}
+	t.askedBy[rule.Ref]++
+	t.mu.Unlock()
 	return t.consult(ctx, rule, question, dir)
+}
+
+// askAllowed puts a question to the session's permissions before the frontier agent starts: network access of tool AskTool, with
+// the agent asked, what it may read and the question as its input. With no permissions (Deps.Perm nil) it is refused.
+func (t *Tree) askAllowed(ctx context.Context, caller string, rule ModelRule, question, dir string) error {
+	name := strings.TrimPrefix(rule.Ref, ExternalPrefix)
+	if t.d.Perm == nil {
+		return fmt.Errorf("asking %s is refused: this session has no permissions to ask", name)
+	}
+	access := AccessQuestion
+	if dir != "" {
+		access = AccessRead
+	}
+	in, _ := json.Marshal(map[string]string{"agent": name, "access": access, "question": question})
+	req := perm.Request{Agent: caller, Tool: AskTool, Summary: "ask the frontier agent " + name + " a question (" + access + " access)",
+		Input: in, Network: true, Cwd: dir}
+	if d := t.d.Perm.Check(ctx, req); !d.Allow {
+		why := strings.TrimSpace(d.Reason)
+		if why == "" {
+			why = "the session's permissions refuse it"
+		}
+		return fmt.Errorf("asking %s is refused: %s. Work it out with the models you have", name, why)
+	}
+	return nil
 }
 
 // frontierLocked is the frontier agent named (with or without the acp: prefix), or the one asked least so far, the first on a tie.
@@ -226,10 +268,24 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 		return "", fmt.Errorf("could not start %s: %w", rule.Ref, err)
 	}
 	defer p.Close(2 * time.Second)
-	var answer strings.Builder
+	// the answer grows in the client's reader while Prompt may return on a cancellation: the builder is read and written under mu
+	var (
+		mu     sync.Mutex
+		answer strings.Builder
+	)
+	got := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return answer.String()
+	}
 	hooks := acp.ClientHooks{
 		Update: func(_ string, u acp.SessionUpdate) {
-			if u.Kind == acp.UpdateMessageChunk && u.Content != nil && answer.Len() < maxAnswer {
+			if u.Kind != acp.UpdateMessageChunk || u.Content == nil {
+				return
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if answer.Len() < maxAnswer {
 				answer.WriteString(u.Content.Text)
 			}
 		},
@@ -255,11 +311,11 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 		pre = askPreamble + askReadFiles
 	}
 	if _, err := c.Prompt(ctx, sid, pre+question); err != nil {
-		if answer.Len() == 0 {
+		if got() == "" {
 			return "", fmt.Errorf("%s gave no answer: %w%s", rule.Ref, err, stderrTail(p))
 		}
 	}
-	text := strings.TrimSpace(answer.String())
+	text := strings.TrimSpace(got())
 	if text == "" {
 		return "", fmt.Errorf("%s gave no answer", rule.Ref)
 	}

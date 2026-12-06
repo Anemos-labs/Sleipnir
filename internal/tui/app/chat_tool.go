@@ -250,6 +250,8 @@ const (
 type expandable struct {
 	title string
 	lines []string
+	// wrap lays each line out over as many rows as it needs (prose: reasoning) instead of cutting it at the width (output).
+	wrap bool
 }
 
 // expandLimit is how many lines of one collapsed result ctrl+o can bring back: a result is truncated by the tool long before.

@@ -1,6 +1,8 @@
 package kv
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1289,22 +1291,37 @@ const readsHead = "Read before these notes (the text is in the archive: recall t
 // readTools are the tools whose calls the ledger lists, by name, with the argument that names what was read.
 var readTools = map[string]string{"read": "path", "web_fetch": "url"}
 
-// aRead is one read of the folded turns: what was read, the turn, and the lines of its result (0: not known).
+// aRead is one read of the folded turns: what was read as the ledger names it (target), the turn that holds what the read got (the
+// call's turn when its result is not folded with it), and the lines of its result (0: not known).
 type aRead struct {
 	what  string
 	turn  core.TurnID
 	lines int
 }
 
+// readsTarget is how the ledger names what was read: the target with its whitespace collapsed, defused for a notes line; one longer than
+// 160 runes is cut and ends in a short digest of the whole target, so two targets that differ only past the cut stay two entries.
+func readsTarget(what string) string {
+	norm := strings.Join(strings.Fields(what), " ")
+	full := EscapeLine(norm, 0)
+	if utf8.RuneCountInString(full) <= 160 {
+		return full
+	}
+	sum := sha256.Sum256([]byte(norm))
+	return EscapeLine(norm, 150) + " #" + hex.EncodeToString(sum[:4])
+}
+
 // readsOf lists the reads of the folded units, in order: a call of a read tool with what it names, and the lines of its result when the
 // result is in the folded turns and was not masked before. A call that failed is not a read.
 func readsOf(turns []core.Turn, old []Unit) []aRead {
 	results := map[string]core.Block{}
+	resultTurn := map[string]core.TurnID{}
 	for _, u := range old {
 		for _, tr := range turns[u.Start:u.End] {
 			for _, b := range tr.Blocks {
 				if b.Kind == core.BlockToolResult {
 					results[b.ToolID] = b
+					resultTurn[b.ToolID] = tr.ID
 				}
 			}
 		}
@@ -1325,14 +1342,15 @@ func readsOf(turns []core.Turn, old []Unit) []aRead {
 				if what == "" {
 					what, _ = in["file_path"].(string)
 				}
-				if what = strings.TrimSpace(what); what == "" {
+				if strings.TrimSpace(what) == "" {
 					continue
 				}
-				r := aRead{what: EscapeLine(what, 160), turn: tr.ID}
+				r := aRead{what: readsTarget(what), turn: tr.ID}
 				if res, ok := results[b.ToolID]; ok {
 					if res.IsError {
 						continue
 					}
+					r.turn = resultTurn[b.ToolID] // recall of this turn shows what the read got
 					if !isMasked(res) {
 						text := ""
 						for _, c := range res.Result {
@@ -1350,16 +1368,21 @@ func readsOf(turns []core.Turn, old []Unit) []aRead {
 	return out
 }
 
-// readsEntry is one line of the ledger.
+// readsEntry is one line of the ledger: the turn and the size first, the target last, so that whatever the target holds it is read back
+// whole (readsLine).
 func readsEntry(r aRead) string {
+	size := "? lines"
 	if r.lines > 0 {
-		return fmt.Sprintf("- %s (%d lines) · t%d", r.what, r.lines, r.turn)
+		size = fmt.Sprintf("%d lines", r.lines)
 	}
-	return fmt.Sprintf("- %s · t%d", r.what, r.turn)
+	return fmt.Sprintf("- t%d · %s · %s", r.turn, size, r.what)
 }
 
-// readsCount matches the line that counts the entries the bound collapsed.
-var readsCount = regexp.MustCompile(`^- \.\.\. (\d+) earlier reads`)
+// readsLine matches an entry of the ledger (readsEntry); its second group is the target.
+var readsLine = regexp.MustCompile(`^- t\d+ · (\d+|\?) lines · (.+)$`)
+
+// readsCount matches the whole line that counts the entries the bound collapsed.
+var readsCount = regexp.MustCompile(`^- \.\.\. (\d+) earlier reads, in the archive \(recall\)$`)
 
 // mergeReads adds reads to the ledger text: one entry per thing read, a newer read replacing the line of an older one and moving it to
 // the end, the head line first; past max tokens the oldest entries collapse into one counting line, which keeps its count.
@@ -1377,14 +1400,10 @@ func mergeReads(text string, reads []aRead, est core.Estimator, bound int) strin
 		}
 	}
 	key := func(e string) string {
-		e = strings.TrimPrefix(e, "- ")
-		if i := strings.LastIndex(e, " · "); i >= 0 {
-			e = e[:i]
+		if m := readsLine.FindStringSubmatch(e); m != nil {
+			return m[2]
 		}
-		if i := strings.LastIndex(e, " ("); i >= 0 && strings.HasSuffix(e, " lines)") {
-			e = e[:i]
-		}
-		return e
+		return "\x00" + e // a line the harness did not write names nothing a read replaces
 	}
 	for _, r := range reads {
 		kept := entries[:0]

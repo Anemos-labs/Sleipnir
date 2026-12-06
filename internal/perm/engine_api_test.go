@@ -416,13 +416,39 @@ func TestAHighRiskRequestIsAskedWithItsReason(t *testing.T) {
 		r := f.request(bash("echo hi"))
 		r.Risk, r.RiskWhy = RiskHigh, "the command reviewer finds it likely to do more than intended (91%): BUILD_DIR is unset"
 		c := e.Classify(r)
-		if c.Verdict != Ask && !c.Bypass && !c.NoOneToAsk || !strings.Contains(c.Why, "BUILD_DIR is unset") {
+		if c.Verdict != Ask && !c.NoOneToAsk || c.Bypass || !strings.Contains(c.Why, "BUILD_DIR is unset") {
 			t.Errorf("%s: %+v", mode, c)
 		}
 	}
-	e := f.engine(t, Config{Allow: []string{"Bash(echo hi)"}})
+	// through Check: bypass puts the reviewer's question to the person, and their answer decides
+	for _, yes := range []bool{true, false} {
+		asked := 0
+		e := f.engine(t, Config{Prompter: func(_ context.Context, q Request) Decision {
+			asked++
+			if q.RiskWhy != "flagged by the reviewer" {
+				t.Errorf("the question lacks the reviewer's reason: %+v", q)
+			}
+			return Decision{Allow: yes}
+		}})
+		e.SetMode(ModeBypass)
+		r := f.request(bash("echo hi"))
+		r.Risk, r.RiskWhy = RiskHigh, "flagged by the reviewer"
+		if d := e.Check(context.Background(), r); asked != 1 || d.Allow != yes {
+			t.Errorf("bypass, answer %v: asked %d times, decision %+v", yes, asked, d)
+		}
+	}
+	// a rule's question with the reviewer's stays refused in bypass, unasked
+	asked := 0
+	e := f.engine(t, Config{Ask: []string{"Bash(echo hi)"}, Prompter: func(context.Context, Request) Decision { asked++; return Decision{Allow: true} }})
 	e.SetMode(ModeBypass)
 	r := f.request(bash("echo hi"))
+	r.Risk, r.RiskWhy = RiskHigh, "flagged by the reviewer"
+	if d := e.Check(context.Background(), r); asked != 0 || d.Allow {
+		t.Errorf("an ask rule in bypass: asked %d, %+v", asked, d)
+	}
+	e = f.engine(t, Config{Allow: []string{"Bash(echo hi)"}})
+	e.SetMode(ModeBypass)
+	r = f.request(bash("echo hi"))
 	r.Risk, r.RiskWhy = RiskHigh, "flagged"
 	if c := e.Classify(r); c.Verdict != Allow {
 		t.Errorf("an explicit allow rule: %+v", c)

@@ -26,7 +26,7 @@ func (m *chatModel) msg(x chatMsg) {
 			m.childSays(x.agent, x.text)
 		}
 	case mReset:
-		delete(m.thought, x.agent) // the attempt that failed leaves no reasoning either
+		m.thoughtEnds(x.agent) // the reasoning of the attempt that failed stays one faint line, as on the web page
 		if m.isMain(x.agent) {
 			m.stream.md.Reset() // what was final stays in the scrollback; the attempt that failed leaves no more
 			m.stream.printed = 0

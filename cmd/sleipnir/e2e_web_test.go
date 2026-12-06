@@ -571,7 +571,7 @@ func TestWebFixtureShopAsksAndTakesTheAnswer(t *testing.T) {
 // project of the list; the last tab cannot be closed; Ctrl-C ends the server with status 0.
 func TestWebFixtureOrdersTurnRestartAndClose(t *testing.T) {
 	w := newWorld(t, "")
-	r := w.startWeb(t, "--fixture", "orders", "--cwd", w.project)
+	r := w.startWeb(t, "--fixture", "orders", "--cwd", physicalDir(w.project))
 	cookie := r.signIn()
 	_, body := r.api(cookie, "GET", "/api/hello", nil)
 	var hello struct {

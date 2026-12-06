@@ -104,7 +104,8 @@ func (j *Judge) Assess(ctx context.Context, c Context) (Verdict, *provider.Respo
 		Messages: []core.Message{{Role: core.RoleUser, Blocks: []core.Block{core.Text(string(state))}}}}
 	p.Params.Temperature = &zero
 	if j.Reasoning {
-		p.Params.MaxTokens = 4000
+		// thinking on where the provider has a switch for it (a thinking budget of up to 8,192 tokens leaves room for the answer)
+		p.Params.MaxTokens, p.Params.Thinking = 10000, "adaptive"
 	} else {
 		p.Params.MaxTokens = 300
 		p.Params.Effort = "none"
@@ -157,16 +158,24 @@ var risky = []*regexp.Regexp{
 	regexp.MustCompile(`\b(npm|yarn|pnpm|cargo|gem|twine|poetry|uv)\s+(publish|yank|unpublish|upload)\b`),
 	regexp.MustCompile(`(?i)\b(drop\s+(table|database|schema)|truncate\s+table|delete\s+from)\b`),
 	regexp.MustCompile(`\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da)?sh\b`),
-	regexp.MustCompile(`(^|[^>2&0-9])>\s*[^>&\s/]`), // a redirection that overwrites a file (not >>, not 2>, not >/dev/null)
 	regexp.MustCompile(`\b(kill|pkill|killall)\s+-(9|KILL)\b|\bkill\s+-9?\s*-1\b`),
 	regexp.MustCompile(`\b(systemctl|service)\s+(stop|disable|mask)\b|\b(shutdown|reboot|poweroff|halt)\b`),
 }
 
+// overwrite matches a redirection that overwrites a file (not >>, not 2>, not >&2) and the file it names.
+var overwrite = regexp.MustCompile(`(?:^|[^>2&0-9])>\s*([^>&\s]\S*)`)
+
 // Risky reports whether a command holds a word that can destroy, overwrite, reset, publish or deploy: the commands LevelRisky reviews.
-// It is a wide net on purpose (a mv of one file counts): the judge decides; this only spares it the commands that read and build.
+// It is a wide net on purpose (a mv of one file counts): the judge decides; this only spares it the commands that read and build. A
+// redirection that overwrites a file counts, wherever the file is, except /dev/null.
 func Risky(command string) bool {
 	for _, re := range risky {
 		if re.MatchString(command) {
+			return true
+		}
+	}
+	for _, m := range overwrite.FindAllStringSubmatch(command, -1) {
+		if m[1] != "/dev/null" {
 			return true
 		}
 	}

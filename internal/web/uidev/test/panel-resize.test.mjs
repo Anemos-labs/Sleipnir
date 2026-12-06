@@ -27,3 +27,30 @@ test('the panel is resized by dragging its edge, by the keys, and reset by a dou
   assert.equal(w(), '', 'a double-click gives the default width back');
   assert.deepEqual(L.errors, []);
 });
+
+test('the grip: a double-click leaves wide mode, a cancelled drag ends, and the sidebar opening fits a dragged width again', async () => {
+  const L = await boot(); await L.step(1);
+  L.SL.ui.panel.show('changes'); await L.settle();
+  const app = L.$('#app'), grip = L.$('#panelGrip'), w = () => app.style.getPropertyValue('--panelw'), right = app.getBoundingClientRect().right;
+  L.$('#panelWide').click(); await L.settle();
+  assert.equal(app.dataset.panelWide, '1', 'wide');
+  grip.dispatchEvent(new FakeEvent('dblclick', { bubbles: true })); await L.settle();
+  assert.equal(app.dataset.panelWide, undefined, 'a double-click gives the default width back, from wide too');
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: right - 420, pointerId: 2 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 500, pointerId: 2 }));
+  L.doc.dispatchEvent(new FakeEvent('pointercancel', { bubbles: true, pointerId: 2 })); await L.settle();
+  assert.equal(L.doc.body.classList.contains('resizing'), false, 'a cancelled pointer ends the drag');
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 700, pointerId: 2 })); await L.settle();
+  assert.equal(w(), '500px', 'and the panel no longer follows the pointer');
+  /* the widest the window allows with the sidebar closed, then the sidebar opens: the panel narrows, the dragged width is kept */
+  L.SL.ui.nav.toggleSide(false); await L.settle();
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, pointerId: 3 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 840, pointerId: 3 }));
+  L.doc.dispatchEvent(new FakeEvent('pointerup', { bubbles: true, pointerId: 3 })); await L.settle();
+  assert.equal(w(), '840px', 'the sidebar closed leaves room for it');
+  const side = L.$('#side'); side.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 260, bottom: 800, width: 260, height: 800 });
+  L.SL.ui.nav.toggleSide(true); await L.settle();
+  assert.equal(w(), (1280 - 260 - 440) + 'px', 'the sidebar opening fits the panel again');
+  assert.equal(JSON.parse(L.store.get('sleipnir.web.shell')).w, 840, 'the dragged width is kept for when there is room again');
+  assert.deepEqual(L.errors, []);
+});

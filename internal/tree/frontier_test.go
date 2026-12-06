@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 )
 
 // askAgent is the fake frontier agent of TREE_FAKE_ACP=ask: asked anything, it tries a read, a command and a file read through the
@@ -56,6 +57,7 @@ func askRig(t *testing.T, f Frontier) *rig {
 	}
 	r := newRig(t, Policy{}, 0, func(d *Deps) {
 		d.Frontier = f
+		d.Perm = perm.AllowAll{}
 		d.ExternalEnv = func() []string { return []string{"TREE_FAKE_ACP=ask"} }
 	})
 	if err := os.WriteFile(filepath.Join(r.dir, "secret.txt"), []byte("project secret"), 0o644); err != nil {
@@ -173,5 +175,72 @@ func TestFrontierGuidanceTakesAPresetByName(t *testing.T) {
 	}
 	if DefaultFrontierGuidance != FrontierPresets[0].Text || FrontierPresets[0].ID != "stuck" {
 		t.Error("the default is the first preset")
+	}
+}
+
+// refuseAll is a session's permissions that refuse every request, and count them.
+type refuseAll struct{ asked []perm.Request }
+
+func (r *refuseAll) Check(_ context.Context, req perm.Request) perm.Decision {
+	r.asked = append(r.asked, req)
+	return perm.Decision{Reason: "refused in this test"}
+}
+
+// A question leaves this machine only when the session's permissions allow it: they are asked before the frontier agent starts, and a
+// refusal starts nothing and spends no question. With delegation off (the agents plugin off) no question is asked either.
+func TestAskIsPutToThePermissionsBeforeAnythingStarts(t *testing.T) {
+	refuse := &refuseAll{}
+	starts := 0
+	f := Frontier{Agents: []ModelRule{{Ref: "acp:fake", Command: "/nonexistent/frontier"}}}
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Frontier, d.Perm = f, refuse
+		d.ExternalEnv = func() []string { starts++; return nil }
+	})
+	_, err := r.tree.Ask(context.Background(), "main", "", "why?")
+	if err == nil || !strings.Contains(err.Error(), "refused in this test") {
+		t.Fatalf("a refused ask: %v", err)
+	}
+	if starts != 0 || r.tree.asked != 0 {
+		t.Errorf("a refused ask started %d agents and spent %d questions", starts, r.tree.asked)
+	}
+	if len(refuse.asked) != 1 || refuse.asked[0].Tool != AskTool || !refuse.asked[0].Network || !strings.Contains(string(refuse.asked[0].Input), "why?") {
+		t.Errorf("permission requests: %+v", refuse.asked)
+	}
+
+	off := newRig(t, Policy{Off: true}, 0, func(d *Deps) {
+		d.Frontier, d.Perm = f, perm.AllowAll{}
+		d.ExternalEnv = func() []string { starts++; return nil }
+	})
+	if _, err := off.tree.Ask(context.Background(), "main", "", "why?"); err == nil || !strings.Contains(err.Error(), "off in this session") {
+		t.Errorf("an ask with delegation off: %v", err)
+	}
+	if starts != 0 {
+		t.Errorf("an ask with delegation off started %d agents", starts)
+	}
+}
+
+// The limit of a question is in characters: a question of multibyte text under it is asked.
+func TestAskCountsCharactersNotBytes(t *testing.T) {
+	r := askRig(t, Frontier{Agents: []ModelRule{{Ref: "acp:fake"}}})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	q := strings.Repeat("中", maxQuestion-10) // three bytes each: over the limit in bytes, under it in characters
+	if _, err := r.tree.Ask(ctx, "main", "", q); err != nil {
+		t.Fatalf("a question of %d characters: %v", maxQuestion-10, err)
+	}
+}
+
+// A closed child runs on no model: the next child goes to the model fewest open agents run on.
+func TestClosedChildrenDoNotCountForTheModelChoice(t *testing.T) {
+	r := newRig(t, Policy{Models: []ModelRule{{Ref: "a/one"}, {Ref: "b/two"}}}, 0, nil)
+	r.tree.mu.Lock()
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("closed%d", i)
+		r.tree.nodes[id] = &Node{ID: id, Model: "a/one", state: StateClosed}
+	}
+	r.tree.nodes["busy"] = &Node{ID: "busy", Model: "b/two", state: StateRunning}
+	r.tree.mu.Unlock()
+	if got := r.tree.leastUsed(WorkCode, false); got != "a/one" {
+		t.Errorf("chose %s, want a/one: its children are all closed", got)
 	}
 }

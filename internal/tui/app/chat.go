@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -956,6 +957,7 @@ func (m *chatModel) runEnded(e runEnd) {
 	m.settle()
 	m.snapshot() // may bring a fold
 	m.running = nil
+	m.endMainThoughts()
 	m.endStream()
 	m.flushFolds()
 	m.flushTools(e.turn.Err != nil)
@@ -977,6 +979,21 @@ func (m *chatModel) runEnded(e runEnd) {
 		return
 	}
 	m.drainQueue()
+}
+
+// endMainThoughts prints the reasoning the main agent left unfinished when its turn ended (cancelled, or failed before its words or a
+// tool call) as its faint line, so that it does not join the next turn's; a child agent that is still working keeps its own.
+func (m *chatModel) endMainThoughts() {
+	agents := make([]string, 0, len(m.thought))
+	for a := range m.thought {
+		if m.isMain(a) {
+			agents = append(agents, a)
+		}
+	}
+	sort.Strings(agents)
+	for _, a := range agents {
+		m.thoughtEnds(a)
+	}
 }
 
 // longTurn is how long a turn takes before its end rings the terminal's bell, as a question does.

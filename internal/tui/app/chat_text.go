@@ -143,7 +143,7 @@ func (k *chatLook) thoughtLine(agent, text string, width int, child bool) (cell.
 	if n == 1 {
 		words = "word"
 	}
-	return k.fit(cell.Styled(k.st.dim, fmt.Sprintf("%sthought, %d %s (ctrl+o to read)", lead, n, words)), width), &expandable{title: agent + " thought", lines: lines}
+	return k.fit(cell.Styled(k.st.dim, fmt.Sprintf("%sthought, %d %s (ctrl+o to read)", lead, n, words)), width), &expandable{title: agent + " thought", lines: lines, wrap: true}
 }
 
 // childLines lays out a complete message of a child agent for the scrollback: at most maxChildRows lines of it, wrapped at width

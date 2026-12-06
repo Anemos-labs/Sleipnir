@@ -237,13 +237,22 @@
     if (v == null) return base > 0 ? base + '% · default' : 'token limits (default)';
     return v + '%' + (v === base ? ' · default' : base > 0 ? ' · default ' + base + '%' : ' · default: token limits');
   };
+  /** What the New session dialog shows of frontier help for a state, over saved (the user's agents.frontier, GET /api/frontier; default:
+   *  the one loaded): on when it is checked or saved on (inherited), the access and the guidance chosen, else the saved ones, else
+   *  question and the first preset, and the questions the session takes when none is typed (the saved limit, else 5). */
+  dialogs.frontierShown = function (st, saved) {
+    saved = saved || (D.frontier && D.frontier.saved) || {};
+    const inherited = !!saved.enabled, a = st['frontier-access'] || saved.access, g = String(st.frontierGuidance || '').trim() || String(saved.guidance || '').trim();
+    return { on: !!st.frontier || inherited, inherited, access: a === 'read' ? 'read' : 'question', guidance: g || 'stuck', calls: saved.maxCalls > 0 ? saved.maxCalls : 5 };
+  };
   /** The frontier help a New session state turns on for the session (wire.AgentFrontier: --frontier and its flags), or null when it is
-   *  not checked: the configuration's agents.frontier then decides. The access, the questions and the guidance are sent only when they
-   *  differ from the defaults (question, 5, the first preset). */
-  dialogs.frontierSent = function (st) {
-    if (!st.frontier) return null;
-    const out = { enabled: true }, a = st['frontier-access'], n = Math.floor(Number(st.frontierCalls || 0)), g = String(st.frontierGuidance || '').trim();
-    if (a === 'read') out.access = 'read'; if (n > 0) out.maxCalls = n; if (g && g !== 'stuck') out.guidance = g;
+   *  neither checked nor saved on: the configuration's agents.frontier then decides. The access and the guidance shown are always sent,
+   *  so that what the dialog shows is what the session takes; the questions only when typed (the shown limit is the one inherited). */
+  dialogs.frontierSent = function (st, saved) {
+    const v = dialogs.frontierShown(st, saved);
+    if (!v.on) return null;
+    const out = { enabled: true, access: v.access, guidance: v.guidance }, n = Math.floor(Number(st.frontierCalls || 0));
+    if (n > 0) out.maxCalls = n;
     return out;
   };
   /** The `sleipnir chat` command line of a New session state, every value quoted for a shell (Copy the command pastes it as it is); a
@@ -344,13 +353,17 @@
     /* frontier help for this session: off unless checked (or on for every session in Settings › Agents), then what the frontier agent
      * sees, how many questions and when to ask (a preset of the server's, then the person's words) */
     const frPresets = () => (D.frontier && D.frontier.presets && D.frontier.presets.length ? D.frontier.presets : [{ id: 'stuck', name: 'When stuck', text: '' }]);
-    const frSaved = () => !!(D.frontier && D.frontier.saved && D.frontier.saved.enabled);
-    const frontierHtml = '<label class="chk"><input type="checkbox" id="nsFrontier" data-k="frontier"' + (st.frontier || frSaved() ? ' checked' : '') + (frSaved() ? ' disabled' : '') + '> Let the agents ask Claude Code or Codex a question</label>' +
-      (frSaved() ? '<small class="hint">on for every session in Settings › Agents</small>' : '') +
-      '<div class="nsfr" id="nsFrBox"' + (st.frontier ? '' : ' hidden') + '><div class="nsagrev"><span class="lab">sees</span>' + seg('frontier-access', ['question', 'read'], st['frontier-access'] || 'question') + '</div>' +
-      '<div class="nsagcaps"><label>questions <input id="nsFrCalls" type="number" min="0" step="1" value="' + esc(st.frontierCalls || '') + '" placeholder="5" aria-label="Questions the session may ask"></label>' +
-      '<label>when <select id="nsFrPreset" aria-label="When to ask">' + frPresets().map(p => '<option value="' + esc(p.id) + '"' + ((st.frontierGuidance || 'stuck') === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '<option value=""' + (frPresets().some(p => p.id === (st.frontierGuidance || 'stuck')) ? '' : ' selected') + '>my own words</option></select></label></div>' +
-      '<textarea id="nsFrGuidance" rows="3" aria-label="When to ask, in words">' + esc((frPresets().find(p => p.id === (st.frontierGuidance || 'stuck')) || { text: st.frontierGuidance || '' }).text) + '</textarea></div>';
+    /* drawn again when the saved settings arrive (the dialog may open before they are loaded): it shows what the session will take, and
+     * with frontier help saved on, the box stays open for this session's own access, questions and guidance */
+    const frontierHtml = () => {
+      const v = dialogs.frontierShown(st), g = v.guidance, preset = frPresets().find(p => p.id === g);
+      return '<label class="chk"><input type="checkbox" id="nsFrontier" data-k="frontier"' + (v.on ? ' checked' : '') + (v.inherited ? ' disabled' : '') + '> Let the agents ask Claude Code or Codex a question</label>' +
+        (v.inherited ? '<small class="hint">on for every session in Settings › Agents; what follows is this session’s</small>' : '') +
+        '<div class="nsfr" id="nsFrBox"' + (v.on ? '' : ' hidden') + '><div class="nsagrev"><span class="lab">sees</span>' + seg('frontier-access', ['question', 'read'], v.access) + '</div>' +
+        '<div class="nsagcaps"><label>questions <input id="nsFrCalls" type="number" min="0" step="1" value="' + esc(st.frontierCalls || '') + '" placeholder="' + v.calls + '" aria-label="Questions the session may ask"></label>' +
+        '<label>when <select id="nsFrPreset" aria-label="When to ask">' + frPresets().map(p => '<option value="' + esc(p.id) + '"' + (g === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '<option value=""' + (preset ? '' : ' selected') + '>my own words</option></select></label></div>' +
+        '<textarea id="nsFrGuidance" rows="3" aria-label="When to ask, in words">' + esc(preset ? preset.text : g) + '</textarea></div>';
+    };
     let started = false;
     ui.modal({ title: 'New session', kicker: '+ chat flags', desc: 'one tab = one sleipnir session: its own conversation, agents, log, folder and budget', wide: true, color: 'var(--accent)', focus: '#nsName', sticky: true,
       onClose: () => { nsDraft = started ? null : cloneState(st); }, body:
@@ -358,7 +371,7 @@
       '<div class="g2 ns"><div>' + field('what it is', '<div class="seg" role="group" aria-label="What the session is">' + SESSION_KINDS.map(k => '<button type="button" data-seg="kind" data-v="' + k[0] + '" aria-pressed="' + (st.kind === k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div><div class="nsd warm" id="nsKindOff" role="status" hidden></div>', '', help('kind', 'what it is')) + '<h3 class="lab nsh">Project</h3>' + field('name', inp('nsName', st.name, 'placeholder="shop-2" aria-label="Session name"'), '', help('name', 'the name')) +
       field('folder (--cwd)', folder.html(st.cwd), '', help('folder', 'the folder')) + '<div class="nsgit" id="nsGitRow" hidden><label class="chk"><input type="checkbox" id="nsGit" data-k="gitInit"' + (st.gitInit ? ' checked' : '') + '> git init</label>' + help('git', 'git init') + '</div>' +
       field('model (--model)', '<select id="nsModel" aria-label="Model">' + U.modelOptions(models(), st.model) + '</select><div class="nsd" id="nsModelHint" role="status">' + noModelHint() + '</div>', '', help('model', 'the model')) +
-      '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + field('frontier help (--frontier, --frontier-access, --frontier-calls, --frontier-guidance)', frontierHtml, '', help('frontier', 'frontier help')) + '</section>' +
+      '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + field('frontier help (--frontier, --frontier-access, --frontier-calls, --frontier-guidance)', '<div id="nsFrWrap">' + frontierHtml() + '</div>', '', help('frontier', 'frontier help')) + '</section>' +
       '<div id="nsKindBox"></div><div id="nsChatGoal">' + field('first goal (optional)', '<textarea id="nsGoal" rows="3" placeholder="e.g. add pagination to the orders endpoint, with tests" aria-label="Goal">' + esc(st.goalText) + '</textarea>', '', help('goal', 'the first goal')) +
       (researchOn() ? field('research first (--research)', seg('research', ['off', 'quick', 'standard', 'deep'], st.research) + '<small class="hint" id="nsResWhy" role="status"></small>', '', help('research', 'research first')) : '') + '</div>' +
       '</div><div><h3 class="lab nsh">Permissions and limits</h3>' +
@@ -447,14 +460,14 @@
           else if (t.id === 'nsFrCalls') st.frontierCalls = t.value; else if (t.id === 'nsFrGuidance') { const g = t.value.trim(), p = frPresets().find(x => x.text === g); st.frontierGuidance = p ? p.id : g; }
           paint();
         });
-        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsFrPreset') { if (t.value) { st.frontierGuidance = t.value; const ta = $('#nsFrGuidance', b), p = frPresets().find(x => x.id === t.value); if (ta && p) ta.value = p.text; } paint(); return; } if (t.id === 'nsFrontier') { const box = $('#nsFrBox', b); if (box) box.hidden = !t.checked; } if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
+        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsFrPreset') { if (t.value) { st.frontierGuidance = t.value; const ta = $('#nsFrGuidance', b), p = frPresets().find(x => x.id === t.value); if (ta && p) ta.value = p.text; } paint(); return; } if (t.id === 'nsFrontier') { const box = $('#nsFrBox', b); if (box) box.hidden = !t.checked && !dialogs.frontierShown(st).inherited; } if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
         sc.on('models-changed', () => {
           adopt();
           $('#nsModel', b).innerHTML = U.modelOptions(models(), st.model);
           $('#nsModelHint', b).innerHTML = noModelHint(); $('#nsEmbedder', b).innerHTML = embedderOpts();
           paint();
         });
-        sc.on('data', w => { if (w === 'agents') paint(); }); sc.on('plugins-changed', () => paint());
+        sc.on('data', w => { if (w === 'frontier') { const fw = $('#nsFrWrap', b); if (fw) fw.innerHTML = frontierHtml(); } if (w === 'agents' || w === 'frontier') paint(); }); sc.on('plugins-changed', () => paint());
         sc.listen(b, 'click', e => {
           if (e.target.closest('[data-ns-providers]')) { close(); ui.settingsPage('providers'); return; }
           if (e.target.closest('[data-ns-nobox]')) { st.sandbox = ''; st.sandboxNetwork = false; $('#nsSandbox', b).value = ''; const n = $('[data-k="sandboxNetwork"]', b); if (n) n.checked = false; paint(); return; }

@@ -25,3 +25,14 @@ test('a code block copies its code, a message copies its Markdown', async () => 
   assert.ok(last.querySelector('[data-copymsg]') && last.querySelector('.pv-copy'), 'the streamed message has both buttons once typed');
   assert.deepEqual(L.errors, []);
 });
+
+test('a code block with a line too long to draw copies the whole line, not its shortened form', async () => {
+  const got = [], long = 'x'.repeat(1500) + 'MIDDLE' + 'y'.repeat(1500);
+  const L = await boot({ globals: { navigator: { clipboard: { writeText: t => { got.push(t); return Promise.resolve(); } }, webdriver: true } } }); await L.step(1);
+  await L.event('say', { who: 'main', text: 'Data:\n\n```\nshort\n' + long + '\n```', stream: false }); await L.step(2); await L.settle();
+  const b = [...L.doc.querySelectorAll('#talk .pv-copy')].at(-1);
+  assert.match(b.parentNode.querySelector('pre').textContent, /more characters/, 'the line is drawn shortened');
+  b.click(); await L.settle();
+  assert.equal(got.at(-1), 'short\n' + long, 'the copy is the code as written');
+  assert.deepEqual(L.errors, []);
+});

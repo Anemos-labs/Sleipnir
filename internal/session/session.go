@@ -236,6 +236,7 @@ type Session struct {
 	reviewer    *review.Judge
 	reviewLevel string
 	reviewUSD   float64
+	reviewPrice cost.Price // the reviewer model's price, for a response that states no cost of its own
 	recent      recentTurns
 	// judgeListUSD is the API list-price value of the judge's usage when its model is on a subscription plan, and judgePlan says the
 	// judge used one, under mu.
@@ -833,7 +834,7 @@ func (s *Session) buildPerm() error {
 		shipped = s.ext.shipped
 	}
 	e, err := perm.NewEngine(perm.Config{
-		Mode: mode, Git: o.Git, Root: o.Root, Home: o.Home, StateDir: stateRoot(o.Home), RecordDirs: s.recordDirs(), ShippedDirs: shipped, Tmp: s.tmp, TreeParents: extra,
+		Mode: mode, Git: o.Git, Root: o.Root, Home: o.Home, StateDir: stateRoot(o.Home), StateWorkspace: stateWorkspace(o.Home, o.Root), RecordDirs: s.recordDirs(), ShippedDirs: shipped, Tmp: s.tmp, TreeParents: extra,
 		Allow: append(append([]string(nil), s.cfg.Permissions.Allow...), o.Allow...), Ask: ask, Deny: s.cfg.Permissions.Deny,
 		Roles: roles, Prompter: s.hookPrompter(o.Prompter), AskTimeout: o.AskTimeout, Audit: s.auditPermission, PublishCheck: s.publishCheck,
 	})
@@ -1139,6 +1140,9 @@ func (s *Session) build(ctx context.Context) error {
 	// text and sink; a child in a worktree of its own keeps no checkpoints, since the worktree is its undo).
 	build := func(id, roleName string, roleL *kv.Layer, prov provider.Provider, model cost.Model, dir, root string, sink agent.Sink, isTree bool) (*agent.Agent, error) {
 		if s.reviewer != nil {
+			if sink == nil {
+				sink = agent.NopSink{} // as agent.New would make it: the wrapper below is never nil, and it passes everything on
+			}
 			sink = recentSink{next: sink, r: &s.recent} // what the command reviewer reads of the agent's last turns
 		}
 		comp, compModel, err := s.buildCompactor(ctx, o)
@@ -1516,7 +1520,7 @@ func (s *Session) result(res *agent.Result, err error) (*Result, error) {
 		out.Text, out.Steps, out.Usage, out.CostUSD, out.Stop, out.Compactions = res.Text, res.Steps, res.Usage, res.CostUSD, res.Stop, res.Compactions
 	}
 	s.mu.Lock()
-	service := s.judgeUSD // the memory's embeddings and reranks, lessons and a goal's judge: the session's spend, and no agent's
+	service := s.judgeUSD + s.reviewUSD // the memory's embeddings and reranks, lessons, a goal's judge and the command reviewer: the session's spend, and no agent's
 	s.mu.Unlock()
 	out.CostUSD += s.treeCost() + service
 	out.Unfinished = s.unfinished()

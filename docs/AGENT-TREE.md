@@ -62,7 +62,7 @@ Every agent has the same `agent` tool. Its actions:
 
 | Action | What it does |
 |---|---|
-| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: of the models allowed for the work, the one the fewest of the session's agents run on, the first in the policy's order on a tie, so that children spread over the models; an external agent only when it is all there is), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
+| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: of the models allowed for the work, the one the fewest of the session's agents run on, the first in the policy's order on a tie, so that children spread over the models; an external agent only when it is all there is; a review that names no model runs on the first allowed model of a family that wrote none of the code under review, chosen before this spread), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
 | `send` | Gives a finished child another turn. The child keeps its context. With `sync`, a worktree child's tree is first brought up to the parent's current files; files that conflict are left with conflict markers and named in the prompt. |
 | `wait` | Blocks until the named children (default: every child working or with an unread report) finish their turns, or with `any`, until one does, and returns their reports. A timeout ends the wait, not the children. |
 | `status` | Lists the caller's children: state, model, cost, last activity, merge outcome. |
@@ -90,7 +90,7 @@ question at a time to an external frontier agent (Claude Code or Codex, over ACP
 the question; `model`: which agent, default the one asked least) and gets its answer back as the tool result. A question is a
 single answer, not a task: it never hands work over, which is where frontier agents cost most.
 
-It is off unless the person turns it on, and while off `ask` is refused: no agent can reach a frontier agent by deciding to.
+It is off unless the person turns it on, and while off (or while delegation is off) `ask` is refused: no agent can reach a frontier agent by deciding to. While it is on, each question is put to the session's permissions before the frontier agent starts, as network access of the tool `frontier_ask` (with the agent, the access and the question as its input): bypass and yolo let it through, plan mode refuses it, the other modes ask, and rules may allow or deny it.
 `agents.frontier` in the user's own file turns it on for every session (a project's file cannot set any of it), `--frontier`
 for one session, and New session and Settings › Agents edit the same. Its fields:
 
@@ -98,13 +98,13 @@ for one session, and New session and Settings › Agents edit the same. Its fiel
 |---|---|---|
 | `enabled` | false | Frontier help on. |
 | `agents` | the installed ones of `claude-acp` (needs `claude`) and `codex-acp` (needs `codex`) | ACP registry ids of the agents that may be asked, started as the registry says (see `models`). |
-| `access` | `question` | `question`: the frontier agent starts in an empty folder of its own, Sleipnir gives it no file access and refuses every tool it asks for; it sees the text of the question alone. `read`: it works in the asking agent's directory and may read there (a read or a search is allowed, a file is read through the client); it may change nothing and run nothing. |
+| `access` | `question` | `question`: the frontier agent starts in an empty folder of its own and receives only the text of the question; Sleipnir serves it no file and refuses every tool request it makes. `read`: it works in the asking agent's directory, and Sleipnir allows its read and search requests and serves files of that directory, and refuses every request to change a file or run a command. Either way the frontier agent is a process on this machine with the person's own operating-system permissions, not confined by Sleipnir: the limits hold for what it asks Sleipnir for, and rest on the agent keeping to its ACP requests. |
 | `max_calls` | 5 | Questions the whole session may ask; past them `ask` is refused. |
 | `guidance` | `stuck` | When to ask, in every agent's shared context: a preset or the person's own words. The presets are `stuck` (only when the models hit a wall: repeated failures across models, an error not understood, fixes that do not hold), `architect` (ask for the plan of a large or risky change; the models implement it), `critic` (ask for a critique of a plan or a finished change) and `knowledge` (short questions of how a library or API behaves). |
 
 While it is on, every agent's shared context names the agents, the number of questions, what the frontier agent sees, that a
 question must carry only what it needs and never a secret, a key, personal data or a whole file, and when to ask. A question
-has at most 16,000 characters and an answer is kept to 30,000; a frontier agent that runs longer than ten minutes is stopped.
+has at most 16,000 characters (code points) and an answer is kept to 30,000; a frontier agent that runs longer than ten minutes is stopped.
 In a session whose commands run in a sandbox, no frontier agent starts, as it would run on the host.
 
 ## Splitting, context and research

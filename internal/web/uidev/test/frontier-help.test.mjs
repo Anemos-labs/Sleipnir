@@ -21,8 +21,8 @@ test('New session: off unless checked; checked, its box opens and the command li
   const sel = L.$('#nsFrPreset'); sel.value = 'architect'; sel.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
   assert.equal(L.$('#nsFrGuidance').value, 'Ask for the plan.', 'a preset fills the words');
   assert.deepEqual(plain(D.frontierSent({ frontier: true, frontierGuidance: 'architect', 'frontier-access': 'read', frontierCalls: '3' })), { enabled: true, access: 'read', maxCalls: 3, guidance: 'architect' });
-  assert.deepEqual(plain(D.frontierSent({ frontier: true, frontierGuidance: 'stuck' })), { enabled: true }, 'the defaults are not sent');
-  assert.match(D.cliLine({ cwd: '/p', mode: 'default', frontier: true, frontierGuidance: 'architect' }), /--frontier --frontier-guidance architect/);
+  assert.deepEqual(plain(D.frontierSent({ frontier: true, frontierGuidance: 'stuck' })), { enabled: true, access: 'question', guidance: 'stuck' }, 'what is shown is sent, the defaults too');
+  assert.match(D.cliLine({ cwd: '/p', mode: 'default', frontier: true, frontierGuidance: 'architect' }), /--frontier --frontier-access question --frontier-guidance architect/);
   assert.deepEqual(L.errors, []);
 });
 
@@ -49,5 +49,30 @@ test('Settings › Agents: the card turns frontier help on for every session and
   assert.equal(posts().at(-1).access, 'read');
   const ta = L.$('#frGuidance'); ta.value = 'only when a test fails twice'; ta.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
   assert.equal(posts().at(-1).guidance, 'only when a test fails twice', 'own words are kept as written');
+  assert.deepEqual(L.errors, []);
+});
+
+test('New session: what it shows of saved frontier settings is what it sends, and a choice of the defaults overrides them', async () => {
+  const saved = { enabled: false, access: 'read', guidance: 'architect', maxCalls: 9 };
+  const D = (await boot()).SL.ui.dialogs;
+  assert.deepEqual(plain(D.frontierSent({ frontier: true }, saved)), { enabled: true, access: 'read', guidance: 'architect' }, 'nothing chosen: the saved access and guidance, sent');
+  assert.deepEqual(plain(D.frontierSent({ frontier: true, 'frontier-access': 'question', frontierGuidance: 'stuck' }, saved)), { enabled: true, access: 'question', guidance: 'stuck' },
+    'question and the first preset chosen are sent, so the saved read and architect do not come back');
+  assert.equal(D.frontierShown({}, saved).calls, 9, 'the questions shown when none is typed are the saved limit');
+  assert.equal(D.frontierShown({}, {}).calls, 5);
+});
+
+test('New session: opened before the saved settings arrive, frontier help is drawn again with them; saved on, the session\'s own choices stay open', async () => {
+  const L = await boot({ route: (m, p) => (m === 'GET' && p === '/api/frontier' ? view({ enabled: true, access: 'read', guidance: 'architect', maxCalls: 9 }) : undefined) });
+  await L.step(1);
+  L.SL.ui.dialogs.newSession({ cwd: '/p/a' }); await L.settle(); L.advance(200); await L.settle();
+  const cb = L.$('#nsFrontier');
+  assert.equal(cb.checked, true, 'saved on: checked'); assert.equal(cb.disabled, true, 'and turned off only in Settings');
+  assert.equal(L.$('#nsFrBox').hidden, false, 'the session\'s access, questions and guidance can be chosen');
+  assert.equal([...L.$('#nsFrPreset').querySelectorAll('option')].find(o => o.hasAttribute('selected')).getAttribute('value'), 'architect', 'the saved guidance, once the settings arrived');
+  assert.equal(L.$('#nsFrCalls').getAttribute('placeholder'), '9');
+  assert.equal(L.$('[data-seg="frontier-access"][data-v="read"]').getAttribute('aria-pressed'), 'true');
+  L.$('[data-seg="frontier-access"][data-v="question"]').click(); await L.settle();
+  assert.match(L.$('#nsCli').textContent, /--frontier --frontier-access question --frontier-guidance architect/, 'the command line carries the session\'s choice');
   assert.deepEqual(L.errors, []);
 });

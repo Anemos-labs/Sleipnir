@@ -119,8 +119,10 @@ open the address again; nothing is shown from the session until then.
 
 Its sessions work in `--cwd`, else in the folder it was started in when that is in a git project, else in the default workspace,
 `workspace` in the state directory (`~/.sleipnir/workspace`), a git repository made with an empty first commit on first use. What
-the agents write there is listed in Files and Changes and checkpointed, as in any project. Its sessions start trusted
-(`--trust-project`): nothing in it came from anyone else.
+the agents write there is listed in Files and Changes and checkpointed, as in any project, and the state directory's write
+protection does not reach into it (its own `.sleipnir` folder stays protected). Chosen this way, its sessions start trusted
+(`--trust-project`); the same folder named with `--cwd` is trusted only with `--trust-project`. It is made once the address is
+bound, so a run that cannot listen leaves nothing behind.
 
 - The page follows a session through an event stream. When the connection drops, the browser reconnects and the server
   replays what was missed from its recent history; when the browser has been away longer than that history reaches, or the

@@ -62,6 +62,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/anemos-labs/sleipnir/internal/harden"
 	"github.com/anemos-labs/sleipnir/internal/perm"
@@ -481,6 +482,15 @@ func SplitModelRef(ref string) (provider, model string, ok bool) {
 		return "", "", false
 	}
 	return provider, model, true
+}
+
+// ValidModelRef reports whether ref names a model a setting may hold: provider/model with neither part empty (the model part may hold
+// more slashes), and no white space, control or invisible character anywhere, which no model id holds and a resolved model refuses.
+func ValidModelRef(ref string) bool {
+	if _, _, ok := SplitModelRef(ref); !ok {
+		return false
+	}
+	return strings.IndexFunc(ref, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 
 // ModelFor returns the "provider/model" reference for a role: its entry in

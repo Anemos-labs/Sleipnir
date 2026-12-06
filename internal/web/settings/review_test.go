@@ -2,6 +2,8 @@ package settings
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/config"
@@ -30,9 +32,20 @@ func TestCommandReviewIsShownAndSaved(t *testing.T) {
 	if cfg, _, _ = config.Load(config.LoadOpts{Home: e.home, Cwd: e.home, UntrustedProject: true}); cfg.Permissions.Review != (config.CommandReview{}) {
 		t.Errorf("off and the default threshold remove the keys: %+v", cfg.Permissions.Review)
 	}
-	for _, bad := range []wire.CommandReview{{Level: "some"}, {Threshold: 1.5}, {Model: "no-slash"}} {
+	e.ok(http.MethodPost, "/api/review", wire.CommandReview{Level: "risky", Model: "heimdallm/openai/gpt-oss-20b"}, nil, &r)
+	file := filepath.Join(e.home, ".sleipnir", "config.json")
+	before, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []wire.CommandReview{{Level: "some"}, {Threshold: 1.5}, {Model: "no-slash"},
+		{Level: "risky", Model: "/"}, {Level: "risky", Model: "heimdallm/"}, {Level: "risky", Model: "/gpt-oss-20b"},
+		{Level: "risky", Model: "heimdallm/m\u200b"}, {Level: "risky", Model: "heimdallm/m\x1b[2J"}, {Level: "risky", Model: "heimdallm/a b"}} {
 		if rec := e.do(http.MethodPost, "/api/review", bad, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("%+v: %d", bad, rec.Code)
 		}
+	}
+	if after, _ := os.ReadFile(file); string(after) != string(before) {
+		t.Errorf("a refused save changed the file:\n%s\nthen\n%s", before, after)
 	}
 }

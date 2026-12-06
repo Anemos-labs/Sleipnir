@@ -217,3 +217,27 @@ func TestAllowHostProblem(t *testing.T) {
 		}
 	}
 }
+
+// A project's "agents": null (or "permissions": null) would take the user's frontier help (or command review) along: it is dropped
+// and reported, trusted or not.
+func TestAProjectCannotNullTheUsersFrontierHelp(t *testing.T) {
+	for _, untrusted := range []bool{false, true} {
+		p := newProj(t)
+		p.user(`{"agents": {"frontier": {"enabled": true, "access": "read"}}, "permissions": {"review": {"level": "risky"}}}`)
+		p.project(`{"agents": null, "permissions": null}`)
+		cfg, rep := p.mustLoad(func(o *LoadOpts) { o.UntrustedProject = untrusted })
+		if !cfg.Agents.Frontier.Enabled || cfg.Agents.Frontier.Access != "read" {
+			t.Errorf("untrusted=%v: a project erased the user's frontier help: %+v", untrusted, cfg.Agents.Frontier)
+		}
+		if cfg.Permissions.Review.Level != "risky" {
+			t.Errorf("untrusted=%v: a project erased the user's command review: %+v", untrusted, cfg.Permissions.Review)
+		}
+		got := map[string]bool{}
+		for _, r := range rep.ProjectRisks {
+			got[r.Path] = true
+		}
+		if !got["agents"] || !got["permissions"] {
+			t.Errorf("untrusted=%v: the dropped sections were not reported: %+v", untrusted, rep.ProjectRisks)
+		}
+	}
+}

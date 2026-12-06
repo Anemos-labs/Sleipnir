@@ -258,6 +258,9 @@ func (v *validator) permissions(p Permissions) {
 	default:
 		v.err(seg("permissions", "review", "level"), "must be off, risky or all, got %q", p.Review.Level)
 	}
+	if m := p.Review.Model; m != "" && !ValidModelRef(m) {
+		v.err(seg("permissions", "review", "model"), "must look like \"provider/model\", without spaces or invisible characters, got %q", m)
+	}
 	if t := p.Review.Threshold; t < 0 || t > 1 {
 		v.err(seg("permissions", "review", "threshold"), "must be above 0 and at most 1 (0: 0.5), got %v", t)
 	}

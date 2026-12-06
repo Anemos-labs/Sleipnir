@@ -112,7 +112,9 @@ func (e *Engine) evaluate(v *view, r Request) verdict {
 		if v.mode == ModePlan {
 			return deny(planReason(why))
 		}
-		return ask(why, nil).protected(TierGuarded)
+		q := ask(why, nil).protected(TierGuarded)
+		q.reviewed = r.RiskWhy != ""
+		return q
 	}
 	res.index = ev.index
 	return res

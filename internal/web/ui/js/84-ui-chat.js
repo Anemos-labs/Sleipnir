@@ -363,7 +363,9 @@
       /* reasoning that streams: its count grows on its folded line, and its text when it is open; it ends as Thought */
       for (let i = L.think.length - 1; i >= 0; i--) {
         const r = L.think[i], d = r.el, txt = r.e.text;
-        if (r.n !== txt.length) { r.n = txt.length; const n = $('.tk-n', d); if (n) n.textContent = words(txt) + ' words'; if (d.open) { const b = $('.tk-b', d); if (b) b.textContent = txt; } }
+        if (r.n !== txt.length) { r.n = txt.length; const n = $('.tk-n', d); if (n) n.textContent = words(txt) + ' words'; }
+        /* the open text follows its own count: what came while the row was closed shows as soon as it opens */
+        if (d.open && r.bn !== txt.length) { r.bn = txt.length; const b = $('.tk-b', d); if (b) b.textContent = txt; }
         if (r.e.done) { const l = $('.tk-l', d); if (l) l.textContent = 'Thought'; d.removeAttribute('data-live'); const b = $('.tk-b', d); if (b) b.textContent = txt; L.think.splice(i, 1); }
       }
       for (let i = L.stream.length - 1; i >= 0; i--) {

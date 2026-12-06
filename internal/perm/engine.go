@@ -46,6 +46,10 @@ type Config struct {
 	// rules, not to none. (Its work reaches the person's checkout by a merge, and a rule
 	// that only guarded the checkout would guard nothing.)
 	TreeParents []string
+	// StateWorkspace is a project folder inside StateDir (sleipnir web's default workspace) when the session works in it: the state
+	// directory's write protection does not reach into it, and the project's own rules (Edit(./.sleipnir/**) and the rest) apply
+	// there as in any workspace. Everything else of the state directory stays protected.
+	StateWorkspace string
 	// Ignored, when set, says whether a resolved path inside Root is one the project's version control does not track (ignored or
 	// untracked): per-agent trees are made from the commits, so such a file may have no copy in them, and an agent confined to its tree
 	// (Engine.Confine) may still read it in Root. It is asked only about a read that confinement would otherwise refuse, and must be
@@ -321,6 +325,10 @@ func NewEngine(cfg Config) (*Engine, error) {
 		rs.roots = append(rs.roots, rootPair{lex: rs.tmp, real: rs.tmpReal})
 	}
 	rs.addTreeParents(cfg.TreeParents)
+	if cfg.StateWorkspace != "" {
+		l := cleanAbs(cfg.StateWorkspace)
+		rs.stateWork, rs.stateWorkReal = l, realPath(l)
+	}
 	for _, d := range cfg.ShippedDirs {
 		rs.shipped = append(rs.shipped, realPath(cleanAbs(d)))
 	}
@@ -577,8 +585,9 @@ func (e *Engine) Check(ctx context.Context, r Request) Decision {
 		e.audit(Audit{Kind: "decide", Request: r, Reason: v.reason, Decision: d, By: "policy"})
 		return d
 	}
-	if e.Mode() == ModeBypass {
-		// bypass asks nothing: what would have been a question is refused, with what flagged it, so the agent finds a safer way
+	if e.Mode() == ModeBypass && !v.reviewed {
+		// bypass asks nothing: what would have been a question is refused, with what flagged it, so the agent finds a safer way. The
+		// command reviewer's question is the exception: it is put to the person (refused where nobody can answer)
 		d := Decision{Reason: bypassRefusal(v.reason)}
 		e.audit(Audit{Kind: "decide", Request: r, Reason: d.Reason, Decision: d, By: "policy"})
 		return d

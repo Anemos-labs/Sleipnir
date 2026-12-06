@@ -411,3 +411,36 @@ func TestReasoningIsAThinkStreamEndedByTheAnswer(t *testing.T) {
 		t.Errorf("the answer: %q (seq %v after the reasoning's %v)", answer, says[0]["seq"], streams[0]["seq"])
 	}
 }
+
+// Reasoning left open when a turn ends (cancelled, or failed before any answer or tool call) ends with the turn: the next turn's
+// reasoning is a stream of its own, not more of the old one.
+func TestReasoningEndsWithACancelledTurn(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "reasoning of the cancelled turn")
+	h.drain()
+	h.advance(time.Second)
+	h.tr.Emit(&wire.Turn{S: "end"})
+	h.drain()
+	h.tr.Emit(&wire.Turn{S: "start"})
+	s.Thinking("main", "reasoning of the next turn")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, mores := ofKind(evs, "stream"), ofKind(evs, "more")
+	if len(streams) != 2 || streams[0]["think"] != true || streams[1]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			ended = ended || m["end"] == true
+			if func() bool { s, _ := m["text"].(string); return strings.Contains(s, "next turn") }() {
+				t.Errorf("the next turn's reasoning joined the cancelled one: %v", m)
+			}
+		}
+	}
+	if !ended {
+		t.Errorf("the cancelled turn's reasoning did not end: %v", mores)
+	}
+}

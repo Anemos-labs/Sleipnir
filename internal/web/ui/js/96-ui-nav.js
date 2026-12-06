@@ -79,7 +79,7 @@
       /* on a narrow screen the sidebar and the side panel are both laid over the page: one at a time, so they never overlap */
       if (isPhone()) { const o = on != null ? on : app.dataset.sideTmp !== '1'; if (o) { app.dataset.sideTmp = '1'; closePanelPhone(); } else delete app.dataset.sideTmp; }
       else { pref.side = (on != null ? on : pref.side !== 'open') ? 'open' : 'closed'; save(); }
-      paintSide();
+      paintSide(); refitPanel();   /* the sidebar takes room from the conversation: a dragged panel width fits again (and comes back when it opens up) */
     }
     function closeSide() { if (isPhone() && app.dataset.sideTmp === '1') { delete app.dataset.sideTmp; paintSide(); } }
     sc.listen($('#sideTog'), 'click', () => toggleSide(false));
@@ -127,11 +127,13 @@
       const side = app.dataset.side === 'closed' ? 0 : ($('#side') ? $('#side').getBoundingClientRect().width : 260);
       return Math.round(Math.max(PANEL_MIN, Math.min(w, window.innerWidth - side - CHAT_MIN)));
     }
+    /** The dragged width (kept as dragged) shown at what the window has room for now; the wide switch and the phone layout leave it aside. */
+    function refitPanel() { if (pref.w && !pref.wide && !isPhone()) app.style.setProperty('--panelw', fitPanel(pref.w) + 'px'); else app.style.removeProperty('--panelw'); }
     function paintPanel() {
       const o = open(); app.dataset.panel = o ? 'open' : 'closed'; panel.hidden = !o;
       if (pref.wide && !isPhone()) app.dataset.panelWide = '1'; else delete app.dataset.panelWide;
       /* a width the person dragged to holds while it fits the window; the wide switch and the phone layout leave it aside */
-      if (pref.w && !pref.wide && !isPhone()) app.style.setProperty('--panelw', fitPanel(pref.w) + 'px'); else app.style.removeProperty('--panelw');
+      refitPanel();
       $('#panelTog').setAttribute('aria-expanded', String(o)); $('#panelWide').setAttribute('aria-pressed', String(!!pref.wide)); $('#panelWide').title = pref.wide ? 'Narrow the side panel' : 'Widen the side panel';
       $('#panelWide').hidden = isPhone();
       $('#sideScrim').hidden = !(isPhone() && (o || app.dataset.sideTmp === '1'));
@@ -187,15 +189,23 @@
       const right = app.getBoundingClientRect().right; document.body.classList.add('resizing');
       if (grip.setPointerCapture) try { grip.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
       const move = ev => setW(right - ev.clientX);
-      const up = () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.body.classList.remove('resizing'); save(); };
-      document.addEventListener('pointermove', move); document.addEventListener('pointerup', up);
+      /* the drag ends on the button's release, a cancelled pointer or a lost capture, whichever comes first, and once */
+      let done = false;
+      const up = () => {
+        if (done) return; done = true;
+        document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); grip.removeEventListener('lostpointercapture', up);
+        document.body.classList.remove('resizing'); save();
+      };
+      document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up); grip.addEventListener('lostpointercapture', up);
     });
-    sc.listen(grip, 'dblclick', () => { pref.w = 0; save(); paintPanel(); });
+    sc.listen(grip, 'dblclick', () => { pref.w = 0; pref.wide = false; save(); paintPanel(); });
     sc.listen(grip, 'keydown', e => {
       if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return; e.preventDefault();
-      setW((pref.w || panel.getBoundingClientRect().width || 420) + (e.key === 'ArrowLeft' ? 24 : -24)); save();
+      /* from the width shown: a dragged one as the window fits it now (not the saved one it cuts), else the panel's own (the wide one too) */
+      const shown = pref.w && !pref.wide ? fitPanel(pref.w) : (panel.getBoundingClientRect().width || 420);
+      setW(shown + (e.key === 'ArrowLeft' ? 24 : -24)); save();
     });
-    sc.listen(window, 'resize', () => { if (pref.w && !pref.wide && !isPhone()) app.style.setProperty('--panelw', fitPanel(pref.w) + 'px'); });
+    sc.listen(window, 'resize', refitPanel);
     sc.listen(tabsEl, 'click', e => { const b = e.target.closest('[data-ptab]'); if (b) show(b.dataset.ptab); });
     sc.listen(tabsEl, 'keydown', e => {
       if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = TABS.findIndex(t => t[0] === P.tab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];

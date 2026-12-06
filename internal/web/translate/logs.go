@@ -363,6 +363,9 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		if t.d.logOnly {
 			t.flushPendOf(uiID(hid), ts)
 		}
+		if !nonAgent(hid) {
+			t.endThink(uiID(hid), ts) // a run that ended or was cancelled mid-reasoning: its reasoning ends with it
+		}
 	case events.TypeAgentState:
 		// A child's turn ends with its state, not with a request or an agent.end: its last tool rows are complete then.
 		if t.d.logOnly {

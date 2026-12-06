@@ -198,19 +198,19 @@ func TestTheCommandReviewerMarksWhatItFlags(t *testing.T) {
 	h := newHarness(t, Options{Review: func(_ context.Context, agent, command string) (bool, string) {
 		asked = append(asked, agent+": "+command)
 		if strings.Contains(command, "rm") {
-			return true, "the reviewer finds BUILD_DIR unset"
+			return true, "the reviewer finds it removes more than asked"
 		}
 		return false, ""
 	}})
 	rp := &recordPerm{}
 	env := h.env("a")
 	env.Perm = rp
-	h.call(context.Background(), env, "bash", map[string]any{"command": `rm -rf "$BUILD_DIR"/x`})
+	h.call(context.Background(), env, "bash", map[string]any{"command": `rm -rf ./x`})
 	h.call(context.Background(), env, "bash", map[string]any{"command": "echo hi"})
-	if len(asked) != 2 || asked[0] != `a: rm -rf "$BUILD_DIR"/x` {
+	if len(asked) != 2 || asked[0] != `a: rm -rf ./x` {
 		t.Fatalf("the reviewer was asked %q", asked)
 	}
-	if len(rp.got) != 2 || rp.got[0].Risk != perm.RiskHigh || rp.got[0].RiskWhy != "the reviewer finds BUILD_DIR unset" {
+	if len(rp.got) != 2 || rp.got[0].Risk != perm.RiskHigh || rp.got[0].RiskWhy != "the reviewer finds it removes more than asked" {
 		t.Errorf("a flagged command: %+v", rp.got)
 	}
 	if rp.got[1].Risk == perm.RiskHigh || rp.got[1].RiskWhy != "" {

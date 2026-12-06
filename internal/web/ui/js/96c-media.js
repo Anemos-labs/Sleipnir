@@ -188,7 +188,7 @@
         flush(); const fence = m[1], lang = m[2].toLowerCase(), body = []; i++;
         while (i < lines.length && !(lines[i].trim().startsWith(fence) && /^\s*[`~]+\s*$/.test(lines[i]))) body.push(lines[i++]);
         i++;
-        h += lang === 'mermaid' ? media.mermaidHtml(body.join('\n')) : '<div class="pv-cw"><button type="button" class="pv-copy" data-copycode title="Copy the code" aria-label="Copy the code">Copy</button><pre class="pv-code"' + (lang ? ' data-lang="' + attr(lang) + '"' : '') + '><code>' + body.map(x => F ? F.hl(x) : esc(x)).join('\n') + '</code></pre></div>';
+        h += lang === 'mermaid' ? media.mermaidHtml(body.join('\n')) : '<div class="pv-cw"><button type="button" class="pv-copy" data-copycode title="Copy the code" aria-label="Copy the code">Copy</button><pre class="pv-code"' + (lang ? ' data-lang="' + attr(lang) + '"' : '') + (F && body.some(x => x.length > ((SL.ws && SL.ws.cfg && SL.ws.cfg.maxLine) || 2000)) ? ' data-code="' + attr(body.join('\n')) + '"' : '') + '><code>' + body.map(x => F ? F.hl(x) : esc(x)).join('\n') + '</code></pre></div>';
         continue;
       }
       if ((m = ATX.exec(l))) { flush(); const n = m[1].length; h += '<h' + n + '>' + inline(atxText(m[2] || ''), o) + '</h' + n + '>'; i++; continue; }
@@ -304,11 +304,12 @@
     box.outerHTML = '<p class="ws-none">The browser could not show this file: its content is not in a format it reads, or the file is not there at this point.</p>';
   }, true);
   document.addEventListener('click', e => { const img = isTag(e.target, 'IMG') && e.target.closest('.pv-img'); if (img) img.classList.toggle('actual'); });
-  /* a code block's Copy button (in the chat, the agent drawer and the Workspace's preview) copies the block's text, as it reads */
+  /* a code block's Copy button (in the chat, the agent drawer and the Workspace's preview) copies the block's text: as it reads, or the
+     whole of it (data-code) where a line was too long to draw and is shown shortened */
   document.addEventListener('click', e => {
     const b = e.target && e.target.closest && e.target.closest('[data-copycode]'); if (!b) return;
     const pre = b.parentNode && b.parentNode.querySelector('pre'); if (!pre) return;
     e.preventDefault(); e.stopPropagation();
-    media.copied(b, U.copy(pre.textContent));
+    media.copied(b, U.copy(pre.hasAttribute('data-code') ? pre.getAttribute('data-code') : pre.textContent));
   }, true);
 })(window.SL);

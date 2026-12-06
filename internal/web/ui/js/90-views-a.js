@@ -72,9 +72,9 @@
   /** The layers of a prompt in plain words, by their internal names (G0..G5, as the cache design names them): [label, what the layer holds]. The
    *  internal name stays as a secondary label and in the tooltip. */
   const LAYER_WORDS = {
-    G0: ['Rules & tools', 'the working rules and the tool list: the same bytes for every agent'],
-    G1: ['Shared instructions', 'the project map and the instruction files (AGENTS.md, the skills listing): the same for every agent'],
-    G2: ['Agent instructions', 'how every agent works: the same bytes for every agent (a child agent\u2019s own assignment comes in its first turn)'],
+    G0: ['Rules & tools', 'the working rules and the tool list: the same bytes for every agent Sleipnir runs'],
+    G1: ['Shared instructions', 'the project map and the instruction files (AGENTS.md, the skills listing): the same for every agent Sleipnir runs'],
+    G2: ['Agent instructions', 'how every agent Sleipnir runs works: the same bytes for each of them (a child agent\u2019s own assignment comes in its first turn; an external ACP agent runs in its own process, with its own prompt)'],
     G3: ['Private notes', 'the agent\u2019s own notes, rewritten when its conversation is folded'],
     G4: ['Summary of earlier work', 'what folding the conversation kept of the older turns'],
     G5: ['Conversation', 'the messages and tool results, added to at the end'],
