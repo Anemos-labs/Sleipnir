@@ -207,12 +207,19 @@
   }
   /** Whether a tool row can open the whole call (ui.toolDetail): it has the call's id and its tab is a live session the server reads. */
   const detailable = (e, S) => !!(e && e.tid && e.ag && S && S.id != null && S.id !== '' && !S.placeholder && !S.recorded && !S.follow && !S.replay && SL.api);
+  /** The number of lines of a message of the person's that the conversation folds (a pasted log, a script): 0 for one short enough
+   *  to show whole. */
+  const longLines = t => { const n = String(t == null ? '' : t).split('\n').length; return n > 12 ? n : 0; };
+  /** The line under an agent's finished message: its Copy button, which copies the message as it was written (its Markdown). */
+  const copyBar = text => '<div class="sft"><button type="button" class="lnk msgcopy" data-copymsg="' + esc(text) + '" title="Copy the message as it was written (Markdown)" aria-label="Copy the message">Copy</button></div>';
   /** The markup of one transcript entry (an entry of m.chan). Every string of the server is escaped. */
   function rowHtml(e, S, m) {
     const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"';
     switch (e.k) {
-      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + '">' + chip(e.text, S) + '</div><div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
-      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div></div>';
+      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + (longLines(e.text) ? ' clamp' : '') + '">' + chip(e.text, S) + '</div>' +
+        (longLines(e.text) ? '<button type="button" class="lnk ufold" data-ufold aria-expanded="false">Show all ' + longLines(e.text) + ' lines</button>' : '') + '<div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
+      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div>' +
+        (e.stream ? '' : copyBar(e.text)) + '</div>';
       case 'sys': if (e.origin) return '<div class="msg origin"><span aria-hidden="true">' + esc(e.glyph) + '</span><span>' + esc(e.text) + '</span></div>';
         /* the row that counts the notices the rate limit held back (wire.Sys.More) opens to list them */
         if (e.more) return '<div class="msg sys smore"><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><details' + (e.mOpen ? ' open' : '') + '><summary>' + esc(e.text) + '</summary><ul>' + e.more.map(l => '<li><span class="sg" aria-hidden="true">' + esc((l && l.glyph) || '◇') + '</span><span>' + (l && l.ag && String(l.text).indexOf(l.ag) < 0 ? '<b>' + esc(l.ag) + '</b> ' : '') + esc(l && l.text) + '</span></li>').join('') + '</ul></details></div>';
@@ -349,7 +356,15 @@
         const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
         const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt), done = typedAll && !growing;
         const shown = s + (done ? '' : '▍'); if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
-        if (done) { if (t.classList.contains('md')) { t.innerHTML = prose(full); t._t = null; if (L.stick) L.toEdge(); } L.stream.splice(i, 1); }
+        if (done) {
+          if (t.classList.contains('md')) {
+            t.innerHTML = prose(full); t._t = null;
+            /* a finished message gets its Copy button, as one drawn whole has it */
+            const row = t.parentNode; if (row && row.classList.contains('say') && !row.querySelector('[data-copymsg]')) row.insertAdjacentHTML('beforeend', copyBar(full));
+            if (L.stick) L.toEdge();
+          }
+          L.stream.splice(i, 1);
+        }
       }
     };
     return L;
@@ -415,6 +430,11 @@
       if (b.dataset.ch === 'stopall') { ui.confirm({ title: 'Stop all', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S), ok: 'Stop all', danger: true, run: () => { const r2 = SL.act.stopAll(); if (r2 && r2.ok === false) ui.toast(r2.why || 'nothing was running', 'warm'); } }); return; }
       if (b.dataset.ch === 'model') { ui.outage.switchModel(S); return; }
       const r = SL.act.interrupt('turn'); ui.toast(r.ok ? SL.interruptText(S) : (r.why || 'nothing to interrupt'), r.ok ? 'warm' : ''); });
+    /** Copies an agent's message as it was written (its Markdown, read from the transcript entry the row was drawn from), else as it reads. */
+    function copyMessage(b) {
+      const row = b.closest('.msg'), mt = row && row.querySelector('.mt'), raw = b.dataset.copymsg;
+      if (SL.media && SL.media.copied) SL.media.copied(b, U.copy(raw || (mt ? mt.textContent : ''))); else U.copy(raw || (mt ? mt.textContent : ''));
+    }
     /** A click in a log: a group opens or closes, a tool row opens its whole call or its file. */
     function logClick(L, e) {
       if (ui.toolDetailClick(e)) return true;
@@ -422,6 +442,8 @@
       const gh = e.target.closest('[data-agrp]'); if (gh) { L.toggleGroup(gh.parentNode, SL.sessions.active); return true; }
       const c = e.target.closest('[data-cli]'); if (c) { ui.runCli([c.dataset.cli], null, true); return true; }
       const df = e.target.closest('[data-tdiff]'); if (df) { inlineDiff(df, SL.sessions.active); return true; }
+      const cm = e.target.closest('[data-copymsg]'); if (cm) { copyMessage(cm); return true; }
+      const uf = e.target.closest('[data-ufold]'); if (uf) { const ub = uf.parentNode.querySelector('.ub'), open = ub.classList.toggle('open'); uf.setAttribute('aria-expanded', String(open)); uf.textContent = open ? 'Show less' : 'Show all ' + longLines(ub.textContent) + ' lines'; return true; }
       const wf = e.target.closest('[data-tdiff-file]'); if (wf && ui.ws) { ui.ws.open(wf.dataset.tdiffFile, 'changes'); return true; }
       const r = e.target.closest('.msg.tool[data-file],.msg.stream.code[data-file]'); if (r && !window.getSelection().toString() && ui.ws) { ui.ws.open(r.dataset.file, 'changes'); return true; }
       return false;
@@ -565,10 +587,11 @@
       const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
       /* a slash line that is an action of the session (/goal TEXT) comes back into the composer when it is refused, as a message does */
       if (v.charAt(0) === '/') { const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
-      /* the agent gets the pasted text; the transcript keeps the chips */
+      /* the agent and the transcript get the pasted text: the composer alone shows a chip in its place (a long message folds in the
+         conversation instead, ufold) */
       const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
-      const r = SL.act.send(vs, undefined, Object.assign({ text: full }, delivery));
+      const r = SL.act.send(full, undefined, Object.assign({ text: full }, delivery));
       if (r && r.ok !== false) { S.ui.delivery = {}; $('#autoFixCI').checked = false; $('#autoMergePR').checked = false; }
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
       if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }

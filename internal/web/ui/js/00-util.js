@@ -80,7 +80,17 @@
   /** Pub/sub used inside the engine. Returns an unsubscribe function. */
   const makeBus = () => { const subs = {}; return { on(topic, fn) { (subs[topic] = subs[topic] || new Set()).add(fn); return () => subs[topic] && subs[topic].delete(fn); }, emit(topic, a, b) { const s = subs[topic]; if (s) Array.from(s).forEach(fn => { try { fn(a, b); } catch (e) { console.error(e); } }); }, count() { return Object.keys(subs).reduce((n, k) => n + subs[k].size, 0); } }; };
   /** Copy text to the clipboard; the promise rejection is swallowed (the page may not be allowed). */
-  const copy = txt => { try { return navigator.clipboard.writeText(txt).then(() => true, () => false); } catch (e) { return Promise.resolve(false); } };
+  /** Copies txt to the clipboard; resolves whether it worked. Where the clipboard API is missing or refused (a page that is not a secure
+   *  context, an older browser), the text is selected in a hidden field and copied with the browser's copy command instead. */
+  const copy = txt => {
+    const old = () => {
+      try {
+        const ta = document.createElement('textarea'); ta.value = txt; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return !!ok;
+      } catch (e) { return false; }
+    };
+    try { return navigator.clipboard.writeText(txt).then(() => true, () => old()); } catch (e) { return Promise.resolve(old()); }
+  };
   /** The string with its first letter in upper case. */
   const ucfirst = s => s ? s[0].toUpperCase() + s.slice(1) : s;
   /**

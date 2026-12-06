@@ -117,6 +117,11 @@ not a guarantee that the current interface or performance matches a capture.
 has no session, or whose session has ended (24 hours without use, logout, or a rotation of the token), shows a short page that says to
 open the address again; nothing is shown from the session until then.
 
+Its sessions work in `--cwd`, else in the folder it was started in when that is in a git project, else in the default workspace,
+`workspace` in the state directory (`~/.sleipnir/workspace`), a git repository made with an empty first commit on first use. What
+the agents write there is listed in Files and Changes and checkpointed, as in any project. Its sessions start trusted
+(`--trust-project`): nothing in it came from anyone else.
+
 - The page follows a session through an event stream. When the connection drops, the browser reconnects and the server
   replays what was missed from its recent history; when the browser has been away longer than that history reaches, or the
   server restarted, the page is told and fetches the current state instead of guessing.
@@ -155,7 +160,8 @@ right that opens when it is wanted.
   click opens the Agents panel), `bypass` or `yolo` when the session asks nothing, what the session spent against its budget (a click or a tap opens its cost, tokens, cache hit and
   the saving the cache made, with the Budget and Cache pages a step away), the session menu (`⋯`: rename, pin, stop the run, start
   it again, close) and the side panel's button.
-- **The conversation** shows what the person writes (on the right), what the main agent says (Markdown, typed as it streams), the
+- **The conversation** shows what the person writes (on the right), what the main agent says (Markdown, typed as it streams; a
+  finished message and each of its code blocks have a `Copy` button, the message's copying it as it was written), the
   steps of its work and its child agents as cards. Steps that follow one another between two messages (tool calls, the files it
   writes, the lines about its children's ends and merges) are one collapsed line that says how many there are and which tools ran
   (`› 6 steps  Read 3 · Edit 2 · Bash`), and which children the lines are about (`21 updates of 12 child agents: search-1, audit-1,
@@ -174,7 +180,9 @@ right that opens when it is wanted.
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first
   one filled, and the rule answer 2 would remember); what runs now (`Working · 2 child agents at work`, with `Stop all` and
   `Interrupt`); and the message box. The message box queues a line while a turn runs (each
-  queued line has `Send now`, `Edit` and `×`), takes images (attached, pasted or dropped), completes commands after `/` and paths
+  queued line has `Send now`, `Edit` and `×`), takes images (attached, pasted or dropped), shows text pasted in five lines or more as
+  a chip (`[pasted text #1 +20 lines]`; the message sent and the conversation have the text itself, a message of more than 12 lines
+  folded there with `Show all`), completes commands after `/` and paths
   after `@`, and has the permission mode as a dropdown (`default`, `accept-edits`, `plan`; the dangerous modes are set by typing
   their name in a dialog, never by a click) and the two GitHub switches of the next message (`Auto-fix CI`, `Auto-merge`), toggle
   chips that show `+` off and `✓` on; they are off, with `Needs full GitHub access` beside them, while the session's GitHub access is not

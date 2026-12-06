@@ -55,3 +55,7 @@
 .pv-thumb{display:block;margin-top:4px}
 .pv-thumb img{display:block;max-width:min(220px,100%);max-height:140px;border-radius:4px;box-shadow:0 0 0 1px var(--line2);background:var(--panel2)}
 .pv-md li.task>ul,.pv-md li.task>ol{margin-left:1.3em}
+.pv-cw{position:relative}
+.pv-copy{position:absolute;top:6px;right:6px;padding:2px 8px;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--dim);font:500 11.5px/1.4 var(--f-ui);cursor:pointer;opacity:0;transition:opacity .12s}
+.pv-cw:hover .pv-copy,.pv-copy:focus-visible,.pv-copy.ok{opacity:1}.pv-copy:hover{color:var(--fg)}.pv-copy.ok{color:var(--ok)}
+@media (hover:none){.pv-copy{opacity:.85}}
