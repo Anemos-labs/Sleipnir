@@ -7,6 +7,9 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- Compaction keeps a ledger of reads in the notes (section `reads`): the files and pages the folded turns read, each once, with
+  its turn and size, so an agent knows after any number of compactions what it has read. Prompt cache: the notes layer, which
+  a compaction rewrites anyway, gains the section; nothing else changes (docs/CACHE-DESIGN.md).
 - The command reviewer (`permissions.review`, off by default, user file only): a small model reads each shell command the rules let
   through (at level `risky` or `all`) with the task and the agent's last turns, and puts the likely harmful ones to the person,
   in bypass mode too. Its model, its reasoning (off by default: about two seconds per command) and its threshold are settings;
