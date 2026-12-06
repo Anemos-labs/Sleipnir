@@ -46,6 +46,14 @@ var reachVars = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 // why there is no hard limit here. A variable so that a test never touches the person's systemd.
 var limitSetUp = platformLimit
 
+// StubLimitSetUp replaces the system's set-up of the hard ceiling with f until the returned function is called, for the tests of
+// other packages (a session's), which must never touch the person's systemd. Production code never calls it.
+func StubLimitSetUp(f func(want int64) (prefix []string, held int64, err error)) (restore func()) {
+	old := limitSetUp
+	limitSetUp = f
+	return func() { limitSetUp = old }
+}
+
 // limitCurrent reads the ceiling the shared slice holds now; a variable so that a test never asks the person's systemd.
 var limitCurrent = platformCurrent
 

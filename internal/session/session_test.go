@@ -3,6 +3,7 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +22,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/machine"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
@@ -1127,5 +1129,38 @@ func TestAnIdsOnlyCatalogueDoesNotWipeWhatIsKnown(t *testing.T) {
 	got := session.EnrichModel(context.Background(), t.TempDir(), srv.URL, m)
 	if got.ContextTokens != 8192 || got.Price != m.Price {
 		t.Errorf("enriched from a catalogue with nothing in it: %+v", got)
+	}
+}
+
+// A session's start sets up no memory ceiling (the shared slice of every host session of the person is left as it is): the first
+// command the agent runs on the host does.
+func TestTheFirstCommandSetsUpTheMemoryCeilingNotTheStart(t *testing.T) {
+	var setUps atomic.Int32
+	defer machine.StubLimitSetUp(func(int64) ([]string, int64, error) {
+		setUps.Add(1)
+		return nil, 0, errors.New("no ceiling in a test")
+	})()
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply {
+		if assistantTurns(c) == 0 {
+			return mock.Reply{ToolCalls: []mock.ToolCall{call("m", "bash", map[string]any{"command": "echo hi"})}}
+		}
+		return mock.Reply{Text: "done"}
+	})
+	o := opts(t, repo, client, model)
+	o.Mode = perm.ModeBypass
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n := setUps.Load(); n != 0 {
+		t.Fatalf("the start set up the ceiling %d times", n)
+	}
+	if _, err := s.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	if n := setUps.Load(); n != 1 {
+		t.Errorf("the first command set up the ceiling %d times, want 1", n)
 	}
 }
