@@ -20,7 +20,7 @@ func favoritesOnDisk(t *testing.T, home string) []string {
 }
 
 // /fav stars a model and unstars it: in the user's configuration, where `sleipnir models` reads it, and in the menu /model completes from,
-// which is ordered again at once (starred first, marked with a star).
+// which is ordered again at once (a starred model leads its provider's models, marked with a star; Heimdallm's models stay first).
 func TestFavTogglesAModelInTheMenuAndTheConfiguration(t *testing.T) {
 	home := t.TempDir()
 	m := &modelMenu{home: home, fav: map[string]bool{}}
@@ -43,19 +43,26 @@ func TestFavTogglesAModelInTheMenuAndTheConfiguration(t *testing.T) {
 		t.Fatalf("by reference to begin with: %v", got)
 	}
 
-	starred, err := m.Toggle("ollama/llama3:8b")
+	starred, err := m.Toggle("heimdallm/qwen/qwen3.8-flash-next")
 	if err != nil || !starred {
 		t.Fatalf("starred=%v err=%v", starred, err)
 	}
 	got := m.Choices()
-	if got[0].Text != "ollama/llama3:8b" || !strings.HasPrefix(got[0].Detail, "* ") || strings.HasPrefix(got[1].Detail, "* ") {
-		t.Errorf("the starred model leads and says so: %+v", got)
+	if got[0].Text != "heimdallm/qwen/qwen3.8-flash-next" || !strings.HasPrefix(got[0].Detail, "* ") || strings.HasPrefix(got[1].Detail, "* ") {
+		t.Errorf("the starred model leads its provider's models and says so: %+v", got)
 	}
-	if favs := favoritesOnDisk(t, home); !slices.Equal(favs, []string{"ollama/llama3:8b"}) {
+	if favs := favoritesOnDisk(t, home); !slices.Equal(favs, []string{"heimdallm/qwen/qwen3.8-flash-next"}) {
 		t.Errorf("kept in the user's configuration: %v", favs)
 	}
+	if _, err := m.Toggle("ollama/llama3:8b"); err != nil {
+		t.Fatal(err)
+	}
+	if got := refs(); got[2] != "ollama/llama3:8b" {
+		t.Errorf("a starred model of another provider stays after Heimdallm's: %v", got)
+	}
+	m.Toggle("ollama/llama3:8b")
 
-	starred, err = m.Toggle("ollama/llama3:8b")
+	starred, err = m.Toggle("heimdallm/qwen/qwen3.8-flash-next")
 	if err != nil || starred {
 		t.Fatalf("a second /fav unstars: starred=%v err=%v", starred, err)
 	}

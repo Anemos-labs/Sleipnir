@@ -116,9 +116,12 @@ func TestModelsPage(t *testing.T) {
 	if !fr.On || !slices.Equal(fr.Favs, []string{"local/ids-only"}) {
 		t.Errorf("fav: %+v", fr)
 	}
-	if got := refs(""); got[0] != "local/ids-only" {
-		t.Errorf("a favourite comes first: %v", got)
+	// a favourite leads its own provider's models; the providers keep their order (Heimdallm's first, then alphabetical)
+	e.ok("POST", "/api/models/fav", wire.FavRequest{Ref: "acme/small", On: true}, nil, &fr)
+	if got := refs(""); !slices.Equal(got, []string{"acme/small", "acme/big", "chatgpt/gpt-x", "local/ids-only"}) {
+		t.Errorf("a favourite comes first within its provider: %v", got)
 	}
+	e.ok("POST", "/api/models/fav", wire.FavRequest{Ref: "acme/small", On: false}, nil, &fr)
 	if got := refs("?fav=1"); !slices.Equal(got, []string{"local/ids-only"}) {
 		t.Errorf("only favourites: %v", got)
 	}

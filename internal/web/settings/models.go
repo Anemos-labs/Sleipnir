@@ -232,14 +232,12 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 		})
 	}
 	sort.SliceStable(v.Models, func(i, j int) bool {
-		if v.Models[i].Fav != v.Models[j].Fav {
-			return v.Models[i].Fav
-		}
-		return v.Models[i].Ref < v.Models[j].Ref
+		a, b := v.Models[i], v.Models[j]
+		return catalog.MenuLess(a.Provider, a.Ref, a.Fav, b.Provider, b.Ref, b.Fav)
 	})
-	sort.Strings(v.Embedders)
-	sort.Strings(v.Rerankers)
-	sort.Strings(v.Vision)
+	for _, l := range [][]string{v.Embedders, v.Rerankers, v.Vision} {
+		sort.SliceStable(l, func(i, j int) bool { return catalog.MenuLess("", l[i], false, "", l[j], false) })
+	}
 	refs := make([]string, 0, len(v.Models))
 	for _, m := range v.Models {
 		refs = append(refs, m.Ref)

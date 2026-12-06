@@ -326,3 +326,21 @@ func TestRuleOriginsIgnoreARepositoryNullOverTheSection(t *testing.T) {
 		}
 	}
 }
+
+// A word setting a file leaves empty means its default: the effective value says the default, so a page of the configuration lists it.
+func TestAnEmptyWordSettingReadsAsItsDefault(t *testing.T) {
+	o := layerFixture(t, `{"resources":{"memory_limit":"","priority":""}}`, "", "")
+	vals, _, err := Values(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]Value{}
+	for _, v := range vals {
+		by[v.Key] = v
+	}
+	for k, want := range map[string]string{"resources.memory_limit": "on", "resources.priority": "low"} {
+		if v, ok := by[k]; !ok || v.Value != want {
+			t.Errorf("%s: %+v (present %v), want %q", k, v, ok, want)
+		}
+	}
+}

@@ -620,7 +620,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	}
 	// One share of the machine for every agent's commands and every verification run, shared through slot files with the
 	// other Sleipnir processes of the same state directory.
-	s.machine = machine.New(machineSettings(s.cfg.Resources), filepath.Join(stateRoot(o.Home), "run", "slots"))
+	s.machine = machine.New(MachineSettings(s.cfg.Resources), filepath.Join(stateRoot(o.Home), "run", "slots"))
 	if err := s.startGitHold(ctx); err != nil {
 		s.Log.Close()
 		return nil, err
@@ -668,13 +668,13 @@ func newID(t time.Time) string {
 	return t.UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b[:])
 }
 
-// stateRoot is where sessions are stored: $SLEIPNIR_HOME, else ~/.sleipnir.
-// machineSettings are the machine-share settings of the resources configuration.
-func machineSettings(r config.Resources) machine.Settings {
+// MachineSettings are the machine-share settings of the resources configuration.
+func MachineSettings(r config.Resources) machine.Settings {
 	return machine.Settings{CPUs: r.CPUs, HeavySlots: r.HeavySlots, MemoryReserveMB: r.MemoryReserveMB, Priority: r.Priority, Unlimited: r.Unlimited,
 		NoMemoryLimit: r.MemoryLimit == "off"}
 }
 
+// stateRoot is where sessions are stored: $SLEIPNIR_HOME, else ~/.sleipnir.
 func stateRoot(home string) string {
 	if v := os.Getenv("SLEIPNIR_HOME"); v != "" {
 		return v
@@ -920,6 +920,9 @@ func (s *Session) buildShared(ctx context.Context) error {
 			}
 		}
 	}
+	// The machine and the agents' share of it, so that an agent can choose a build, a test run or a model that fits: frozen for the
+	// session; near the end of the layer, as its rounded free disk is what changes most often from one session to the next.
+	segs = append(segs, kv.Segment{Key: "machine", Text: s.machine.Context(machine.Detect(s.opts.Root)), Vol: kv.VolFrozen})
 	// What the session lets its agents delegate: fixed for the session, like the runtime.
 	agents := s.agentPolicy().Context()
 	if ref := s.modelRef; ref != "" {

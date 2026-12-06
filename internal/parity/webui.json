@@ -2130,13 +2130,41 @@
    "id": "defaults",
    "title": "Defaults",
    "group": "shared",
-   "summary": "What every new session starts with: its model, its permission mode and its GitHub access. New session starts from these.",
+   "summary": "What every new session starts with: its model, its permission mode, its GitHub access and the share of the machine its agents’ commands use. New session starts from these.",
    "controls": [
     {
      "id": "id:defModel",
      "scope": "config",
      "keys": [
       "models.default"
+     ]
+    },
+    {
+     "id": "id:mcCpus",
+     "scope": "config",
+     "keys": [
+      "resources.cpus"
+     ]
+    },
+    {
+     "id": "id:mcReserve",
+     "scope": "config",
+     "keys": [
+      "resources.memory_reserve_mb"
+     ]
+    },
+    {
+     "id": "id:mcSlots",
+     "scope": "config",
+     "keys": [
+      "resources.heavy_slots"
+     ]
+    },
+    {
+     "id": "id:mcUnlimited",
+     "scope": "config",
+     "keys": [
+      "resources.unlimited"
      ]
     },
     {
@@ -2153,6 +2181,20 @@
       "permissions.git"
      ],
      "flag": "git"
+    },
+    {
+     "id": "seg:mcmem",
+     "scope": "config",
+     "keys": [
+      "resources.memory_limit"
+     ]
+    },
+    {
+     "id": "seg:mcprio",
+     "scope": "config",
+     "keys": [
+      "resources.priority"
+     ]
     }
    ]
   },

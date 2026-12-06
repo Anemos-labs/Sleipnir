@@ -202,8 +202,8 @@
       // a job being edited has its folder; a new one starts in the active session's project, else in the first project
       const want = prefer ? prefer.dir : box.value.trim() ? null : here && ps.includes(here) ? here : ps[0];
       if (want != null && want !== box.value) { box.value = dirSt.cwd = want; box.dispatchEvent(new Event('input', { bubbles: true })); }
-      const md = $('#sModel', root), mcur = prefer ? prefer.model : md.value, ms = models(); if (mcur && !ms.includes(mcur)) ms.unshift(mcur);
-      md.innerHTML = '<option value="">the default model</option>' + ms.map(m => '<option value="' + esc(m) + '"' + (m === mcur ? ' selected' : '') + '>' + esc(m) + '</option>').join('');
+      const md = $('#sModel', root), mcur = prefer ? prefer.model : md.value;
+      md.innerHTML = U.modelOptions(models(), mcur, { blank: 'the default model' });
     }
     const put = (el, h) => { if (el._h !== h) { el._h = h; el.innerHTML = h; } };   // a redraw of the same markup must not drop the focus or a half-typed value
     function draw() {

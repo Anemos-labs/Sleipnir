@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 // A hard memory ceiling for the agents' commands. The memory guard of the shell tool (MemoryLow) looks once a second and stops the
@@ -18,18 +19,21 @@ import (
 // person's own programs. On Linux the group is a slice of the systemd user manager; elsewhere, and where it is not running, the
 // memory guard is all there is.
 
-// limitSlice is the systemd user slice that holds the agents' commands.
-const limitSlice = "sleipnir-agents.slice"
+// limitSlice is the systemd user slice that holds the agents' commands (a variable so that a test of the system's ceiling uses a slice
+// of its own).
+var limitSlice = "sleipnir-agents.slice"
 
 // memLimit is the hard ceiling as found the first time a command starts.
 type memLimit struct {
 	once      sync.Once
-	prefix    []string // the program and arguments that start a command inside the limits; nil: no hard limit
-	ceiling   int64    // bytes every agent command together may hold
-	perCmd    int64    // bytes one command may hold
-	setUpLast error    // why there is no hard limit, when the system could not give one
-	reach     []string // NAME=value of the variables the prefix needs to reach the system (reachVars) as they were at set-up
-	envProg   string   // the env program, which takes them away again inside the limits; "" where there is none
+	tried     atomic.Bool // the set-up has run (MemoryPrefix), whatever it found
+	system    bool        // the limits are the shared slice's (the system's set-up), not ones a caller gave (SetMemoryLimit)
+	prefix    []string    // the program and arguments that start a command inside the limits; nil: no hard limit
+	ceiling   int64       // bytes every agent command together may hold
+	perCmd    int64       // bytes one command may hold
+	setUpLast error       // why there is no hard limit, when the system could not give one
+	reach     []string    // NAME=value of the variables the prefix needs to reach the system (reachVars) as they were at set-up
+	envProg   string      // the env program, which takes them away again inside the limits; "" where there is none
 }
 
 // reachVars are what systemd-run needs in its environment to reach the user manager. A command's environment may lack them (an
@@ -42,6 +46,17 @@ var reachVars = []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"}
 // why there is no hard limit here. A variable so that a test never touches the person's systemd.
 var limitSetUp = platformLimit
 
+// StubLimitSetUp replaces the system's set-up of the hard ceiling with f until the returned function is called, for the tests of
+// other packages (a session's), which must never touch the person's systemd. Production code never calls it.
+func StubLimitSetUp(f func(want int64) (prefix []string, held int64, err error)) (restore func()) {
+	old := limitSetUp
+	limitSetUp = f
+	return func() { limitSetUp = old }
+}
+
+// limitCurrent reads the ceiling the shared slice holds now; a variable so that a test never asks the person's systemd.
+var limitCurrent = platformCurrent
+
 // MemoryPrefix is what goes before a command's program so that it runs inside the hard memory ceiling of the agents' commands, or nil
 // where there is none (no limit chosen, an unknown machine size, a system that cannot hold one). It is found once per Budget.
 func (b *Budget) MemoryPrefix() []string {
@@ -49,7 +64,8 @@ func (b *Budget) MemoryPrefix() []string {
 		return nil
 	}
 	b.lim.once.Do(func() {
-		ceiling := b.host - max(reserveOf(b.set, b.host), 1<<30)
+		defer b.lim.tried.Store(true)
+		ceiling, _ := b.plannedCeiling()
 		if ceiling < 1<<30 {
 			return // a machine too small to give the agents a ceiling of their own: the guard decides
 		}
@@ -58,10 +74,27 @@ func (b *Budget) MemoryPrefix() []string {
 			b.lim.setUpLast = err
 			return
 		}
-		b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, held, held/2
+		b.lim.prefix, b.lim.ceiling, b.lim.perCmd, b.lim.system = prefix, held, held/2, true
 		b.lim.findReach()
 	})
 	return b.lim.prefix
+}
+
+// plannedCeiling is the ceiling every agent command together would have on this machine and one command's half of it, before the
+// system is asked (another process may hold a lower one): the machine's memory less the reserve, at least 1 GiB kept.
+func (b *Budget) plannedCeiling() (ceiling, perCommand int64) {
+	ceiling = b.host - max(reserveOf(b.set, b.host), 1<<30)
+	return ceiling, ceiling / 2
+}
+
+// PlannedMemoryLimits are the ceiling every agent command together would have on this machine and one command's limit, before the
+// system is asked; ok is false where no ceiling is wanted (memory_limit off, an unknown machine size, one too small for a ceiling).
+func (b *Budget) PlannedMemoryLimits() (ceiling, perCommand int64, ok bool) {
+	if b == nil || !b.hard || b.host <= 0 {
+		return 0, 0, false
+	}
+	ceiling, perCommand = b.plannedCeiling()
+	return ceiling, perCommand, ceiling >= 1<<30
 }
 
 // MemoryCommand is the program and arguments that run path with args inside the hard memory ceiling when its environment is env (nil:
@@ -122,6 +155,7 @@ func (b *Budget) SetMemoryLimit(prefix []string, ceiling, perCommand int64) {
 		return
 	}
 	b.lim.once.Do(func() {})
+	b.lim.tried.Store(true)
 	b.lim.prefix, b.lim.ceiling, b.lim.perCmd = prefix, ceiling, perCommand
 	b.lim.reach, b.lim.envProg = nil, ""
 	if prefix != nil {
@@ -144,6 +178,12 @@ func (b *Budget) MemoryKilledNote() string {
 	ceiling, per, ok := b.MemoryLimits()
 	if !ok {
 		return ""
+	}
+	// the slice is shared: another process may have lowered its ceiling since this one set up, and the note says the one in force
+	if b.lim.system {
+		if now, ok := limitCurrent(); ok && now < ceiling {
+			ceiling, per = now, min(per, now)
+		}
 	}
 	return fmt.Sprintf("[killed: if it ran out of memory, one command may hold %s and the agents' commands together %s on this machine; run less at once, or a build with fewer workers]", gib(per), gib(ceiling))
 }

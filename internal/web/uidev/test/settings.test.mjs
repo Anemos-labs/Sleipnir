@@ -221,7 +221,7 @@ test('a service role that needs a kind of model is offered only that kind, and i
   D.models = MODELS; D.serviceOrder = ['compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'];
   D.embedders = ['e/embed-small']; D.rerankers = []; D.vision = ['v/see'];
   S.meta.roleModels = {};
-  const opts = r => { const html = T.parts.roles(S, T.newState({ page: 'roles' })), m = new RegExp('<select data-role="' + r + '"[^>]*>(.*?)</select>').exec(html); assert.ok(m, 'a list for ' + r); return [...m[1].matchAll(/<option[^>]*>([^<]*)<\/option>/g)].map(x => x[1]); };
+  const opts = r => { const html = T.parts.roles(S, T.newState({ page: 'roles' })), m = new RegExp('<select data-role="' + r + '"[^>]*>(.*?)</select>').exec(html); assert.ok(m, 'a list for ' + r); return [...m[1].matchAll(/<option([^>]*)>([^<]*)<\/option>/g)].map(x => { const v = /value="([^"]*)"/.exec(x[1]); return v && v[1] ? v[1] : x[2]; }); };
   assert.deepEqual(opts('embedder'), ['none: search by keyword', 'e/embed-small'], 'the embedder is offered the embedding models only');
   assert.deepEqual(opts('reranker'), ['none', 'no reranking model: no provider with a key offers one'], 'no reranker: said, and no chat model offered');
   assert.deepEqual(opts('vision'), ['none: each agent’s own model', 'v/see'], 'the vision role is offered the models that take images');
@@ -238,5 +238,12 @@ test('a service role that needs a kind of model is offered only that kind, and i
   D.memorySemantic = 'roles';
   // a model a role already has stays in its list even when the catalogue does not offer it now
   S.meta.roleModels = { embedder: 'x/old-embed' };
-  assert.ok(opts.call(null, 'embedder') && T.parts.roles(S, T.newState({ page: 'roles' })).includes('<option selected>x/old-embed</option>'));
+  assert.ok(opts.call(null, 'embedder') && T.parts.roles(S, T.newState({ page: 'roles' })).includes('<option value="x/old-embed" selected>x/old-embed</option>'));
+  // the lists are grouped by provider, Heimdallm's first, each model named without its provider (the group says it)
+  D.models = [{ ref: 'a/cheap', provider: 'a' }, { ref: 'heimdallm/qwen/q1', provider: 'heimdallm' }]; SL.G.favs = new Set(['a/cheap']);
+  D.providers = [{ id: 'heimdallm', name: 'Heimdallm' }, { id: 'a', name: 'Provider A' }];
+  const html = T.parts.roles(S, T.newState({ page: 'roles' })), judge = new RegExp('<select data-role="judge"[^>]*>(.*?)</select>').exec(html)[1];
+  assert.deepEqual([...judge.matchAll(/<optgroup label="([^"]*)">/g)].map(x => x[1]), ['Heimdallm', 'Provider A']);
+  assert.match(judge, /<option value="heimdallm\/qwen\/q1" title="heimdallm\/qwen\/q1">qwen\/q1<\/option>/);
+  assert.match(judge, /<option value="a\/cheap" title="a\/cheap">★ cheap<\/option>/, 'a favorite is starred');
 });

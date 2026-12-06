@@ -142,6 +142,8 @@ function seedCatalogues(SL) {
   X.config = { layers: [], effective: [], issues: [] };
   D.agents = { saved: { models: [{ model: 'a/w', work: ['test'], maxConcurrent: 2 }, { model: 'acp:claude', command: 'claude-acp', args: ['--stdio'] }], maxDepth: 2 }, session: { models: [] },
     defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['plan', 'code', 'test', 'review', 'research', 'docs'], file: '~/.sleipnir/config.json', sources: {} };
+  D.machine = { facts: { os: 'linux', arch: 'amd64', cpu: 'c', threads: 8, memory: 17179869184, gpus: [], diskFree: 1 << 30 }, resources: { cpus: 0, heavySlots: 0, memoryReserveMB: 0, memoryLimit: 'on', priority: 'low', unlimited: false },
+    sources: {}, share: { cpus: 6, slots: 1, jobs: 6, reserve: 2 << 30, ceiling: 14 << 30, perCommand: 7 << 30 }, context: 'The machine: linux on amd64.', file: '~/.sleipnir/config.json' };
   SL.sessions.reg.recorded = [{ id: '20260101-000000-abcdef', resumable: true, first: 'a first prompt', agents: 2, cost: 0.5, ageS: 3600 }];
 }
 
@@ -229,6 +231,12 @@ export const SETTING_MAP = [
   // Defaults: what every new session starts with
   [/^id:defModel$|^do:def-model$/, { scope: 'config', keys: ['models.default'] }],
   [/^seg:defmode$/, { scope: 'config', keys: ['permissions.mode'] }],
+  [/^id:mcCpus$/, { scope: 'config', keys: ['resources.cpus'] }],
+  [/^id:mcSlots$/, { scope: 'config', keys: ['resources.heavy_slots'] }],
+  [/^id:mcReserve$/, { scope: 'config', keys: ['resources.memory_reserve_mb'] }],
+  [/^seg:mcmem$/, { scope: 'config', keys: ['resources.memory_limit'] }],
+  [/^seg:mcprio$/, { scope: 'config', keys: ['resources.priority'] }],
+  [/^id:mcUnlimited$/, { scope: 'config', keys: ['resources.unlimited'] }],
   [/^do:(ag-add|agx-add|agx-reg|agents-save|agents-revert)$|^id:agentsSave$/, { scope: 'config', keys: ['agents.models'], flag: 'agent-model' }],
   [/^do:agents-stage$/, { scope: 'state', note: 'the delegation policy of the session\'s next start (PATCH .../launch), not configuration' }],
   [/^do:(agents|git)-restart$/, { scope: 'view' }],

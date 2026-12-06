@@ -8,3 +8,6 @@ import "errors"
 func platformLimit(want int64) ([]string, int64, error) {
 	return nil, 0, errors.New("no hard memory limit on this system")
 }
+
+// platformCurrent has no ceiling to read outside Linux.
+func platformCurrent() (int64, bool) { return 0, false }

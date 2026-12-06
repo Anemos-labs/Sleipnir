@@ -467,6 +467,8 @@ bad_path`). A change applies to the sessions started after it.
 | `PUT` | `/api/memory/file` | As `PUT /api/sessions/{id}/memory/file`, for `~/.sleipnir/SLEIPNIR.md` | - |
 | `DELETE` | `/api/memory/lessons/{lesson}` | As `DELETE /api/sessions/{id}/memory/lessons/{lesson}` | - |
 | `POST` | `/api/memory/semantic` | `wire.MemorySemanticSave`: keeps `mode` (`roles`, `provider` or `off`) as `memory.semantic` in the user's configuration for the sessions started next; answers `wire.MemorySemanticSaved` (`file`, the `saved` mode a new session reads, and `over` when a layer above the user's file sets another); `400 bad_request` for another mode, `422 rejected` when the file does not load | - |
+| `GET` | `/api/machine` | the machine card of Settings › Defaults: `wire.MachineView` (`facts`: the system, CPU, hardware threads, memory, GPUs and free disk of the project; `resources`: the `resources.*` settings a new session reads, `0` and `""` automatic; `sources`: the file or variable that set each; `share`: cores, builds at once, workers each, the reserve and the planned memory ceiling; `context`: the text every agent of a new session is told; `file`). It asks the system nothing that changes it | - |
+| `POST` | `/api/machine` | `wire.MachineSave`: keeps the `resources.*` settings given in the user's configuration for the sessions started next (a field left out is unchanged; `0` gives the automatic value back); answers `wire.MachineSaved` (`view` as a new session now reads it, and `over` when a layer above the user's file still sets a key written); `400 bad_request` for a negative number, an unknown word or a body that changes nothing, `422 rejected` when the file does not load | - |
 
 ### Plugins
 

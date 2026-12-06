@@ -7,6 +7,11 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- Every agent is told the machine its commands run on, in the shared layer (segment `machine`, near the layer's end): the
+  system, the CPU and its hardware threads, the memory, the GPUs with their memory, the free disk of the project rounded down to
+  one significant figure, and the agents' share (cores, builds at once, workers each, the memory ceiling). Prompt cache: a
+  one-time change of the stable layers; afterwards the segment changes only when one of its figures does. Settings › Defaults
+  shows the machine and the text, and edits `resources.*` in the user's file (docs/CONFIGURATION.md).
 - The agents' commands run under a hard memory ceiling on Linux desktops: each starts in a transient scope of the systemd user
   slice `sleipnir-agents.slice` (`systemd-run --user --scope`, which keeps the command's process id), whose limit is the
   machine's memory less `resources.memory_reserve_mb`, without swap; one command may hold half of it. A command over its limit

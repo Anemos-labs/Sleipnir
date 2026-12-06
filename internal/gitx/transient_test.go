@@ -418,3 +418,28 @@ exec "$REAL" "$@"`)
 		t.Fatal("a file outside the object store is not an object race")
 	}
 }
+
+// git add -A that lists a file which is gone when it reads it (a merge's temporary file renamed into place in the same folder) fails
+// with "unable to stat"; a snapshot runs it again, and the next scan does not list the file.
+func TestASnapshotRetriesAFileThatVanishedUnderAdd(t *testing.T) {
+	dir := newRepo(t)
+	gitShim, evidence := shim(t, `
+case " $* " in
+  *" add -A "*)
+    echo attempt >> "$D/attempts"
+    n=$(grep -c attempt "$D/attempts")
+    [ "$n" -le 1 ] && { echo "fatal: unable to stat '.sleipnir-merge-3759241788': No such file or directory" >&2; exit 128; }
+    ;;
+esac
+exec "$REAL" "$@"`)
+	r := openRepo(t, dir, WithGitPath(gitShim), WithLockWait(time.Minute))
+	if _, err := r.SnapshotTree(ctxT(t)); err != nil {
+		t.Fatalf("the snapshot failed: %v", err)
+	}
+	if attempts := strings.Count(readFile(t, filepath.Join(evidence, "attempts")), "attempt\n"); attempts != 2 {
+		t.Errorf("add ran %d times, want 2", attempts)
+	}
+	if fileVanished(&Error{Kind: KindOther, ExitCode: 128, Stderr: "fatal: unable to stat 'x': Permission denied"}) {
+		t.Error("a permission problem is not a vanished file")
+	}
+}

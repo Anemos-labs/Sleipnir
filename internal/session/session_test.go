@@ -3,12 +3,14 @@ package session_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +23,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/machine"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/provider/openaichat"
@@ -1127,5 +1130,49 @@ func TestAnIdsOnlyCatalogueDoesNotWipeWhatIsKnown(t *testing.T) {
 	got := session.EnrichModel(context.Background(), t.TempDir(), srv.URL, m)
 	if got.ContextTokens != 8192 || got.Price != m.Price {
 		t.Errorf("enriched from a catalogue with nothing in it: %+v", got)
+	}
+}
+
+// A session's start sets up no memory ceiling (the shared slice of every host session of the person is left as it is): the first
+// command the agent runs on the host does.
+func TestTheFirstCommandSetsUpTheMemoryCeilingNotTheStart(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the hard memory ceiling is Linux's (a systemd user slice): elsewhere no command sets one up")
+	}
+	// the ceiling is on whatever the environment says, and the host must be large enough to give the agents one
+	t.Setenv("SLEIPNIR_RESOURCES_MEMORY_LIMIT", "on")
+	cfg := config.Defaults()
+	cfg.Resources.MemoryLimit = "on"
+	if _, _, ok := machine.New(session.MachineSettings(cfg.Resources), t.TempDir()).PlannedMemoryLimits(); !ok {
+		t.Skip("this machine is too small for a memory ceiling of the agents' own")
+	}
+	var setUps atomic.Int32
+	defer machine.StubLimitSetUp(func(int64) ([]string, int64, error) {
+		setUps.Add(1)
+		return nil, 0, errors.New("no ceiling in a test")
+	})()
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply {
+		if assistantTurns(c) == 0 {
+			return mock.Reply{ToolCalls: []mock.ToolCall{call("m", "bash", map[string]any{"command": "echo hi"})}}
+		}
+		return mock.Reply{Text: "done"}
+	})
+	o := opts(t, repo, client, model)
+	o.Config = cfg
+	o.Mode = perm.ModeBypass
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if n := setUps.Load(); n != 0 {
+		t.Fatalf("the start set up the ceiling %d times", n)
+	}
+	if _, err := s.Run(context.Background(), "go"); err != nil {
+		t.Fatal(err)
+	}
+	if n := setUps.Load(); n != 1 {
+		t.Errorf("the first command set up the ceiling %d times, want 1", n)
 	}
 }

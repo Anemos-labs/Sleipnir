@@ -4,10 +4,13 @@ package machine
 
 import (
 	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // A systemd that does not take OOMPolicy for a scope (before 253) gets the scope without it, still with the command's limit; one that
@@ -47,7 +50,7 @@ func TestTheSliceKeepsALowerCeilingAnotherProcessSet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var set []string
-			held, err := setSliceCeiling(tc.want, func(args ...string) ([]byte, error) {
+			held, err := setSliceCeiling(filepath.Join(t.TempDir(), "lock"), tc.want, func(args ...string) ([]byte, error) {
 				switch args[0] {
 				case "show":
 					return []byte(tc.current), nil
@@ -67,12 +70,47 @@ func TestTheSliceKeepsALowerCeilingAnotherProcessSet(t *testing.T) {
 			}
 		})
 	}
-	if _, err := setSliceCeiling(1<<30, func(args ...string) ([]byte, error) {
+	if _, err := setSliceCeiling(filepath.Join(t.TempDir(), "lock"), 1<<30, func(args ...string) ([]byte, error) {
 		if args[0] == "set-property" {
 			return []byte("Access denied"), errors.New("exit status 1")
 		}
 		return nil, errors.New("no unit")
 	}); err == nil {
 		t.Error("a manager that refuses the ceiling gives no hard limit")
+	}
+}
+
+// Two processes that set up at once (one with a larger reserve) leave the slice at the lower ceiling: the read and the write of each
+// happen under the lock, so neither writes a higher ceiling over a lower one it did not read. The fake manager is slow between the two,
+// which without the lock lets both read no ceiling and the later write win.
+func TestConcurrentSetUpsKeepTheLowerCeiling(t *testing.T) {
+	lock := filepath.Join(t.TempDir(), "lock")
+	for round := 0; round < 10; round++ {
+		var mu sync.Mutex
+		state := "infinity"
+		ctl := func(args ...string) ([]byte, error) {
+			switch args[0] {
+			case "show":
+				mu.Lock()
+				v := state
+				mu.Unlock()
+				time.Sleep(5 * time.Millisecond)
+				return []byte(v + "\n"), nil
+			case "set-property":
+				mu.Lock()
+				state = strings.TrimPrefix(args[3], "MemoryMax=")
+				mu.Unlock()
+			}
+			return nil, nil
+		}
+		var wg sync.WaitGroup
+		for _, want := range []int64{56 << 30, 32 << 30} {
+			wg.Add(1)
+			go func(want int64) { defer wg.Done(); _, _ = setSliceCeiling(lock, want, ctl) }(want)
+		}
+		wg.Wait()
+		if state != strconv.FormatInt(32<<30, 10) {
+			t.Fatalf("round %d: the slice holds %s, want the lower 32 GiB", round, state)
+		}
 	}
 }
