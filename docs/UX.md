@@ -247,7 +247,9 @@ session only, with its review mode, which the dialog's command line carries as `
 The side panel has five tabs: **Agents** (above), **Changes** (the files the agents changed, by agent or flat, with the diff, its
 per-line authorship and hunk revert), **Files** (the project as of any checkpoint, with a preview of images, Markdown, diagrams and
 tables), **Checkpoints** (diff and restore, with a preview and a confirmation) and **Browser** (below). The time-travel scrubber shows any checkpoint.
-In a narrow panel the list and the file take turns; the panel's `<>` widens it so that they sit side by side. A click on a line
+In a narrow panel the list and the file take turns; the panel's `<>` widens it so that they sit side by side. Its left edge resizes
+it to any width that leaves the conversation 440 px (a drag, or the arrow keys on the focused edge, 24 px a press); the width is kept
+for this browser, and a double-click on the edge gives the default back. A click on a line
 number of a diff or of a whole file comments that line; while comments wait, `Send N comments` puts them in the message box, each as
 `path:line`, the line and the comment, for the person to read and send.
 
