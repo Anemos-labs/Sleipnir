@@ -1,0 +1,66 @@
+//go:build linux
+
+package machine
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// platformFacts reads the release (/etc/os-release), the processor's name (/proc/cpuinfo) and the machine's memory.
+func platformFacts() (osName, cpu string, memory int64) {
+	if b, err := os.ReadFile("/etc/os-release"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			if v, ok := strings.CutPrefix(l, "PRETTY_NAME="); ok {
+				osName = clean(strings.Trim(v, `"'`))
+			}
+		}
+	}
+	if b, err := os.ReadFile("/proc/cpuinfo"); err == nil {
+		for _, l := range strings.Split(string(b), "\n") {
+			k, v, ok := strings.Cut(l, ":")
+			if ok && (strings.TrimSpace(k) == "model name" || strings.TrimSpace(k) == "Model") {
+				cpu = clean(v)
+				break
+			}
+		}
+	}
+	memory, _ = hostMemory()
+	return osName, cpu, memory
+}
+
+// platformGPUs names the GPUs the kernel's display drivers list that nvidia-smi did not: AMD's with their memory, Intel's.
+func platformGPUs() []string {
+	var l []string
+	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*/device/vendor")
+	seen := map[string]bool{}
+	for _, v := range cards {
+		dev := filepath.Dir(v)
+		if seen[dev] {
+			continue
+		}
+		seen[dev] = true
+		b, err := os.ReadFile(v)
+		if err != nil {
+			continue
+		}
+		name := ""
+		switch strings.TrimSpace(string(b)) {
+		case "0x1002":
+			name = "AMD GPU"
+		case "0x8086":
+			name = "Intel GPU"
+		default:
+			continue
+		}
+		if vb, err := os.ReadFile(filepath.Join(dev, "mem_info_vram_total")); err == nil {
+			if n, err := strconv.ParseInt(strings.TrimSpace(string(vb)), 10, 64); err == nil && n >= 1<<30 {
+				name += ", " + Bytes(roundGiB(n))
+			}
+		}
+		l = append(l, name)
+	}
+	return l
+}

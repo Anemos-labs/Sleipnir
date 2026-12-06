@@ -661,3 +661,65 @@ type AgentsSaved struct {
 	Over  string      `json:"over,omitempty"`
 	Note  string      `json:"note,omitempty"`
 }
+
+// MachineFacts are what the agents are told about the machine (machine.Facts).
+type MachineFacts struct {
+	OS       string   `json:"os"`
+	Arch     string   `json:"arch"`
+	OSName   string   `json:"osName,omitempty"`
+	CPU      string   `json:"cpu,omitempty"`
+	Threads  int      `json:"threads"`
+	Memory   int64    `json:"memory"`   // bytes; 0 when unknown
+	GPUs     []string `json:"gpus"`     // each with its memory when known
+	DiskFree int64    `json:"diskFree"` // bytes free on the disk of the project; -1 when unknown
+}
+
+// MachineResources are the resources settings a new session reads (config.Resources): 0 and "" are the automatic values.
+type MachineResources struct {
+	CPUs            int    `json:"cpus"`
+	HeavySlots      int    `json:"heavySlots"`
+	MemoryReserveMB int    `json:"memoryReserveMB"`
+	MemoryLimit     string `json:"memoryLimit"`
+	Priority        string `json:"priority"`
+	Unlimited       bool   `json:"unlimited"`
+}
+
+// MachineShare is the share of the machine those settings give the agents' commands; all 0 with Unlimited.
+type MachineShare struct {
+	CPUs       int   `json:"cpus"`       // cores the commands use together
+	Slots      int   `json:"slots"`      // builds and test runs at once
+	Jobs       int   `json:"jobs"`       // workers each ($SLEIPNIR_JOBS)
+	Reserve    int64 `json:"reserve"`    // bytes kept free for the rest of the machine
+	Ceiling    int64 `json:"ceiling"`    // bytes every command together may hold, where the system holds a ceiling; 0 for none
+	PerCommand int64 `json:"perCommand"` // bytes one command may hold under it
+}
+
+// MachineView is the answer of GET /api/machine: the machine, the resources settings with the file of each one a layer above the
+// defaults set, the share they give, and the text every agent of a new session is told.
+type MachineView struct {
+	Facts     MachineFacts      `json:"facts"`
+	Resources MachineResources  `json:"resources"`
+	Sources   map[string]string `json:"sources"` // resources.* key -> the file or env:NAME that set it
+	Share     MachineShare      `json:"share"`
+	Context   string            `json:"context"`
+	File      string            `json:"file"` // the user's configuration file, which POST writes
+}
+
+// MachineSave is the body of POST /api/machine: the resources settings to keep in the user's configuration; a field left out is not
+// changed, and 0 (a number) removes the key, which gives the automatic value back.
+type MachineSave struct {
+	CPUs            *int    `json:"cpus,omitempty"`
+	HeavySlots      *int    `json:"heavySlots,omitempty"`
+	MemoryReserveMB *int    `json:"memoryReserveMB,omitempty"`
+	MemoryLimit     *string `json:"memoryLimit,omitempty"`
+	Priority        *string `json:"priority,omitempty"`
+	Unlimited       *bool   `json:"unlimited,omitempty"`
+}
+
+// MachineSaved is the answer of POST /api/machine: the view as a new session now reads it and, when a layer above the user's file
+// still sets one of the keys written, a sentence that names them.
+type MachineSaved struct {
+	OK   bool        `json:"ok"`
+	View MachineView `json:"view"`
+	Over string      `json:"over,omitempty"`
+}

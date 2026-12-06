@@ -19,7 +19,9 @@ func stubLimit(t *testing.T, prefix []string, err error) *[2]int64 {
 		}
 		return prefix, want, err
 	}
-	t.Cleanup(func() { limitSetUp = old })
+	oldCur := limitCurrent
+	limitCurrent = func() (int64, bool) { return 0, false }
+	t.Cleanup(func() { limitSetUp, limitCurrent = old, oldCur })
 	return asked
 }
 
@@ -128,5 +130,10 @@ func TestALowerCeilingAnotherProcessSetIsKept(t *testing.T) {
 	}
 	if n := b.MemoryKilledNote(); !strings.Contains(n, "16.0 GiB") || !strings.Contains(n, "32.0 GiB") {
 		t.Errorf("note %q", n)
+	}
+	// another process lowers the shared ceiling later: the note of a command killed now says the one in force
+	limitCurrent = func() (int64, bool) { return 12 << 30, true }
+	if n := b.MemoryKilledNote(); !strings.Contains(n, "12.0 GiB on this machine") || !strings.Contains(n, "one command may hold 12.0 GiB") {
+		t.Errorf("after another process lowered the ceiling: %q", n)
 	}
 }

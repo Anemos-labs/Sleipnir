@@ -5,7 +5,9 @@ package machine
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -30,7 +32,7 @@ func platformLimit(want int64) ([]string, int64, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	held, err := setSliceCeiling(want, func(args ...string) ([]byte, error) {
+	held, err := setSliceCeiling(sliceLockPath(), want, func(args ...string) ([]byte, error) {
 		return exec.CommandContext(ctx, ctl, append([]string{"--user"}, args...)...).CombinedOutput()
 	})
 	if err != nil {
@@ -43,9 +45,41 @@ func platformLimit(want int64) ([]string, int64, error) {
 	return prefix, held, nil
 }
 
+// sliceLockPath is the file every Sleipnir process of the user locks while it reads and writes the slice's ceiling: in the user's
+// runtime directory, else in the temporary directory under the user's id.
+func sliceLockPath() string {
+	dir := os.Getenv("XDG_RUNTIME_DIR")
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	return filepath.Join(dir, fmt.Sprintf("sleipnir-%d-%s.lock", os.Getuid(), limitSlice))
+}
+
+// lockFile takes the lock of the file at path, waiting at most ten seconds, and returns what releases it; nil when it could not be
+// taken (the set-up then goes on without it rather than leave the commands without a ceiling).
+func lockFile(path string) func() {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if ok, err := tryLock(f); err == nil && ok {
+			return func() { unlockFile(f); f.Close() }
+		}
+		if time.Now().After(deadline) {
+			f.Close()
+			return nil
+		}
+	}
+}
+
 // setSliceCeiling gives limitSlice a ceiling of at most want through ctl (systemctl --user with the arguments given) and returns the
-// ceiling it holds: a lower finite one the slice already has (another Sleipnir process's) is kept.
-func setSliceCeiling(want int64, ctl func(args ...string) ([]byte, error)) (int64, error) {
+// ceiling it holds: a lower finite one the slice already has (another Sleipnir process's) is kept. The read and the write happen under
+// the lock of the file at lockPath, so two processes that set up at once cannot both read no ceiling and the later write the higher one.
+func setSliceCeiling(lockPath string, want int64, ctl func(args ...string) ([]byte, error)) (int64, error) {
+	if unlock := lockFile(lockPath); unlock != nil {
+		defer unlock()
+	}
 	held := want
 	if out, err := ctl("show", "--property=MemoryMax", "--value", limitSlice); err == nil {
 		if n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); err == nil && n > 0 && n < held {
@@ -73,4 +107,17 @@ func scopePrefix(run string, perCmd int64, try func(args []string) error) ([]str
 		}
 	}
 	return nil, fmt.Errorf("systemd-run could not start a scope: %w", last)
+}
+
+// platformCurrent is the ceiling the slice holds now (another process may have lowered it since this one set up); ok is false when the
+// user manager does not say.
+func platformCurrent() (int64, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", "--property=MemoryMax", "--value", limitSlice).Output()
+	if err != nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	return n, err == nil && n > 0
 }

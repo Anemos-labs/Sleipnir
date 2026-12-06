@@ -359,7 +359,19 @@ func load(opts LoadOpts) (*Config, *Report, []*layer, error) {
 		return nil, rep, layers, errors.Join(errs...) // warnings about a rejected configuration are noise
 	}
 	rep.Warnings = append(rep.Warnings, vwarns...)
+	cfg.Resources.normalize()
 	return cfg, rep, layers, nil
+}
+
+// normalize gives a word setting that a layer left empty ("memory_limit": "") its default, which is what "" means: every reader then
+// sees the value in force, and a page of the configuration lists it.
+func (r *Resources) normalize() {
+	if r.MemoryLimit == "" {
+		r.MemoryLimit = "on"
+	}
+	if r.Priority == "" {
+		r.Priority = "low"
+	}
 }
 
 // markProjectBaseURLs records, on each provider, that its base URL was supplied by

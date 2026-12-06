@@ -23,7 +23,7 @@
     ['models', 'Models', 'session', 'Choose the model the session runs on, the models of its service roles, and how hard they think.', ['models', 'roles'], 'session model, service roles'],
     ['budget', 'Budget', 'session', 'What this session has spent, by agent, and the most it may spend.', ['budget'], 'spend and its limit'],
     ['permissions', 'Permissions & trust', 'session', 'What the agents may do without asking you, and whether this project’s own files are used.', ['permissions', 'trust'], 'what runs without asking'],
-    ['defaults', 'Defaults', 'shared', 'What every new session starts with: its model, its permission mode and its GitHub access. New session starts from these.', ['defaults'], 'model, mode, GitHub access'],
+    ['defaults', 'Defaults', 'shared', 'What every new session starts with: its model, its permission mode, its GitHub access and the share of the machine its agents’ commands use. New session starts from these.', ['defaults'], 'model, mode, GitHub, machine'],
     ['agents', 'Agents', 'shared', 'Which models child agents may run on, for which kinds of work, and how large the agent tree may grow.', ['agents'], 'delegation and its limits'],
     ['providers', 'Connections', 'shared', 'Where the models are reached and whether you are signed in, and the tool servers (MCP) the agents can call.', ['providers', 'mcp'], 'providers, tool servers'],
     ['skills', 'Skills & extensions', 'shared', 'The skills the model can load, your own commands and the hooks around the tools, read from files.', ['skills'], 'skills, commands, hooks'],
@@ -332,7 +332,26 @@
       const modelRow = row('Model', '<select id="defModel" aria-label="Default model"><option value=""' + (pick ? '' : ' selected') + (sv.ref ? ' disabled' : '') + '>none saved: the first the catalogue suggests</option>' + models.map(r => '<option' + (r === pick ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select>', 'the model the main agent of a new session runs on' + (sv.ref ? ' <small class="agsrc">now <span class="mono">' + esc(sv.ref) + '</span>' + (sv.layer && sv.layer !== 'user' ? ' from ' + esc(sv.layer) : '') + '</small>' : ''), 'defModel', 'models.default · --model');
       const modeRow = row('Permission mode', seg('defmode', DEF_MODES.map(([id]) => [id, (id === 'bypass' || id === 'yolo' ? '⚠ ' : '') + id]), modeSaved, 'Default permission mode') + '<dl class="defmodes">' + DEF_MODES.map(([id, words]) => '<dt class="mono' + (id === modeSaved ? ' on' : '') + '">' + esc(id) + '</dt><dd' + (id === modeSaved ? ' class="on"' : '') + '>' + esc(words) + '</dd>').join('') + '</dl>' + (modeSaved === 'bypass' || modeSaved === 'yolo' ? '<p class="stubnote warm defguard">' + esc(GUARDS) + '</p>' : ''), 'how much a new session does without asking; bypass and yolo are kept only once you confirm them' + (PM && PM.modeFile ? ' <small class="agsrc">from <span class="mono">' + esc(PM.modeFile) + '</span></small>' : ''), '', 'permissions.mode · --mode');
       return card('settings.defaults.start', 'What a new session starts with', '<span class="dim">saved in <span class="mono">' + esc(file) + '</span></span>', (PM ? '' : '<p class="stubnote">Reading what is saved…</p>') + modelRow + modeRow + gitRow(PM) +
-        '<p class="stubnote">Each control saves at once in <span class="mono">' + esc(file) + '</span> (bypass and yolo after you confirm them). <b>New session</b> starts from these; a session already running keeps what it started with (change it on its own pages: Models, Permissions &amp; trust). Child agents and review are in <button type="button" class="lnk" data-setgo="agents">Agents</button>.</p>');
+        '<p class="stubnote">Each control saves at once in <span class="mono">' + esc(file) + '</span> (bypass and yolo after you confirm them). <b>New session</b> starts from these; a session already running keeps what it started with (change it on its own pages: Models, Permissions &amp; trust). Child agents and review are in <button type="button" class="lnk" data-setgo="agents">Agents</button>.</p>') + B.machine();
+    };
+    /** The machine card of Defaults: the machine as the agents are told it, and the share of it their commands may use (resources.*),
+     *  each control saved at once in the user's file for the sessions started afterwards. */
+    B.machine = () => {
+      const M = D.machine; if (!M) return card('settings.defaults.machine', 'This machine and the agents’ share of it', '', '<p class="stubnote">Reading the machine…</p>');
+      const f = M.facts, r = M.resources, sh = M.share, src = k => M.sources['resources.' + k] ? ' <small class="agsrc">from <span class="mono">' + esc(M.sources['resources.' + k]) + '</span></small>' : '';
+      const gb = n => n > 0 ? (Math.round(n / 1073741824 * 10) / 10) + ' GiB' : 'unknown';
+      const num = (id, v, auto, label) => '<input id="' + id + '" type="number" min="0" step="1" value="' + (v > 0 ? v : '') + '" placeholder="automatic: ' + esc(auto) + '" aria-label="' + esc(label) + '">';
+      const facts = '<dl class="mcfacts"><dt>System</dt><dd>' + esc((f.osName || f.os || '') + ' on ' + (f.arch || '')) + '</dd><dt>CPU</dt><dd>' + esc((f.cpu || 'unknown') + (f.threads ? ', ' + f.threads + ' hardware threads' : '')) + '</dd><dt>Memory</dt><dd>' + esc(gb(f.memory)) + '</dd><dt>GPU</dt><dd>' + esc(arr(f.gpus).length ? arr(f.gpus).join('; ') : 'none found') + '</dd><dt>Free disk</dt><dd>' + esc(f.diskFree >= 0 ? gb(f.diskFree) + ' where the project is' : 'unknown') + '</dd></dl>';
+      const off = !!r.unlimited;
+      const rows = row('No limits', '<label class="tgl"><input id="mcUnlimited" type="checkbox"' + (off ? ' checked' : '') + '><span class="trk" aria-hidden="true"></span><span class="sr">every limit off</span></label>', 'every limit below off: commands use the whole machine, at normal priority' + src('unlimited'), 'mcUnlimited', 'resources.unlimited') +
+        (off ? '' : row('Cores', num('mcCpus', r.cpus, (sh.cpus || '?') + ' of ' + (f.threads || '?'), 'Cores the agents’ commands use'), 'the cores the agents’ commands share' + src('cpus'), 'mcCpus', 'resources.cpus') +
+          row('Builds at once', num('mcSlots', r.heavySlots, String(sh.slots || '?'), 'Builds and test runs at once'), 'builds, test runs and installs that run at the same time; each gets ' + (sh.jobs || '?') + ' workers ($SLEIPNIR_JOBS)' + src('heavy_slots'), 'mcSlots', 'resources.heavy_slots') +
+          row('Memory kept free', num('mcReserve', r.memoryReserveMB, Math.round((sh.reserve || 0) / 1048576) + ' MB', 'Memory kept free, in MB'), 'in MB, for the rest of the machine: a heavy command waits while less is free, and the largest is stopped below half of it' + src('memory_reserve_mb'), 'mcReserve', 'resources.memory_reserve_mb') +
+          row('Memory ceiling', seg('mcmem', [['on', 'on'], ['off', 'off']], r.memoryLimit || 'on', 'Hard memory ceiling'), (sh.ceiling > 0 ? 'the kernel holds the agents’ commands to ' + gb(sh.ceiling) + ' together and ' + gb(sh.perCommand) + ' each (Linux with a systemd user manager)' : 'a ceiling the kernel holds, on Linux with a systemd user manager') + src('memory_limit'), '', 'resources.memory_limit') +
+          row('Priority', seg('mcprio', [['low', 'low'], ['normal', 'normal']], r.priority || 'low', 'Priority of the agents’ commands'), 'low keeps the machine responsive while agents build' + src('priority'), '', 'resources.priority'));
+      return card('settings.defaults.machine', 'This machine and the agents’ share of it', '<span class="dim">saved in <span class="mono">' + esc(M.file || '~/.sleipnir/config.json') + '</span></span>', facts + rows +
+        '<details class="mcctx"><summary>What every agent of a new session is told</summary><pre class="mono">' + esc(M.context) + '</pre></details>' +
+        '<p class="stubnote">Each control saves at once; an empty number is automatic. A session already running keeps the share it started with.</p>');
     };
     B.permissions = (S, ST) => {
       const PM = X.permissions, modes = PM ? PM.modes : D.modes.map(m => ({ id: m.id, danger: !!m.danger, cycle: !m.danger, text: m.desc })), rs = rulesIn(S), res = ST.perm.res, dg = ST.perm.danger;
@@ -419,8 +438,8 @@
         : '<b>This browser only</b>. Kept in this browser; nothing is written on the server.';
     return '<p class="setscope setscope-' + def[2] + '">' + t + '</p>';
   }
-  /** The data a part reads when it is not named after it (Defaults reads the models and the permissions). */
-  const READS = { defaults: ['models', 'permissions'] };
+  /** The data a part reads when it is not named after it (Defaults reads the models, the permissions and the machine). */
+  const READS = { defaults: ['models', 'permissions', 'machine'] };
   const loadFor = (id, o) => { if (!SL.data) return; const def = PAGES.find(p => p[0] === id); (def ? def[4] : [id]).forEach(p => (READS[p] || [p]).forEach(q => SL.data.forPage(q, o))); };
 
   function mount(sc, root, params, S0) {
@@ -500,6 +519,7 @@
       const t = e.target, S = SL.sessions.active, A = SL.act;
       const pgl = t.closest('[data-setgo]'); if (pgl) { go(pgl.dataset.setgo); return; }   /* a link to another page of Settings */
       const sg = t.closest('[data-seg]'); if (sg) { const k = sg.dataset.seg, v = sg.dataset.v;
+        if (k === 'mcmem' || k === 'mcprio') { saveMachine(k === 'mcmem' ? { memoryLimit: v } : { priority: v }); return; }
         if (k === 'defmode') { net.post('/api/permissions/mode', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('the default mode was not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.modeSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().mode = d.saved || v; toast(d.over ? String(d.over) : 'new sessions start in ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
         if (k === 'gitmode') { net.post('/api/permissions/git', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('GitHub access not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.gitSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().git = d.saved || v;
             toast(d.over ? String(d.over) : 'new sessions take GitHub access ' + gitDefs().gitName(v) + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
@@ -525,7 +545,19 @@
       const pv = t.closest('[data-prov]'); if (pv) { const p = arr(G.providers).find(x => x.id === pv.dataset.prov); if (!p) return; if (keyInfo(p).btn === 'in') signIn(p); else signOut(p); return; }
       const cl = t.closest('[data-cli]'); if (cl) { if (cl.hasAttribute('data-cli-models')) { const c = modelsCli(ST.models); ui.runCli(['models'], c.flags, false, c.pos); } else ui.runCli(cl.dataset.cli.split(' ')); return; }
     });
+    /** keep resources settings (the machine card of Defaults) in the user's file; the answer is the machine as a new session reads it */
+    function saveMachine(body) {
+      net.post('/api/machine', body).then(res => {
+        if (!sc.alive) return;
+        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); paint(true); return; }
+        const d = res.data || {}; if (d.view && SL.data) { SL.data.map.machine(d.view); }
+        toast(d.over ? String(d.over) : 'saved for new sessions in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true);
+      });
+    }
     sc.listen(page, 'change', e => {
+      const mc = { mcCpus: 'cpus', mcSlots: 'heavySlots', mcReserve: 'memoryReserveMB' }[e.target.id];
+      if (mc) { const n = Math.floor(Number(e.target.value || 0)); if (!isFinite(n) || n < 0) { toast('a whole number, or empty for automatic', 'warm'); return; } saveMachine({ [mc]: n }); return; }
+      if (e.target.id === 'mcUnlimited') { saveMachine({ unlimited: !!e.target.checked }); return; }
       if (e.target.id === 'defModel') { const ref = e.target.value; if (!ref) return; ST.defModel = ref; acted(SL.act.saveDefaultModel(ref, 'default'), d => { ST.defModel = null; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().model = ref; toast(d && d.over ? String(d.over) : ref + ' is the default model of new sessions, saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); paint(true); }).then(x => { if (!x || !x.ok) { ST.defModel = null; paint(true); } }); return; }
       const t = e.target, S = SL.sessions.active, A = SL.act;
       if (t.dataset.sel) { ST.models[t.dataset.sel] = t.value; paint(true); } else if (t.dataset.role) { stageModel(S, t.dataset.role, t.value); paint(true); }

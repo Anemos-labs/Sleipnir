@@ -507,6 +507,11 @@ using it keeps a machine that answers:
   command starts; where that fails (no `systemd-run`, a user manager that does not answer or refuses), the commands run
   without it and the guard is all there is. `memory_limit: "off"` turns it off. A command run inside a container sandbox
   is held by the container instead.
+- **The agents know the machine.** Every agent of a session is told, once at its start, the system, the CPU and its hardware
+  threads, the memory, the GPUs (NVIDIA's from `nvidia-smi` with their memory; AMD and Intel GPUs on Linux; Apple silicon's),
+  the free disk of the project rounded down to one significant figure, and the share above: cores, builds at once, workers
+  each and the memory ceiling. Settings › Defaults shows the same, the exact text, and edits these settings in the user's
+  file for the sessions started afterwards; a number left empty there is automatic.
   Without `systemd-run` or a user manager (a container, a server without a session, macOS, Windows) the guard is all there is.
 
 | Key | Type | Default | Applied | Meaning |
