@@ -1,8 +1,10 @@
 package machine
 
 import (
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The agents are told the machine and their share of it in plain words; the free disk is rounded to one significant figure so that
@@ -67,5 +69,36 @@ func TestDetectNamesThisMachine(t *testing.T) {
 	f := Detect(t.TempDir())
 	if f.OS == "" || f.Arch == "" || f.Threads < 1 {
 		t.Errorf("facts %+v", f)
+	}
+}
+
+// run stays within its limit when the program leaves a child holding its output open (nvidia-smi's helper, say): the pipes are closed
+// a moment after the program exits, rather than when the child does; a program that prints and exits gives its output as before.
+func TestRunIsBoundedByAChildThatHoldsItsOutput(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	if out, err := run(5*time.Second, "sh", "-c", "echo ok"); err != nil || string(out) != "ok\n" {
+		t.Fatalf("a plain program: %q %v", out, err)
+	}
+	start := time.Now()
+	_, _ = run(500*time.Millisecond, "sh", "-c", "sleep 30 & echo held")
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("run waited %v for a child that holds its output, want about its limit and a second", took)
+	}
+}
+
+// Telling the agents about the machine sets nothing up: the text of a session's start (Context) asks the system nothing, so it leaves
+// the shared slice alone, and the ceiling is set up by the first command (MemoryPrefix).
+func TestTheMachineContextSetsUpNoCeiling(t *testing.T) {
+	asked := stubLimit(t, []string{"wrap", "--"}, nil)
+	b := Fixed(Settings{}, t.TempDir(), 8, 32<<30, nil)
+	_ = b.Context(Facts{OS: "linux", Arch: "amd64", Threads: 8, Memory: 32 << 30, DiskFree: -1})
+	if asked[0] != 0 {
+		t.Fatal("the machine context set up the ceiling")
+	}
+	b.MemoryPrefix()
+	if asked[0] == 0 {
+		t.Error("the first command did not set up the ceiling")
 	}
 }
