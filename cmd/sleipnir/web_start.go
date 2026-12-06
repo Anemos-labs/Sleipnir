@@ -262,6 +262,7 @@ func (t *webTab) startGen(spec startSpec) error {
 func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 	t.noteTrust(s, spec.trusted)
 	name := strings.TrimSpace(spec.name)
+	fromTab := false
 	if name != "" {
 		_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name })
 	} else if m, err := session.LoadMeta(s.Dir); err == nil && m.Name != "" && s.Resumed() {
@@ -273,6 +274,7 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 		t.mu.Lock()
 		name = t.name
 		t.mu.Unlock()
+		fromTab = true
 		if name != "" && validName(name) == nil {
 			_ = session.UpdateMeta(s.Dir, func(m *session.Meta) {
 				if m.Name == "" {
@@ -281,8 +283,10 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 			})
 		}
 	}
+	// A name read from the tab is not written back: a rename that landed while the session was starting owns the tab's name
+	// now, and writing the older one back would undo it.
 	t.mu.Lock()
-	if name != "" && validName(name) == nil {
+	if !fromTab && name != "" && validName(name) == nil {
 		t.name = name
 	}
 	t.mu.Unlock()

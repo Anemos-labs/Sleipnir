@@ -347,7 +347,7 @@
         p.addEventListener('click', e => {
           const it = e.target.closest('[data-eff]'); if (!it) return;
           const lv = it.dataset.eff; off(true);
-          if (lv === cur) return;
+          if (lv === (SL.sessions.active.meta.effort || 'default')) return;
           const res = SL.act.setEffort(lv);
           if (res && res.ok === false) { if (res.why) ui.toast(res.why, 'warm'); return; }
           if (res && res.done) res.done.then(x => { if (x && x.ok) { const d = x.data || {}; ui.toast('effort: ' + (d.requested || lv) + (d.applied && d.applied !== (d.requested || lv) ? ' · this model: ' + d.applied : '')); } });
