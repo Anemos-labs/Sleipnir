@@ -240,6 +240,7 @@ type chatModel struct {
 	last    blockKind
 	stream  answerStream
 	said    map[string]*strings.Builder // what each child agent has said of the message in progress (chat_feed.go)
+	thought map[string]*strings.Builder // the reasoning of each agent since its last words or tool call (chat_feed.go)
 	tools   map[string]*toolRun
 	toolSeq []string
 	calls   int // the tool calls every agent has started, as the sink told them: a turn's record counts its own
@@ -282,7 +283,7 @@ func newChatModel(ctx context.Context, c ChatConfig) *chatModel {
 		c.AnswerAfter = 0
 	}
 	m := &chatModel{c: c, ctx: ctx, scr: c.Screen, k: newChatLook(c.Look), st: state.New(), mem: NewMemory(),
-		tools: map[string]*toolRun{}, said: map[string]*strings.Builder{}, runDone: make(chan runEnd, 1), asideDone: make(chan asideEnd, 8)}
+		tools: map[string]*toolRun{}, said: map[string]*strings.Builder{}, thought: map[string]*strings.Builder{}, runDone: make(chan runEnd, 1), asideDone: make(chan asideEnd, 8)}
 	m.cols, m.rows = c.Screen.Size()
 	m.now = m.clock()
 	m.snap = m.st.SnapshotAt(m.now)

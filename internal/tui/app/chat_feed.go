@@ -16,13 +16,17 @@ func (m *chatModel) isMain(agent string) bool { return m.c.MainAgent == "" || ag
 
 func (m *chatModel) msg(x chatMsg) {
 	switch x.kind {
+	case mThink:
+		m.thinks(x.agent, x.text)
 	case mText:
+		m.thoughtEnds(x.agent)
 		if m.isMain(x.agent) {
 			m.stream.md.Append(x.text)
 		} else {
 			m.childSays(x.agent, x.text)
 		}
 	case mReset:
+		delete(m.thought, x.agent) // the attempt that failed leaves no reasoning either
 		if m.isMain(x.agent) {
 			m.stream.md.Reset() // what was final stays in the scrollback; the attempt that failed leaves no more
 			m.stream.printed = 0
@@ -30,12 +34,14 @@ func (m *chatModel) msg(x chatMsg) {
 			delete(m.said, x.agent)
 		}
 	case mResponse:
+		m.thoughtEnds(x.agent)
 		if m.isMain(x.agent) {
 			m.endStream()
 		} else {
 			m.childSaid(x.agent)
 		}
 	case mToolStart:
+		m.thoughtEnds(x.agent)
 		m.toolStart(x)
 	case mToolEnd:
 		m.toolEnd(x)
@@ -129,6 +135,37 @@ func (m *chatModel) notice(x chatMsg) {
 	}
 	m.syncStream()
 	m.block(bkNote, m.k.noticeLines(x.agent, x.level, x.text, m.cols, m.isMain(x.agent) || x.agent == ""))
+}
+
+// ---- the model's reasoning ----
+
+// thinks keeps a piece of an agent's reasoning, up to maxSaid: it is not printed as it comes (it is often noise), but as one faint
+// line when the agent goes on to its words or a tool call, with the whole of it for ctrl+o.
+func (m *chatModel) thinks(agent, text string) {
+	b := m.thought[agent]
+	if b == nil {
+		b = &strings.Builder{}
+		m.thought[agent] = b
+	}
+	if b.Len() < maxSaid {
+		b.WriteString(text[:min(len(text), maxSaid-b.Len())])
+	}
+}
+
+// thoughtEnds prints the agent's reasoning so far as one faint line, its words for ctrl+o; nothing when it did not reason.
+func (m *chatModel) thoughtEnds(agent string) {
+	b := m.thought[agent]
+	delete(m.thought, agent)
+	if b == nil || strings.TrimSpace(b.String()) == "" {
+		return
+	}
+	line, exp := m.k.thoughtLine(agent, b.String(), m.cols, !m.isMain(agent))
+	m.expand = append(m.expand, exp)
+	if len(m.expand) > 16 {
+		m.expand = m.expand[1:]
+	}
+	m.syncStream()
+	m.block(bkChild, []cell.Line{line})
 }
 
 // ---- what a child agent says ----

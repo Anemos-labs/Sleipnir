@@ -227,7 +227,8 @@
         push(m, chOf(ev.id), { k: 'compact', ag: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback, t: ev.t }, ev);
         break;
       }
-      case 'stream': {   /* a child's prose (its card's transcript), or a file being written by any agent (code) */
+      case 'stream': {   /* a child's prose (its card's transcript), a file being written by any agent (code), or any agent's reasoning (think) */
+        if (ev.think) { push(m, chOf(ev.id), { k: 'stream', think: true, ag: ev.id, text: ev.text, done: !ev.mid, t: ev.t }, ev); break; }   /* not the child's prose: its stream record stays */
         m.streams[ev.id] = { t0: ev.t, text: ev.text, rate: ev.rate, code: !!ev.code, mid: ev.mid, file: ev.file, done: !ev.mid };
         push(m, chOf(ev.id), { k: 'stream', ag: ev.id, text: ev.text, rate: ev.rate, code: !!ev.code, file: typeof ev.file === 'string' ? ev.file : '', t: ev.t }, ev);
         break;

@@ -29,7 +29,7 @@ func TestTheSinkForwardsInOrderWhatItIsGiven(t *testing.T) {
 	call := toolCall("c1", "bash", map[string]any{"command": "ls"})
 	res := &tools.Result{Text: "a\nb", Meta: map[string]any{"lines": 2}}
 	s.Text("main", "hello")
-	s.Thinking("main", "never shown")
+	s.Thinking("main", "a thought")
 	s.ToolStart("be-2", call)
 	s.ToolEnd("be-2", call, res, 1500*time.Millisecond)
 	s.Reset("main")
@@ -38,6 +38,9 @@ func TestTheSinkForwardsInOrderWhatItIsGiven(t *testing.T) {
 	m := recv(t, l)
 	if m.kind != mText || m.agent != "main" || m.text != "hello" {
 		t.Errorf("text: %+v", m)
+	}
+	if m = recv(t, l); m.kind != mThink || m.agent != "main" || m.text != "a thought" {
+		t.Errorf("reasoning: %+v", m)
 	}
 	if m = recv(t, l); m.kind != mToolStart || m.agent != "be-2" || m.call.ToolName != "bash" {
 		t.Errorf("a call begins: %+v", m)
@@ -56,7 +59,7 @@ func TestTheSinkForwardsInOrderWhatItIsGiven(t *testing.T) {
 	}
 	select {
 	case m := <-l.msgs:
-		t.Errorf("the model's reasoning is not forwarded: %+v", m)
+		t.Errorf("more than was given: %+v", m)
 	default:
 	}
 }

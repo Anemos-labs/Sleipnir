@@ -161,7 +161,8 @@ right that opens when it is wanted.
   the saving the cache made, with the Budget and Cache pages a step away), the session menu (`⋯`: rename, pin, stop the run, start
   it again, close) and the side panel's button.
 - **The conversation** shows what the person writes (on the right), what the main agent says (Markdown, typed as it streams; a
-  finished message and each of its code blocks have a `Copy` button, the message's copying it as it was written), the
+  finished message and each of its code blocks have a `Copy` button, the message's copying it as it was written; a model's reasoning
+  is one faint folded line, `Thinking… 40 words` while it streams and `Thought` after, that opens to the reasoning), the
   steps of its work and its child agents as cards. Steps that follow one another between two messages (tool calls, the files it
   writes, the lines about its children's ends and merges) are one collapsed line that says how many there are and which tools ran
   (`› 6 steps  Read 3 · Edit 2 · Bash`), and which children the lines are about (`21 updates of 12 child agents: search-1, audit-1,

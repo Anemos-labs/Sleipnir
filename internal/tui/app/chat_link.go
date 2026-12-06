@@ -21,6 +21,7 @@ type msgKind uint8
 
 const (
 	mText         msgKind = iota // a piece of an agent's words
+	mThink                       // a piece of the model's reasoning
 	mReset                       // the response in progress is being retried
 	mToolStart                   // a tool call begins
 	mToolEnd                     // it ends
@@ -144,8 +145,12 @@ func (s *ChatSink) send(m chatMsg) { s.l.send(context.Background(), m) }
 // Text forwards a piece of an agent's words.
 func (s *ChatSink) Text(a, d string) { s.send(chatMsg{kind: mText, agent: a, text: d}) }
 
-// Thinking drops the model's reasoning: the status line says that the agent is thinking, and the words are the model's own.
-func (s *ChatSink) Thinking(string, string) {}
+// Thinking forwards a piece of the model's reasoning: the scrollback gets one faint line for it, the words a ctrl+o away.
+func (s *ChatSink) Thinking(a, d string) {
+	if d != "" {
+		s.send(chatMsg{kind: mThink, agent: a, text: d})
+	}
+}
 
 // ToolStart forwards the beginning of a tool call.
 func (s *ChatSink) ToolStart(a string, call core.Block) {

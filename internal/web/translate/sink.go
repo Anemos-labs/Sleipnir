@@ -30,6 +30,7 @@ const (
 	opResponse
 	opNotice
 	opReset
+	opThink
 )
 
 // sinkItem is one queued sink call, reduced to what the translation needs.
@@ -100,10 +101,10 @@ func (q *sinkQueue) push(it sinkItem) {
 		q.mu.Unlock()
 		return
 	}
-	if it.op == opText {
+	if it.op == opText || it.op == opThink {
 		if n := len(q.items); n > 0 {
 			last := &q.items[n-1]
-			if last.op == opText && last.agent == it.agent && len(last.text) < capEvent {
+			if last.op == it.op && last.agent == it.agent && len(last.text) < capEvent {
 				last.text += it.text
 				q.bytes += len(it.text)
 				q.trim()
@@ -210,8 +211,13 @@ func (s *sink) Text(agentID, delta string) {
 	s.t.sq.push(sinkItem{op: opText, agent: s.who(agentID), at: s.t.now(), text: delta})
 }
 
-// Thinking ignores reasoning deltas: the vocabulary has no event for them.
-func (s *sink) Thinking(string, string) {}
+// Thinking queues a delta of the model's reasoning, which the page shows folded (a stream with Think set).
+func (s *sink) Thinking(agentID, delta string) {
+	if delta == "" {
+		return
+	}
+	s.t.sq.push(sinkItem{op: opThink, agent: s.who(agentID), at: s.t.now(), text: delta})
+}
 
 // ToolStart queues the start of a tool call with its summary, its row's argument and, for a write, the content shown as code.
 func (s *sink) ToolStart(agentID string, call core.Block) {

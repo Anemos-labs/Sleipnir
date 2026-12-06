@@ -237,7 +237,7 @@ A person's message that started a turn is a `say` with `who: "you"` and `point`,
 names the child, continued by `more` with its `mid`: a page shows it in the child's card, as the child's own transcript. A tool call
 of any agent is a `tool` row whose `id` names it (the main agent's `agent` tool calls are rows named `Agent`, with the action and the
 child as `arg`; a call that returned pictures, a read image or a browser screenshot, names the first eight in `images` by their blob, served by
-`GET /api/sessions/{id}/images/{ref}`, or for a replayed or followed session by `GET /api/recorded/{sid}/images/{ref}`), and a file being written is a `stream` with `code` whatever agent writes it. A child's start, end and merge are also
+`GET /api/sessions/{id}/images/{ref}`, or for a replayed or followed session by `GET /api/recorded/{sid}/images/{ref}`), a file being written is a `stream` with `code` whatever agent writes it, and a model's reasoning (of any agent, the main one included) is a `stream` with `think`, ended by `more` with `end` when the agent's words or next tool call begin; the session's log does not keep it, so a replay has none. A child's start, end and merge are also
 `sys` rows of the main agent's channel (below).
 
 Kinds and fields that the server adds to the base vocabulary are in `internal/web/translate/events.go`: the kind `tally`, and extra

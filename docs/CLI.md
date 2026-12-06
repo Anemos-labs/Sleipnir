@@ -408,7 +408,8 @@ UTF-8 and ASCII otherwise.
 (`[pasted text #1 +50 lines]`) that is sent whole. Up, Down and `ctrl+r` recall the history, which is kept in `history.jsonl` in the
 state directory. `/` opens the palette of commands, `@` completes a path, `shift+tab` steps through the permission modes (never into
 `bypass`), `ctrl+t` writes the stats page into the scrollback (the same as `/stats`), `ctrl+g` the agents page (the tree of child agents with each one's work, model, state and cost, on a screen of its own, over the prompt; `/agents` writes the tree into the scrollback), and `ctrl+o` writes the whole of the newest output
-that was shown collapsed (a tool's long output is its first and last lines).
+that was shown collapsed (a tool's long output is its first and last lines; a model's reasoning is one faint line, `… thought, 120
+words (ctrl+o to read)`, printed when the agent goes on to its words or a tool call).
 
 **Approvals.** A tool that needs approval puts a box in the live region: the command, or the change as a diff, and why it asks.
 `1` is yes, `2` is yes and do not ask again for this exact request for the rest of the session (a test or build command such as `go test ./a`: the command, not the arguments; an edit inside the project: edits inside it; the box says which), offered only when the rule it adds would let the same request through, `3` is yes and allow the builds and tests of most projects for the session, when the question is about one of them, and no is `4` when `3` is offered and `3` otherwise (the numbers do not shift when `2` is absent): no and tell Sleipnir what

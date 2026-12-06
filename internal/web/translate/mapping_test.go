@@ -372,3 +372,42 @@ func TestFrameClasses(t *testing.T) {
 		t.Fatalf("ckpt frames: %+v", ckpts)
 	}
 }
+
+// A model's reasoning is a stream that names its agent with think set (the main agent's too), ended when its answer or its next tool
+// call begins; the answer is the conversation's say as before.
+func TestReasoningIsAThinkStreamEndedByTheAnswer(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "The user wants a list. ")
+	s.Thinking("main", "I will read the file first.")
+	s.Text("main", "Here it is.")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, says, mores := ofKind(evs, "stream"), ofKind(evs, "say"), ofKind(evs, "more")
+	if len(streams) != 1 || streams[0]["id"] != "main" || streams[0]["think"] != true {
+		t.Fatalf("streams: %v", streams)
+	}
+	ended, whole := false, streams[0]["text"].(string)
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			whole += m["text"].(string)
+			ended = ended || m["end"] == true
+		}
+	}
+	if whole != "The user wants a list. I will read the file first." {
+		t.Errorf("the reasoning: %q", whole)
+	}
+	if !ended || len(says) != 1 {
+		t.Fatalf("the reasoning did not end before the answer: mores %v, says %v", mores, says)
+	}
+	answer := says[0]["text"].(string)
+	for _, m := range mores {
+		if m["mid"] == says[0]["mid"] {
+			answer += m["text"].(string)
+		}
+	}
+	if answer != "Here it is." || says[0]["seq"].(float64) < streams[0]["seq"].(float64) {
+		t.Errorf("the answer: %q (seq %v after the reasoning's %v)", answer, says[0]["seq"], streams[0]["seq"])
+	}
+}

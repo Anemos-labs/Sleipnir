@@ -21,6 +21,7 @@ type message struct {
 	opened    bool
 	stream    bool // sent as stream events: a child agent's prose, or a code stream of any agent
 	code      bool
+	think     bool // the model's reasoning: a stream with Think set, for any agent
 	pending   strings.Builder
 	waitSince float64 // when the oldest pending text arrived
 	lastFlush float64
@@ -94,6 +95,14 @@ func (t *Translator) flushMsg(m *message, ts float64, force bool) {
 // openMsg sends a message's first event: say for the main agent, stream for a child agent.
 func (t *Translator) openMsg(m *message, txt string, ts float64) {
 	m.opened = true
+	if m.think {
+		e := &wire.Stream{ID: m.uid, Text: txt, Think: true}
+		t.put(e, ts, 0, func(seq uint64) {
+			m.mid = "m" + strconv.FormatUint(seq, 10)
+			e.Mid = m.mid
+		})
+		return
+	}
 	if !m.stream {
 		e := &wire.Say{Who: mainID, Text: txt, Stream: true, Rate: 240}
 		t.put(e, ts, 0, func(seq uint64) {
@@ -131,8 +140,38 @@ func (t *Translator) closeMsg(m *message, ts float64, reset bool) {
 	t.put(&wire.More{Mid: m.mid, End: true, Reset: reset}, ts, 0, nil)
 }
 
+// thinkDelta adds a delta of the model's reasoning to the agent's open reasoning stream, opening one if needed.
+func (t *Translator) thinkDelta(uid, delta string, ts float64) {
+	m := t.d.thinks[uid]
+	if m == nil {
+		m = &message{uid: uid, stream: true, think: true, lastFlush: ts}
+		t.d.thinks[uid] = m
+	}
+	if m.capped {
+		return
+	}
+	if m.pending.Len() == 0 {
+		m.waitSince = ts
+	}
+	m.pending.WriteString(delta)
+	if !m.opened {
+		t.flushMsg(m, ts, false)
+	}
+}
+
+// endThink ends the agent's open reasoning: its answer or its next tool call has begun, or its response ended.
+func (t *Translator) endThink(uid string, ts float64) {
+	if m := t.d.thinks[uid]; m != nil {
+		delete(t.d.thinks, uid)
+		t.closeMsg(m, ts, false)
+	}
+}
+
 // endAll ends every open message.
 func (t *Translator) endAll(ts float64) {
+	for _, uid := range sortedKeys(t.d.thinks) {
+		t.endThink(uid, ts)
+	}
 	for _, uid := range sortedKeys(t.d.msgs) {
 		t.endMsg(uid, ts, false)
 	}
@@ -147,6 +186,11 @@ func (t *Translator) endAll(ts float64) {
 func (t *Translator) flushMessages(ts float64) {
 	for _, uid := range sortedKeys(t.d.msgs) {
 		if m := t.d.msgs[uid]; m.pending.Len() > 0 && ts-m.lastFlush >= moreGap {
+			t.flushMsg(m, ts, false)
+		}
+	}
+	for _, uid := range sortedKeys(t.d.thinks) {
+		if m := t.d.thinks[uid]; m.pending.Len() > 0 && ts-m.lastFlush >= moreGap {
 			t.flushMsg(m, ts, false)
 		}
 	}
@@ -210,10 +254,15 @@ func (t *Translator) applySink(it *sinkItem) {
 	t.publishRoster()
 	switch it.op {
 	case opText:
+		t.endThink(uid, ts)
 		t.textDelta(uid, it.text, ts)
+	case opThink:
+		t.thinkDelta(uid, it.text, ts)
 	case opResponse:
+		t.endThink(uid, ts)
 		t.endMsg(uid, ts, false)
 	case opReset:
+		t.endThink(uid, ts)
 		t.endMsg(uid, ts, true)
 	case opNotice:
 		t.notice(uid, it.level, it.text, ts, true)
@@ -227,6 +276,7 @@ func (t *Translator) applySink(it *sinkItem) {
 
 // toolStart ends the agent's prose, shows the agent at the tool at once, and opens the code stream of a write.
 func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
+	t.endThink(uid, ts)
 	t.endMsg(uid, ts, false)
 	if it.tid != "" {
 		if len(t.d.runs) >= maxPend {

@@ -267,3 +267,22 @@ func TestChatAChildsWordsAreAFewLinesUnderItsID(t *testing.T) {
 	r.ctrl('o')
 	r.shows("auth-1 said (whole output)")
 }
+
+// A model's reasoning is not printed as it comes: when the agent goes on to its words or a tool call, one faint line says that it
+// thought and how much, and ctrl+o brings the reasoning back.
+func TestChatReasoningIsOneLineAndCtrlOReadsIt(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 80, rows: 30, mainAgent: "main"})
+	r.sink.Thinking("main", "The person wants the list sorted. ")
+	if strings.Contains(r.visible(), "sorted") {
+		t.Fatal("reasoning is printed as it comes")
+	}
+	r.sink.Thinking("main", "I will read the file first.")
+	r.sink.Text("main", "Here is the sorted list.")
+	r.sink.Response("main", nil, 0)
+	s := r.shows("thought, 12 words (ctrl+o to read)", "Here is the sorted list.")
+	if strings.Contains(s, "I will read the file first") {
+		t.Errorf("the reasoning is in the scrollback:\n%s", s)
+	}
+	r.ctrl('o')
+	r.shows("main thought", "I will read the file first.")
+}
