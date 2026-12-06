@@ -1,6 +1,7 @@
 package env
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,10 +86,13 @@ func TestFirstToArriveHasOneWinnerWhenMkdirIsNotALock(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(bin, "mkdir"), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// The directory is the script's argument, not part of its text, so no path can change how the script parses.
+	script := `s="$1"; touch "$s/started.$$"; while [ "$(ls "$s" | grep -c '^started')" -lt 2 ]; do sleep 0.01; done; ` +
+		`if ` + firstToArrive(`$s/first`) + `; then echo won; fi`
 	for round := range 20 {
 		state := t.TempDir()
-		script := fmt.Sprintf(`s=%[1]s; touch "$s/started.$$"; while [ "$(ls "$s" | grep -c '^started')" -lt 2 ]; do sleep 0.01; done; `+
-			`if %[2]s; then echo won; fi`, state, firstToArrive(`$s/first`))
+		// A hang guard: a shell whose peer never starts would wait at the barrier for good. The first failure ends the other.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		outs := make([][]byte, 2)
 		errs := make([]error, 2)
 		var wg sync.WaitGroup
@@ -96,17 +100,21 @@ func TestFirstToArriveHasOneWinnerWhenMkdirIsNotALock(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				cmd := exec.Command("/bin/sh", "-c", script)
+				cmd := exec.CommandContext(ctx, "/bin/sh", "-c", script, "sh", state)
 				cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 				outs[i], errs[i] = cmd.Output()
+				if errs[i] != nil {
+					cancel()
+				}
 			}()
 		}
 		wg.Wait()
+		cancel()
+		if errs[0] != nil || errs[1] != nil { // both: a shell the failure of its peer ended reports only that it was killed
+			t.Fatalf("round %d: shell 0: %v; shell 1: %v", round, errs[0], errs[1])
+		}
 		won := 0
 		for i := range outs {
-			if errs[i] != nil {
-				t.Fatalf("round %d, shell %d: %v", round, i, errs[i])
-			}
 			if strings.TrimSpace(string(outs[i])) == "won" {
 				won++
 			}
