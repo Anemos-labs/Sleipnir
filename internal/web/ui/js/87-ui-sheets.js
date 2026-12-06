@@ -308,7 +308,7 @@
     if (!st.agents || !Array.isArray(st.agents.models)) st.agents = { maxConcurrent: '', maxDepth: '', models: [] };
     const models = () => { const l = D.models.map(m => m.ref); if (st.model && l.indexOf(st.model) < 0) l.unshift(st.model); return l; };
     /** the lesson memory's search: keywords only, or an embeddings model of a provider with a key (the embedder role's model) */
-    const embedderOpts = () => { const cur = (st.roleModels || {}).embedder || '', l = (D.embedders || []).slice(); if (cur && l.indexOf(cur) < 0) l.unshift(cur); return '<option value=""' + (cur ? '' : ' selected') + '>keywords only</option>' + l.map(r => '<option value="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join(''); };
+    const embedderOpts = () => U.modelOptions((D.embedders || []).slice(), (st.roleModels || {}).embedder || '', { blank: 'keywords only' });
     /** under the model list when it is empty: no provider has a key yet (the server lists only the models a key can use), and where to add one */
     const noModelHint = () => models().length ? '' : 'No model to choose: no provider has a key yet. <button class="lnk" type="button" data-ns-providers>Add one in Settings › Connections</button>';
     /* the list shows its first model when none is chosen: that model is the one that starts (the catalogue may come after the seed) */
@@ -336,7 +336,7 @@
       (st.error ? '<p class="nserr err" role="alert">' + esc(st.error) + '</p>' : '') + (st.resume ? '<p class="stubnote mono" style="margin:0 0 8px">resume ' + esc(st.resume) + '</p>' : '') +
       '<div class="g2 ns"><div>' + field('what it is', '<div class="seg" role="group" aria-label="What the session is">' + SESSION_KINDS.map(k => '<button type="button" data-seg="kind" data-v="' + k[0] + '" aria-pressed="' + (st.kind === k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div><div class="nsd warm" id="nsKindOff" role="status" hidden></div>', '', help('kind', 'what it is')) + '<h3 class="lab nsh">Project</h3>' + field('name', inp('nsName', st.name, 'placeholder="shop-2" aria-label="Session name"'), '', help('name', 'the name')) +
       field('folder (--cwd)', folder.html(st.cwd), '', help('folder', 'the folder')) + '<div class="nsgit" id="nsGitRow" hidden><label class="chk"><input type="checkbox" id="nsGit" data-k="gitInit"' + (st.gitInit ? ' checked' : '') + '> git init</label>' + help('git', 'git init') + '</div>' +
-      field('model (--model)', '<select id="nsModel" aria-label="Model">' + models().map(r => '<option' + (r === st.model ? ' selected' : '') + '>' + esc(r) + '</option>').join('') + '</select><div class="nsd" id="nsModelHint" role="status">' + noModelHint() + '</div>', '', help('model', 'the model')) +
+      field('model (--model)', '<select id="nsModel" aria-label="Model">' + U.modelOptions(models(), st.model) + '</select><div class="nsd" id="nsModelHint" role="status">' + noModelHint() + '</div>', '', help('model', 'the model')) +
       '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + '</section>' +
       '<div id="nsKindBox"></div><div id="nsChatGoal">' + field('first goal (optional)', '<textarea id="nsGoal" rows="3" placeholder="e.g. add pagination to the orders endpoint, with tests" aria-label="Goal">' + esc(st.goalText) + '</textarea>', '', help('goal', 'the first goal')) +
       (researchOn() ? field('research first (--research)', seg('research', ['off', 'quick', 'standard', 'deep'], st.research) + '<small class="hint" id="nsResWhy" role="status"></small>', '', help('research', 'research first')) : '') + '</div>' +
@@ -428,7 +428,7 @@
         sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
         sc.on('models-changed', () => {
           adopt();
-          $('#nsModel', b).innerHTML = models().map(r => '<option' + (r === st.model ? ' selected' : '') + '>' + esc(r) + '</option>').join('');
+          $('#nsModel', b).innerHTML = U.modelOptions(models(), st.model);
           $('#nsModelHint', b).innerHTML = noModelHint(); $('#nsEmbedder', b).innerHTML = embedderOpts();
           paint();
         });

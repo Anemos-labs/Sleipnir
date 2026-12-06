@@ -22,12 +22,20 @@ import (
 // says which model to use (no --model, no configuration, no SLEIPNIR_MODEL), the person is asked, from what the provider itself lists
 // right now, and the answer is kept as models.default in their own configuration, so they are asked once.
 
+// providerOf is a listed model's provider: its catalogue's, else the reference's first part.
+func providerOf(r modelRow) string {
+	if r.Model.Provider != "" {
+		return r.Model.Provider
+	}
+	return catalog.ProviderOf(r.Ref)
+}
+
 // pickRows is how many matches the prompt shows at a time.
 const pickRows = 12
 
 // pickModel asks which of rows to use. Words narrow the list (all must appear in the reference), a number chooses one of the rows shown,
-// q gives up. Favorites come first, then the model the provider suggests (suggested, "" for none), then references in alphabetical
-// order. It returns the reference chosen.
+// q gives up. Heimdallm's models come first and each provider's stand together (catalog.MenuLess); within a provider favorites first,
+// then the model the provider suggests (suggested, "" for none), then references in alphabetical order. It returns the reference chosen.
 func pickModel(in *bufio.Reader, out io.Writer, rows []modelRow, fav map[string]bool, suggested string) (string, error) {
 	f := modelFilter{}
 	var chat []modelRow
@@ -37,13 +45,11 @@ func pickModel(in *bufio.Reader, out io.Writer, rows []modelRow, fav map[string]
 		}
 	}
 	sort.SliceStable(chat, func(i, j int) bool {
-		if fi, fj := fav[chat[i].Ref], fav[chat[j].Ref]; fi != fj {
-			return fi
+		a, b := chat[i], chat[j]
+		if pa, pb := providerOf(a), providerOf(b); pa == pb && (a.Ref == suggested) != (b.Ref == suggested) && fav[a.Ref] == fav[b.Ref] {
+			return a.Ref == suggested
 		}
-		if si, sj := chat[i].Ref == suggested, chat[j].Ref == suggested; si != sj {
-			return si
-		}
-		return chat[i].Ref < chat[j].Ref
+		return catalog.MenuLess(a.Model.Provider, a.Ref, fav[a.Ref], b.Model.Provider, b.Ref, fav[b.Ref])
 	})
 	if len(chat) == 0 {
 		return "", errors.New("the provider lists no chat models")

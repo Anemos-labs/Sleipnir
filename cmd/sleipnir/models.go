@@ -205,8 +205,9 @@ func priceOut(r modelRow) string {
 	return fmt.Sprintf("$%.3g/M out", p.OutputPerM)
 }
 
-// modelMenu is what `/model ` completes from: the chat models of every provider with a key, favorites first, then by reference. /fav stars
-// and unstars one, in the user's own configuration and in the menu.
+// modelMenu is what `/model ` completes from: the chat models of every provider with a key, Heimdallm's first and each provider's
+// together (catalog.MenuLess), favorites first within a provider, then by reference. /fav stars and unstars one, in the user's own
+// configuration and in the menu.
 type modelMenu struct {
 	home string
 	mu   sync.Mutex
@@ -237,10 +238,7 @@ func modelChoices(ctx context.Context, home string) *modelMenu {
 func (m *modelMenu) rebuild() {
 	rows := slices.Clone(m.rows)
 	sort.SliceStable(rows, func(i, j int) bool {
-		if fi, fj := m.fav[rows[i].Ref], m.fav[rows[j].Ref]; fi != fj {
-			return fi
-		}
-		return rows[i].Ref < rows[j].Ref
+		return catalog.MenuLess(rows[i].Model.Provider, rows[i].Ref, m.fav[rows[i].Ref], rows[j].Model.Provider, rows[j].Ref, m.fav[rows[j].Ref])
 	})
 	var out []input.Choice
 	for _, r := range rows {

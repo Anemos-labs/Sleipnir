@@ -312,6 +312,10 @@ plugin is off is left out (docs/PLUGINS.md).
 | Schedule | goals that run on a cron schedule: add, edit, run now, pause and resume, each job's log, and the daemon |
 | Cache | how much of each prompt was read from the cache, by layer, request and agent, the folds and the misses |
 
+Every list that chooses a model (New session, a service role, Defaults, a scheduled job) groups the models by provider, Heimdallm's
+first and the others in alphabetical order, and names each model without its provider; a starred model leads its provider's group.
+The terminal's `/model` menu and first-run picker list them in the same order, by their whole reference.
+
 ![Plugins, dark theme](media/web/plugins.png)
 
 `New session` starts a session with every chat flag, seeded from the flags `sleipnir web` was started with. Its folder is a path

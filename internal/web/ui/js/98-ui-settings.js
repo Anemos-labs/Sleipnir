@@ -232,9 +232,7 @@
 
     /** the options of a model select: every model of the catalogue, with cur first when the catalogue does not have it; blank names the
      *  first option ('' value) when there is one (a service role that runs on the session's model) */
-    const modelOpts = (cur, blank, refs, none) => { const l = refs || D.models.map(mm => mm.ref);
-      return (blank ? '<option value=""' + (cur ? '' : ' selected') + '>' + esc(blank) + '</option>' : '') + (cur && l.indexOf(cur) < 0 ? '<option selected>' + esc(cur) + '</option>' : '') +
-        (!l.length && none ? '<option disabled>' + esc(none) + '</option>' : '') + l.map(r => '<option' + (r === cur ? ' selected' : '') + '>' + esc(r) + '</option>').join(''); };
+    const modelOpts = (cur, blank, refs, none) => U.modelOptions(refs || D.models.map(mm => mm.ref), cur, { blank: blank || null, none });
     /** the models a service role can run on: the embedder an embedding model, the reranker a reranking model, the vision role a model
      *  that takes images; every other role a chat model of the catalogue. null is the catalogue's chat models. */
     const ROLE_KIND = { embedder: ['embedders', 'no embedding model: no provider with a key offers one'], reranker: ['rerankers', 'no reranking model: no provider with a key offers one'], vision: ['vision', 'no model that takes images: no provider with a key offers one'] };
