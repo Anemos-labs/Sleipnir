@@ -1139,6 +1139,13 @@ func TestTheFirstCommandSetsUpTheMemoryCeilingNotTheStart(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the hard memory ceiling is Linux's (a systemd user slice): elsewhere no command sets one up")
 	}
+	// the ceiling is on whatever the environment says, and the host must be large enough to give the agents one
+	t.Setenv("SLEIPNIR_RESOURCES_MEMORY_LIMIT", "on")
+	cfg := config.Defaults()
+	cfg.Resources.MemoryLimit = "on"
+	if _, _, ok := machine.New(session.MachineSettings(cfg.Resources), t.TempDir()).PlannedMemoryLimits(); !ok {
+		t.Skip("this machine is too small for a memory ceiling of the agents' own")
+	}
 	var setUps atomic.Int32
 	defer machine.StubLimitSetUp(func(int64) ([]string, int64, error) {
 		setUps.Add(1)
@@ -1152,6 +1159,7 @@ func TestTheFirstCommandSetsUpTheMemoryCeilingNotTheStart(t *testing.T) {
 		return mock.Reply{Text: "done"}
 	})
 	o := opts(t, repo, client, model)
+	o.Config = cfg
 	o.Mode = perm.ModeBypass
 	s, err := session.New(context.Background(), o)
 	if err != nil {

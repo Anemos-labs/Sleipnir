@@ -180,8 +180,10 @@ func (b *Budget) MemoryKilledNote() string {
 		return ""
 	}
 	// the slice is shared: another process may have lowered its ceiling since this one set up, and the note says the one in force
-	if now, ok := limitCurrent(); b.lim.system && ok && now < ceiling {
-		ceiling, per = now, min(per, now)
+	if b.lim.system {
+		if now, ok := limitCurrent(); ok && now < ceiling {
+			ceiling, per = now, min(per, now)
+		}
 	}
 	return fmt.Sprintf("[killed: if it ran out of memory, one command may hold %s and the agents' commands together %s on this machine; run less at once, or a build with fewer workers]", gib(per), gib(ceiling))
 }

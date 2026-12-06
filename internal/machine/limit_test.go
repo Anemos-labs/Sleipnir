@@ -137,3 +137,27 @@ func TestALowerCeilingAnotherProcessSetIsKept(t *testing.T) {
 		t.Errorf("after another process lowered the ceiling: %q", n)
 	}
 }
+
+// The note of a killed command asks the system for the shared slice's ceiling only when the system holds it: a ceiling the caller
+// gave (SetMemoryLimit) never reaches the person's systemd.
+func TestTheKilledNoteAsksTheSystemOnlyForItsOwnCeiling(t *testing.T) {
+	stubLimit(t, []string{"wrap", "--"}, nil)
+	var asked int
+	limitCurrent = func() (int64, bool) { asked++; return 0, false }
+
+	given := Fixed(Settings{}, t.TempDir(), 8, 64<<30, nil)
+	given.SetMemoryLimit([]string{"wrap", "--"}, 8<<30, 4<<30)
+	if given.MemoryKilledNote() == "" {
+		t.Fatal("no note under a given ceiling")
+	}
+	if asked != 0 {
+		t.Errorf("a caller's ceiling asked the system %d times, want 0", asked)
+	}
+
+	system := Fixed(Settings{}, t.TempDir(), 8, 64<<30, nil)
+	system.MemoryPrefix()
+	system.MemoryKilledNote()
+	if asked != 1 {
+		t.Errorf("the system's ceiling asked the system %d times, want 1", asked)
+	}
+}
