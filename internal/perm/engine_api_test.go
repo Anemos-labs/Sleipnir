@@ -405,3 +405,31 @@ func TestHugeCommandsAreBounded(t *testing.T) {
 		t.Errorf("huge inputs took %v", el)
 	}
 }
+
+// A request the tool marked high risk with a reason (the command reviewer's) is put to the person with that reason, in bypass mode
+// too; an explicit allow rule of the person's still lets it through, and yolo asks nothing.
+func TestAHighRiskRequestIsAskedWithItsReason(t *testing.T) {
+	f := newFixture(t)
+	for _, mode := range []Mode{ModeBypass, ModeDefault} {
+		e := f.engine(t, Config{})
+		e.SetMode(mode)
+		r := f.request(bash("echo hi"))
+		r.Risk, r.RiskWhy = RiskHigh, "the command reviewer finds it likely to do more than intended (91%): BUILD_DIR is unset"
+		c := e.Classify(r)
+		if c.Verdict != Ask && !c.Bypass && !c.NoOneToAsk || !strings.Contains(c.Why, "BUILD_DIR is unset") {
+			t.Errorf("%s: %+v", mode, c)
+		}
+	}
+	e := f.engine(t, Config{Allow: []string{"Bash(echo hi)"}})
+	e.SetMode(ModeBypass)
+	r := f.request(bash("echo hi"))
+	r.Risk, r.RiskWhy = RiskHigh, "flagged"
+	if c := e.Classify(r); c.Verdict != Allow {
+		t.Errorf("an explicit allow rule: %+v", c)
+	}
+	y := f.engine(t, Config{})
+	y.SetMode(ModeYolo)
+	if c := y.Classify(r); c.Verdict != Allow {
+		t.Errorf("yolo: %+v", c)
+	}
+}

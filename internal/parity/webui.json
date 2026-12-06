@@ -2077,6 +2077,27 @@
      ]
     },
     {
+     "id": "id:rvModel",
+     "scope": "config",
+     "keys": [
+      "permissions.review.model"
+     ]
+    },
+    {
+     "id": "id:rvReason",
+     "scope": "config",
+     "keys": [
+      "permissions.review.reasoning"
+     ]
+    },
+    {
+     "id": "id:rvThr",
+     "scope": "config",
+     "keys": [
+      "permissions.review.threshold"
+     ]
+    },
+    {
      "id": "id:tryArg",
      "scope": "view"
     },
@@ -2112,6 +2133,13 @@
       "permissions.allow",
       "permissions.ask",
       "permissions.deny"
+     ]
+    },
+    {
+     "id": "seg:rvlevel",
+     "scope": "config",
+     "keys": [
+      "permissions.review.level"
      ]
     },
     {

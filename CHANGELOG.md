@@ -7,6 +7,11 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The command reviewer (`permissions.review`, off by default, user file only): a small model reads each shell command the rules let
+  through (at level `risky` or `all`) with the task and the agent's last turns, and puts the likely harmful ones to the person,
+  in bypass mode too. Its model, its reasoning (off by default: about two seconds per command) and its threshold are settings;
+  Settings › Permissions & trust edits them. A model's reasoning is shown folded on demand in both interfaces. No prompt bytes
+  change.
 - Frontier help: with `agents.frontier.enabled` (user file only) or `--frontier`, the agents may ask an external frontier agent
   (Claude Code, Codex) one question at a time with the `agent` tool's new `ask` action; off by default, and refused while off.
   By default the frontier agent sees the question alone. A spawn that names no model now starts on the allowed model the

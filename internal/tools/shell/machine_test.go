@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/machine"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
@@ -179,5 +180,40 @@ func TestAScrubbedCommandStillRunsUnderTheCeiling(t *testing.T) {
 	res, _ := h.tryCall(context.Background(), h.env("a"), "bash", map[string]any{"command": "echo \"run:${XDG_RUNTIME_DIR:-none}:$PREPARED\""})
 	if !strings.Contains(res.Text, "run:none:1") {
 		t.Fatalf("the scrubbed command: %q", res.Text)
+	}
+}
+
+// recordPerm is a permission requester that keeps the requests it was asked about and allows each.
+type recordPerm struct{ got []perm.Request }
+
+func (r *recordPerm) Check(_ context.Context, q perm.Request) perm.Decision {
+	r.got = append(r.got, q)
+	return perm.Decision{Allow: true}
+}
+
+// The command reviewer is asked before the permission check: a command it flags goes to the engine marked high risk with its
+// reason, so that the engine puts it to the person; one it lets be is checked as it always was.
+func TestTheCommandReviewerMarksWhatItFlags(t *testing.T) {
+	var asked []string
+	h := newHarness(t, Options{Review: func(_ context.Context, agent, command string) (bool, string) {
+		asked = append(asked, agent+": "+command)
+		if strings.Contains(command, "rm") {
+			return true, "the reviewer finds BUILD_DIR unset"
+		}
+		return false, ""
+	}})
+	rp := &recordPerm{}
+	env := h.env("a")
+	env.Perm = rp
+	h.call(context.Background(), env, "bash", map[string]any{"command": `rm -rf "$BUILD_DIR"/x`})
+	h.call(context.Background(), env, "bash", map[string]any{"command": "echo hi"})
+	if len(asked) != 2 || asked[0] != `a: rm -rf "$BUILD_DIR"/x` {
+		t.Fatalf("the reviewer was asked %q", asked)
+	}
+	if len(rp.got) != 2 || rp.got[0].Risk != perm.RiskHigh || rp.got[0].RiskWhy != "the reviewer finds BUILD_DIR unset" {
+		t.Errorf("a flagged command: %+v", rp.got)
+	}
+	if rp.got[1].Risk == perm.RiskHigh || rp.got[1].RiskWhy != "" {
+		t.Errorf("a command the reviewer lets be: %+v", rp.got[1])
 	}
 }

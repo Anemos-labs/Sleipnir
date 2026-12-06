@@ -142,8 +142,15 @@ func (t *bashTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 	if !sh.posix && (!plainWords(command) || !samePosixMeaning(command)) {
 		risk = perm.RiskHigh
 	}
+	riskWhy := ""
+	if m.opts.Review != nil && len(m.opts.Wrap) == 0 {
+		if flag, why := m.opts.Review(ctx, env.Agent, command); flag {
+			risk, riskWhy = perm.RiskHigh, why
+		}
+	}
 	dec := env.Perm.Check(ctx, perm.Request{
 		Risk:    risk,
+		RiskWhy: riskWhy,
 		Agent:   env.Agent,
 		Role:    env.Role,
 		Tool:    "bash",

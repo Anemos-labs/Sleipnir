@@ -763,3 +763,24 @@ type FrontierSaved struct {
 	OK   bool         `json:"ok"`
 	View FrontierView `json:"view"`
 }
+
+// CommandReview is the command reviewer (config permissions.review): its level (off, risky or all), its model (provider/model; ""
+// the judge role's, else the session's), whether it reasons (slower) and its threshold (0: 0.5).
+type CommandReview struct {
+	Level     string  `json:"level"`
+	Model     string  `json:"model,omitempty"`
+	Reasoning bool    `json:"reasoning,omitempty"`
+	Threshold float64 `json:"threshold,omitempty"`
+}
+
+// ReviewView is the answer of GET /api/review: what the user's configuration saves and the file.
+type ReviewView struct {
+	Saved CommandReview `json:"saved"`
+	File  string        `json:"file"`
+}
+
+// ReviewSaved is the answer of POST /api/review (body: CommandReview): the view as a new session now reads it.
+type ReviewSaved struct {
+	OK   bool       `json:"ok"`
+	View ReviewView `json:"view"`
+}

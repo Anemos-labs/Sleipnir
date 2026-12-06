@@ -83,7 +83,8 @@ func TestUserOnlyPathsAreDocumented(t *testing.T) {
 	want := []string{"providers.*.allow_hosts", "providers.*.allow_insecure_http",
 		"resources.cpus", "resources.heavy_slots", "resources.memory_reserve_mb", "resources.memory_limit", "resources.priority", "resources.unlimited",
 		"storage.clean", "storage.worktree_idle", "memory.semantic",
-		"agents.frontier", "agents.frontier.enabled", "agents.frontier.agents", "agents.frontier.access", "agents.frontier.max_calls", "agents.frontier.guidance"}
+		"agents.frontier", "agents.frontier.enabled", "agents.frontier.agents", "agents.frontier.access", "agents.frontier.max_calls", "agents.frontier.guidance",
+		"permissions.review", "permissions.review.level", "permissions.review.model", "permissions.review.reasoning", "permissions.review.threshold"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("UserOnlyPaths = %v, want %v", got, want)
 	}

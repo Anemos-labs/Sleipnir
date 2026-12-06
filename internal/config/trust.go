@@ -89,6 +89,11 @@ var userOnlyPaths = [][]string{
 	{"agents", "frontier", "access"},
 	{"agents", "frontier", "max_calls"},
 	{"agents", "frontier", "guidance"},
+	{"permissions", "review"},
+	{"permissions", "review", "level"},
+	{"permissions", "review", "model"},
+	{"permissions", "review", "reasoning"},
+	{"permissions", "review", "threshold"},
 }
 
 // userOnlySections are the sections made only of user-only settings: a project file cannot replace one as a whole either.
