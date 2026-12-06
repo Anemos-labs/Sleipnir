@@ -210,6 +210,8 @@
   /** The number of lines of a message of the person's that the conversation folds (a pasted log, a script): 0 for one short enough
    *  to show whole. */
   const longLines = t => { const n = String(t == null ? '' : t).split('\n').length; return n > 12 ? n : 0; };
+  /** Markup with the typing caret at the end of its last block (before the closing tags it ends with), not on a line of its own. */
+  const withCaret = h => { const c = '<span class="caret" aria-hidden="true">▍</span>', m = /(?:<\/[a-z0-9]+>\s*)+$/i.exec(h); return m ? h.slice(0, m.index) + c + h.slice(m.index) : h + c; };
   /** Words of a model's reasoning, as its folded row counts them. */
   const words = t => (String(t || '').match(/\S+/g) || []).length;
   /** The folded row of a model's reasoning: one faint line (Thinking… while it streams, Thought after, with its word count) that opens
@@ -367,7 +369,13 @@
       for (let i = L.stream.length - 1; i >= 0; i--) {
         const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
         const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt), done = typedAll && !growing;
-        const shown = s + (done ? '' : '▍'); if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
+        const shown = s + (done ? '' : '▍');
+        if (t._t !== shown && !done && t.classList.contains('md')) {
+          /* prose is drawn as Markdown while it streams, so its headings, lists and code do not jump into shape at the end: again at a
+             line's end and at most every 120 ms between (each draw reads the whole text), the caret after it */
+          const line = s.endsWith('\n') && s.length !== t._mdLen;
+          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; t.innerHTML = withCaret(prose(s)); if (L.stick) L.toEdge(); }
+        } else if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
         if (done) {
           if (t.classList.contains('md')) {
             t.innerHTML = prose(full); t._t = null;
