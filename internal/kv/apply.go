@@ -1288,6 +1288,10 @@ const ReadsKey = "reads"
 // readsHead is the first line of the ledger: what it is, and where the text of what it lists is.
 const readsHead = "Read before these notes (the text is in the archive: recall tN finds it; read a file again only if it may have changed):"
 
+// ToolNameOf is the tool a call's name runs ("Read", "read_file" and "WebFetch" run read and web_fetch), so that a read made under
+// another harness's name is listed too. The agent package sets it to its own resolution of names; by default a name is its tool.
+var ToolNameOf = func(name string) string { return name }
+
 // readTools are the tools whose calls the ledger lists, by name, with the argument that names what was read.
 var readTools = map[string]string{"read": "path", "web_fetch": "url"}
 
@@ -1299,14 +1303,17 @@ type aRead struct {
 	lines int
 }
 
+// digestForm matches a name that ends as readsTarget's digest form does: such a name takes the digest form itself, so that it is never
+// taken for another target's.
+var digestForm = regexp.MustCompile(` #[0-9a-f]{8}$`)
+
 // readsTarget is how the ledger names what was read: the target defused for a notes line (one line, its whitespace collapsed). A target
-// the line cannot show as it is (one longer than 160 runes, cut; one whose whitespace the line changed, "a  b.txt") ends in a short
-// digest of the whole target, so that two targets stay two entries.
+// the line cannot show as it is (one longer than 160 runes, cut; one whose whitespace the line changed, "a  b.txt" or " a.txt"; one
+// that ends as a digest does) ends in a short digest of the whole target, so that two targets stay two entries.
 func readsTarget(what string) string {
-	what = strings.TrimSpace(what)
 	norm := strings.Join(strings.Fields(what), " ")
 	full := EscapeLine(norm, 0)
-	if utf8.RuneCountInString(full) <= 160 && norm == what {
+	if utf8.RuneCountInString(full) <= 160 && norm == what && !digestForm.MatchString(norm) {
 		return full
 	}
 	sum := sha256.Sum256([]byte(what))
@@ -1332,7 +1339,7 @@ func readsOf(turns []core.Turn, old []Unit) []aRead {
 	for _, u := range old {
 		for _, tr := range turns[u.Start:u.End] {
 			for _, b := range tr.Blocks {
-				arg, ok := readTools[b.ToolName]
+				arg, ok := readTools[ToolNameOf(b.ToolName)]
 				if b.Kind != core.BlockToolUse || !ok {
 					continue
 				}

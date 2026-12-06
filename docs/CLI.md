@@ -468,7 +468,7 @@ Usage of chat:
   -cwd string
         working directory
   -frontier
-        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
         what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int
@@ -627,7 +627,7 @@ flags:
   -cwd string
         working directory of the sessions started in the page (default: the current directory when it is in a git project, else the workspace of the state directory, a git repository made on first use)
   -frontier
-        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
         what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int
@@ -735,7 +735,7 @@ flags:
   -effort string
         reasoning effort of the requests: default | none | minimal | low | medium | high | xhigh | max; each model uses its closest supported level, as /effort does (unset: the provider's own default, or what a resumed session had)
   -frontier
-        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+        frontier help on for this session, whatever config agents.frontier.enabled says (a project's files cannot turn it on): the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
         what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int

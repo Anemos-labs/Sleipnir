@@ -17,13 +17,13 @@ import (
 func (m *chatModel) event(e events.Event) {
 	m.st.Apply(e)
 	m.snapOK = false
-	if e.Type == events.TypeAgentState && len(m.thought) > 0 {
+	if e.Type == events.TypeAgentState {
 		var p struct {
 			ID    string `json:"id"`
 			State string `json:"state"`
 		}
 		if json.Unmarshal(e.Data, &p) == nil && p.ID != "" && !m.isMain(p.ID) && p.State != "" && p.State != "queued" && p.State != "running" {
-			m.drainMsgs() // what the child said before its turn ended (its reasoning) first
+			m.drainQueued() // every message sent before the child's turn ended (its reasoning among them) first
 			m.thoughtEnds(p.ID)
 		}
 	}

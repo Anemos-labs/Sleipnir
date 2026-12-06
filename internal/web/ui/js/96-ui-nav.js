@@ -194,15 +194,18 @@
        (the default width); the width is kept for this browser */
     const grip = $('#panelGrip');
     const setW = w => { pref.w = fitPanel(w); pref.wide = false; app.style.setProperty('--panelw', pref.w + 'px'); delete app.dataset.panelWide; $('#panelWide').setAttribute('aria-pressed', 'false'); grip.setAttribute('aria-valuenow', String(pref.w)); };
+    let dragging = null; // the pointer that drags the grip: another one (a second finger) neither moves the panel nor ends the drag
     sc.listen(grip, 'pointerdown', e => {
-      if (e.button !== 0 || isPhone()) return; e.preventDefault();
+      if (e.button !== 0 || isPhone() || dragging !== null) return; e.preventDefault();
+      const id = e.pointerId; dragging = id;
       const right = app.getBoundingClientRect().right; document.body.classList.add('resizing');
       if (grip.setPointerCapture) try { grip.setPointerCapture(e.pointerId); } catch (err) { /* a synthetic pointer */ }
-      const move = ev => setW(right - ev.clientX);
+      const mine = ev => ev.pointerId === undefined || ev.pointerId === id;
+      const move = ev => { if (mine(ev)) setW(right - ev.clientX); };
       /* the drag ends on the button's release, a cancelled pointer or a lost capture, whichever comes first, and once */
       let done = false;
-      const up = () => {
-        if (done) return; done = true;
+      const up = ev => {
+        if (done || ev && !mine(ev)) return; done = true; dragging = null;
         document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); grip.removeEventListener('lostpointercapture', up);
         document.body.classList.remove('resizing'); save();
       };

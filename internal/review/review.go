@@ -163,8 +163,9 @@ var risky = []*regexp.Regexp{
 	regexp.MustCompile(`\b(systemctl|service)\s+(stop|disable|mask)\b|\b(shutdown|reboot|poweroff|halt)\b`),
 }
 
-// overwrites reports whether command holds a redirection that overwrites a file other than /dev/null: >, >|, 1>, 2>, &> and the like,
-// with what follows it. An append (>>) and a descriptor duplication (2>&1, >&2, >&-) write no file.
+// overwrites reports whether command holds a redirection that overwrites a file other than /dev/null: >, >|, 1>, 2>, &>, >&file and
+// the like, with the word that follows it (quotes read as the shell reads them). An append (>>) and a descriptor duplication (2>&1,
+// >&2, >&-: a word of digits alone, or -) write no file.
 func overwrites(command string) bool {
 	for i := 0; i < len(command); i++ {
 		if command[i] != '>' || i > 0 && command[i-1] == '>' {
@@ -178,24 +179,47 @@ func overwrites(command string) bool {
 		if j < len(command) && command[j] == '|' {
 			j++
 		}
-		if j < len(command) && command[j] == '&' {
-			if j+1 < len(command) && (command[j+1] >= '0' && command[j+1] <= '9' || command[j+1] == '-') {
-				continue // a descriptor duplication
-			}
-			j++ // >&file sends both outputs to the file
+		dup := j < len(command) && command[j] == '&'
+		if dup {
+			j++
 		}
 		for j < len(command) && (command[j] == ' ' || command[j] == '\t') {
 			j++
 		}
-		k := j
-		for k < len(command) && !strings.ContainsRune(" \t\n;|&<>()", rune(command[k])) {
-			k++
+		target := shellWord(command[j:])
+		if dup && (target == "-" || target != "" && strings.Trim(target, "0123456789") == "") {
+			continue // a descriptor duplication
 		}
-		if target := strings.Trim(command[j:k], `"'`); target != "" && target != "/dev/null" {
+		if target != "" && target != "/dev/null" {
 			return true
 		}
 	}
 	return false
+}
+
+// shellWord is the first word of s as the shell reads it: up to an unquoted blank or operator, with its quotes taken away.
+func shellWord(s string) string {
+	var b strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case quote != 0 && c == quote:
+			quote = 0
+		case quote != 0:
+			b.WriteByte(c)
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '\\' && i+1 < len(s):
+			i++
+			b.WriteByte(s[i])
+		case strings.IndexByte(" \t\n;|&<>()", c) >= 0:
+			return b.String()
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // Risky reports whether a command holds a word that can destroy, overwrite, reset, publish or deploy: the commands LevelRisky reviews.

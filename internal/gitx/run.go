@@ -90,7 +90,13 @@ func WithClock(now func() time.Time) Option { return func(s *settings) { s.now =
 // WithLockWait sets how long commands retry on lock contention.
 func WithLockWait(d time.Duration) Option { return func(s *settings) { s.lockWait = d } }
 
+// newSettings applies opts over the defaults and checks the git binary they name (its version, once per binary).
 func newSettings(opts []Option) (settings, error) {
+	return newSettingsContext(context.Background(), opts)
+}
+
+// newSettingsContext is newSettings bounded by ctx (the version probe of a git binary not probed before).
+func newSettingsContext(ctx context.Context, opts []Option) (settings, error) {
 	s := settings{timeout: DefaultTimeout, maxOut: DefaultMaxOutput, now: time.Now, lockWait: DefaultLockWait}
 	for _, o := range opts {
 		o(&s)
@@ -129,7 +135,7 @@ func newSettings(opts []Option) (settings, error) {
 		}
 		s.git = p
 	}
-	if err := checkVersion(s.git); err != nil {
+	if err := checkVersionContext(ctx, s.git); err != nil {
 		return s, err
 	}
 	return s, nil

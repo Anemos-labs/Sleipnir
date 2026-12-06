@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -298,7 +299,7 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 				answer.WriteString(u.Content.Text)
 			}
 		},
-		Permission: func(_ context.Context, r acp.RequestPermissionRequest) string { return askPermission(r, read) },
+		Permission: func(_ context.Context, r acp.RequestPermissionRequest) string { return askPermission(r, read, dir) },
 		BeforeWrite: func(string) error {
 			return errors.New("a frontier agent that is asked a question changes nothing")
 		},
@@ -319,24 +320,33 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if read {
 		pre = askPreamble + askReadFiles
 	}
-	if _, err := c.Prompt(ctx, sid, pre+question); err != nil {
-		if got() == "" {
-			return "", fmt.Errorf("%s gave no answer: %w%s", rule.Ref, err, stderrTail(p))
-		}
+	_, perr := c.Prompt(ctx, sid, pre+question)
+	if perr != nil && strings.TrimSpace(got()) == "" {
+		return "", fmt.Errorf("%s gave no answer: %w%s", rule.Ref, perr, stderrTail(p))
 	}
-	text := strings.TrimSpace(got())
+	return answerText(got(), perr, rule.Ref)
+}
+
+// answerText is the answer kept for the asking agent: at most maxAnswer characters, cut between characters, and marked as unfinished
+// when the conversation failed after part of it arrived (perr: the frontier agent stopped, or ran out of time).
+func answerText(got string, perr error, ref string) (string, error) {
+	text := strings.TrimSpace(got)
 	if text == "" {
-		return "", fmt.Errorf("%s gave no answer", rule.Ref)
+		return "", fmt.Errorf("%s gave no answer", ref)
 	}
 	if r := []rune(text); len(r) > maxAnswer {
-		text = string(r[:maxAnswer]) + "\n[the answer was longer and is cut here]" // cut between characters, never inside one
+		text = string(r[:maxAnswer]) + "\n[the answer was longer and is cut here]"
+	}
+	if perr != nil {
+		text += "\n[the answer is unfinished: " + oneLine(perr.Error(), 200) + "]"
 	}
 	return text, nil
 }
 
-// askPermission answers a frontier agent's tool request: with read access a read or a search is allowed once, everything else (an
-// edit, a command, a fetch, any tool with no read access) is refused.
-func askPermission(r acp.RequestPermissionRequest, read bool) string {
+// askPermission answers a frontier agent's tool request: with read access a read or a search of dir is allowed once, and refused when a
+// path it names (its locations, or a path argument of its input) is outside dir; everything else (an edit, a command, a fetch, any
+// tool with no read access) is refused. A read or search that names no path works in the agent's working directory, dir.
+func askPermission(r acp.RequestPermissionRequest, read bool, dir string) string {
 	pick := func(kinds ...string) string {
 		for _, k := range kinds {
 			for _, o := range r.Options {
@@ -347,7 +357,7 @@ func askPermission(r acp.RequestPermissionRequest, read bool) string {
 		}
 		return ""
 	}
-	if read && (r.ToolCall.Kind == "read" || r.ToolCall.Kind == "search") {
+	if read && (r.ToolCall.Kind == "read" || r.ToolCall.Kind == "search") && withinDir(dir, toolPaths(r.ToolCall)) {
 		return pick(acp.AllowOnce)
 	}
 	return pick(acp.RejectOnce, acp.RejectAlways)
@@ -377,4 +387,65 @@ func (t *Tree) RestoreAsked(frontiers []string) {
 		}
 		t.askedBy[ref]++
 	}
+}
+
+// pathArgs are the input arguments of a tool call that name a file or folder.
+var pathArgs = []string{"path", "paths", "file_path", "filePath", "file", "files", "abs_path", "absolute_path", "directory", "dir", "cwd", "target", "uri"}
+
+// toolPaths are the paths a tool call names: its locations and the path arguments of its input (a string or a list of strings).
+func toolPaths(tc acp.ToolCallRef) []string {
+	var out []string
+	for _, l := range tc.Locations {
+		out = append(out, l.Path)
+	}
+	var in map[string]any
+	if json.Unmarshal(tc.RawInput, &in) != nil {
+		return out
+	}
+	for _, k := range pathArgs {
+		switch v := in[k].(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, x := range v {
+				if s, ok := x.(string); ok {
+					out = append(out, s)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// withinDir reports whether every path lies inside dir (a relative path is taken from dir; links are followed where they exist).
+func withinDir(dir string, paths []string) bool {
+	if dir == "" {
+		return false
+	}
+	root := realOrClean(dir)
+	for _, p := range paths {
+		p = strings.TrimPrefix(strings.TrimSpace(p), "file://")
+		if p == "" {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		if rel, err := filepath.Rel(root, realOrClean(p)); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+	}
+	return true
+}
+
+// realOrClean is p with its links followed, or cleaned where it does not exist (the nearest existing folder above it resolved).
+func realOrClean(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	if parent := filepath.Dir(p); parent != p {
+		return filepath.Join(realOrClean(parent), filepath.Base(p))
+	}
+	return p
 }

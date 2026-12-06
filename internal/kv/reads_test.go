@@ -108,6 +108,17 @@ func TestReadsLedgerTargetsAreUnambiguous(t *testing.T) {
 	if a, b := readsTarget(long+"a.md"), readsTarget(long+"b.md"); a == b || utf8.RuneCountInString(a) > 170 {
 		t.Errorf("long targets %q and %q", a, b)
 	}
+	// a name with outer spaces, and a name that looks like another's digest form, are targets of their own
+	ws := readsTarget("a  b.txt")
+	for _, pair := range [][2]string{{" a.txt", "a.txt"}, {"a.txt ", "a.txt"}, {ws, "a  b.txt"}} {
+		if readsTarget(pair[0]) == readsTarget(pair[1]) {
+			t.Errorf("%q and %q share the target %q", pair[0], pair[1], readsTarget(pair[0]))
+		}
+	}
+	lit := mergeReads("", []aRead{{what: readsTarget("a  b.txt"), turn: 2}, {what: readsTarget(ws), turn: 3}, {what: readsTarget("a  b.txt"), turn: 4}}, est, 3000)
+	if strings.Count(lit, "\n- t") != 2 || strings.Contains(lit, "- t2 ·") {
+		t.Errorf("a literal digest-like name and the target it looks like:\n%s", lit)
+	}
 	// two names that differ only in their whitespace are two reads; a plain name is shown as it is
 	sp := mergeReads("", []aRead{{what: readsTarget("a b.txt"), turn: 2}, {what: readsTarget("a  b.txt"), turn: 3}}, est, 3000)
 	if !strings.Contains(sp, "- t2 · ? lines · a b.txt\n") || !strings.Contains(sp, "- t3 · ? lines · a b.txt #") {

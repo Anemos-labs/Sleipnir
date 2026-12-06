@@ -17,6 +17,9 @@
   'use strict';
   const U = SL.u, { $, $$, esc, fmtK, fmtUsd, fmtN, agCol } = U, D = SL.D, G = SL.G, X = D.extra, calc = SL.calc, ui = SL.ui = SL.ui || {}, TK = SL.toolkit = SL.toolkit || {};
   const net = TK.net, arr = x => Array.isArray(x) ? x : [];
+  /** The saves of the cards that write the user's file, one queue per card (queuedSave): they belong to the page, so that a save outlives
+   *  the view that made it and a view opened again queues behind it. */
+  const saveQueues = {};
   /** The pages: [id, title, group, what it is for (one sentence), the parts it draws (the pages of an earlier version, which name the
    *  data it loads), the few words the list of pages shows under its title]. */
   const PAGES = [
@@ -586,14 +589,14 @@
     sc.listen(page, 'input', e => { if (e.target.id === 'rvThr') { const o = $('#rvThrV', page); if (o) o.textContent = Math.round(Number(e.target.value) * 100) + '%'; } });   /* the slider says its value while it moves */
     /** One card's saves go one at a time: a change made while a save is on its way waits (merged with any made after it) and is sent over
      *  the settings that save leaves, so that a later save never sends an earlier change's old value back. send returns a promise. */
-    /* the queues outlive this view: a change queued while a save is in flight is still sent after the person leaves Settings; only the
-       repaint waits for a live view */
-    const saveQueues = {};
+    /* the queues are the page's (saveQueues), not this view's: a change queued while a save is in flight is still sent after the person
+       leaves Settings, and one made in Settings opened again waits for it; each save is sent by the newest view's send, which repaints
+       only a live view */
     function queuedSave(key, change, send) {
-      const q = saveQueues[key] || (saveQueues[key] = { busy: false, next: null });
-      q.next = Object.assign(q.next || {}, change);
+      const q = saveQueues[key] || (saveQueues[key] = { busy: false, next: null, send: null });
+      q.next = Object.assign(q.next || {}, change); q.send = send;
       if (q.busy) return;
-      const run = () => { const c = q.next; q.next = null; q.busy = !!c; if (c) Promise.resolve(send(c)).then(run, run); };
+      const run = () => { const c = q.next; q.next = null; q.busy = !!c; if (c) Promise.resolve(q.send(c)).then(run, run); };
       run();
     }
     /** keep the command reviewer in the user's file: the saved settings with change over them (POST /api/review writes every key) */

@@ -326,16 +326,39 @@ func defaultWorkspace(ctx context.Context, dir string) (ours bool, err error) {
 			return false, ctx.Err()
 		}
 	}
+	// files that were in the folder before Sleipnir made its repository there came from someone else: the first commit then says so,
+	// and the workspace is not taken for Sleipnir's own (madeHere) on this start or any later one
+	msg, fresh := firstCommit, onlyGit(dir)
+	if !fresh {
+		msg = workspaceFoundFiles
+	}
 	if repo == nil { // not a repository, or a folder inside another one (a state directory in a repository)
 		repo, err = gitx.Init(ctx, dir, false)
 	}
 	if err == nil {
-		_, err = repo.CommitEmpty(ctx, firstCommit, gitx.DefaultAuthor)
+		_, err = repo.CommitEmpty(ctx, msg, gitx.DefaultAuthor)
 	}
 	if err != nil {
 		return false, fmt.Errorf("a git repository could not be made in %s: %w", dir, err)
 	}
-	return true, nil
+	return fresh, nil
+}
+
+// workspaceFoundFiles is the first commit of a default workspace whose folder held files before its repository was made.
+const workspaceFoundFiles = "Start of the workspace, in a folder that held files already"
+
+// onlyGit reports whether dir holds nothing but, at most, a .git folder.
+func onlyGit(dir string) bool {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, e := range ents {
+		if e.Name() != ".git" {
+			return false
+		}
+	}
+	return true
 }
 
 // emptyTree is git's tree of no files.

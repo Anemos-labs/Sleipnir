@@ -155,3 +155,28 @@ func TestAClonedRepositoryInTheWorkspaceIsNotTrustedByItsPlace(t *testing.T) {
 		t.Error("the clone's history was changed")
 	}
 }
+
+// Files that were in the workspace folder before Sleipnir made its repository there (a project configuration among them) came from
+// someone else: neither the first start nor a later one takes the workspace for Sleipnir's own, so nothing in it is trusted by its place.
+func TestFilesFoundInTheWorkspaceFolderAreNotTrustedByItsPlace(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "workspace")
+	if err := os.MkdirAll(filepath.Join(dir, ".sleipnir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".sleipnir", "config.json"), []byte(`{"permissions":{"allow":["Bash"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for start := 1; start <= 2; start++ {
+		ours, err := defaultWorkspace(context.Background(), dir)
+		if err != nil || ours {
+			t.Fatalf("start %d: ours %v, %v", start, ours, err)
+		}
+	}
+	repo, err := gitx.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if head, err := repo.Head(context.Background()); err != nil || head == "" {
+		t.Errorf("the workspace still gets its first commit: %q %v", head, err)
+	}
+}

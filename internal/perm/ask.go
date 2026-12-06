@@ -231,6 +231,15 @@ func (e *Engine) resolveAsk(ctx context.Context, r Request, v verdict, again fun
 				if p.canceled {
 					continue // the first asker gave up; take over
 				}
+				if p.d.Allow {
+					// the leader's yes answers this waiter only while its own policy, as it is now, still asks or allows: a deny rule, a
+					// stricter role or a switch to bypass (which refuses a question the reviewer did not raise) while it waited wins
+					if nv := again(); nv.kind == vDeny {
+						return Decision{Reason: changedWhileAsked + nv.reason}
+					} else if nv.kind == vAsk && e.Mode() == ModeBypass && !nv.reviewed {
+						return Decision{Reason: bypassRefusal(nv.reason)}
+					}
+				}
 				return p.d
 			case <-ctx.Done():
 				return canceledDecision(ctx)

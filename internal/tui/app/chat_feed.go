@@ -109,6 +109,19 @@ func (m *chatModel) drainMsgs() {
 	}
 }
 
+// drainQueued takes every message queued on the link now, and no more: what was sent before an event that is handled now (a child's
+// turn that ended) is applied before it. It is bounded by the link's capacity, so it cannot be held up by an agent that keeps sending.
+func (m *chatModel) drainQueued() {
+	for n := len(m.c.Link.msgs); n > 0 && !m.over; n-- {
+		select {
+		case x := <-m.c.Link.msgs:
+			m.msg(x)
+		default:
+			return
+		}
+	}
+}
+
 func (m *chatModel) drainEvents() {
 	for i := 0; i < 512; i++ {
 		select {

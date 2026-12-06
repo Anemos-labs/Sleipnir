@@ -459,3 +459,52 @@ func TestAHighRiskRequestIsAskedWithItsReason(t *testing.T) {
 		t.Errorf("yolo: %+v", c)
 	}
 }
+
+// A waiter that shares a question another caller leads is answered by that yes only while its own policy still asks: here a
+// worker role, stricter once the session switches to bypass, waits on the main agent's question about the same command, and the
+// switch while they wait makes the worker's request one bypass refuses.
+func TestASharedYesIsRecheckedForEachWaiter(t *testing.T) {
+	f := newFixture(t)
+	release := make(chan struct{})
+	asked := make(chan struct{}, 4)
+	e := f.engine(t, Config{Allow: []string{"Bash(*)"}, Roles: map[string]RoleProfile{"worker": {Mode: ModeDefault}},
+		Prompter: func(context.Context, Request) Decision { asked <- struct{}{}; <-release; return Decision{Allow: true} }})
+	req := func(role string) Request {
+		r := f.request(bash("make"))
+		r.Role, r.Risk, r.RiskWhy = role, RiskHigh, "flagged by the reviewer"
+		return r
+	}
+	lead := make(chan Decision, 1)
+	go func() { lead <- e.Check(context.Background(), req("")) }()
+	select { // the main agent's question is open
+	case <-asked:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the main agent's reviewed question was never asked")
+	}
+	wait := make(chan Decision, 1)
+	go func() { wait <- e.Check(context.Background(), req("worker")) }()
+	deadline := time.Now().Add(10 * time.Second)
+	for parked := false; !parked; {
+		e.pr.mu.Lock()
+		for _, p := range e.pr.inflight {
+			parked = parked || atomic.LoadInt32(&p.waiters) > 0
+		}
+		e.pr.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the worker never waited on the open question")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	e.SetMode(ModeBypass)
+	close(release)
+	for name, ch := range map[string]chan Decision{"main": lead, "worker": wait} {
+		select {
+		case d := <-ch:
+			if d.Allow != (name == "main") {
+				t.Errorf("%s: %+v (the main agent's reviewed question is answered yes; the worker's, unreviewed in bypass, is refused)", name, d)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s never got its answer", name)
+		}
+	}
+}

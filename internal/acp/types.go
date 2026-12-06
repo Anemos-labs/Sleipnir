@@ -306,6 +306,14 @@ type ToolCallRef struct {
 	Title      string          `json:"title,omitempty"`
 	Kind       string          `json:"kind,omitempty"`
 	RawInput   json.RawMessage `json:"rawInput,omitempty"`
+	// Locations are the files the tool call touches, as the agent reports them.
+	Locations []ToolCallLocation `json:"locations,omitempty"`
+}
+
+// ToolCallLocation is a file a tool call touches, with the line when the agent gives one.
+type ToolCallLocation struct {
+	Path string `json:"path"`
+	Line int    `json:"line,omitempty"`
 }
 
 // PermissionOption is one answer a permission request offers.

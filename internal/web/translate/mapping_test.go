@@ -506,3 +506,31 @@ func TestAChildsReasoningEndsWithItsTerminalState(t *testing.T) {
 		}
 	}
 }
+
+// A child's reasoning still queued when its terminal state arrives is applied first, and ends with the turn: it does not open a stream
+// that stays open after the child stopped.
+func TestAChildsQueuedReasoningEndsWithItsTerminalState(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+	h.feed(b.evs...)
+	h.tr.NewSink("c1").Thinking("c1", "the child weighs it") // queued: no drain before the state
+	b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "cancelled", "turn": 1})
+	h.feed(b.evs[1:]...)
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams := ofKind(evs, "stream")
+	if len(streams) != 1 || streams[0]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range ofKind(evs, "more") {
+		if m["mid"] == streams[0]["mid"] && m["end"] == true {
+			ended = true
+		}
+	}
+	if !ended {
+		t.Error("the queued reasoning stayed open after the child's turn ended")
+	}
+}

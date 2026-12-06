@@ -3,12 +3,14 @@ package tree
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/acp"
 	"github.com/anemos-labs/sleipnir/internal/perm"
@@ -278,5 +280,100 @@ func TestSpentQuestionsHoldAcrossAResume(t *testing.T) {
 	resumed.tree.RestoreAsked(spent)
 	if _, err := resumed.tree.Ask(ctx, "main", "", "and now?"); err == nil || !strings.Contains(err.Error(), "asked its 1 questions") {
 		t.Errorf("a resumed session asked past its limit: %v", err)
+	}
+}
+
+// An answer is kept to maxAnswer characters, cut between characters (multibyte text stays valid), and one that arrived in part before
+// the conversation failed says it is unfinished; a whole answer is kept as it is.
+func TestAnAnswerIsCutBetweenCharactersAndMarkedWhenUnfinished(t *testing.T) {
+	long := strings.Repeat("é中", maxAnswer) // twice the limit in characters
+	got, err := answerText(long, nil, "acp:fake")
+	if err != nil || !utf8.ValidString(got) || !strings.HasSuffix(got, "[the answer was longer and is cut here]") {
+		t.Fatalf("a long answer: %v, valid %v, ends %q", err, utf8.ValidString(got), got[len(got)-60:])
+	}
+	if kept := strings.TrimSuffix(got, "\n[the answer was longer and is cut here]"); utf8.RuneCountInString(kept) != maxAnswer {
+		t.Errorf("kept %d characters, want %d", utf8.RuneCountInString(kept), maxAnswer)
+	}
+	if got, _ := answerText(strings.Repeat("中", maxAnswer), nil, "acp:fake"); strings.Contains(got, "cut here") {
+		t.Error("an answer of exactly the limit was cut")
+	}
+	part, err := answerText("the first half", errors.New("connection closed"), "acp:fake")
+	if err != nil || !strings.HasPrefix(part, "the first half") || !strings.Contains(part, "[the answer is unfinished: connection closed]") {
+		t.Errorf("a partial answer: %q %v", part, err)
+	}
+	if whole, _ := answerText("all of it", nil, "acp:fake"); whole != "all of it" {
+		t.Errorf("a whole answer: %q", whole)
+	}
+	if _, err := answerText("  ", nil, "acp:fake"); err == nil {
+		t.Error("an empty answer is no answer")
+	}
+}
+
+// With read access a frontier agent's read or search is allowed only inside the asking agent's directory: a path outside it (in its
+// locations or its input, absolute, relative with .., or through a link) is refused; one that names no path works in the directory.
+func TestReadAccessKeepsTheFrontierAgentInItsDirectory(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(dir, "out")); err != nil {
+		t.Skip("no symbolic links here:", err)
+	}
+	opts := []acp.PermissionOption{{OptionID: "yes", Kind: acp.AllowOnce}, {OptionID: "no", Kind: acp.RejectOnce}}
+	req := func(kind, input string, locs ...string) acp.RequestPermissionRequest {
+		tc := acp.ToolCallRef{Kind: kind, RawInput: json.RawMessage(input)}
+		for _, l := range locs {
+			tc.Locations = append(tc.Locations, acp.ToolCallLocation{Path: l})
+		}
+		return acp.RequestPermissionRequest{ToolCall: tc, Options: opts}
+	}
+	for _, c := range []struct {
+		name string
+		r    acp.RequestPermissionRequest
+		want string
+	}{
+		{"a file of the directory", req("read", `{"file_path":"`+filepath.Join(dir, "a.go")+`"}`), "yes"},
+		{"a relative path", req("read", `{"path":"src/a.go"}`), "yes"},
+		{"a search with no path", req("search", `{"pattern":"TODO"}`), "yes"},
+		{"a key outside", req("read", `{"file_path":"/home/u/.ssh/id_ed25519"}`), "no"},
+		{"up and out", req("read", `{"path":"../../etc/passwd"}`), "no"},
+		{"through a link", req("read", `{"path":"out/secret"}`), "no"},
+		{"a location outside", req("read", `{}`, filepath.Join(outside, "x")), "no"},
+		{"a search of the home folder", req("search", `{"pattern":"key","path":"/home"}`), "no"},
+		{"an edit", req("edit", `{"path":"a.go"}`), "no"},
+	} {
+		if got := askPermission(c.r, true, dir); got != c.want {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := askPermission(req("read", `{"path":"a.go"}`), false, ""); got != "no" {
+		t.Errorf("question access refuses every read: %q", got)
+	}
+}
+
+// Through the session's own engine: the session allows questions to frontier agents and a child's role denies them, so that child's
+// question starts no frontier agent and spends nothing, while the main agent's goes on to start one.
+func TestAChildsRoleThatDeniesQuestionsStartsNoFrontierAgent(t *testing.T) {
+	starts := 0
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		eng, err := perm.NewEngine(perm.Config{Mode: perm.ModeBypass, Root: d.RootDir, Home: t.TempDir(), Allow: []string{AskTool},
+			Roles: map[string]perm.RoleProfile{"auditor": {Deny: []string{AskTool}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.Frontier = Frontier{Agents: []ModelRule{{Ref: "acp:fake", Command: "/nonexistent/frontier"}}}
+		d.Perm = eng
+		d.ExternalEnv = func() []string { starts++; return nil }
+	})
+	r.tree.mu.Lock()
+	r.tree.nodes["audit-1"] = &Node{ID: "audit-1", Definition: "auditor"}
+	r.tree.mu.Unlock()
+	if _, err := r.tree.Ask(context.Background(), "audit-1", "", "why?"); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("the auditor's question: %v", err)
+	}
+	if starts != 0 || r.tree.asked != 0 {
+		t.Fatalf("a denied question started %d agents and spent %d questions", starts, r.tree.asked)
+	}
+	_, _ = r.tree.Ask(context.Background(), "main", "", "why?") // the frontier command does not exist: it fails after it starts
+	if starts != 1 {
+		t.Errorf("the main agent's allowed question started %d agents, want 1", starts)
 	}
 }

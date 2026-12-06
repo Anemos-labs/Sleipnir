@@ -76,3 +76,23 @@ test('in a window too narrow for both, the conversation keeps its least and the 
   assert.equal(JSON.parse(L.store.get('sleipnir.web.shell')).w, 480, 'the dragged width is kept');
   assert.deepEqual(L.errors, []);
 });
+
+test('a second pointer neither moves the panel nor ends the drag of the first', async () => {
+  const L = await boot(); await L.step(1);
+  L.SL.ui.panel.show('changes'); await L.settle();
+  const app = L.$('#app'), grip = L.$('#panelGrip'), right = app.getBoundingClientRect().right;
+  const w = () => app.style.getPropertyValue('--panelw');
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: right - 420, pointerId: 1 }));
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: right - 420, pointerId: 2 })); // ignored
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 600, pointerId: 1 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 900, pointerId: 2 }));
+  assert.equal(w(), '600px', 'the second finger does not move the panel');
+  L.doc.dispatchEvent(new FakeEvent('pointerup', { bubbles: true, pointerId: 2 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 640, pointerId: 1 }));
+  assert.equal(w(), '640px', 'releasing the second finger does not end the drag of the first');
+  L.doc.dispatchEvent(new FakeEvent('pointerup', { bubbles: true, pointerId: 1 })); await L.settle();
+  assert.equal(JSON.parse(L.store.get('sleipnir.web.shell')).w, 640);
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 700, pointerId: 1 }));
+  assert.equal(w(), '640px', 'the drag is over');
+  assert.deepEqual(L.errors, []);
+});

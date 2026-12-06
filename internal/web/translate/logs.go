@@ -382,6 +382,9 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			State string `json:"state"`
 		}
 		if json.Unmarshal(e.Data, &st) == nil && st.ID != "" && !nonAgent(st.ID) && st.State != "" && st.State != "queued" && st.State != "running" {
+			if !t.d.history {
+				t.applyQueued() // the reasoning the child sent before its turn ended, still queued, first: it ends with the turn too
+			}
 			t.endThink(uiID(st.ID), ts) // a child's turn ended (done, failed, cancelled, closed): its reasoning ends with it
 		}
 		var c struct {
