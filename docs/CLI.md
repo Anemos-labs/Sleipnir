@@ -466,6 +466,14 @@ Usage of chat:
         continue this project's newest session (same as --resume latest)
   -cwd string
         working directory
+  -frontier
+        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent, in your words (empty: config agents.frontier.guidance, else when the models they have hit a wall)
   -git string
         GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -mode string
@@ -617,6 +625,14 @@ flags:
         continue this project's newest session (same as --resume latest)
   -cwd string
         working directory of the sessions started in the page (default: the current directory)
+  -frontier
+        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent, in your words (empty: config agents.frontier.guidance, else when the models they have hit a wall)
   -mode string
         default permissions of new sessions: default | accept-edits | plan | bypass | yolo
   -model string
@@ -717,6 +733,14 @@ flags:
         another program chose this run's goal and --resume (sleipnir mcp serve sets it): a resume brings back no recorded allow rules and no wider mode
   -effort string
         reasoning effort of the requests: default | none | minimal | low | medium | high | xhigh | max; each model uses its closest supported level, as /effort does (unset: the provider's own default, or what a resumed session had)
+  -frontier
+        frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
+  -frontier-access string
+        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+  -frontier-calls int
+        the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
+  -frontier-guidance string
+        when the agents should ask a frontier agent, in your words (empty: config agents.frontier.guidance, else when the models they have hit a wall)
   -git string
         GitHub access, what agents may do on a code host: local = off (nothing leaves this computer: no git push, no gh command that changes anything) | fork = fork only (push branches to your own fork; no pull requests, issues or repository changes) | github = full (push, pull requests, issues, as the permission mode allows; needed by --auto-fix and --auto-merge) (default: config permissions.git, else local)
   -json

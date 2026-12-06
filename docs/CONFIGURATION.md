@@ -98,6 +98,10 @@ Flags are applied by the commands themselves, after the merge, and always win ov
 | `--agents-depth N` | `agents.max_depth`: how deep delegation goes, the main agent being depth 0 (`0`: the configuration's, else 3) | `chat`, `run`, `web` |
 | `--agent-model MODEL=WORK[,WORK...]` | `agents.models`, as a whole: repeatable, one model children may run on and the kinds of work it may do (`plan`, `code`, `test`, `review`, `research`, `docs`, `any`; `MODEL` alone is `any`), in order of preference. An external ACP agent is `acp:ID`, started as the public ACP registry describes it; one with a command of its own is named in the configuration | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
 | `--no-agents` | `agents.off`: the `agent` tool refuses every start | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
+| `--frontier` | `agents.frontier.enabled` for the session: the agents may ask an external frontier agent one question at a time ([Agent tree](AGENT-TREE.md), Frontier help) | `chat`, `run`, `web` |
+| `--frontier-access A` | `agents.frontier.access`: `question` (the question alone) or `read` (it may read the asking agent's directory) | `chat`, `run`, `web` |
+| `--frontier-calls N` | `agents.frontier.max_calls`: the questions the session may ask (`0`: the configuration's, else 5) | `chat`, `run`, `web` |
+| `--frontier-guidance G` | `agents.frontier.guidance`: when to ask, a preset (`stuck`, `architect`, `critic`, `knowledge`) or your own words | `chat`, `run`, `web` |
 | `--review MODE` | `agents.review`: the review an agent's changed code needs before it answers: `cross-family` (the default), `any` or `off` | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
 | `--role-model role=M` | `models.roles.<role>` for one service role (repeatable): `compactor`, `judge`, `fallback`, `embedder`, `reranker` or `vision`. Any other role is refused with the list, and a role given twice is refused; the models of child agents are `--agent-model` | `chat`, `run`, `web`, `rl rollout`, `rl eval` |
 | `--compact-at N` | `cache.compact_at_percent`, for that session: 10 to 90; `0` is the same as leaving the flag out. A session restarted from the chat or the page keeps it | `chat`, `web` |
@@ -407,6 +411,7 @@ the same policy for one session.
 | `max_children` | integer | `0` (32) | yes | Children one agent has open (not closed) at once |
 | `off` | boolean | `false` | yes | Delegation is off: the `agent` tool refuses every start. `--no-agents` sets it for a session |
 | `review` | string | `cross-family` | yes | The review an agent's changed code needs before the main agent answers: `cross-family` (a review child on a model of a family that wrote none of it), `any` (a reviewer of any family) or `off`. `--review` overrides it ([Agent tree](AGENT-TREE.md), Review). A project file sets it only when trusted |
+| `frontier` | object | off | yes | Frontier help: `enabled`, `agents` (ACP registry ids; empty: the installed ones of `claude-acp` and `codex-acp`), `access` (`question`, the default, or `read`), `max_calls` (0: 5) and `guidance` (a preset, `stuck` by default, `architect`, `critic` or `knowledge`, or your own words). Only the user's own file sets it: a question leaves the machine. [Agent tree](AGENT-TREE.md) has the contract |
 
 ```jsonc
 "agents": {

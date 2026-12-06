@@ -154,6 +154,8 @@
     runs(v) { G.runs = (v.runs || []).map(r => ({ id: r.id, cmd: r.cmd, exit: r.exit, ms: r.ms, path: r.path, flags: r.flags, running: !!r.running })); },
     update(v) { X.update = v; },
     /** The delegation policy (GET /api/agents: wire.AgentsView): saved, the running session's, the defaults, the kinds of work, sources. */
+    /** Frontier help as the user's file saves it, the presets and the agents it knows (GET /api/frontier: wire.FrontierView). */
+    frontier(v) { D.frontier = { saved: v.saved || { enabled: false }, presets: Array.isArray(v.presets) ? v.presets.slice() : [], agents: Array.isArray(v.agents) ? v.agents.slice() : [], file: String(v.file || '') }; },
     /** The machine and the resources settings (GET /api/machine: wire.MachineView). */
     machine(v) { D.machine = { facts: v.facts || {}, resources: v.resources || {}, sources: v.sources && typeof v.sources === 'object' ? Object.assign({}, v.sources) : {}, share: v.share || {}, context: String(v.context || ''), file: String(v.file || '') }; },
     agents(v) { D.agents = { saved: v.saved || { models: [] }, session: v.session || null, defaults: v.defaults || {}, kinds: Array.isArray(v.kinds) ? v.kinds.slice() : [], file: String(v.file || ''), sources: v.sources && typeof v.sources === 'object' ? Object.assign({}, v.sources) : {}, ignored: Array.isArray(v.ignored) ? v.ignored.slice() : [], note: String(v.note || '') }; },
@@ -162,7 +164,7 @@
   /* ---- what each cache reads ---- */
   const ROUTES = {
     models: () => '/api/models', providers: () => '/api/providers', projects: () => '/api/projects', recorded: () => '/api/recorded', cli: () => '/api/cli',
-    schedule: () => '/api/schedule', doctor: () => '/api/doctor/endpoints', runs: () => '/api/runs', update: () => '/api/update', machine: () => '/api/machine',
+    schedule: () => '/api/schedule', doctor: () => '/api/doctor/endpoints', runs: () => '/api/runs', update: () => '/api/update', machine: () => '/api/machine', frontier: () => '/api/frontier',
     agents: () => { const t = activeId(); return '/api/agents' + (t ? '?tab=' + encodeURIComponent(t) : ''); },
     permissions: id => tabPath(id) + '/permissions', trust: id => tabPath(id) + '/trust', mcp: id => tabPath(id) + '/mcp', skills: id => tabPath(id) + '/skills', config: id => tabPath(id) + '/config',
   };
@@ -170,7 +172,7 @@
   const inflight = {}, loaded = {};
 
   /**
-   * Fill one cache from the server. name: models providers projects recorded cli schedule doctor runs update agents machine (global) or permissions
+   * Fill one cache from the server. name: models providers projects recorded cli schedule doctor runs update agents machine frontier (global) or permissions
    * trust mcp skills config (per tab: opts.tab, else the active tab) or slash (per tab). Resolves true when the cache was filled.
    * A failure leaves the previous value and is reported with an err toast only when opts.loud is set.
    */
@@ -202,7 +204,7 @@
 
   /** The caches a page reads (loaded when the page opens, then every 30 s while it is open). */
   const PAGES = {
-    models: ['models'], roles: ['models'], agents: ['agents', 'models'], budget: [], permissions: ['permissions'], trust: ['trust', 'projects'], mcp: ['mcp'],
+    models: ['models'], roles: ['models'], agents: ['agents', 'models', 'frontier'], budget: [], permissions: ['permissions'], trust: ['trust', 'projects'], mcp: ['mcp'],
     skills: ['skills'], providers: ['providers'], config: ['config'], look: [], machine: ['machine'],
     settings: ['models', 'agents', 'providers', 'permissions', 'trust', 'mcp', 'skills', 'config'],
     tools: ['cli', 'schedule', 'doctor', 'runs'], runner: ['cli', 'runs'], doctor: ['doctor', 'models'], schedule: ['schedule', 'projects', 'models'], sessions: ['recorded'],

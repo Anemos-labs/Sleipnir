@@ -7,6 +7,12 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- Frontier help: with `agents.frontier.enabled` (user file only) or `--frontier`, the agents may ask an external frontier agent
+  (Claude Code, Codex) one question at a time with the `agent` tool's new `ask` action; off by default, and refused while off.
+  By default the frontier agent sees the question alone. A spawn that names no model now starts on the allowed model the
+  fewest agents run on rather than the first. Prompt cache: a one-time change of the stable layers (the `agent` tool's
+  description and schema grow by 229 bytes for the `ask` action); a session with frontier help on also carries its text in the shared layer
+  (docs/AGENT-TREE.md).
 - Every agent is told the machine its commands run on, in the shared layer (segment `machine`, near the layer's end): the
   system, the CPU and its hardware threads, the memory, the GPUs with their memory, the free disk of the project rounded down to
   one significant figure, and the agents' share (cores, builds at once, workers each, the memory ceiling). Prompt cache: a

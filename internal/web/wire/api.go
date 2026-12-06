@@ -342,6 +342,9 @@ type NewSessionRequest struct {
 	RoleModels     map[string]string `json:"roleModels,omitempty"`
 	// Agents is the session's delegation policy; nil takes the configuration's agents section.
 	Agents *AgentPolicy `json:"agents,omitempty"`
+	// Frontier, when set and enabled, turns frontier help on for the session (--frontier and its --frontier-* flags); nil leaves it to
+	// the configuration's agents.frontier.
+	Frontier *AgentFrontier `json:"frontier,omitempty"`
 	// CompactAt is the percentage of each model's context window at which agents' compaction starts, 10 to 90 (--compact-at);
 	// nil or 0 leaves it to the configuration (cache.compact_at_percent, else 25).
 	CompactAt *int `json:"compactAt,omitempty"`

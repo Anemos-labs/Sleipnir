@@ -78,6 +78,8 @@ type ChildSpec struct {
 // Deps is what the tree needs from the session.
 type Deps struct {
 	Policy Policy
+	// Frontier is what the agents may ask of frontier agents (the zero value: nothing; agent action ask is refused).
+	Frontier Frontier
 	// Root is the root agent's id; RootDir its working directory; RootModel the session's model.
 	Root, RootDir, RootModel string
 	// Build makes a Sleipnir child agent. sink is where its activity goes (it shows the child in the interfaces and streams
@@ -228,10 +230,40 @@ type Tree struct {
 	used    map[string]bool
 	running map[string]int
 	total   int
+	asked   int            // questions put to frontier agents (frontier.go)
+	askedBy map[string]int // per frontier agent
 	closed  bool
 	turning sync.WaitGroup // the turns that run
 	ctx     context.Context
 	stopAll context.CancelFunc
+}
+
+// leastUsed is the model a child whose spawn names none starts on: of the models allowed for work (that can see, when vision is set),
+// the one the fewest of the session's agents run on, the first in the person's order on a tie. An external agent is chosen only when
+// it is all there is. "" leaves the choice to Pick.
+func (t *Tree) leastUsed(work string, vision bool) string {
+	var cands []ModelRule
+	for _, r := range t.pol.Allowed(work) {
+		if !r.External() && !(vision && r.Blind) {
+			cands = append(cands, r)
+		}
+	}
+	if len(cands) == 0 {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	count := map[string]int{}
+	for _, n := range t.nodes {
+		count[n.Model]++
+	}
+	best := cands[0]
+	for _, r := range cands[1:] {
+		if count[r.Ref] < count[best.Ref] {
+			best = r
+		}
+	}
+	return best.Ref
 }
 
 // New makes the tree. ctx bounds every child's life.
@@ -356,6 +388,9 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 			note = "It is of a family that wrote the code, so its review does not count as the one required; " + best + " would."
 		}
 		t.mu.Unlock()
+	}
+	if model == "" || noPreference[strings.ToLower(model)] {
+		model = t.leastUsed(work, r.Vision) // spread the children over the allowed models rather than start each on the first
 	}
 	pick := t.pol.Pick
 	if r.Vision {

@@ -287,8 +287,11 @@ type Session struct {
 	Perm     *perm.Engine
 	Ckpt     *checkpoint.Store
 	Shared   *kv.Layer
-	Recon    *Recon
-	Memory   []memory.Source
+	// frontier is the session's frontier help, resolved once (frontierHelp).
+	frontierOnce sync.Once
+	frontier     tree.Frontier
+	Recon        *Recon
+	Memory       []memory.Source
 
 	Agent *agent.Agent
 	// Tree is the session's child agents.
@@ -931,6 +934,9 @@ func (s *Session) buildShared(ctx context.Context) error {
 	}
 	if defs := s.definitionsContext(); defs != "" && !s.agentPolicy().Off {
 		agents += "\n\n" + defs
+	}
+	if f := s.frontierHelp(ctx); f.On() && s.pluginOn(plugin.Agents) {
+		agents += "\n\n" + f.Context() // only while it is on: a session without it says nothing of it
 	}
 	segs = append(segs, kv.Segment{Key: "agents", Text: agents, Vol: kv.VolFrozen})
 	if len(segs) > 0 {

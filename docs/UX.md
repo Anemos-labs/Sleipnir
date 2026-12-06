@@ -303,7 +303,7 @@ plugin is off is left out (docs/PLUGINS.md).
 
 | Page | What it is for |
 |---|---|
-| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents, Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
+| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
 | Plugins | every plugin by category with a switch, its state, what it adds and its settings |
 | Commands | every `sleipnir` command line, with a form built from its real flags; the runner, Doctor and Schedule |
 | Memory | the agents' notes, the project's notes, the lessons, the lore and the instruction files, and how a memory search ranks what it finds (`memory.semantic`: by meaning with an embedder and a reranker, or by keyword) |

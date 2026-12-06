@@ -344,3 +344,30 @@ func TestAnEmptyWordSettingReadsAsItsDefault(t *testing.T) {
 		}
 	}
 }
+
+// Frontier help sends questions out of the machine: only the user's own file may turn it on or shape it. A project's file, trusted or
+// not, has the setting dropped; the user's file sets it.
+func TestOnlyTheUserTurnsFrontierHelpOn(t *testing.T) {
+	proj := `{"agents":{"frontier":{"enabled":true,"access":"read","max_calls":99}}}`
+	for _, trusted := range []bool{false, true} {
+		o := layerFixture(t, "", proj, proj)
+		o.UntrustedProject = !trusted
+		cfg, _, err := Load(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f := cfg.Agents.Frontier; f.Enabled || f.Access != "" || f.MaxCalls != 0 {
+			t.Errorf("trusted=%v: a project's file set frontier help: %+v", trusted, f)
+		}
+	}
+	cfg, _, err := Load(layerFixture(t, `{"agents":{"frontier":{"enabled":true,"agents":["claude-acp"],"guidance":"plan first"}}}`, "", ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := cfg.Agents.Frontier; !f.Enabled || len(f.Agents) != 1 || f.Guidance != "plan first" {
+		t.Errorf("the user's file: %+v", f)
+	}
+	if _, _, err := Load(layerFixture(t, `{"agents":{"frontier":{"access":"everything"}}}`, "", "")); err == nil {
+		t.Error("an unknown access is refused")
+	}
+}

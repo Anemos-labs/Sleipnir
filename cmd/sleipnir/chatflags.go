@@ -205,6 +205,18 @@ func argsFor(req wire.NewSessionRequest) []string {
 			a = append(a, "--allow", r)
 		}
 	}
+	if f := req.Frontier; f != nil && f.Enabled {
+		a = append(a, "--frontier")
+		if f.Access != "" {
+			a = append(a, "--frontier-access", f.Access)
+		}
+		if f.MaxCalls > 0 {
+			a = append(a, "--frontier-calls", strconv.Itoa(f.MaxCalls))
+		}
+		if g := strings.TrimSpace(f.Guidance); g != "" {
+			a = append(a, "--frontier-guidance", g)
+		}
+	}
 	if req.TrustProject {
 		a = append(a, "--trust-project")
 	}

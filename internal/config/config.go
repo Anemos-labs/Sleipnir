@@ -276,6 +276,26 @@ type Agents struct {
 	// Review is the review an agent's changed code needs before the agent answers: "cross-family" (the default: a reviewer of a
 	// model family that wrote none of it), "any" or "off".
 	Review string `json:"review,omitempty"`
+	// Frontier lets the agents ask an external frontier agent (Claude Code, Codex) one question at a time. Off by default; only the
+	// user's own file may set it, as a question leaves the machine.
+	Frontier AgentFrontier `json:"frontier,omitzero"`
+}
+
+// AgentFrontier is frontier help: whether the agents may ask, whom, what the frontier agent sees, how many questions a session may
+// ask and when to ask.
+type AgentFrontier struct {
+	// Enabled turns frontier help on for every session (a session can also turn it on with --frontier).
+	Enabled bool `json:"enabled,omitempty"`
+	// Agents are ACP registry ids ("claude-acp", "codex-acp"); empty: those of Claude Code and Codex whose program is installed.
+	Agents []string `json:"agents,omitempty"`
+	// Access is "question" (the default: the frontier agent sees the question alone, no project file) or "read" (it may read the
+	// asking agent's directory, never change it).
+	Access string `json:"access,omitempty"`
+	// MaxCalls bounds the questions of a session (0: 5).
+	MaxCalls int `json:"max_calls,omitempty"`
+	// Guidance says when the agents should ask: a preset id (stuck, architect, critic, knowledge) or the user's own words (empty:
+	// stuck, ask when the models they have hit a wall).
+	Guidance string `json:"guidance,omitempty"`
 }
 
 // AgentModel allows one model, or an external ACP agent, some kinds of work.

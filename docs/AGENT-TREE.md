@@ -47,6 +47,7 @@ The `agents` section of the configuration ([Configuration](CONFIGURATION.md)) or
 | `max_children` | 32 | Children one agent has open (not closed) at once. |
 | `off` | false | Delegation is off: the `agent` tool refuses every start. |
 | `review` | `cross-family` | The review an agent's changed code needs before the agent answers: `cross-family`, `any` or `off` (see Review). |
+| `frontier` | off | Frontier help: whether the agents may ask an external frontier agent a question (see Frontier help). |
 
 `models`, `max_concurrent`, `max_total` and `review` decide what a session spends, which programs it starts and what checks
 its work, so a project's own configuration file sets them only when the project is trusted. The session's budget (`--budget-usd`) caps the whole tree:
@@ -61,7 +62,7 @@ Every agent has the same `agent` tool. Its actions:
 
 | Action | What it does |
 |---|---|
-| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: the first allowed for the work), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
+| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: of the models allowed for the work, the one the fewest of the session's agents run on, the first in the policy's order on a tie, so that children spread over the models; an external agent only when it is all there is), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
 | `send` | Gives a finished child another turn. The child keeps its context. With `sync`, a worktree child's tree is first brought up to the parent's current files; files that conflict are left with conflict markers and named in the prompt. |
 | `wait` | Blocks until the named children (default: every child working or with an unread report) finish their turns, or with `any`, until one does, and returns their reports. A timeout ends the wait, not the children. |
 | `status` | Lists the caller's children: state, model, cost, last activity, merge outcome. |
@@ -81,6 +82,30 @@ report.
 
 Each agent's `<live>` tail lists its open children, one line each with kind of work, model and state; the line changes
 only when a state does.
+
+## Frontier help
+
+The models a session runs on are often open-weight ones, short of the frontier. With frontier help on, an agent may put one
+question at a time to an external frontier agent (Claude Code or Codex, over ACP) with the `agent` tool's `ask` action (`prompt`:
+the question; `model`: which agent, default the one asked least) and gets its answer back as the tool result. A question is a
+single answer, not a task: it never hands work over, which is where frontier agents cost most.
+
+It is off unless the person turns it on, and while off `ask` is refused: no agent can reach a frontier agent by deciding to.
+`agents.frontier` in the user's own file turns it on for every session (a project's file cannot set any of it), `--frontier`
+for one session, and New session and Settings › Agents edit the same. Its fields:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | false | Frontier help on. |
+| `agents` | the installed ones of `claude-acp` (needs `claude`) and `codex-acp` (needs `codex`) | ACP registry ids of the agents that may be asked, started as the registry says (see `models`). |
+| `access` | `question` | `question`: the frontier agent starts in an empty folder of its own, Sleipnir gives it no file access and refuses every tool it asks for; it sees the text of the question alone. `read`: it works in the asking agent's directory and may read there (a read or a search is allowed, a file is read through the client); it may change nothing and run nothing. |
+| `max_calls` | 5 | Questions the whole session may ask; past them `ask` is refused. |
+| `guidance` | `stuck` | When to ask, in every agent's shared context: a preset or the person's own words. The presets are `stuck` (only when the models hit a wall: repeated failures across models, an error not understood, fixes that do not hold), `architect` (ask for the plan of a large or risky change; the models implement it), `critic` (ask for a critique of a plan or a finished change) and `knowledge` (short questions of how a library or API behaves). |
+
+While it is on, every agent's shared context names the agents, the number of questions, what the frontier agent sees, that a
+question must carry only what it needs and never a secret, a key, personal data or a whole file, and when to ask. A question
+has at most 16,000 characters and an answer is kept to 30,000; a frontier agent that runs longer than ten minutes is stopped.
+In a session whose commands run in a sandbox, no frontier agent starts, as it would run on the host.
 
 ## Splitting, context and research
 

@@ -40,18 +40,19 @@ func (Tool) Spec() core.ToolSpec {
 			"child, which keeps its context), wait (block until children finish and read their reports), status (see your children), " +
 			"cancel, merge (merge a child's worktree into your directory now, after manual merge or a conflict), close (end a child " +
 			"and remove its worktree). Start several children with separate spawn calls in one response, then wait for them all: wait " +
-			"blocks until they report, so never poll them with sleep or ls loops. " +
+			"blocks until they report, so never poll them with sleep or ls loops. Action ask puts one question to an external frontier " +
+			"agent, only where your context says the session allows it. " +
 			"The models you may use for each kind of work are listed in your context.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{` +
-			`"action":{"type":"string","enum":["spawn","send","wait","status","cancel","merge","close"]},` +
+			`"action":{"type":"string","enum":["spawn","send","wait","status","cancel","merge","close","ask"]},` +
 			`"name":{"type":"string","description":"spawn: a short name for the child, e.g. auth-tests"},` +
 			`"work":{"type":"string","enum":["plan","code","test","review","research","docs"],"description":"spawn: the kind of work (default code); decides which models may take it and the default isolation"},` +
-			`"model":{"type":"string","description":"spawn: one of the models allowed for this work (default: the first allowed)"},` +
+			`"model":{"type":"string","description":"spawn: one of the models allowed for this work (default: the allowed model fewest agents run on); ask: the frontier agent to ask"},` +
 			`"brief":{"type":"string","description":"spawn: the child's standing role and conventions, kept for all its turns"},` +
 			`"vision":{"type":"boolean","description":"spawn: true when the work needs looking at images (screenshots, a UI, figures, a rendered page): the child runs on a model that can see"},` +
 			`"context":{"type":"string","enum":["fork","fresh"],"description":"spawn: fork (the default, except for review work) starts the child from a copy of your context, so it knows what you know; fresh starts it from its brief alone, as a reviewer should"},` +
 			`"definition":{"type":"string","description":"spawn: an agent definition listed in your context; the child gets its instructions, its model when allowed, and its permissions"},` +
-			`"prompt":{"type":"string","description":"spawn, send: what to do now"},` +
+			`"prompt":{"type":"string","description":"spawn, send: what to do now; ask: the question, with only what is needed to answer it"},` +
 			`"isolation":{"type":"string","enum":["auto","worktree","shared","readonly"],"description":"spawn: auto (default) gives code, test and docs work a worktree, plan and research work read-only access, and a reviewer a copy of your changed work to run, never merged; shared makes a child write straight into your directory, where its half-done edits break your builds and its siblings', so leave this out unless the child must see your files change"},` +
 			`"manual_merge":{"type":"boolean","description":"spawn: leave a worktree child's changes for you to merge"},` +
 			`"id":{"type":"string","description":"send, cancel, merge, close: the child"},` +
@@ -145,8 +146,14 @@ func (tl Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 			return fail(err.Error()), nil
 		}
 		return ok("Closed "+a.ID+".", nil), nil
+	case "ask":
+		answer, err := t.Ask(ctx, caller, a.Model, a.Prompt)
+		if err != nil {
+			return fail(err.Error()), nil
+		}
+		return ok(answer, nil), nil
 	}
-	return fail(fmt.Sprintf("unknown action %q: use spawn, send, wait, status, cancel, merge or close", a.Action)), nil
+	return fail(fmt.Sprintf("unknown action %q: use spawn, send, wait, status, cancel, merge, close or ask", a.Action)), nil
 }
 
 // settle puts what a call means where the tool reads it: the task given as the brief alone, one child named in ids, or in id where ids

@@ -68,7 +68,8 @@ func harmlessValue(segs []string, v any) bool {
 // userOnlyPaths are settings that only the user's own file may make. A project
 // file that carries one has it dropped, whether or not the project is trusted:
 // they are how the user tells the harness "this provider's key may go to that
-// host" and "this much of my machine is the agents'", and a repository must not be able to say that on the user's behalf. (The
+// host", "this much of my machine is the agents'" and "my agents may send questions to a frontier lab", and a repository must not
+// be able to say that on the user's behalf. (The
 // sensitive paths above are what a trusted project may set; these it never can.)
 var userOnlyPaths = [][]string{
 	{"providers", "*", "allow_hosts"},
@@ -82,6 +83,12 @@ var userOnlyPaths = [][]string{
 	{"storage", "clean"},
 	{"storage", "worktree_idle"},
 	{"memory", "semantic"},
+	{"agents", "frontier"},
+	{"agents", "frontier", "enabled"},
+	{"agents", "frontier", "agents"},
+	{"agents", "frontier", "access"},
+	{"agents", "frontier", "max_calls"},
+	{"agents", "frontier", "guidance"},
 }
 
 // userOnlySections are the sections made only of user-only settings: a project file cannot replace one as a whole either.

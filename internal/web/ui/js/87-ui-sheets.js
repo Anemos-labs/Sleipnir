@@ -237,6 +237,15 @@
     if (v == null) return base > 0 ? base + '% · default' : 'token limits (default)';
     return v + '%' + (v === base ? ' · default' : base > 0 ? ' · default ' + base + '%' : ' · default: token limits');
   };
+  /** The frontier help a New session state turns on for the session (wire.AgentFrontier: --frontier and its flags), or null when it is
+   *  not checked: the configuration's agents.frontier then decides. The access, the questions and the guidance are sent only when they
+   *  differ from the defaults (question, 5, the first preset). */
+  dialogs.frontierSent = function (st) {
+    if (!st.frontier) return null;
+    const out = { enabled: true }, a = st['frontier-access'], n = Math.floor(Number(st.frontierCalls || 0)), g = String(st.frontierGuidance || '').trim();
+    if (a === 'read') out.access = 'read'; if (n > 0) out.maxCalls = n; if (g && g !== 'stuck') out.guidance = g;
+    return out;
+  };
   /** The `sleipnir chat` command line of a New session state, every value quoted for a shell (Copy the command pastes it as it is); a
    *  comment above it says what the page does first when the folder is made or becomes a git repository (the command line has no flag
    *  for that), and the first goal follows as a comment, on one line: a research, scan or pentest session's slash command instead of it.
@@ -248,6 +257,7 @@
     if (st.budget && st.budget !== 'off') f.push('--budget-usd ' + q(st.budget)); const ca = dialogs.compactAtSent(st); if (ca) f.push('--compact-at ' + q(ca));
     Object.keys(st.roleModels || {}).forEach(r => { if (st.roleModels[r]) f.push('--role-model ' + q(r + '=' + st.roleModels[r])); }); (st.rules || []).forEach(r => f.push('--allow ' + q(r)));
     dialogs.agentFlags(st.agents && st.agentsMode ? dialogs.agentsSent(st) : null).forEach(x => f.push(x));
+    const fr = dialogs.frontierSent(st); if (fr) { f.push('--frontier'); if (fr.access) f.push('--frontier-access ' + q(fr.access)); if (fr.maxCalls) f.push('--frontier-calls ' + q(String(fr.maxCalls))); if (fr.guidance) f.push('--frontier-guidance ' + q(fr.guidance)); }
     if (st.trustProject) f.push('--trust-project'); if (st.noMcp) f.push('--no-mcp'); if (st.noMemory) f.push('--no-memory'); if (st.sandbox) { f.push('--sandbox ' + q(st.sandbox)); if (st.sandboxNetwork) f.push('--sandbox-network'); }
     const first = st.makeDir || st.makeGit ? '# first, as the page does: ' + [st.makeDir ? (st.makeParents ? 'make the folder and the folders above it' : 'make the folder') : '', st.makeGit ? 'run git init in it, with an empty first commit' : ''].filter(Boolean).join(', then ') + '\n' : '';
     const k = dialogs.kindStart(st), one = x => String(x || '').trim().replace(/[\r\n]+/g, ' ');
@@ -283,6 +293,7 @@
     goal: 'The first thing to work on. Empty: a plain chat. With a goal, the agent works until a judge finds the evidence that it is met.',
     research: 'First, agents research the first goal on the web: mature projects, ideas and code snippets, every quote checked on its page. The findings go into every agent’s shared prompt, and the build starts once the research is done. <b>quick</b>: 3 researchers, one round. <b>standard</b>: 6 researchers, two rounds, every page fact-checked. <b>deep</b>: 10 researchers, three rounds, two fact-checks per page. Needs a first goal. Later in a session: Research first in the Goal sheet.',
     git: 'What the agents may do on GitHub (or another code host). <b>Off</b> (the default): nothing leaves this computer. <b>Fork only</b>: they push branches to your own fork, and open no pull request or issue. <b>Full</b>: they push, open pull requests and issues, and comment, as the permission mode allows; Auto-fix CI and Auto-merge need it.',
+    frontier: 'The agents may ask an external frontier agent (Claude Code or Codex, whichever is installed) one question at a time, sparingly (<span class="mono">--frontier</span>). Off, no agent can reach one. <b>question</b>: it sees the question alone, no project file. <b>read</b>: it may also read the asking agent’s folder, never change it. A question is cheap next to a delegated task, and leaves this machine.',
     review: 'Code an agent changed is reviewed by a child on a model of another family before it answers (<span class="mono">--review</span>). <b>cross-family</b>: the default, a reviewer of a family that wrote none of it. <b>any</b>: a review by any child. <b>off</b>: no review.',
     mode: 'What the session may do without asking. Each mode says what it allows; bypass and yolo are for work where a mistake is cheap.',
   };
@@ -301,7 +312,7 @@
   /** What the New session dialog held when it was closed without starting: it opens with it again (Start over clears it). */
   let nsDraft = null;
   dialogs.newSession = function (seed) {
-    if (SL.data) { SL.data.load('projects'); SL.data.load('models'); SL.data.load('agents'); }
+    if (SL.data) { SL.data.load('projects'); SL.data.load('models'); SL.data.load('agents'); SL.data.load('frontier'); }
     /* a seed's value left undefined (a recorded session that names no folder) keeps the default rather than erasing it */
     const restored = !seed && !!nsDraft, st = restored ? cloneState(nsDraft) : Object.assign(seedOf(), Object.fromEntries(Object.entries(seed || {}).filter(([, v]) => v !== undefined))), folder = ui.folder;
     delete st.swarm;   /* an older caller names a team size: a session has the main agent and the children it starts */
@@ -330,6 +341,16 @@
       '<div class="nsagc" id="nsAgCustom"><div class="nsagcaps"><label>at once <input id="nsAgMax" type="number" min="0" step="1" value="' + esc(st.agents.maxConcurrent) + '" aria-label="Most child agents running at once"></label><label>depth <input id="nsAgDepth" type="number" min="0" step="1" value="' + esc(st.agents.maxDepth) + '" aria-label="How deep delegation goes"></label></div>' +
       '<div class="nsagrev"><span class="lab">review</span>' + seg('review', ['cross-family', 'any', 'off'], st.review || 'cross-family') + help('review', 'the review mode') + '</div>' +
       '<div class="agm" id="nsAgRows"></div><button type="button" class="btn sm" id="nsAgAdd">+ Add a model</button></div><small class="hint" id="nsAgWhy"></small>';
+    /* frontier help for this session: off unless checked (or on for every session in Settings › Agents), then what the frontier agent
+     * sees, how many questions and when to ask (a preset of the server's, then the person's words) */
+    const frPresets = () => (D.frontier && D.frontier.presets && D.frontier.presets.length ? D.frontier.presets : [{ id: 'stuck', name: 'When stuck', text: '' }]);
+    const frSaved = () => !!(D.frontier && D.frontier.saved && D.frontier.saved.enabled);
+    const frontierHtml = '<label class="chk"><input type="checkbox" id="nsFrontier" data-k="frontier"' + (st.frontier || frSaved() ? ' checked' : '') + (frSaved() ? ' disabled' : '') + '> Let the agents ask Claude Code or Codex a question</label>' +
+      (frSaved() ? '<small class="hint">on for every session in Settings › Agents</small>' : '') +
+      '<div class="nsfr" id="nsFrBox"' + (st.frontier ? '' : ' hidden') + '><div class="nsagrev"><span class="lab">sees</span>' + seg('frontier-access', ['question', 'read'], st['frontier-access'] || 'question') + '</div>' +
+      '<div class="nsagcaps"><label>questions <input id="nsFrCalls" type="number" min="0" step="1" value="' + esc(st.frontierCalls || '') + '" placeholder="5" aria-label="Questions the session may ask"></label>' +
+      '<label>when <select id="nsFrPreset" aria-label="When to ask">' + frPresets().map(p => '<option value="' + esc(p.id) + '"' + ((st.frontierGuidance || 'stuck') === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>').join('') + '<option value=""' + (frPresets().some(p => p.id === (st.frontierGuidance || 'stuck')) ? '' : ' selected') + '>my own words</option></select></label></div>' +
+      '<textarea id="nsFrGuidance" rows="3" aria-label="When to ask, in words">' + esc((frPresets().find(p => p.id === (st.frontierGuidance || 'stuck')) || { text: st.frontierGuidance || '' }).text) + '</textarea></div>';
     let started = false;
     ui.modal({ title: 'New session', kicker: '+ chat flags', desc: 'one tab = one sleipnir session: its own conversation, agents, log, folder and budget', wide: true, color: 'var(--accent)', focus: '#nsName', sticky: true,
       onClose: () => { nsDraft = started ? null : cloneState(st); }, body:
@@ -337,7 +358,7 @@
       '<div class="g2 ns"><div>' + field('what it is', '<div class="seg" role="group" aria-label="What the session is">' + SESSION_KINDS.map(k => '<button type="button" data-seg="kind" data-v="' + k[0] + '" aria-pressed="' + (st.kind === k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div><div class="nsd warm" id="nsKindOff" role="status" hidden></div>', '', help('kind', 'what it is')) + '<h3 class="lab nsh">Project</h3>' + field('name', inp('nsName', st.name, 'placeholder="shop-2" aria-label="Session name"'), '', help('name', 'the name')) +
       field('folder (--cwd)', folder.html(st.cwd), '', help('folder', 'the folder')) + '<div class="nsgit" id="nsGitRow" hidden><label class="chk"><input type="checkbox" id="nsGit" data-k="gitInit"' + (st.gitInit ? ' checked' : '') + '> git init</label>' + help('git', 'git init') + '</div>' +
       field('model (--model)', '<select id="nsModel" aria-label="Model">' + U.modelOptions(models(), st.model) + '</select><div class="nsd" id="nsModelHint" role="status">' + noModelHint() + '</div>', '', help('model', 'the model')) +
-      '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + '</section>' +
+      '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + field('frontier help (--frontier, --frontier-access, --frontier-calls, --frontier-guidance)', frontierHtml, '', help('frontier', 'frontier help')) + '</section>' +
       '<div id="nsKindBox"></div><div id="nsChatGoal">' + field('first goal (optional)', '<textarea id="nsGoal" rows="3" placeholder="e.g. add pagination to the orders endpoint, with tests" aria-label="Goal">' + esc(st.goalText) + '</textarea>', '', help('goal', 'the first goal')) +
       (researchOn() ? field('research first (--research)', seg('research', ['off', 'quick', 'standard', 'deep'], st.research) + '<small class="hint" id="nsResWhy" role="status"></small>', '', help('research', 'research first')) : '') + '</div>' +
       '</div><div><h3 class="lab nsh">Permissions and limits</h3>' +
@@ -423,9 +444,10 @@
           if (t.id === 'nsKQ') { st.kindText = t.value; return; } if (t.id === 'nsKT') { st.target = t.value; return; }
       if (t.id === 'nsName') st.name = t.value; else if (t.id === 'nsBudget') st.budget = t.value.trim(); else if (t.id === 'nsSandbox') st.sandbox = t.value.trim(); else if (t.id === 'nsCompact') st.compactAt = Math.round(Number(t.value)); else if (t.id === 'nsGoal') st.goalText = t.value; else if (t.id === 'nsRule') ruleErr('');
           else if (t.id === 'nsAgMax') st.agents.maxConcurrent = t.value; else if (t.id === 'nsAgDepth') st.agents.maxDepth = t.value;
+          else if (t.id === 'nsFrCalls') st.frontierCalls = t.value; else if (t.id === 'nsFrGuidance') { const g = t.value.trim(), p = frPresets().find(x => x.text === g); st.frontierGuidance = p ? p.id : g; }
           paint();
         });
-        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
+        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsFrPreset') { if (t.value) { st.frontierGuidance = t.value; const ta = $('#nsFrGuidance', b), p = frPresets().find(x => x.id === t.value); if (ta && p) ta.value = p.text; } paint(); return; } if (t.id === 'nsFrontier') { const box = $('#nsFrBox', b); if (box) box.hidden = !t.checked; } if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
         sc.on('models-changed', () => {
           adopt();
           $('#nsModel', b).innerHTML = U.modelOptions(models(), st.model);
@@ -474,6 +496,7 @@
             const still = kstart ? await kindTurnOn(st.kind) : ''; if (!sc.alive) return; if (still) { starting = false; stop(still); return; }
             const spec = { name: st.name.trim() || undefined, cwd: state ? state.path : typed, model: st.model, mode: st.mode, rules: rulesNow(), trustProject: st.trustProject, noMcp: st.noMcp, noMemory: st.noMemory, sandbox: st.sandbox || undefined, sandboxNetwork: !!st.sandbox && st.sandboxNetwork || undefined, goalText: kstart ? undefined : dialogs.goalSent(st) || undefined, effort: st.effort, roleModels: Object.assign({}, st.roleModels), git: dialogs.gitSent(st) || undefined };
             const ag = dialogs.agentsSent(st); if (ag) spec.agents = ag;   /* absent: the configuration's agents section */
+            const fr = dialogs.frontierSent(st); if (fr) spec.frontier = fr;   /* absent: the configuration's agents.frontier */
             spec.budget = bud > 0 ? bud : 0;   // 0 is off: the server does not put its own cap on the session
             const ca = dialogs.compactAtSent(st); if (ca) spec.compactAt = ca;   // the share the session takes anyway is not sent: the configuration keeps it
             if (st.resume) spec.resume = st.resume;

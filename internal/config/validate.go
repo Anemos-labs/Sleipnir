@@ -351,6 +351,12 @@ func (v *validator) agents(a Agents) {
 	default:
 		v.err(seg("agents", "review"), "must be cross-family, any or off, got %q", a.Review)
 	}
+	switch a.Frontier.Access {
+	case "", "question", "read":
+	default:
+		v.err(seg("agents", "frontier", "access"), "must be question or read, got %q", a.Frontier.Access)
+	}
+	v.nonNegative(seg("agents", "frontier", "max_calls"), a.Frontier.MaxCalls)
 	for i, m := range a.Models {
 		at := seg("agents", "models", strconv.Itoa(i))
 		if strings.TrimSpace(m.Model) == "" {

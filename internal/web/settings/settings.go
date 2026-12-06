@@ -135,6 +135,7 @@ func (s *service) register() {
 	s.registerNeeds()
 	s.registerAgents()
 	s.registerMachine()
+	s.registerFrontier()
 	if KeyRoutes {
 		s.registerKeyRoute()
 	}

@@ -142,6 +142,8 @@ function seedCatalogues(SL) {
   X.config = { layers: [], effective: [], issues: [] };
   D.agents = { saved: { models: [{ model: 'a/w', work: ['test'], maxConcurrent: 2 }, { model: 'acp:claude', command: 'claude-acp', args: ['--stdio'] }], maxDepth: 2 }, session: { models: [] },
     defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['plan', 'code', 'test', 'review', 'research', 'docs'], file: '~/.sleipnir/config.json', sources: {} };
+  D.frontier = { saved: { enabled: true, agents: [], access: 'question', maxCalls: 0, guidance: 'stuck' }, presets: [{ id: 'stuck', name: 'When stuck', text: 't' }],
+    agents: [{ id: 'claude-acp', name: 'Claude Code', program: 'claude', installed: true }], file: '~/.sleipnir/config.json' };
   D.machine = { facts: { os: 'linux', arch: 'amd64', cpu: 'c', threads: 8, memory: 17179869184, gpus: [], diskFree: 1 << 30 }, resources: { cpus: 0, heavySlots: 0, memoryReserveMB: 0, memoryLimit: 'on', priority: 'low', unlimited: false },
     sources: {}, share: { cpus: 6, slots: 1, jobs: 6, reserve: 2 << 30, ceiling: 14 << 30, perCommand: 7 << 30 }, context: 'The machine: linux on amd64.', file: '~/.sleipnir/config.json' };
   SL.sessions.reg.recorded = [{ id: '20260101-000000-abcdef', resumable: true, first: 'a first prompt', agents: 2, cost: 0.5, ageS: 3600 }];
@@ -185,7 +187,7 @@ function instrument(SL) {
 /** The control a start tag stands for, as one id (null for an element that is not one). Rows of data (a model, a rule, a server) are one id with a star. */
 const ATTRS = [['data-seg', 'seg'], ['data-do', 'do'], ['data-flag', 'flag'], ['data-mode', 'mode'], ['data-danger', 'danger'], ['data-role', 'role*'], ['data-fav', 'fav*'],
   ['data-use', 'use*'], ['data-rm', 'rm*'], ['data-trust', 'trust*'], ['data-step', 'step*'], ['data-mcp', 'mcp'], ['data-prov', 'prov*'], ['data-cmd', 'cmd*'],
-  ['data-pcmd', 'pcmd*'], ['data-cli', 'cli*'], ['data-flt', 'flt'], ['data-sel', 'sel'], ['data-tcount', 'tcount*'], ['data-tall', 'tall*'], ['data-tslot', 'tslot*'], ['id', 'id']];
+  ['data-pcmd', 'pcmd*'], ['data-cli', 'cli*'], ['data-flt', 'flt'], ['data-sel', 'sel'], ['data-tcount', 'tcount*'], ['data-tall', 'tall*'], ['data-tslot', 'tslot*'], ['data-fragent', 'fragent*'], ['id', 'id']];
 export function controlsOf(html) {
   const out = [];
   for (const m of String(html).matchAll(/<(button|input|select|textarea)\b([^>]*)>/g)) {
@@ -231,6 +233,11 @@ export const SETTING_MAP = [
   // Defaults: what every new session starts with
   [/^id:defModel$|^do:def-model$/, { scope: 'config', keys: ['models.default'] }],
   [/^seg:defmode$/, { scope: 'config', keys: ['permissions.mode'] }],
+  [/^id:frEnabled$/, { scope: 'config', keys: ['agents.frontier.enabled'] }],
+  [/^fragent\*$/, { scope: 'config', keys: ['agents.frontier.agents'] }],
+  [/^seg:fraccess$/, { scope: 'config', keys: ['agents.frontier.access'] }],
+  [/^id:frCalls$/, { scope: 'config', keys: ['agents.frontier.max_calls'] }],
+  [/^id:fr(Preset|Guidance)$/, { scope: 'config', keys: ['agents.frontier.guidance'] }],
   [/^id:mcCpus$/, { scope: 'config', keys: ['resources.cpus'] }],
   [/^id:mcSlots$/, { scope: 'config', keys: ['resources.heavy_slots'] }],
   [/^id:mcReserve$/, { scope: 'config', keys: ['resources.memory_reserve_mb'] }],
@@ -307,7 +314,7 @@ function dialogInventory(SL, chatFlags) {
   /* a checkbox's text may hold markup of its own (a span that keeps a flag on one line): its text is what counts */
   const checks = [...ns.body.matchAll(/<label class="chk"><input type="checkbox" data-k="([A-Za-z]+)"[^>]*> ([\s\S]*?)<\/label>/g)].map(m => m[1] + ' ' + m[2].replace(/<[^>]*>/g, '').trim());
   const full = { resume: '20260101-000000-abcdef', cwd: '/p', model: 'a/m', mode: 'plan', agentsMode: 'custom', agents: { models: [{ model: 'a/w', work: ['test'] }], maxConcurrent: '4', maxDepth: '2', off: false }, review: 'any', git: 'fork', gitBase: 'local',
-    budget: '5', compactAt: 40, compactAtBase: 25, roleModels: { judge: 'a/w' }, rules: ['tests'], trustProject: true, noMcp: true, noMemory: true, sandbox: 'docker', sandboxNetwork: true, goalText: '' };
+    budget: '5', compactAt: 40, compactAtBase: 25, roleModels: { judge: 'a/w' }, rules: ['tests'], trustProject: true, noMcp: true, noMemory: true, sandbox: 'docker', sandboxNetwork: true, goalText: '', frontier: true, 'frontier-access': 'read', frontierCalls: '3', frontierGuidance: 'architect' };
   /* the line of a session with no child agents (--no-agents) is the other line the dialog builds */
   const line = ui.dialogs.cliLine(full), lineOff = ui.dialogs.cliLine(Object.assign({}, full, { agentsMode: 'off', agents: Object.assign({}, full.agents, { off: true }) }));
   /* the flags a control of the dialog sets: those its labels and checkboxes name, and a segmented control named after a flag */

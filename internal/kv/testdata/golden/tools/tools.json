@@ -1,7 +1,7 @@
 [
   {
     "name": "agent",
-    "description": "Delegate work to child agents and manage them. Children run in parallel; each works on its own (a worktree of its own when it writes code, merged back into your directory when its turn ends well) and reports back in its final message. Use children for independent pieces of a larger job, for research you do not need in your own context, or for a second opinion. Write each prompt as a full brief: the goal, the files or area, constraints, what done looks like and what to report. Actions: spawn (start a child; it returns at once and the child works in the background), send (another turn for a finished child, which keeps its context), wait (block until children finish and read their reports), status (see your children), cancel, merge (merge a child's worktree into your directory now, after manual merge or a conflict), close (end a child and remove its worktree). Start several children with separate spawn calls in one response, then wait for them all: wait blocks until they report, so never poll them with sleep or ls loops. The models you may use for each kind of work are listed in your context.",
+    "description": "Delegate work to child agents and manage them. Children run in parallel; each works on its own (a worktree of its own when it writes code, merged back into your directory when its turn ends well) and reports back in its final message. Use children for independent pieces of a larger job, for research you do not need in your own context, or for a second opinion. Write each prompt as a full brief: the goal, the files or area, constraints, what done looks like and what to report. Actions: spawn (start a child; it returns at once and the child works in the background), send (another turn for a finished child, which keeps its context), wait (block until children finish and read their reports), status (see your children), cancel, merge (merge a child's worktree into your directory now, after manual merge or a conflict), close (end a child and remove its worktree). Start several children with separate spawn calls in one response, then wait for them all: wait blocks until they report, so never poll them with sleep or ls loops. Action ask puts one question to an external frontier agent, only where your context says the session allows it. The models you may use for each kind of work are listed in your context.",
     "input_schema": {
       "properties": {
         "action": {
@@ -12,7 +12,8 @@
             "status",
             "cancel",
             "merge",
-            "close"
+            "close",
+            "ask"
           ],
           "type": "string"
         },
@@ -66,7 +67,7 @@
           "type": "boolean"
         },
         "model": {
-          "description": "spawn: one of the models allowed for this work (default: the first allowed)",
+          "description": "spawn: one of the models allowed for this work (default: the allowed model fewest agents run on); ask: the frontier agent to ask",
           "type": "string"
         },
         "name": {
@@ -74,7 +75,7 @@
           "type": "string"
         },
         "prompt": {
-          "description": "spawn, send: what to do now",
+          "description": "spawn, send: what to do now; ask: the question, with only what is needed to answer it",
           "type": "string"
         },
         "sync": {
