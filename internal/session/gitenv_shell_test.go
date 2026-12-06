@@ -16,6 +16,11 @@ import (
 // The git hold reaches the commands the agents run with the bash tool: a script that pushes is held as a command that names the
 // push is, because the environment that rewrites push addresses and runs the session's pre-push hook is the command's own.
 func TestTheBashToolRunsWithTheGitHold(t *testing.T) {
+	// A session inherits the git config of the environment it runs in, so a test counts the hold's own lines over an
+	// environment of its own: a GIT_CONFIG the harness or a parent shell set would be inherited and counted too.
+	t.Setenv("GIT_CONFIG_COUNT", "0")
+	t.Setenv("GIT_CONFIG_KEY_0", "")
+	t.Setenv("GIT_CONFIG_VALUE_0", "")
 	repo := newRepo(t)
 	var out atomic.Value
 	client, model := startMock(t, func(c *mock.Call) mock.Reply {

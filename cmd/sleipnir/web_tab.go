@@ -1409,6 +1409,25 @@ func (t *webTab) Rename(ctx context.Context, name string) error {
 	return nil
 }
 
+// adoptName takes a start's name as the tab's. A name read while the start ran (from the tab or the sidecar) is older than a
+// rename that landed meanwhile: the rename owns the tab's name then, and the read name is not written back over it. The name the
+// person gave when the session was made is the start's own and takes as it is (given is true).
+func (t *webTab) adoptName(name, before string, given bool) {
+	if name == "" || validName(name) != nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if name == t.name {
+		return // already the tab's name
+	}
+	if given || t.name == before {
+		t.name = name
+		return
+	}
+	// A rename landed while the start read its name: it owns the tab's name.
+}
+
 // webAction records a person's action in the session's log (web.action): what was done, never a secret or a file's content.
 func webAction(s *session.Session, action, detail string) {
 	if s == nil || s.Log == nil {

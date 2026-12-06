@@ -94,6 +94,7 @@
       const q = calc.openQuestion(S.wm), qb = $('#qBanner');   /* questions come from the world model: a replay never hides one */
       qb.hidden = !q; if (q) $('#qBannerT').textContent = (q.agent === 'main' ? 'The main agent' : q.agent) + ' asks: ' + q.cmd;
       renderSide(); renderFooter(S, m); paintMode(S);
+      paintEff(S);
     });
     /** The replay bar: where the playhead is, play or pause, back and forward, the speed, a slider to seek, and Go live. */
     function replayHtml(S) {
@@ -150,7 +151,7 @@
       const act = SL.sessions.active, nd = SL.sessions.needs(), live = SL.sessions.list.filter(S => !S.placeholder);
       let h = '<div class="side-sec">Sessions</div>' + (live.length ? live.map(S => sessRow(S, S === act, nd.filter(x => x.S === S).reduce((n, x) => n + (x.waiting || 1), 0), live)).join('') : '<p class="stubnote" style="padding:2px 10px">No session runs.</p>');
       const open = new Set(SL.sessions.list.map(S => S.sid)), rec = (SL.sessions.recorded || []).filter(r => r && !open.has(r.id)).slice(0, 6);
-      if (rec.length) h += '<div class="side-sec">Recent</div><div class="side-rec">' + rec.map(r => '<div class="stabw"><button class="stab" type="button" data-rec="' + esc(r.id) + '" title="' + esc((r.name || r.id) + ' · ' + (r.cwd || '') + ': open it read-only, to replay or resume') + '"><span class="sdot" aria-hidden="true"></span><span class="stx-t"><span class="sn">' + esc(r.name || r.goal || r.id) + '</span><span class="ssub">' + esc([(r.cwd || '').split('/').filter(Boolean).pop(), r.lastWritten ? ago(r.lastWritten) : ''].filter(Boolean).join(' · ')) + '</span></span></button></div>').join('') + '</div>';
+      if (rec.length) h += '<div class="side-sec">Recent</div><div class="side-rec">' + rec.map(r => '<div class="stabw"><button class="stab" type="button" data-rec="' + esc(r.id) + '" title="' + esc((r.name || r.first || r.id) + ' · ' + (r.cwd || '') + ': open it read-only, to replay or resume') + '"><span class="sdot" aria-hidden="true"></span><span class="stx-t"><span class="sn">' + esc(r.name || U.clip1(r.first, 60) || r.id) + '</span><span class="ssub">' + esc([(r.cwd || '').split('/').filter(Boolean).pop(), r.lastWritten ? ago(r.lastWritten) : ''].filter(Boolean).join(' · ')) + '</span></span></button></div>').join('') + '</div>';
       h += '<button type="button" class="side-more" data-more-rec title="every live and recorded session: resume, replay, prune">All sessions…</button>';
       return h;
     }
@@ -262,10 +263,10 @@
     const MODE_MENU = ['default', 'accept-edits', 'plan'];
     /** Open or close the mode menu above the button. Esc, a click outside or Tab closes it; a pick applies and closes it. */
     ui.modeMenu = {
-      isOpen: () => !!$('.modemenu'),
-      close(refocus) { const p = $('.modemenu'); if (p && p._off) p._off(refocus); },
+      isOpen: () => !!$('#modeMenu'),
+      close(refocus) { const p = $('#modeMenu'); if (p && p._off) p._off(refocus); },
       toggle() {
-        const old = $('.modemenu'); if (old) { old._off(true); return; }
+        const old = $('#modeMenu'); if (old) { old._off(true); return; }
         const S = SL.sessions.active, app = $('#app'), cur = S.meta.mode, dng = cur === 'bypass' || cur === 'yolo';
         const p = mk('div', { class: 'popover modemenu', id: 'modeMenu', role: 'menu', 'aria-label': 'Permission mode' },
           MODE_MENU.map(id => '<button role="menuitemradio" type="button" data-mode="' + id + '" aria-checked="' + (cur === id) + '" tabindex="-1"><i class="ck" aria-hidden="true">' + (cur === id ? '✓' : '') + '</i><span class="mn">' + id + '</span><span class="md">' + esc(SL.D.modes.find(x => x.id === id).desc) + '</span></button>').join('') +
@@ -298,6 +299,65 @@
     sc.listen(mBtn, 'click', () => ui.modeMenu.toggle());
     sc.listen(mBtn, 'keydown', e => { if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !ui.modeMenu.isOpen()) { e.preventDefault(); ui.modeMenu.toggle(); } });
     sc.onUnmount(() => ui.modeMenu.close(false));
+
+    /* ---- the reasoning effort of the message box: a dropdown beside the permission mode, shown only for a model the catalogue
+       knows reasons. It is the same control as /effort and the Models page's effort card; a pick changes the turns from now on. ---- */
+    const eBtn = $('#effBtn');
+    const EFF_FALLBACK = ['default', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+    const effLevels = () => (SL.D.efforts && SL.D.efforts.length ? SL.D.efforts : EFF_FALLBACK);
+    /** The effort chip shows when the session's model reasons: a model the catalogue lists without the reasoning tag has no effort
+     *  to set; one it does not know yet shows the chip rather than hide a control that may apply. */
+    function modelReasons(ref) { const mm = ref && SL.D.model ? SL.D.model(ref) : null; return !mm || mm.reasoning !== false; }
+    function paintEff(S) {
+      const show = !S.placeholder && !S.readOnly && modelReasons(S.meta.model);
+      eBtn.hidden = !show;
+      if (!show) return;
+      const lv = S.meta.effort || 'default';
+      txt('eff', $('#effTxt'), lv);
+      eBtn.classList.toggle('on', lv !== 'default');
+      eBtn.setAttribute('aria-label', 'Reasoning effort: ' + lv + '. Opens a menu.');
+      eBtn.title = 'Reasoning effort: ' + lv + '. How long the models think before they answer; each model takes the closest level it supports. Opens a menu (/effort).';
+    }
+    /** Open or close the effort menu above the button. Esc, a click outside or Tab closes it; a pick applies and closes it. */
+    ui.effMenu = {
+      isOpen: () => !!$('#effMenu'),
+      close(refocus) { const p = $('#effMenu'); if (p && p._off) p._off(refocus); },
+      toggle() {
+        const old = $('#effMenu'); if (old) { old._off(true); return; }
+        const S = SL.sessions.active, sid = S.id, app = $('#app'), cur = S.meta.effort || 'default';
+        const p = mk('div', { class: 'popover modemenu effmenu', id: 'effMenu', role: 'menu', 'aria-label': 'Reasoning effort' },
+          effLevels().map(id => '<button role="menuitemradio" type="button" data-eff="' + esc(id) + '" aria-checked="' + (cur === id) + '" tabindex="-1"><i class="ck" aria-hidden="true">' + (cur === id ? '✓' : '') + '</i><span class="mn">' + esc(id) + '</span></button>').join('') +
+          '<p class="md efcn">How long the models think before they answer, from now on; the cached prefix never changes. A model takes the closest level it supports.</p>');
+        app.appendChild(p); eBtn.setAttribute('aria-expanded', 'true');
+        const r = eBtn.getBoundingClientRect(), ar = app.getBoundingClientRect(), w = Math.min(p.offsetWidth || 260, ar.width - 16);
+        p.style.bottom = (ar.bottom - r.top + 6) + 'px'; p.style.left = Math.max(8, Math.min(r.left - ar.left, ar.width - w - 8)) + 'px';
+        const items = () => Array.from(p.querySelectorAll('[role^="menuitem"]'));
+        const away = e => { if (!p.contains(e.target) && !eBtn.contains(e.target)) off(false); };
+        const key = e => {
+          const its = items(), i = its.indexOf(document.activeElement);
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); off(true); }
+          else if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); its[(i + 1) % its.length].focus(); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); its[(i + its.length - 1) % its.length].focus(); }
+          else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); its[0].focus(); }
+          else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); its[its.length - 1].focus(); }
+          else if (e.key === 'Tab') off(false);
+        };
+        function off(refocus) { if (!p.parentNode) return; p.remove(); p._off = null; eBtn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', key, true); if (refocus) eBtn.focus(); }
+        p._off = off; document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', key, true);
+        p.addEventListener('click', e => {
+          const it = e.target.closest('[data-eff]'); if (!it) return;
+          const lv = it.dataset.eff; off(true);
+          const T = SL.sessions.get(sid); if (!T || lv === (T.meta.effort || 'default')) return;
+          const res = SL.act.setEffort(lv, sid);
+          if (res && res.ok === false) { if (res.why) ui.toast(res.why, 'warm'); return; }
+          if (res && res.done) res.done.then(x => { if (x && x.ok) { const d = x.data || {}; ui.toast('effort: ' + (d.requested || lv) + (d.applied && d.applied !== (d.requested || lv) ? ' · this model: ' + d.applied : '')); } });
+        });
+        const first = p.querySelector('[aria-checked="true"]') || items()[0]; first.focus();
+      },
+    };
+    sc.listen(eBtn, 'click', () => ui.effMenu.toggle());
+    sc.listen(eBtn, 'keydown', e => { if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !ui.effMenu.isOpen()) { e.preventDefault(); ui.effMenu.toggle(); } });
+    sc.onUnmount(() => ui.effMenu.close(false));
   }
   ui.shell = { mount };
 })(SL);

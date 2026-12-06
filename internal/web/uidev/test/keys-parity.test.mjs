@@ -84,6 +84,7 @@ const STATES = [
   { name: 'palette', about: 'the command palette is open', keys: MENU, setup: async L => { L.SL.palette.open(''); await L.settle(); } },
   { name: 'session-tab', about: 'a session of the sidebar has the focus', keys: WIDGET, two: true, setup: async L => { L.focus('.stab[data-sid]'); } },
   { name: 'mode-menu', about: 'the permission mode menu is open', keys: WIDGET, setup: async L => { L.$('#modeBtn').click(); await L.settle(); } },
+  { name: 'effort-menu', about: 'the reasoning effort menu is open (the session\u2019s model reasons)', keys: WIDGET, setup: async L => { const mm = L.SL.D.models.find(x => x.ref === L.SL.sessions.active.meta.model); if (mm) mm.reasoning = true; L.SL.loop.dirty = true; await L.step(1); await L.settle(); L.$('#effBtn').click(); await L.settle(); } },
   { name: 'settings-menu', about: 'the Settings & tools menu is open', keys: WIDGET, setup: async L => { L.$('#menuBtn').click(); await L.settle(); } },
   { name: 'panel', about: 'the side panel is open on Agents and its tab has the focus', keys: WIDGET, setup: async L => { L.SL.ui.panel.show('agents'); await L.settle(); L.focus('.ptab[data-ptab="agents"]'); } },
   { name: 'workspace-panel', about: 'the side panel is open on Changes; nothing is focused', keys: PLAIN, setup: async L => { L.SL.ui.panel.show('changes'); await L.settle(); L.doc.body.focus(); } },

@@ -7,6 +7,11 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- A session started from the page keeps its name in its directory's `web.json` sidecar from the start, so every list that reads the
+  recording — the page's sidebar and Sessions view, the resume dialog, `sleipnir sessions` — shows the name the live tab shows (the
+  folder it works in, or the one given when it was made) instead of the session's id. A name given by renaming is never replaced.
+- The composer carries the session's reasoning effort as a chip beside the permission mode (shown for a model the catalogue lists
+  as reasoning), the same control as `/effort` and the Models page's effort card. No prompt bytes change.
 - Compaction keeps a ledger of reads in the notes (section `reads`): the files and pages the folded turns read, each once, with
   its turn and size, so an agent knows after any number of compactions what it has read. Prompt cache: the notes layer, which
   a compaction rewrites anyway, gains the section; nothing else changes (docs/CACHE-DESIGN.md).

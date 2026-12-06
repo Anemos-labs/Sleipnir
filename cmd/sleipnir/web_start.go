@@ -261,17 +261,32 @@ func (t *webTab) startGen(spec startSpec) error {
 // the New session dialog, and the tab's frames.
 func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 	t.noteTrust(s, spec.trusted)
+	// The name the tab had when the start began: a rename that lands while the start reads its name owns the tab's name from
+	// then on, and the start does not write a name it read back over it.
+	t.mu.Lock()
+	before := t.name
+	t.mu.Unlock()
 	name := strings.TrimSpace(spec.name)
 	if name != "" {
 		_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name })
 	} else if m, err := session.LoadMeta(s.Dir); err == nil && m.Name != "" && s.Resumed() {
 		name = m.Name
+	} else {
+		// No name was given and the log kept none: the tab's own name (the folder it works in, or the one given when it was made)
+		// becomes the session's, kept in the sidecar so that every list that reads the recording — the sidebar's Recent, the
+		// Sessions view, the resume dialog, sleipnir sessions — shows what the live tab shows, not the session's id.
+		t.mu.Lock()
+		name = t.name
+		t.mu.Unlock()
+		if name != "" && validName(name) == nil {
+			_ = session.UpdateMeta(s.Dir, func(m *session.Meta) {
+				if m.Name == "" {
+					m.Name = name
+				}
+			})
+		}
 	}
-	t.mu.Lock()
-	if name != "" && validName(name) == nil {
-		t.name = name
-	}
-	t.mu.Unlock()
+	t.adoptName(name, before, strings.TrimSpace(spec.name) != "")
 	t.notePinned(s)
 	t.goals.Load(s)
 	if g := t.goals.State(); g != nil {
