@@ -26,7 +26,9 @@ func TestMachineSettingsAreShownAndSaved(t *testing.T) {
 	if !r.OK || r.Over != "" || r.View.Resources.CPUs != 4 || r.View.Resources.HeavySlots != 2 || r.View.Resources.MemoryLimit != "off" {
 		t.Fatalf("saved = %+v", r)
 	}
-	if r.View.Share.Slots != 2 || r.View.Share.Jobs != 2 || r.View.Share.Ceiling != 0 || r.View.Sources["resources.cpus"] != r.View.File {
+	cpus := min(4, r.View.Facts.Threads) // a machine of fewer cores (a CI runner of 3) gives the commands what it has
+	if slots := min(2, cpus); r.View.Share.CPUs != cpus || r.View.Share.Slots != slots || r.View.Share.Jobs != max(1, cpus/slots) ||
+		r.View.Share.Ceiling != 0 || r.View.Sources["resources.cpus"] != r.View.File {
 		t.Errorf("the share after the save: %+v, sources %v", r.View.Share, r.View.Sources)
 	}
 	cfg, _, _ := config.Load(config.LoadOpts{Home: e.home, Cwd: e.home, UntrustedProject: true})
