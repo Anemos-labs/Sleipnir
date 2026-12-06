@@ -444,3 +444,65 @@ func TestReasoningEndsWithACancelledTurn(t *testing.T) {
 		t.Errorf("the cancelled turn's reasoning did not end: %v", mores)
 	}
 }
+
+// A turn that ends while its reasoning is still in the sink queue: the end is applied after the queued reasoning, which it closes, and
+// the next turn's reasoning opens a stream of its own.
+func TestATurnEndIsOrderedAfterItsQueuedReasoning(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "reasoning still queued")
+	h.tr.Emit(&wire.Turn{S: "end"}) // before any drain
+	h.tr.Emit(&wire.Turn{S: "start"})
+	s.Thinking("main", "reasoning of the next turn")
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams, mores := ofKind(evs, "stream"), ofKind(evs, "more")
+	if len(streams) != 2 || streams[0]["think"] != true || streams[1]["think"] != true {
+		t.Fatalf("think streams: %v", streams)
+	}
+	ended := false
+	for _, m := range mores {
+		if m["mid"] == streams[0]["mid"] {
+			ended = ended || m["end"] == true
+			if s, _ := m["text"].(string); strings.Contains(s, "next turn") {
+				t.Errorf("the next turn's reasoning joined the ended one: %v", m)
+			}
+		}
+	}
+	if !ended {
+		t.Errorf("the ended turn's reasoning stayed open: %v", mores)
+	}
+}
+
+// A child's reasoning ends with a terminal state of its turn (an external agent cancelled before it answered); a running child's stays open.
+func TestAChildsReasoningEndsWithItsTerminalState(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		ends  bool
+	}{{"cancelled", true}, {"failed", true}, {"idle", true}, {"running", false}} {
+		h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+		b := newLog(t0)
+		b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+		h.feed(b.evs...)
+		h.tr.NewSink("c1").Thinking("c1", "the child weighs it")
+		h.drain()
+		b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": tc.state, "turn": 1})
+		h.feed(b.evs[1:]...)
+		h.advance(time.Second)
+		evs := h.decoded()
+		streams := ofKind(evs, "stream")
+		if len(streams) != 1 || streams[0]["think"] != true {
+			t.Fatalf("%s: think streams: %v", tc.state, streams)
+		}
+		ended := false
+		for _, m := range ofKind(evs, "more") {
+			if m["mid"] == streams[0]["mid"] && m["end"] == true {
+				ended = true
+			}
+		}
+		if ended != tc.ends {
+			t.Errorf("%s: the reasoning ended %v, want %v", tc.state, ended, tc.ends)
+		}
+	}
+}

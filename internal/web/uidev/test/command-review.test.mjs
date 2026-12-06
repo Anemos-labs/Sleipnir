@@ -53,3 +53,27 @@ test('saves of the card go one at a time, each over what the previous one saved'
   release(); await L.settle();
   assert.deepEqual(L.errors, []);
 });
+
+test('a change queued while a save is in flight is still saved after Settings is left', async () => {
+  let saved = view({ level: 'risky' }), release = null;
+  const L = await boot({ route: (m, p, init) => {
+    if (m === 'GET' && p === '/api/review') return saved;
+    if (m === 'POST' && p === '/api/review') {
+      const v = view(JSON.parse(init.body));
+      return new Promise(res => { release = () => { saved = v; res({ ok: true, view: v }); }; });
+    }
+    return undefined;
+  } });
+  await L.step(1); L.SL.ui.settingsPage('permissions'); L.advance(100); await L.settle(); await L.step(1); await L.settle();
+  const posts = () => L.posts.filter(p => p.path === '/api/review').map(p => p.body);
+  const rs = L.$('#rvReason'); rs.checked = true; rs.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  const th = L.$('#rvThr'); th.value = '0.8'; th.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  assert.equal(posts().length, 1, 'the second change waits');
+  assert.equal(L.SL.ui.nav.go('chat'), true); await L.settle();
+  assert.equal(L.$('#app').dataset.pv, 'chat', 'Settings is left');
+  release(); await L.settle(); await L.settle();
+  assert.equal(posts().length, 2, 'the queued change is still sent');
+  assert.deepEqual([posts()[1].reasoning, posts()[1].threshold], [true, 0.8]);
+  release(); await L.settle();
+  assert.deepEqual(L.errors, []);
+});

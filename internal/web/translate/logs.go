@@ -377,6 +377,13 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			}
 		}
 		t.feedRows(e, ts, at)
+		var st struct {
+			ID    string `json:"id"`
+			State string `json:"state"`
+		}
+		if json.Unmarshal(e.Data, &st) == nil && st.ID != "" && !nonAgent(st.ID) && st.State != "" && st.State != "queued" && st.State != "running" {
+			t.endThink(uiID(st.ID), ts) // a child's turn ended (done, failed, cancelled, closed): its reasoning ends with it
+		}
 		var c struct {
 			Cost float64 `json:"cost_usd"`
 		}

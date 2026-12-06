@@ -47,8 +47,11 @@
   const PREF_KEY = 'sleipnir.web.shell';
   /** The narrowest the side panel is dragged to, and the least the conversation keeps beside it. */
   const PANEL_MIN = 300, CHAT_MIN = 440;
+  /** The least the side panel yields to in a window too narrow for both PANEL_MIN and CHAT_MIN (901–979 px with the sidebar open): the
+   *  conversation keeps its least, the panel narrows instead (the grid's own floor for it, 40-shell.css). */
+  const PANEL_FLOOR = 200;
   const pref = { side: 'open', panel: 'closed', tab: 'agents', wide: false, w: 0 };
-  try { const o = JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); if (o.side === 'open' || o.side === 'closed') pref.side = o.side; if (o.panel === 'open' || o.panel === 'closed') pref.panel = o.panel; if (TABS.some(t => t[0] === o.tab)) pref.tab = o.tab; pref.wide = !!o.wide; if (typeof o.w === 'number' && o.w >= PANEL_MIN && o.w <= 4000) pref.w = Math.round(o.w); } catch (e) { /* no storage: defaults */ }
+  try { const o = JSON.parse(localStorage.getItem(PREF_KEY) || '{}'); if (o.side === 'open' || o.side === 'closed') pref.side = o.side; if (o.panel === 'open' || o.panel === 'closed') pref.panel = o.panel; if (TABS.some(t => t[0] === o.tab)) pref.tab = o.tab; pref.wide = !!o.wide; if (typeof o.w === 'number' && o.w >= PANEL_FLOOR && o.w <= 4000) pref.w = Math.round(o.w); } catch (e) { /* no storage: defaults */ }
   const save = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(pref)); } catch (e) { /* ignore */ } };
   const isPhone = () => window.innerWidth <= 900;
   /** whether a view's plugin is on (SL.plugins, 98c-ui-plugins.js; everything is on while there is no catalogue) */
@@ -122,13 +125,20 @@
     const panel = $('#panel'), body = $('#panelBody'), tabsEl = $('#panelTabs'), P = { tab: pref.tab, sc: null, mounted: '', sid: null, sig: '' };
     const phonePanel = () => isPhone() && app.dataset.panelTmp === '1';
     const open = () => (isPhone() ? phonePanel() : pref.panel === 'open');
-    /** A panel width the window has room for: at least PANEL_MIN, and at most what leaves the conversation CHAT_MIN beside the sidebar. */
+    /** A panel width the window has room for: at most what leaves the conversation CHAT_MIN beside the sidebar, and at least PANEL_MIN
+     *  where the window has room for it, else what is left (not under PANEL_FLOOR): the conversation's least wins. */
     function fitPanel(w) {
       const side = app.dataset.side === 'closed' ? 0 : ($('#side') ? $('#side').getBoundingClientRect().width : 260);
-      return Math.round(Math.max(PANEL_MIN, Math.min(w, window.innerWidth - side - CHAT_MIN)));
+      const room = window.innerWidth - side - CHAT_MIN, least = Math.max(PANEL_FLOOR, Math.min(PANEL_MIN, room));
+      return Math.round(Math.max(least, Math.min(w, room)));
     }
-    /** The dragged width (kept as dragged) shown at what the window has room for now; the wide switch and the phone layout leave it aside. */
-    function refitPanel() { if (pref.w && !pref.wide && !isPhone()) app.style.setProperty('--panelw', fitPanel(pref.w) + 'px'); else app.style.removeProperty('--panelw'); }
+    /** The dragged width (kept as dragged) shown at what the window has room for now, which the grip reports as its value; the wide switch
+     *  and the phone layout leave it aside. */
+    function refitPanel() {
+      const g = $('#panelGrip');
+      if (pref.w && !pref.wide && !isPhone()) { const w = fitPanel(pref.w); app.style.setProperty('--panelw', w + 'px'); if (g) g.setAttribute('aria-valuenow', String(w)); }
+      else { app.style.removeProperty('--panelw'); if (g) g.removeAttribute('aria-valuenow'); }
+    }
     function paintPanel() {
       const o = open(); app.dataset.panel = o ? 'open' : 'closed'; panel.hidden = !o;
       if (pref.wide && !isPhone()) app.dataset.panelWide = '1'; else delete app.dataset.panelWide;

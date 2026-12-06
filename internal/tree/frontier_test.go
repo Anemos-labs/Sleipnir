@@ -2,6 +2,7 @@ package tree
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -206,6 +207,16 @@ func TestAskIsPutToThePermissionsBeforeAnythingStarts(t *testing.T) {
 	if len(refuse.asked) != 1 || refuse.asked[0].Tool != AskTool || !refuse.asked[0].Network || !strings.Contains(string(refuse.asked[0].Input), "why?") {
 		t.Errorf("permission requests: %+v", refuse.asked)
 	}
+	// a child asks under its role, so that the role's profile judges the question as well as the session's rules
+	r.tree.mu.Lock()
+	r.tree.nodes["audit-1"] = &Node{ID: "audit-1", Definition: "auditor"}
+	r.tree.mu.Unlock()
+	if _, err := r.tree.Ask(context.Background(), "audit-1", "", "why?"); err == nil || len(refuse.asked) != 2 || refuse.asked[1].Role != "auditor" || refuse.asked[1].Agent != "audit-1" {
+		t.Errorf("a child's question: %v, %+v", err, refuse.asked)
+	}
+	if refuse.asked[0].Role != "" {
+		t.Errorf("the main agent's question carries a role: %+v", refuse.asked[0])
+	}
 
 	off := newRig(t, Policy{Off: true}, 0, func(d *Deps) {
 		d.Frontier, d.Perm = f, perm.AllowAll{}
@@ -242,5 +253,30 @@ func TestClosedChildrenDoNotCountForTheModelChoice(t *testing.T) {
 	r.tree.mu.Unlock()
 	if got := r.tree.leastUsed(WorkCode, false); got != "a/one" {
 		t.Errorf("chose %s, want a/one: its children are all closed", got)
+	}
+}
+
+// A question spent is recorded (agent.ask), and a resumed session counts the questions its log records against its limit.
+func TestSpentQuestionsHoldAcrossAResume(t *testing.T) {
+	r := askRig(t, Frontier{Agents: []ModelRule{{Ref: "acp:fake"}}, MaxCalls: 1})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if _, err := r.tree.Ask(ctx, "main", "", "why?"); err != nil {
+		t.Fatal(err)
+	}
+	var spent []string
+	for _, e := range r.log.OfType(EventAsk) {
+		var p struct{ Frontier string }
+		if json.Unmarshal(e.Data, &p) == nil {
+			spent = append(spent, p.Frontier)
+		}
+	}
+	if len(spent) != 1 || spent[0] != "acp:fake" {
+		t.Fatalf("recorded questions %q", spent)
+	}
+	resumed := askRig(t, Frontier{Agents: []ModelRule{{Ref: "acp:fake"}}, MaxCalls: 1})
+	resumed.tree.RestoreAsked(spent)
+	if _, err := resumed.tree.Ask(ctx, "main", "", "and now?"); err == nil || !strings.Contains(err.Error(), "asked its 1 questions") {
+		t.Errorf("a resumed session asked past its limit: %v", err)
 	}
 }

@@ -4,6 +4,8 @@ package shell
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/perm"
@@ -42,5 +44,23 @@ func TestTheReviewerSkipsACommandTheRulesDoNotAllow(t *testing.T) {
 		if reviews != tc.reviews || p.checks != 1 {
 			t.Errorf("%v: %d reviews (want %d), %d checks (want 1)", tc.verdict, reviews, tc.reviews, p.checks)
 		}
+	}
+}
+
+// A call canceled while the reviewer reads its command starts nothing, a background job included: the command had not started.
+func TestACommandCanceledDuringItsReviewDoesNotStart(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := newHarness(t, Options{Review: func(context.Context, string, string) (bool, string) {
+		cancel() // the person stops the turn while the reviewer waits; the reviewer fails open
+		return false, ""
+	}})
+	p := &classifyingPerm{verdict: perm.Allow}
+	env := h.env("a")
+	env.Perm = p
+	mark := filepath.Join(t.TempDir(), "ran")
+	res, _ := h.tryCall(ctx, env, "bash", map[string]any{"command": "touch " + mark, "run_in_background": true})
+	if _, err := os.Stat(mark); err == nil || p.checks != 0 {
+		t.Fatalf("the canceled command ran (checks %d): %+v", p.checks, res)
 	}
 }

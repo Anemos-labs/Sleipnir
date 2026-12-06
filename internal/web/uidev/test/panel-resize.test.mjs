@@ -54,3 +54,25 @@ test('the grip: a double-click leaves wide mode, a cancelled drag ends, and the 
   assert.equal(JSON.parse(L.store.get('sleipnir.web.shell')).w, 840, 'the dragged width is kept for when there is room again');
   assert.deepEqual(L.errors, []);
 });
+
+test('in a window too narrow for both, the conversation keeps its least and the panel yields; the grip reports the width shown', async () => {
+  const L = await boot({ globals: { innerWidth: 950 } }); await L.step(1);
+  L.SL.ui.panel.show('changes'); await L.settle();
+  const app = L.$('#app'), grip = L.$('#panelGrip'), w = () => app.style.getPropertyValue('--panelw'), right = app.getBoundingClientRect().right;
+  const side = L.$('#side'); side.getBoundingClientRect = () => ({ x: 0, y: 0, top: 0, left: 0, right: 240, bottom: 800, width: 240, height: 800 });
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, pointerId: 4 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 600, pointerId: 4 }));
+  L.doc.dispatchEvent(new FakeEvent('pointerup', { bubbles: true, pointerId: 4 })); await L.settle();
+  assert.equal(w(), (950 - 240 - 440) + 'px', 'the panel narrows under its usual least so that the conversation keeps 440 px');
+  assert.equal(grip.getAttribute('aria-valuenow'), String(950 - 240 - 440));
+  /* a wider dragged width with the sidebar closed, then the sidebar opens: the grip says the width shown, the dragged one is kept */
+  L.SL.ui.nav.toggleSide(false); await L.settle();
+  grip.dispatchEvent(new FakeEvent('pointerdown', { bubbles: true, button: 0, clientX: 0, pointerId: 5 }));
+  L.doc.dispatchEvent(new FakeEvent('pointermove', { bubbles: true, clientX: right - 480, pointerId: 5 }));
+  L.doc.dispatchEvent(new FakeEvent('pointerup', { bubbles: true, pointerId: 5 })); await L.settle();
+  assert.equal(grip.getAttribute('aria-valuenow'), '480');
+  L.SL.ui.nav.toggleSide(true); await L.settle();
+  assert.equal(grip.getAttribute('aria-valuenow'), String(950 - 240 - 440), 'the value follows the fitted width');
+  assert.equal(JSON.parse(L.store.get('sleipnir.web.shell')).w, 480, 'the dragged width is kept');
+  assert.deepEqual(L.errors, []);
+});

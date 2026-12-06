@@ -345,7 +345,7 @@
         (on ? row('Model', '<select id="rvModel" aria-label="Reviewer model">' + U.modelOptions(arr(D.models).map(m => m.ref), sv.model || '', { blank: 'the judge role’s model, else the session’s' }) + '</select>', 'a small fast model is enough: gpt-oss-20b caught every dangerous command of the benchmark with the rules, at about $0.02 per 1,000 commands', 'rvModel', 'permissions.review.model') +
           row('Reasoning', '<label class="tgl"><input id="rvReason" type="checkbox"' + (sv.reasoning ? ' checked' : '') + '><span class="trk" aria-hidden="true"></span><span class="sr">let the reviewer reason</span></label>', sv.reasoning ? 'on: the reviewer thinks first, several seconds per reviewed command' : 'off: an answer in about two seconds per reviewed command', 'rvReason', 'permissions.review.reasoning') +
           row('Threshold', '<input id="rvThr" type="range" min="0.01" max="1" step="0.01" value="' + thr + '" aria-label="Danger threshold"> <span class="mono" id="rvThrV">' + Math.round(thr * 100) + '%</span>', 'how sure the reviewer must be that a command is harmful before you are asked; lower asks more often', 'rvThr', 'permissions.review.threshold') : '');
-      return card('settings.permissions.review', 'Command review', '<span class="dim mono">permissions.review</span>', rows + '<p class="stubnote">It only adds questions: a command the rules stop stays stopped, and a flagged one is put to you with the reviewer’s reason, in bypass too (a session with nobody to answer refuses it). When the reviewer cannot answer, the command goes on. Saved in <span class="mono">' + esc(R.file || '~/.sleipnir/config.json') + '</span> for the sessions started afterwards.</p>');
+      return card('settings.permissions.review', 'Command review', '<span class="dim mono">permissions.review</span>', rows + '<p class="stubnote">It only adds questions: a command the rules stop stays stopped, and a flagged one is put to you with the reviewer’s reason, in bypass too (a session with nobody to answer refuses it). A command one of your allow rules names goes on without a question, in every mode, and yolo asks nothing. When the reviewer cannot answer, the command goes on. Saved in <span class="mono">' + esc(R.file || '~/.sleipnir/config.json') + '</span> for the sessions started afterwards.</p>');
     };
     /** The frontier help card of Agents: off by default; the agents that may be asked, what they see, how many questions a session may
      *  ask and when to ask (a preset or the person's words), each control saved at once in the user's file (POST /api/frontier). */
@@ -586,6 +586,8 @@
     sc.listen(page, 'input', e => { if (e.target.id === 'rvThr') { const o = $('#rvThrV', page); if (o) o.textContent = Math.round(Number(e.target.value) * 100) + '%'; } });   /* the slider says its value while it moves */
     /** One card's saves go one at a time: a change made while a save is on its way waits (merged with any made after it) and is sent over
      *  the settings that save leaves, so that a later save never sends an earlier change's old value back. send returns a promise. */
+    /* the queues outlive this view: a change queued while a save is in flight is still sent after the person leaves Settings; only the
+       repaint waits for a live view */
     const saveQueues = {};
     function queuedSave(key, change, send) {
       const q = saveQueues[key] || (saveQueues[key] = { busy: false, next: null });
@@ -597,25 +599,23 @@
     /** keep the command reviewer in the user's file: the saved settings with change over them (POST /api/review writes every key) */
     function saveReview(change) { queuedSave('review', change, postReview); }
     function postReview(change) {
-      const R = D.review; if (!R || !sc.alive) return null;
+      const R = D.review; if (!R) return null;
       const body = Object.assign({}, R.saved || {}, change);
       return net.post('/api/review', body).then(res => {
-        if (!sc.alive) return;
-        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); paint(true); return; }
+        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
         const d = res.data || {}; if (d.view && SL.data) SL.data.map.review(d.view);
-        toast('command review ' + ((d.view && d.view.saved.level) || body.level) + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); paint(true);
+        toast('command review ' + ((d.view && d.view.saved.level) || body.level) + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
       });
     }
     /** keep frontier help in the user's file: the saved settings with change over them (POST /api/frontier writes every key) */
     function saveFrontier(change) { queuedSave('frontier', change, postFrontier); }
     function postFrontier(change) {
-      const F = D.frontier; if (!F || !sc.alive) return null;
+      const F = D.frontier; if (!F) return null;
       const body = Object.assign({}, F.saved || {}, change);
       return net.post('/api/frontier', body).then(res => {
-        if (!sc.alive) return;
-        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); paint(true); return; }
+        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
         const d = res.data || {}; if (d.view && SL.data) SL.data.map.frontier(d.view);
-        toast((body.enabled ? 'frontier help on' : 'frontier help off') + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); paint(true);
+        toast((body.enabled ? 'frontier help on' : 'frontier help off') + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
       });
     }
     sc.listen(page, 'change', e => {

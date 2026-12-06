@@ -321,6 +321,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 	s.Tree = t
 	if s.opts.Resume != "" {
 		t.Restore(s.restoredChildren())
+		t.RestoreAsked(s.restoredAsks())
 	}
 	return nil
 }
@@ -340,6 +341,22 @@ func (s *Session) recordKeptTrees(ctx context.Context, kept []string) {
 
 // restoredChildren reads a resumed session's log for the children of its tree: each one's start record and its last state, in
 // the order they were started (parents before their children).
+// restoredAsks are the frontier agents of the questions the session's log records it spent (tree.EventAsk), in order.
+func (s *Session) restoredAsks() []string {
+	var out []string
+	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+		if e.Type != tree.EventAsk {
+			return nil
+		}
+		var p struct{ Frontier string }
+		if json.Unmarshal(e.Data, &p) == nil {
+			out = append(out, p.Frontier)
+		}
+		return nil
+	})
+	return out
+}
+
 func (s *Session) restoredChildren() []tree.Restored {
 	byID := map[string]*tree.Restored{}
 	var order []string

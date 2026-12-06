@@ -175,17 +175,20 @@ func (t *Translator) run() {
 	}
 }
 
-// drainSink applies the queued sink calls. A loss is reported once, with a fresh state, token table and layers for every agent.
+// drainSink applies the queued sink calls. A loss is reported once, with a fresh state, token table and layers for every agent. The
+// queue is taken under the translator's lock, so that a host event (Emit) never comes between the taking and the applying.
 func (t *Translator) drainSink() {
-	items, lost := t.sq.take()
-	if len(items) == 0 && lost == 0 {
-		return
-	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.closed {
 		return
 	}
+	t.applyQueued()
+}
+
+// applyQueued applies what the sink queue holds now; the caller holds t.mu.
+func (t *Translator) applyQueued() {
+	items, lost := t.sq.take()
 	if lost > 0 {
 		t.fellBehind(t.sessT(t.now()))
 	}
@@ -212,8 +215,24 @@ func (t *Translator) Emit(evs ...wire.Event) {
 		if e == nil || baseOf(e) == nil || kindOf(e) == "" {
 			continue
 		}
+		if endsTurn(e) {
+			// what the agents streamed before the turn ended (reasoning still in the queue) is applied first: the end closes it, and the
+			// next turn's reasoning opens a stream of its own
+			t.applyQueued()
+		}
 		t.hostEvent(e, ts)
 	}
+}
+
+// endsTurn reports whether a host event ends the turn: a turn's end, or its final message.
+func endsTurn(e wire.Event) bool {
+	switch v := e.(type) {
+	case *wire.Turn:
+		return v.S == "end"
+	case *wire.Final:
+		return true
+	}
+	return false
 }
 
 // Question records an open question and emits its ask event.

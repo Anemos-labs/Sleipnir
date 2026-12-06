@@ -36,3 +36,19 @@ test('a code block with a line too long to draw copies the whole line, not its s
   assert.equal(got.at(-1), 'short\n' + long, 'the copy is the code as written');
   assert.deepEqual(L.errors, []);
 });
+
+test('a code block copied while its message still types leaves the typing caret out', async () => {
+  const got = [];
+  const L = await boot({ globals: { navigator: { clipboard: { writeText: t => { got.push(t); return Promise.resolve(); } }, webdriver: true } } }); await L.step(1);
+  await L.event('say', { who: 'main', text: 'Run:\n\n```\necho ok\nmake test and then everything else that follows in a long line\n```\n\nThat is all.', stream: true, rate: 20 }); await L.settle();
+  let pre = null;
+  for (let i = 0; i < 80 && !pre; i++) {
+    await L.step(0.1); await L.settle();
+    const mt = [...L.doc.querySelectorAll('#talk .msg.say .mt')].at(-1), k = mt && mt.querySelector('pre .caret');
+    if (k && /echo ok/.test(k.closest('pre').textContent)) pre = k.closest('pre');
+  }
+  assert.ok(pre, 'the caret types inside the code block');
+  pre.parentNode.querySelector('.pv-copy').click(); await L.settle();
+  assert.ok(got.length && !got.at(-1).includes('▍') && got.at(-1).startsWith('echo ok'), 'copied: ' + JSON.stringify(got.at(-1)));
+  assert.deepEqual(L.errors, []);
+});

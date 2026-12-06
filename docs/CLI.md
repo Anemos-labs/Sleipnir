@@ -470,7 +470,7 @@ Usage of chat:
   -frontier
         frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
-        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int
         the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
   -frontier-guidance string
@@ -629,7 +629,7 @@ flags:
   -frontier
         frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
-        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int
         the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
   -frontier-guidance string
@@ -737,7 +737,7 @@ flags:
   -frontier
         frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly
   -frontier-access string
-        what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)
+        what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this
   -frontier-calls int
         the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)
   -frontier-guidance string

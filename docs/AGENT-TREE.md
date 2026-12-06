@@ -62,7 +62,7 @@ Every agent has the same `agent` tool. Its actions:
 
 | Action | What it does |
 |---|---|
-| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: of the models allowed for the work, the one the fewest of the session's agents run on, the first in the policy's order on a tie, so that children spread over the models; an external agent only when it is all there is; a review that names no model runs on the first allowed model of a family that wrote none of the code under review, chosen before this spread), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
+| `spawn` | Starts a child with a name, a kind of work, an allowed model (default: of the models allowed for the work, the one the fewest of the session's agents run on, the first in the policy's order on a tie, so that children spread over the models; an external agent only when it is all there is; a review that names no model, under the cross-family review rule, runs on the first allowed model in the policy's order of a family that wrote none of the code under review, chosen before this spread, and that model may be an external agent; with no such model, and under review `any`, the spread chooses, and the reviewer may then be of the author's family), an optional standing brief, a prompt and an isolation, or from an agent definition (`definition`: its instructions, its model when allowed, its permissions; see [Extending](EXTENDING.md)). It returns at once; the child works in the background. Before its first turn a `SubagentStart` hook runs and its text joins the prompt. |
 | `send` | Gives a finished child another turn. The child keeps its context. With `sync`, a worktree child's tree is first brought up to the parent's current files; files that conflict are left with conflict markers and named in the prompt. |
 | `wait` | Blocks until the named children (default: every child working or with an unread report) finish their turns, or with `any`, until one does, and returns their reports. A timeout ends the wait, not the children. |
 | `status` | Lists the caller's children: state, model, cost, last activity, merge outcome. |
@@ -104,7 +104,7 @@ for one session, and New session and Settings › Agents edit the same. Its fiel
 
 While it is on, every agent's shared context names the agents, the number of questions, what the frontier agent sees, that a
 question must carry only what it needs and never a secret, a key, personal data or a whole file, and when to ask. A question
-has at most 16,000 characters (code points) and an answer is kept to 30,000; a frontier agent that runs longer than ten minutes is stopped.
+has at most 16,000 characters (code points) and an answer is kept to 30,000 characters; a frontier agent that runs longer than ten minutes is stopped.
 In a session whose commands run in a sandbox, no frontier agent starts, as it would run on the host.
 
 ## Splitting, context and research
@@ -225,6 +225,7 @@ result carries a reminder (`agent.narrate`).
 | `agent.spawn` | id, parent, name, work, model, depth, isolation, external, brief, prompt, manual_merge, definition, fork |
 | `agent.state` | id, state (`queued`, `running`, `idle`, `failed`, `cancelled`, `closed`), turn, stop, report, cost_usd, error; restored for a child a resumed session brought back |
 | `agent.worktree` | id, dir, base; kept when a worktree that holds unmerged work outlives the session |
+| `agent.ask` | id (the agent that asked), frontier; a question to a frontier agent was spent, counted again by a resumed session against its limit |
 | `agent.merge` | id, applied, conflicts, into, and base_error when the merged state could not be recorded for a resumed session; or error |
 | `agent.narrate` | the reminder |
 

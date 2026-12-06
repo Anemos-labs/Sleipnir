@@ -108,6 +108,11 @@ func TestReadsLedgerTargetsAreUnambiguous(t *testing.T) {
 	if a, b := readsTarget(long+"a.md"), readsTarget(long+"b.md"); a == b || utf8.RuneCountInString(a) > 170 {
 		t.Errorf("long targets %q and %q", a, b)
 	}
+	// two names that differ only in their whitespace are two reads; a plain name is shown as it is
+	sp := mergeReads("", []aRead{{what: readsTarget("a b.txt"), turn: 2}, {what: readsTarget("a  b.txt"), turn: 3}}, est, 3000)
+	if !strings.Contains(sp, "- t2 · ? lines · a b.txt\n") || !strings.Contains(sp, "- t3 · ? lines · a b.txt #") {
+		t.Errorf("whitespace-distinct names were taken for one:\n%s", sp)
+	}
 }
 
 // The ledger is bounded: past its bound the oldest entries collapse into one line that counts them, and the count carries on.

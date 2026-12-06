@@ -22,4 +22,14 @@ func TestAFrontierQuestionIsJudgedAsNetworkAccess(t *testing.T) {
 	if got := outcome(f.engine(t, Config{Mode: ModeBypass, Deny: []string{"frontier_ask"}}).Check(bg, req)); got != "deny" {
 		t.Errorf("a deny rule in bypass: %s", got)
 	}
+	// a child's role that denies it wins over a session that allows it
+	e := f.engine(t, Config{Mode: ModeBypass, Allow: []string{"frontier_ask"}, Roles: map[string]RoleProfile{"auditor": {Deny: []string{"frontier_ask"}}}})
+	child := req
+	child.Role = "auditor"
+	if got := outcome(e.Check(bg, child)); got != "deny" {
+		t.Errorf("the auditor role denies it: %s", got)
+	}
+	if got := outcome(e.Check(bg, req)); got != "allow" {
+		t.Errorf("the main agent under the session's allow rule: %s", got)
+	}
 }

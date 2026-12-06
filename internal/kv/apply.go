@@ -1299,15 +1299,17 @@ type aRead struct {
 	lines int
 }
 
-// readsTarget is how the ledger names what was read: the target with its whitespace collapsed, defused for a notes line; one longer than
-// 160 runes is cut and ends in a short digest of the whole target, so two targets that differ only past the cut stay two entries.
+// readsTarget is how the ledger names what was read: the target defused for a notes line (one line, its whitespace collapsed). A target
+// the line cannot show as it is (one longer than 160 runes, cut; one whose whitespace the line changed, "a  b.txt") ends in a short
+// digest of the whole target, so that two targets stay two entries.
 func readsTarget(what string) string {
+	what = strings.TrimSpace(what)
 	norm := strings.Join(strings.Fields(what), " ")
 	full := EscapeLine(norm, 0)
-	if utf8.RuneCountInString(full) <= 160 {
+	if utf8.RuneCountInString(full) <= 160 && norm == what {
 		return full
 	}
-	sum := sha256.Sum256([]byte(norm))
+	sum := sha256.Sum256([]byte(what))
 	return EscapeLine(norm, 150) + " #" + hex.EncodeToString(sum[:4])
 }
 

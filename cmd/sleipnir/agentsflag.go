@@ -33,7 +33,7 @@ const (
 	noAgentsHelp    = "delegation off: the agent tool refuses to start child agents"
 	reviewHelp      = "the review an agent's changed code needs before it answers: cross-family (a child on a model of a family that wrote none of it), any, or off (empty: config agents.review, else cross-family)"
 	frontierHelp    = "frontier help on: the agents may ask an external frontier agent (Claude Code, Codex; config agents.frontier.agents) one question at a time, sparingly"
-	fAccessHelp     = "what an asked frontier agent sees: question (the question alone, no project file) or read (it may read the asking agent's directory, never change it) (empty: config agents.frontier.access, else question)"
+	fAccessHelp     = "what Sleipnir gives an asked frontier agent: question (the question alone: no project file, every tool request refused) or read (its read requests in the asking agent's directory, never a change) (empty: config agents.frontier.access, else question); the agent is a process with your own permissions that Sleipnir does not confine, and is told to keep to this"
 	fCallsHelp      = "the most questions the session may ask frontier agents (0: config agents.frontier.max_calls, else 5)"
 	fGuidanceHelp   = "when the agents should ask a frontier agent: a preset (stuck, architect, critic, knowledge) or your own words (empty: config agents.frontier.guidance, else stuck)"
 )

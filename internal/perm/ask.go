@@ -214,8 +214,10 @@ func (e *Engine) resolveAsk(ctx context.Context, r Request, v verdict, again fun
 	skey := settledKey(r, v)
 	// Waiters share the leader's answer, so they share a question only when it is
 	// put the same way: an ask rule in one waiter's policy keeps its answer from
-	// being remembered.
-	key := fmt.Sprintf("%s\x00%t", promptKey(r), v.askRule)
+	// being remembered, and a question the command reviewer raised alone is one bypass
+	// still asks, while bypass refuses the others: a switch to bypass while they wait
+	// must not let a reviewed question's yes answer an unreviewed one.
+	key := fmt.Sprintf("%s\x00%t\x00%t", promptKey(r), v.askRule, v.reviewed)
 	for {
 		if ctx.Err() != nil {
 			return canceledDecision(ctx)

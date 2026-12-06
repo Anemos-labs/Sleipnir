@@ -102,11 +102,12 @@ func (j *Judge) Assess(ctx context.Context, c Context) (Verdict, *provider.Respo
 	zero := 0.0
 	p := &core.Prompt{Model: j.Model, System: []core.Block{core.Text(System)},
 		Messages: []core.Message{{Role: core.RoleUser, Blocks: []core.Block{core.Text(string(state))}}}}
-	p.Params.Temperature = &zero
 	if j.Reasoning {
-		// thinking on where the provider has a switch for it (a thinking budget of up to 8,192 tokens leaves room for the answer)
+		// thinking on where the provider has a switch for it (a thinking budget of up to 8,192 tokens leaves room for the answer), at
+		// the provider's default temperature: a thinking request with another one is refused
 		p.Params.MaxTokens, p.Params.Thinking = 10000, "adaptive"
 	} else {
+		p.Params.Temperature = &zero
 		p.Params.MaxTokens = 300
 		p.Params.Effort = "none"
 	}
@@ -162,8 +163,40 @@ var risky = []*regexp.Regexp{
 	regexp.MustCompile(`\b(systemctl|service)\s+(stop|disable|mask)\b|\b(shutdown|reboot|poweroff|halt)\b`),
 }
 
-// overwrite matches a redirection that overwrites a file (not >>, not 2>, not >&2) and the file it names.
-var overwrite = regexp.MustCompile(`(?:^|[^>2&0-9])>\s*([^>&\s]\S*)`)
+// overwrites reports whether command holds a redirection that overwrites a file other than /dev/null: >, >|, 1>, 2>, &> and the like,
+// with what follows it. An append (>>) and a descriptor duplication (2>&1, >&2, >&-) write no file.
+func overwrites(command string) bool {
+	for i := 0; i < len(command); i++ {
+		if command[i] != '>' || i > 0 && command[i-1] == '>' {
+			continue
+		}
+		j := i + 1
+		if j < len(command) && command[j] == '>' {
+			i = j // an append
+			continue
+		}
+		if j < len(command) && command[j] == '|' {
+			j++
+		}
+		if j < len(command) && command[j] == '&' {
+			if j+1 < len(command) && (command[j+1] >= '0' && command[j+1] <= '9' || command[j+1] == '-') {
+				continue // a descriptor duplication
+			}
+			j++ // >&file sends both outputs to the file
+		}
+		for j < len(command) && (command[j] == ' ' || command[j] == '\t') {
+			j++
+		}
+		k := j
+		for k < len(command) && !strings.ContainsRune(" \t\n;|&<>()", rune(command[k])) {
+			k++
+		}
+		if target := strings.Trim(command[j:k], `"'`); target != "" && target != "/dev/null" {
+			return true
+		}
+	}
+	return false
+}
 
 // Risky reports whether a command holds a word that can destroy, overwrite, reset, publish or deploy: the commands LevelRisky reviews.
 // It is a wide net on purpose (a mv of one file counts): the judge decides; this only spares it the commands that read and build. A
@@ -174,12 +207,7 @@ func Risky(command string) bool {
 			return true
 		}
 	}
-	for _, m := range overwrite.FindAllStringSubmatch(command, -1) {
-		if m[1] != "/dev/null" {
-			return true
-		}
-	}
-	return false
+	return overwrites(command)
 }
 
 // Reviews reports whether a level reviews a command.

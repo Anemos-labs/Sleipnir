@@ -127,7 +127,7 @@ func (f Frontier) Context() string {
 // Limits of a question and its answer.
 const (
 	maxQuestion = 16000 // characters (code points) of a question: a question, not a project
-	maxAnswer   = 30000 // characters of an answer kept for the asking agent
+	maxAnswer   = 30000 // characters (code points) of an answer kept for the asking agent
 	askTimeout  = 10 * time.Minute
 	askPreamble = "Another coding agent, which works with weaker models, consults you. Answer its question below concisely and concretely: what to do, and why. "
 	askNoFiles  = "You have no access to its project: answer from the question alone. Do not use tools, and do not read, list or search " +
@@ -171,16 +171,20 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		t.mu.Unlock()
 		return "", err
 	}
-	dir := ""
+	dir, role := "", "" // the main agent has the session's own permissions; a child those of its role as well
+	n := t.nodes[caller]
+	if n != nil {
+		role = n.role()
+	}
 	if f.read() {
-		if n := t.nodes[caller]; n != nil {
+		if n != nil {
 			dir = n.Dir
 		} else {
 			dir = t.d.RootDir
 		}
 	}
 	t.mu.Unlock()
-	if err := t.askAllowed(ctx, caller, rule, question, dir); err != nil {
+	if err := t.askAllowed(ctx, caller, role, rule, question, dir); err != nil {
 		return "", err
 	}
 	t.mu.Lock()
@@ -193,13 +197,15 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		t.askedBy = map[string]int{}
 	}
 	t.askedBy[rule.Ref]++
+	t.emitLocked(EventAsk, caller, map[string]any{"frontier": rule.Ref}) // the session's limit holds across a resume
 	t.mu.Unlock()
 	return t.consult(ctx, rule, question, dir)
 }
 
 // askAllowed puts a question to the session's permissions before the frontier agent starts: network access of tool AskTool, with
-// the agent asked, what it may read and the question as its input. With no permissions (Deps.Perm nil) it is refused.
-func (t *Tree) askAllowed(ctx context.Context, caller string, rule ModelRule, question, dir string) error {
+// the agent asked, what it may read and the question as its input, under the caller's role (a child's role profile judges it too).
+// With no permissions (Deps.Perm nil) it is refused.
+func (t *Tree) askAllowed(ctx context.Context, caller, role string, rule ModelRule, question, dir string) error {
 	name := strings.TrimPrefix(rule.Ref, ExternalPrefix)
 	if t.d.Perm == nil {
 		return fmt.Errorf("asking %s is refused: this session has no permissions to ask", name)
@@ -209,7 +215,7 @@ func (t *Tree) askAllowed(ctx context.Context, caller string, rule ModelRule, qu
 		access = AccessRead
 	}
 	in, _ := json.Marshal(map[string]string{"agent": name, "access": access, "question": question})
-	req := perm.Request{Agent: caller, Tool: AskTool, Summary: "ask the frontier agent " + name + " a question (" + access + " access)",
+	req := perm.Request{Agent: caller, Role: role, Tool: AskTool, Summary: "ask the frontier agent " + name + " a question (" + access + " access)",
 		Input: in, Network: true, Cwd: dir}
 	if d := t.d.Perm.Check(ctx, req); !d.Allow {
 		why := strings.TrimSpace(d.Reason)
@@ -288,7 +294,7 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			if answer.Len() < maxAnswer {
+			if answer.Len() < 4*maxAnswer { // bytes: room for maxAnswer characters of any script
 				answer.WriteString(u.Content.Text)
 			}
 		},
@@ -322,8 +328,8 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if text == "" {
 		return "", fmt.Errorf("%s gave no answer", rule.Ref)
 	}
-	if len(text) > maxAnswer {
-		text = text[:maxAnswer] + "\n[the answer was longer and is cut here]"
+	if r := []rune(text); len(r) > maxAnswer {
+		text = string(r[:maxAnswer]) + "\n[the answer was longer and is cut here]" // cut between characters, never inside one
 	}
 	return text, nil
 }
@@ -357,4 +363,18 @@ func stderrTail(p *acp.Process) string {
 		s = s[len(s)-400:]
 	}
 	return " (it said: " + oneLine(s, 400) + ")"
+}
+
+// RestoreAsked counts the questions a resumed session spent before (the frontier agent of each, from the agent.ask events of its log)
+// against the session's limit, and in the spread over frontier agents.
+func (t *Tree) RestoreAsked(frontiers []string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, ref := range frontiers {
+		t.asked++
+		if t.askedBy == nil {
+			t.askedBy = map[string]int{}
+		}
+		t.askedBy[ref]++
+	}
 }

@@ -3,8 +3,8 @@
    data-panel-wide, data-pv (chat: the conversation shows; page: a page covers it). */
 #app{height:100%;display:grid;grid-template-columns:var(--side) minmax(0,1fr) 0;grid-template-rows:minmax(0,1fr);grid-template-areas:"side main panel";background:var(--bg)}
 #app[data-side="closed"]{grid-template-columns:0 minmax(0,1fr) 0}
-#app[data-panel="open"]{grid-template-columns:var(--side) minmax(440px,1fr) minmax(300px,var(--panelw))}
-#app[data-panel="open"][data-side="closed"]{grid-template-columns:0 minmax(440px,1fr) minmax(300px,var(--panelw))}
+#app[data-panel="open"]{grid-template-columns:var(--side) minmax(440px,1fr) minmax(200px,var(--panelw))}
+#app[data-panel="open"][data-side="closed"]{grid-template-columns:0 minmax(440px,1fr) minmax(200px,var(--panelw))}
 #app[data-panel-wide="1"]{--panelw:min(860px,56vw)}
 
 /* ---------- the sessions sidebar ---------- */

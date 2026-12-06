@@ -49,6 +49,7 @@ const (
 	EventState    = "agent.state"    // a child's state changed
 	EventMerge    = "agent.merge"    // a child's changes were merged into its parent's directory
 	EventWorktree = "agent.worktree" // a child's worktree was made
+	EventAsk      = "agent.ask"      // a question to a frontier agent was spent (RestoreAsked counts them on resume)
 )
 
 // ChildSpec is what the session needs to build a Sleipnir child.

@@ -335,3 +335,37 @@ func TestChatReasoningOfAnEndedTurnDoesNotJoinTheNext(t *testing.T) {
 		t.Errorf("%d thought lines, want the first turn's only:\n%s", c, s)
 	}
 }
+
+// A child that reasoned and was cancelled before it said anything: its reasoning ends with its turn's terminal state, as a faint
+// line; a child still running keeps its reasoning open.
+func TestChatAChildsReasoningEndsWithItsCancelledTurn(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 100, rows: 30, mainAgent: "main", tickClock: true})
+	started, finish := make(chan struct{}), make(chan struct{})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		close(started)
+		select {
+		case <-finish:
+		case <-ctx.Done():
+		}
+		return TurnResult{Steps: 1}
+	}
+	defer close(finish)
+	r.submit("build it")
+	<-started
+	b := statetest.NewBuilder()
+	log := sessionLog(b, 1, 0)
+	b.Advance(time.Second)
+	log = append(log, b.Spawn("acp-1", "main", "code"), b.Spawn("run-2", "main", "code"),
+		b.TreeState("acp-1", "running", 1, "", 0, ""), b.TreeState("run-2", "running", 1, "", 0, ""))
+	r.at(b.Now().Add(time.Second))
+	r.emit(log...)
+	r.sink.Thinking("acp-1", "weighing the two parsers carefully")
+	r.sink.Thinking("run-2", "still reading the tokenizer")
+	r.step(100 * time.Millisecond)
+	r.emit(b.TreeState("acp-1", "cancelled", 1, "", 0, ""))
+	r.step(100 * time.Millisecond)
+	s := r.shows("thought, 5 words")
+	if strings.Count(s, "thought, ") != 1 {
+		t.Errorf("only the cancelled child's reasoning ends:\n%s", s)
+	}
+}
