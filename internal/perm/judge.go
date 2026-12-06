@@ -561,7 +561,13 @@ func (ev *evaluator) decideTool(u *unit) verdict {
 		case ModeBypass, ModeYolo:
 			res = allow(string(mode) + " mode")
 		case ModePlan:
-			res = deny(planReason(what + " is not allowed"))
+			// reading the public web changes nothing, and a plan is better for what it finds; the browser can click and submit,
+			// and this machine, the local network and a metadata service are never a plan's to reach
+			if normTool(r.Tool) != "browser" && publicWebRead(r) == "" {
+				res = allow(ev.modeReason("reading a public website"))
+			} else {
+				res = deny(planReason(what + " is not allowed: plan mode reads public websites with web_search and web_fetch only"))
+			}
 		case ModeAcceptEdits:
 			if why := publicWebRead(r); why != "" {
 				res = ask(what+" needs approval: "+why, ev.remember(u))

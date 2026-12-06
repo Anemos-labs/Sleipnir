@@ -317,7 +317,7 @@
     const DEF_MODES = [
       ['default', 'asks before anything that is not read-only: reading files and read-only commands go through, every edit and every other command asks'],
       ['accept-edits', 'edits inside the project, build and test commands, and reads of public websites go through; other commands still ask'],
-      ['plan', 'read-only: the agents read and plan; writes, the network and commands that are not provably read-only are refused'],
+      ['plan', 'read-only: the agents read, search the public web and plan; writes, the rest of the network and commands that are not provably read-only are refused'],
       ['bypass', 'asks nothing, except about the very dangerous (sudo, deleting the workspace, a forced push, disk tools, shutdown)'],
       ['yolo', 'asks nothing at all, the very dangerous included. For a sandbox or a throwaway machine'],
     ];

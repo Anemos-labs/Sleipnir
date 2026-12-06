@@ -82,8 +82,11 @@
 //     still asks, except the browser opening a page of this machine (a dev
 //     server), as does every other way to reach the network.
 //   - ModePlan: read-only. Anything that writes, reaches the network or is not a
-//     provably read-only command is denied with a message that says so. Allow
-//     rules still carve exceptions (say, Edit(docs/plan.md)).
+//     provably read-only command is denied with a message that says so, except
+//     reading public websites with web_search and web_fetch (as accept-edits
+//     allows it: never this machine, the local network or a metadata service; the
+//     browser, which can click and submit, stays refused). Allow rules still carve
+//     exceptions (say, Edit(docs/plan.md)).
 //   - ModeBypass: never asks. Allows everything except hard denies, Deny
 //     rules, guarded paths without an Allow rule, Ask rules, and the
 //     high-risk class below, which it refuses with the reason they were
