@@ -52,7 +52,9 @@
   function clean(ev) {
     if (!ev || typeof ev !== 'object') return ev;
     ev.t = num(ev.t); if (ev.seq != null) ev.seq = num(ev.seq);
-    NUM_FIELDS.forEach(k => { if (ev[k] != null && typeof ev[k] !== 'number') ev[k] = num(ev[k]); });
+    /* the numeric fields are made plain, except for a tool's "out": that one is the call's one-line result (wire.Tool.Out), a
+       string, while a use event's "out" is the output token count — so only a use event's is coerced to a number */
+    NUM_FIELDS.forEach(k => { if (k === 'out' && ev.k === 'tool') return; if (ev[k] != null && typeof ev[k] !== 'number') ev[k] = num(ev[k]); });
     ID_FIELDS.forEach(k => { if (ev[k] != null && ev[k] !== '') { ev[k] = plainId(ev[k]); if (ev[k] === 'mgr') ev[k] = MAIN; } });
     ID_LISTS.forEach(k => { if (Array.isArray(ev[k])) ev[k] = ev[k].map(plainId).map(mainId); });
     if (ev.who === 'mgr') ev.who = MAIN;
@@ -154,7 +156,9 @@
           e.file = ev.file; e.add = ev.add; e.del = ev.del; e.t = ev.t; e.tid = ev.tid; e.spawn = spawnName(ev.name, ev.arg);
           delete e.running;
           if (Array.isArray(ev.images)) e.images = ev.images; if (ev.mem) e.mem = ev.mem; if (ev.refused) e.ok = false;
-          e.dirty = true;
+          /* the revision counter says this entry changed; each log keeps its own last-drawn revision, so two logs holding the
+             entry (a child's card and its pane) each redraw it once instead of the first clearing a shared flag for the other */
+          e.rev = (e.rev || 0) + 1;
           m.running.splice(m.running.indexOf(live), 1);
           break;
         }

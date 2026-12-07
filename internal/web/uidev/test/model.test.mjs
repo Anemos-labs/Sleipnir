@@ -237,3 +237,15 @@ test('a fork whose source was rewound still leaves out what it carried; one whos
   r = SL.calc.pageSpend([source, fork]);
   assert.ok(Math.abs(r.spent - 1.25) < 1e-9, 'spent ' + r.spent + ': the source still runs the log the fork copied');
 });
+
+test('the end of a running call bumps the entry revision each time: a second log holding the entry draws it too', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'go test', tid: 'c1', running: true }));
+  const e = m.running.find(r => r.tid === 'c1').e;
+  assert.equal(e.dirty, undefined, 'the shared dirty flag is gone');
+  assert.equal(e.rev, undefined, 'a running call has no revision yet');
+  const seen = 0;
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'go test', tid: 'c1', out: 'ok', ok: true }));
+  assert.equal(e.rev, 1, 'the end of the call bumps the revision'); assert.equal(e.running, undefined);
+  assert.equal(m.running.length, 0, 'the running record is dropped once the call ends');
+});

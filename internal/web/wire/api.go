@@ -748,10 +748,13 @@ type VerifyHint struct {
 
 // RecordedSession is a session directory on disk that no tab hosts, as the Sessions view and the Resume dialog read it.
 type RecordedSession struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name,omitempty"`
-	First       string  `json:"first"`
-	Model       string  `json:"model"`
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	First string `json:"first"`
+	Model string `json:"model"`
+	// Provider is the provider the session ran on (session.start carries both): a resume that names the model alone would
+	// route it to the default provider, so the page qualifies a bare id with this before it offers it.
+	Provider    string  `json:"provider,omitempty"`
 	Cost        float64 `json:"cost"`
 	MB          float64 `json:"mb"`
 	AgeS        float64 `json:"ageS"`

@@ -121,3 +121,22 @@ test('a burst of child agents\' ends and merges is one line that says how many c
   assert.equal(g.querySelectorAll('.agrp-b .msg.sys').length, 10, 'it opens to every line');
   assert.deepEqual(L.errors, []);
 });
+
+test('a running call that finishes refused inside a collapsed group shows the refusal in the group header, without a rebuild', async () => {
+  const L = await boot();
+  await L.event('say', { who: 'you', text: 'go' });
+  await L.event('tool', { id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', running: true });
+  await L.event('tool', { id: 'main', name: 'Read', arg: 'a.go', tid: 'c2', running: true });
+  await L.step(5);
+  const groups = L.doc.querySelectorAll('#talk .agrp');
+  const g = Array.from(groups).find(x => /Bash/.test(txt(x.querySelector('.agrp-h'))));
+  assert.ok(g, 'the two running steps are one group');
+  assert.equal(g.classList.contains('open'), false, 'collapsed');
+  assert.doesNotMatch(txt(g.querySelector('.agrp-h')), /refused/);
+  /* the refusal arrives as the end of the running call: the group's cached count and its header follow it */
+  await L.event('tool', { id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', out: '', ok: false, refused: true, reason: 'dangerous' });
+  await L.step(0.1);
+  assert.match(txt(g.querySelector('.agrp-h')), /1 refused/, 'the collapsed group says the refusal');
+  assert.match(txt(g), /refused: dangerous/, 'the row itself shows it too');
+  assert.deepEqual(L.errors, []);
+});

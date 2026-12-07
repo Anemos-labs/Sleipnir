@@ -52,8 +52,11 @@ const LiveWindow = 10 * time.Second
 // Recorded is a session directory as lists show it.
 type Recorded struct {
 	ID, Dir, First, Model, Cwd, Name string
-	CostUSD                          float64
-	Bytes                            int64
+	// Provider is the provider the session ran on (Summary.Provider): a resume that names the model alone would route it to the
+	// default provider, so a page qualifies a bare id with this before it offers it.
+	Provider string
+	CostUSD  float64
+	Bytes    int64
 	// LastWritten is the newest of the directory's and its log's modification times (the age prune judges by).
 	LastWritten time.Time
 	// Duration spans the first session.start to the last event of the log.
@@ -441,7 +444,7 @@ func evictGone(root string, seen map[string]bool) {
 // recordedOf fills a listing row from what was read of the directory.
 func recordedOf(id, dir string, fi, log fs.FileInfo, c cachedListing) Recorded {
 	r := Recorded{
-		ID: id, Dir: dir, First: c.sum.First, Model: c.sum.Model, Cwd: c.sum.Cwd, CostUSD: c.sum.CostUSD, Bytes: c.bytes,
+		ID: id, Dir: dir, First: c.sum.First, Model: c.sum.Model, Provider: c.sum.Provider, Cwd: c.sum.Cwd, CostUSD: c.sum.CostUSD, Bytes: c.bytes,
 		Agents: c.sum.Agents, Resumable: c.resumable, ListUSD: c.sum.ListUSD, Plan: c.sum.Plan, Empty: c.sum.First == "" && c.sum.Started.IsZero(),
 	}
 	r.LastWritten = fi.ModTime()

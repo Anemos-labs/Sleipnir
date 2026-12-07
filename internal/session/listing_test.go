@@ -310,3 +310,30 @@ func TestListingCacheEvictsAndPlanReadsBoundedLogs(t *testing.T) {
 		t.Errorf("the cache keeps a deleted session (%v) or forgot a live one (%v)", kept, !other)
 	}
 }
+
+// A listing row carries the provider the session ran on: a resume that names the model alone would route it to the default
+// provider, so the page qualifies a bare id with this before it offers it.
+func TestRecordedCarriesTheProviderItRanOn(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 10, 1, 9, 0, 0, 0, time.UTC)
+	writeLog(t, dir, t0, t0,
+		[3]any{"session.start", "", map[string]any{"model": "claude-x", "provider": "anthropic", "cwd": "/p/a", "root": "/p"}},
+		[3]any{"user.input", "", map[string]any{"text": "go"}},
+	)
+	s := Summarize(filepath.Join(dir, "events.jsonl"))
+	if s.Provider != "anthropic" || s.Model != "claude-x" {
+		t.Errorf("the summary carries the pair: %+v", s)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	li, err := os.Stat(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := recordedOf("demo-session", dir, fi, li, readListing(dir, fi, li))
+	if r.Provider != "anthropic" || r.Model != "claude-x" {
+		t.Errorf("the listing row carries the pair: %+v", r)
+	}
+}

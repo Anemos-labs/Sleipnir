@@ -347,7 +347,7 @@
     function addRow(e, S, m) {
       const card = opts.card ? opts.card(e, S, m) : null;
       if (card === false) return null;   /* an entry a card stands for elsewhere (a spawn row whose card is already placed) */
-      const node = card || frag(rowHtml(e, S, m)); if (!node) return null; const rec = { e, el: node, card: !!card };
+      const node = card || frag(rowHtml(e, S, m)); if (!node) return null; const rec = { e, el: node, card: !!card, seen: e.rev || 0 };
       if (!card && isStep(e)) { const g = groupFor(e, S); g.body.appendChild(node); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
       else { el.appendChild(node); L.grp = null; }
       L.rows.push(rec);
@@ -360,7 +360,11 @@
     }
     /** A tool entry the reducer updated in place (its running row finished): redraw the row it stands for, in the same place. */
     function redrawTool(rec, S, m) {
-      const fresh = frag(rowHtml(rec.e, S, m)); if (!fresh) return;
+      const e = rec.e, was = !!rec.wasRefused;
+      rec.seen = e.rev || 0;
+      if (e && e.k === 'tool' && rec.g && !!e.refused !== was) { rec.g.refused = Math.max(0, rec.g.refused + (e.refused ? 1 : -1)); paintGroup(rec.g, S); }
+      rec.wasRefused = !!e.refused;
+      const fresh = frag(rowHtml(e, S, m)); if (!fresh) return;
       const old = rec.el, keep = L.stick;
       if (rec.g && rec.g.body.contains(old)) {
         rec.g.body.replaceChild(fresh, old);
@@ -391,8 +395,9 @@
       }
       let added = 0;
       while (L.pos < list.length) { const e = list[L.pos++]; if (!want(e)) continue; if (!L.rows.length) { const em = $('.msg.empty', el); if (em) em.remove(); } if (addRow(e, S, m)) added++; }
-      /* a tool row the reducer updated in place (its running row finished) is redrawn where it stands */
-      for (const rec of L.rows) { if (rec.e && rec.e.dirty) { rec.e.dirty = false; redrawTool(rec, S, m); } }
+      /* a tool row the reducer updated in place (its running row finished) is redrawn where it stands: this log draws each entry's
+         revision once, so a second log holding the entry (a child's card and its pane) draws it too */
+      for (const rec of L.rows) { const e = rec.e; if (e && (e.rev || 0) !== (rec.seen || 0)) redrawTool(rec, S, m); }
       if (added) { foldOld(); if (L.stick) L.toEdge(); else { L.newCount += added; if (opts.onAdd) opts.onAdd(added); } }
     };
     /** Streaming text: each growing row shows what has been typed by view time vt. */
