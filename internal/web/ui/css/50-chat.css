@@ -116,6 +116,12 @@
 .msg.tool .out{flex-basis:100%;font:400 12px/1.45 var(--f-num);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .msg.tool .ts{flex:none;font-size:12px;line-height:20px}
 .msg.tool .ts.ok{color:var(--ok)}.msg.tool .ts.err{color:var(--err)}
+/* a tool call that has started and not finished: its name and argument with a running mark, no output and no ✓/✕ yet */
+.msg.tool.running{color:var(--fg2)}
+.msg.tool.running .tg{color:var(--accent);animation:runpulse 1.2s ease-in-out infinite}
+.msg.tool .ts.run{color:var(--accent);animation:runpulse 1.2s ease-in-out infinite}
+@keyframes runpulse{50%{opacity:.4}}
+@media (prefers-reduced-motion:reduce){.msg.tool.running .tg,.msg.tool .ts.run{animation:none}}
 .msg.tool.refused .tg{color:var(--err)}
 .msg.tool .rsn{flex-basis:100%;color:var(--err);font-size:12.5px}
 .tdet-b{flex:none;width:22px;height:20px;border-radius:5px;color:var(--faint);display:grid;place-items:center;opacity:0}

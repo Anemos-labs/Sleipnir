@@ -159,8 +159,69 @@ func (t *Translator) thinkDelta(uid, delta string, ts float64) {
 	}
 }
 
+// heldThink is a reasoning stream a text boundary would close, held while the next item decides: a provider that emits the last
+// chunk of a thought as its own delta right after the boundary (only the punctuation the sentence ends on) has that chunk join the
+// thought it left, before any end is sent; a real answer or a new thought closes the held one first.
+type heldThink struct {
+	msg    *message
+	heldAt float64
+}
+
+// holdThink holds the agent's open reasoning instead of closing it (applySink's text boundary).
+func (t *Translator) holdThink(uid string, ts float64) {
+	if m := t.d.thinks[uid]; m != nil && !m.capped {
+		t.flushMsg(m, ts, true)
+		delete(t.d.thinks, uid)
+		t.d.heldThink = t.d.heldThink[:0]
+		t.d.heldThink = append(t.d.heldThink, heldThink{msg: m, heldAt: ts})
+	}
+}
+
+// closeHeldThink closes a held reasoning stream.
+func (t *Translator) closeHeldThink(ts float64) {
+	for _, h := range t.d.heldThink {
+		t.closeMsg(h.msg, ts, false)
+	}
+	t.d.heldThink = nil
+}
+
+// joinHeldThink appends a reasoning delta to the held stream when it is only leftover punctuation of the thought it left: short,
+// punctuation and white space only, within a short time of the boundary. It reports whether the delta joined.
+func (t *Translator) joinHeldThink(uid, delta string, ts float64) bool {
+	if len(t.d.heldThink) == 0 {
+		return false
+	}
+	h := t.d.heldThink[len(t.d.heldThink)-1]
+	if h.msg.capped || !isThinkFragment(delta) || ts-h.heldAt > thinkFragmentGap {
+		return false
+	}
+	h.msg.pending.WriteString(delta)
+	t.flushMsg(h.msg, ts, true) // the fragment is the sentence's last word: send it at once, do not wait for a white space
+	return true
+}
+
+const thinkFragmentGap = 2
+
+// thinkFragment is the most a leftover fragment may be to join the thought it left: a few characters, never words.
+const thinkFragment = 8
+
+// isThinkFragment reports whether delta is a fragment of leftover punctuation of a thought that just ended: short, and only
+// punctuation and white space, never a letter or a digit. Anything else is a thought of its own.
+func isThinkFragment(delta string) bool {
+	if delta == "" || len(delta) > thinkFragment {
+		return false
+	}
+	for _, r := range delta {
+		if r > ' ' && !strings.ContainsRune(".,!?;:\"')]}", r) {
+			return false
+		}
+	}
+	return true
+}
+
 // endThink ends the agent's open reasoning: its answer or its next tool call has begun, or its response ended.
 func (t *Translator) endThink(uid string, ts float64) {
+	t.closeHeldThink(ts)
 	if m := t.d.thinks[uid]; m != nil {
 		delete(t.d.thinks, uid)
 		t.closeMsg(m, ts, false)
@@ -169,6 +230,7 @@ func (t *Translator) endThink(uid string, ts float64) {
 
 // endAll ends every open message.
 func (t *Translator) endAll(ts float64) {
+	t.closeHeldThink(ts)
 	for _, uid := range sortedKeys(t.d.thinks) {
 		t.endThink(uid, ts)
 	}
@@ -254,9 +316,16 @@ func (t *Translator) applySink(it *sinkItem) {
 	t.publishRoster()
 	switch it.op {
 	case opText:
-		t.endThink(uid, ts)
+		// the answer begins: a trailing reasoning fragment of the sentence before it may still join, so the thought is held, not
+		// closed; the next item decides (another fragment joins it, anything else closes it).
+		t.closeHeldThink(ts)
+		t.holdThink(uid, ts)
 		t.textDelta(uid, it.text, ts)
 	case opThink:
+		if t.joinHeldThink(uid, it.text, ts) {
+			break
+		}
+		t.closeHeldThink(ts)
 		t.thinkDelta(uid, it.text, ts)
 	case opResponse:
 		t.endThink(uid, ts)
@@ -278,6 +347,7 @@ func (t *Translator) applySink(it *sinkItem) {
 func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
 	t.endThink(uid, ts)
 	t.endMsg(uid, ts, false)
+	t.runToolRow(uid, it, ts)
 	if it.tid != "" {
 		if len(t.d.runs) >= maxPend {
 			for k := range t.d.runs {
@@ -323,6 +393,17 @@ func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
 			t.closeMsg(m, ts, false)
 		}
 	}
+}
+
+// runToolRow sends the tool row of a call that has started and not finished (Running: the page shows its name and argument with a
+// running mark, and the call's end updates the same row by its TID). A call whose tool the sink cannot name for the page yet, or one
+// without a call id to match its end by, is left to its end row.
+func (t *Translator) runToolRow(uid string, it *sinkItem, ts float64) {
+	if it.tid == "" || it.tool == "" || t.d.logOnly {
+		return
+	}
+	name := displayName(it.tool)
+	t.put(&ToolX{Tool: wire.Tool{ID: uid, Name: name, Arg: line(it.arg, capArg), TID: line(it.tid, capID), Running: true}}, ts, 0, nil)
 }
 
 // toolEnd sends a finished tool call: a tool row (or a refuse row when nobody could answer its question), the diff of each file a

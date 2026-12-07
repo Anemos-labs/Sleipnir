@@ -80,7 +80,7 @@
     const m = { sid: S.id, t: 0, ver: 0, nid: 0, chat: !(opts && opts.noChat), ag: {}, order: [], q: null,
       plan: [], planEff: [], planMs: [], planText: null, verdict: '', verdictKind: '', left: [], goal: { state: S.meta.goalText ? 'active' : 'none' }, qs: [], anomalies: [], compactions: [], ncompactions: 0, nanom: 0, nloud: 0, ckpts: [],
       reqLog: [], flash: { t: -999, id: null }, lastReq: -9999, lastBreakT: -9999, streams: {}, diff: {}, rpm: 0, rpmHist: [], final: null, chan: { main: [] }, folded: {}, steps: 0, refused: 0, mem: 0,
-      mids: {}, midOrder: [], ttl: 0, r429: 0, retries: 0, inflight: 0, queued: 0, turn: false };
+      mids: {}, midOrder: [], ttl: 0, r429: 0, retries: 0, inflight: 0, queued: 0, turn: false, running: [] };
     cleanRoster(S.roster).forEach(r => addAgent(m, r));
     return m;
   }
@@ -142,6 +142,17 @@
       }
       case 'local': push(m, 'main', { k: 'local', title: ev.title, html: ev.html, t: ev.t }, ev); break;
       case 'tool': {
+        /* a call that started through the sink shows its row at once (running); its end updates that row in place by its call id, so a
+           long call does not look like nothing is happening. Only a row with a call id can be updated: an end with no running row of
+           the same id is a row of its own. */
+        const live = ev.tid ? m.running.find(r => r.ag === (ev.id || MAIN) && r.tid === ev.tid) : null;
+        if (live) {
+          live.e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid, spawn: spawnName(ev.name, ev.arg) };
+          if (Array.isArray(ev.images)) live.e.images = ev.images; if (ev.mem) live.e.mem = ev.mem; if (ev.refused) live.e.ok = false;
+          live.e.dirty = true;
+          m.running.splice(m.running.indexOf(live), 1);
+          break;
+        }
         if (A) A.calls++; m.steps++;
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
         /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */
@@ -149,6 +160,7 @@
         if (ev.refused) { m.refused++; e.ok = false; }
         if (ev.mem) m.mem++;   // the memory tool saved or removed a note: the Memory page counts it until it is opened
         push(m, chOf(ev.id), e, ev);
+        if (ev.running && ev.tid) m.running.push({ ag: ev.id || MAIN, tid: ev.tid, e });
         break;
       }
       case 'state': {

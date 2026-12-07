@@ -122,6 +122,18 @@ func ofKind(evs []map[string]any, kinds ...string) []map[string]any {
 	return out
 }
 
+// ofKindEnded keeps the events of the kinds that are not the running row of a call that has started: a started call shows its
+// row at once (running), and the tests of a call's shape look at the row the call ended with.
+func ofKindEnded(evs []map[string]any, kinds ...string) []map[string]any {
+	var out []map[string]any
+	for _, e := range ofKind(evs, kinds...) {
+		if b, _ := e["running"].(bool); !b {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // lines writes encoded events one per line.
 func lines(raws []wire.Raw) []byte {
 	var b bytes.Buffer

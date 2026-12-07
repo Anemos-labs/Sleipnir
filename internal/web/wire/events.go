@@ -159,14 +159,16 @@ type SysLine struct {
 	Ag    string `json:"ag,omitempty"`
 }
 
-// Tool is a finished tool call of an agent (ID: main, or a child agent, whose card shows it). Name is the tool's display name: Bash,
+// Tool is a tool call of an agent (ID: main, or a child agent, whose card shows it). Name is the tool's display name: Bash,
 // Read, Write, Edit (also for a patch), Glob, Grep, Ls, WebFetch, WebSearch, Plan, Agent (the delegation tool), Notes, Recall, Skill,
 // or server.tool for a tool server's tool. Arg is a one-line argument (the command, the path, the pattern; for Agent the action and
 // the child; at most 160 characters) and Out a one-line result (at most 200). OK is false for a call that failed; Refused, with Reason
 // (at most 300 characters), marks a call that the permission engine refused. File, Add and Del describe a write, an edit or a patch:
 // the project-relative path (the first file of a patch) and the lines added and removed. TID is the harness's own id of the call
-// (opaque). Mem is set when the call changed the agents' notes (the memory tool saved or removed one): "added" or "removed"; the
-// Memory item of the left bar counts it.
+// (opaque). Running is true on the row of a call that has started and not finished (a live session's sink shows it at once; a
+// replayed log only has ended rows, which carry no running): the page shows its name and argument with a running mark and no output,
+// and the call's end updates the same row (by TID) in place. Mem is set when the call changed the agents' notes (the memory tool
+// saved or removed one): "added" or "removed"; the Memory item of the left bar counts it.
 type Tool struct {
 	Base
 	ID      string `json:"id"`
@@ -180,6 +182,7 @@ type Tool struct {
 	Add     int    `json:"add,omitempty"`
 	Del     int    `json:"del,omitempty"`
 	TID     string `json:"tid,omitempty"`
+	Running bool   `json:"running,omitempty"`
 	Mem     string `json:"mem,omitempty"`
 	// Images are the pictures the call returned (a read image, a browser screenshot), by their blob reference: the page shows each
 	// from GET /api/sessions/{id}/images/{ref}. At most maxToolImages.

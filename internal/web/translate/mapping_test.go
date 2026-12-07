@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
@@ -177,7 +178,7 @@ func TestChildActivityIsAddressedToTheChild(t *testing.T) {
 	h.drain()
 	h.advance(time.Second)
 	evs := h.decoded()
-	says, streams, tools := ofKind(evs, "say"), ofKind(evs, "stream"), ofKind(evs, "tool")
+	says, streams, tools := ofKind(evs, "say"), ofKind(evs, "stream"), ofKindEnded(evs, "tool")
 	if len(says) != 1 || says[0]["who"] != "main" || says[0]["text"] != "I will split this. " {
 		t.Fatalf("says: %v", says)
 	}
@@ -186,6 +187,10 @@ func TestChildActivityIsAddressedToTheChild(t *testing.T) {
 	}
 	if len(tools) != 1 || tools[0]["id"] != "c1" || tools[0]["name"] != "Read" || tools[0]["arg"] != "shop/catalogue/items.go" {
 		t.Fatalf("tools: %v", tools)
+	}
+	// the call's start shows its row at once, running, with the same call id
+	if run := ofKind(evs, "tool"); len(run) != 2 || run[0]["running"] != true || run[0]["tid"] != "t1" || run[0]["name"] != "Read" {
+		t.Errorf("running row: %v", run)
 	}
 }
 
@@ -381,6 +386,7 @@ func TestReasoningIsAThinkStreamEndedByTheAnswer(t *testing.T) {
 	s.Thinking("main", "The user wants a list. ")
 	s.Thinking("main", "I will read the file first.")
 	s.Text("main", "Here it is.")
+	s.Response("main", nil, 0) // the response ends: the held thought ends with it
 	h.drain()
 	h.advance(time.Second)
 	evs := h.decoded()
@@ -399,7 +405,7 @@ func TestReasoningIsAThinkStreamEndedByTheAnswer(t *testing.T) {
 		t.Errorf("the reasoning: %q", whole)
 	}
 	if !ended || len(says) != 1 {
-		t.Fatalf("the reasoning did not end before the answer: mores %v, says %v", mores, says)
+		t.Fatalf("the reasoning did not end: mores %v, says %v", mores, says)
 	}
 	answer := says[0]["text"].(string)
 	for _, m := range mores {
@@ -532,5 +538,70 @@ func TestAChildsQueuedReasoningEndsWithItsTerminalState(t *testing.T) {
 	}
 	if !ended {
 		t.Error("the queued reasoning stayed open after the child's turn ended")
+	}
+}
+
+// A call's start shows its row at once (running, with the call's id), and the call's end updates that row in place: a long call
+// does not look like nothing is happening. A call without an id (or a followed log) has only its end row.
+func TestToolCallShowsItsRowAtOnce(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	cl := call("t1", "bash", map[string]any{"command": "go test ./..."})
+	s.ToolStart("main", cl)
+	h.drain()
+	h.advance(50 * time.Millisecond)
+	evs := h.decoded()
+	rows := ofKind(evs, "tool")
+	if len(rows) != 1 || rows[0]["running"] != true || rows[0]["tid"] != "t1" || rows[0]["name"] != "Bash" || rows[0]["arg"] != "go test ./..." {
+		t.Fatalf("the start row: %v", rows)
+	}
+	if out := ofKind(evs, "refuse"); len(out) != 0 {
+		t.Errorf("a start is not a refuse: %v", out)
+	}
+	s.ToolEnd("main", cl, &tools.Result{Text: "ok"}, time.Millisecond)
+	h.drain()
+	h.advance(time.Second)
+	evs = h.decoded()
+	rows = ofKindEnded(evs, "tool")
+	if len(rows) != 1 || rows[0]["tid"] != "t1" || rows[0]["name"] != "Bash" || rows[0]["out"] != "ok" {
+		t.Fatalf("the end row: %v", rows)
+	}
+}
+
+// A provider that emits the last chunk of a thought as its own delta right after the thought closed does not start a second
+// thought for the leftover punctuation: it joins the thought it ended on.
+func TestTrailingPunctuationJoinsTheThoughtItLeft(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	s := h.tr.Sink()
+	s.Thinking("main", "The user wants a list. ")
+	s.Text("main", "Here it is.") // the boundary: the thought is held, not closed yet
+	s.Thinking("main", ".")       // the leftover punctuation arrives right after
+	h.drain()
+	h.advance(time.Second)
+	evs := h.decoded()
+	streams := ofKind(evs, "stream")
+	var think, mid any
+	whole := ""
+	for _, st := range streams {
+		if st["think"] == true {
+			if mid == nil {
+				mid, think = st["mid"], st["text"].(string)
+			} else if st["mid"] != mid {
+				t.Fatalf("a second thought opened for the leftover punctuation: %v", streams)
+			}
+		}
+	}
+	for _, m := range ofKind(evs, "more") {
+		if m["mid"] == mid {
+			if txt, ok := m["text"].(string); ok {
+				whole += txt
+			}
+		}
+	}
+	if mid == nil {
+		t.Fatalf("no thought stream: %v", streams)
+	}
+	if got := think.(string) + whole; got != "The user wants a list. ." {
+		t.Errorf("the thought: %q", got)
 	}
 }

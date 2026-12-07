@@ -236,6 +236,8 @@
         const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
         if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
         const fl = e.file ? ' data-file="' + esc(e.file) + '"' : '';
+        /* a call that has started and not finished: its name and argument with a running mark, no output and no ✓/✕ yet; the end updates this row in place */
+        if (e.running) return '<div class="msg tool running"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span></span><span class="ts run" title="running" aria-label="running">◌</span></div>';
         /* an edit or a write of a live session: its change opens here, under the row (the row itself opens the whole file) */
         const dfb = e.file && dt && /^(edit|write)$/i.test(String(e.name)) ? '<button class="tdiff-b" type="button" data-tdiff aria-expanded="false" title="show this change here, under the row" aria-label="Show the diff of this change">diff <span aria-hidden="true">▾</span></button>' : '';
         return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in Changes"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + dfb + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
@@ -334,6 +336,17 @@
       if (!card && e.k === 'peer') $$('[data-peer-tab]', node).forEach(b => b.addEventListener('click', () => { if (Object.prototype.hasOwnProperty.call(SL.sessions.reg.byId, b.dataset.peerTab)) SL.sessions.activate(b.dataset.peerTab); }));
       return rec;
     }
+    /** A tool entry the reducer updated in place (its running row finished): redraw the row it stands for, in the same place. */
+    function redrawTool(rec, S, m) {
+      const fresh = frag(rowHtml(rec.e, S, m)); if (!fresh) return;
+      const old = rec.el, keep = L.stick;
+      if (rec.g && rec.g.body.contains(old)) {
+        rec.g.body.replaceChild(fresh, old);
+      } else old.replaceWith(fresh);
+      const dv = old.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove();
+      rec.el = fresh;
+      if (keep) L.toEdge();
+    }
     function foldOld() {
       const over = L.rows.length - L.cap; if (over <= 0) return;
       const gone = L.rows.splice(0, over); gone.forEach(r => { const dv = r.el.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove(); r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.think = L.think.filter(r => L.rows.includes(r)); L.nfold += over;
@@ -356,6 +369,8 @@
       }
       let added = 0;
       while (L.pos < list.length) { const e = list[L.pos++]; if (!want(e)) continue; if (!L.rows.length) { const em = $('.msg.empty', el); if (em) em.remove(); } if (addRow(e, S, m)) added++; }
+      /* a tool row the reducer updated in place (its running row finished) is redrawn where it stands */
+      for (const rec of L.rows) { if (rec.e && rec.e.dirty) { rec.e.dirty = false; redrawTool(rec, S, m); } }
       if (added) { foldOld(); if (L.stick) L.toEdge(); else { L.newCount += added; if (opts.onAdd) opts.onAdd(added); } }
     };
     /** Streaming text: each growing row shows what has been typed by view time vt. */
