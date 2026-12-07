@@ -833,7 +833,8 @@ func (h *webHostImpl) checkModel(ref string) error {
 
 // resumeModelUsable says whether a recorded model reference can be handed to a start that has no live session to ask: the
 // fixture serves everything, and a reference naming a provider is usable when that provider can serve — it needs no key (a
-// local server such as ollama), is a ChatGPT plan (a sign-in the start checks), or has its key set. The check runs against the
+// local server such as ollama), is a ChatGPT plan with a sign-in on this machine (ProviderReady: a start on a plan provider
+// without one fails with ErrNotConnected), or has its key set. The check runs against the
 // configuration loaded for the folder the session resumes in (as noModelFor does), so a session that names its provider's key
 // variable under a name of its own keeps it, exactly as CheckModel of a live session keeps it. A reference naming no provider,
 // or one the configuration does not know, is left out: the default provider decides, as before.
@@ -846,7 +847,10 @@ func (h *webHostImpl) resumeModelUsable(ref, dir string) bool {
 		return true
 	}
 	p, ok := session.LookupProvider(h.resumeConfig(dir), ref[:i])
-	return !ok || p.Auth == config.AuthChatGPTPlan || p.APIKeyEnv == "" || p.APIKey() != ""
+	if ok && p.Auth == config.AuthChatGPTPlan {
+		return session.ProviderReady(p)
+	}
+	return !ok || p.APIKeyEnv == "" || p.APIKey() != ""
 }
 
 // resumeConfig is the configuration a session in dir loads as it starts (config.Load with dir, the server's home and the trust

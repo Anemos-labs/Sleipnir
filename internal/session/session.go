@@ -300,12 +300,18 @@ type Session struct {
 	// agentToolGen records the generation of the list each agent holds: an
 	// install of an older list than the newest published is refused, so a child
 	// attaching while a load publishes cannot leave itself on a stale list.
-	// toolsGenMu guards both. A load bumps toolsGen inside the s.mu section
-	// that sets Specs (the one consistent publication of the pair), and every
-	// reader of the pair takes it under both locks (currentSpecs).
+	// s.mu guards toolsGen together with Specs: a load bumps toolsGen inside the
+	// s.mu section that sets Specs (the one consistent publication of the pair),
+	// and every reader of the pair takes it under s.mu alone (currentSpecs).
+	// toolsGenMu guards agentToolGen and serializes the check-install-record
+	// sequence in syncToolsTo, so two concurrent loads cannot interleave it.
 	toolsGen     uint64
 	agentToolGen map[*agent.Agent]uint64
 	toolsGenMu   sync.Mutex
+	// childAgents remembers each attached child's agent by id: the tree tells the session a child closed by id, and the
+	// session must forget the agent it recorded for that child (forgetAgent) so a closed child stays unreachable.
+	childMu     sync.Mutex
+	childAgents map[string]*agent.Agent
 	// groups are the built-in tools held aside at the freeze (by group name) and
 	// the groups already loaded into the list. groupMu guards both; the tools
 	// tool reads them through Load. groupLoading records a load under way (the
@@ -1166,7 +1172,8 @@ func (s *Session) build(ctx context.Context) error {
 	s.groupMu.Unlock()
 	pins := s.cfg.Tools.Groups
 	for _, g := range pins.Off {
-		delete(held, g)
+		// normalized the way Load normalizes, so an entry in another case or with padding still turns its group off
+		delete(held, strings.ToLower(strings.TrimSpace(g)))
 	}
 	reg.Register(toolgroups.NewTool(held, s))
 	specs, err := reg.Specs()
@@ -1311,6 +1318,17 @@ func (s *Session) setInstalledToolsGen(ag *agent.Agent, gen uint64) {
 		s.agentToolGen = map[*agent.Agent]uint64{}
 	}
 	s.agentToolGen[ag] = gen
+	s.toolsGenMu.Unlock()
+}
+
+// forgetAgent drops the generation an agent held from the map: the agent is replaced (a /model rebuild) or closed (a child
+// that ended), and the session must not keep it reachable through the map with its conversation.
+func (s *Session) forgetAgent(ag *agent.Agent) {
+	if ag == nil {
+		return
+	}
+	s.toolsGenMu.Lock()
+	delete(s.agentToolGen, ag)
 	s.toolsGenMu.Unlock()
 }
 

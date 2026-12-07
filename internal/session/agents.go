@@ -252,7 +252,10 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 		OnStart:   s.childStarted,
 		Attached:  s.childAttached,
 		TurnEnded: s.shell.EndAgent,
-		Closed:    s.shell.CloseAgent,
+		Closed: func(id string) {
+			s.shell.CloseAgent(id)
+			s.childClosed(id)
+		},
 		Build: func(ctx context.Context, spec tree.ChildSpec, sink agent.Sink) (*agent.Agent, error) {
 			p, m, err := s.modelFor(ctx, spec.Rule.Ref)
 			if err != nil {
@@ -493,11 +496,27 @@ func (s *Session) childAttached(id string, ag *agent.Agent) {
 	if ag == nil {
 		return
 	}
+	s.childMu.Lock()
+	if s.childAgents == nil {
+		s.childAgents = map[string]*agent.Agent{}
+	}
+	s.childAgents[id] = ag
+	s.childMu.Unlock()
 	specs, gen := s.currentSpecs() // the list and its generation as one snapshot: a load cannot slip in between the two reads
 	if len(specs) == 0 {
 		return
 	}
 	s.syncToolsTo(ag, specs, gen, "the session's tool list")
+}
+
+// childClosed forgets a child that ended: its agent is gone, and the session must not keep it reachable through the
+// tool-generation map (the tree tells it by id, so the agent is remembered at attach time).
+func (s *Session) childClosed(id string) {
+	s.childMu.Lock()
+	ag := s.childAgents[id]
+	delete(s.childAgents, id)
+	s.childMu.Unlock()
+	s.forgetAgent(ag)
 }
 
 // externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider

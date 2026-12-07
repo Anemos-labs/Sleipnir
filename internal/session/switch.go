@@ -45,7 +45,8 @@ func (s *Session) SwitchModel(ctx context.Context, ref string) (string, error) {
 		}
 		return "", fmt.Errorf("/model: staying on %s: %w", oldModel.ID, err)
 	}
-	_ = old.Close() // waits for a compaction still running, and frees the old agent's archive index
+	_ = old.Close()    // waits for a compaction still running, and frees the old agent's archive index
+	s.forgetAgent(old) // the replaced agent is gone: the session must not keep it reachable through the tool-generation map
 	if _, aerr := agent.RebuildArchive(s.Dir, fresh.ID(), s.archive); aerr != nil {
 		s.notice("", "/model: the archive could not be re-indexed, so recall of folded turns may miss: "+aerr.Error())
 	}

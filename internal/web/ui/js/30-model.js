@@ -143,7 +143,14 @@
         break;
       }
       case 'local': push(m, 'main', { k: 'local', title: ev.title, html: ev.html, t: ev.t }, ev); break;
-      case 'tool': {
+      /* the pictures a tool call returned (a read image, a screenshot), by their blob: only 64-character lowercase hex references,
+   capped at 8. One helper for both the append path and the in-place completion, so neither can store what the other rejects. */
+function callImages(ev) {
+  if (!Array.isArray(ev.images)) return [];
+  return ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8);
+}
+
+case 'tool': {
         /* a call that started through the sink shows its row at once (running); its end updates that row in place by its call id, so a
            long call does not look like nothing is happening. Only a row with a call id can be updated: an end with no running row of
            the same id is a row of its own. */
@@ -162,7 +169,11 @@
           e.name = ev.name; e.arg = ev.arg; e.out = ev.out; e.ok = ev.ok !== false; e.refused = !!ev.refused; e.reason = ev.reason;
           e.file = ev.file; e.add = ev.add; e.del = ev.del; e.t = ev.t; e.tid = ev.tid; e.spawn = spawnName(ev.name, ev.arg);
           delete e.running;
-          if (Array.isArray(ev.images)) e.images = ev.images; if (ev.mem) e.mem = ev.mem; if (ev.refused) e.ok = false;
+          /* the pictures the call returned go through the same filter and cap as the append path (callImages): one helper, so
+             the two paths cannot drift into storing a non-hex entry or an unbounded list */
+          const imgs = callImages(ev);
+          if (imgs.length) e.images = imgs;
+          if (ev.mem) e.mem = ev.mem; if (ev.refused) e.ok = false;
           /* the revision counter says this entry changed; each log keeps its own last-drawn revision, so two logs holding the
              entry (a child's card and its pane) each redraw it once instead of the first clearing a shared flag for the other */
           e.rev = (e.rev || 0) + 1;
@@ -173,7 +184,8 @@
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
         if (ev.running && ev.tid) e.running = true; // the row of a call that started and not finished shows its running mark
         /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */
-        if (Array.isArray(ev.images)) { const imgs = ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8); if (imgs.length) e.images = imgs; }
+        const imgs = callImages(ev);
+        if (imgs.length) e.images = imgs;
         if (ev.refused) { m.refused++; e.ok = false; }
         if (ev.mem) m.mem++;   // the memory tool saved or removed a note: the Memory page counts it until it is opened
         push(m, chOf(ev.id), e, ev);

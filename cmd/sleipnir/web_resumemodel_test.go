@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/session"
 )
@@ -54,5 +56,27 @@ func TestResumeModelUsableKeepsAKeylessProvider(t *testing.T) {
 	// A hosted provider with no key set is still refused: its start would fail.
 	if h.resumeModelUsable("openai/gpt-4o", dir) {
 		t.Error("the recorded openai model was kept although OPENAI_API_KEY is unset")
+	}
+}
+
+// A recorded ChatGPT-plan model is usable only when there is a sign-in on the machine: a start on a plan provider without one
+// fails (ErrNotConnected), so the resume falls to the server default instead of handing the start a model it cannot build.
+func TestResumeModelUsableChecksThePlanSignin(t *testing.T) {
+	dir := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("HOME", home) // chatgptPath reads os.UserHomeDir, so the machine's own sign-in stays out of it
+	h := &webHostImpl{base: session.Options{Home: home}}
+	if h.resumeModelUsable("chatgpt/gpt-5", dir) {
+		t.Error("the recorded chatgpt model was kept although no sign-in is on the machine")
+	}
+	if err := os.MkdirAll(filepath.Join(home, ".sleipnir"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	conn := `{"version":1,"host_id":"urn:uuid:x","client_id":"c","access_token":"at","expires_at_ms":` + strconv.FormatInt(time.Now().Add(time.Hour).UnixMilli(), 10) + `,"refresh_token":"rt"}`
+	if err := os.WriteFile(filepath.Join(home, ".sleipnir", "chatgpt.json"), []byte(conn), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !h.resumeModelUsable("chatgpt/gpt-5", dir) {
+		t.Error("the recorded chatgpt model was dropped although a sign-in is on the machine")
 	}
 }

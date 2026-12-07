@@ -131,6 +131,54 @@ func TestGroupPinsFromTheConfiguration(t *testing.T) {
 	}
 }
 
+// tools.groups.off entries are normalized the way Load normalizes them (lower-cased and trimmed), so an entry written in
+// another case or with padding still turns its group off: the group is held when it is not off (Load loads it), and gone
+// when it is (Load refuses it and the catalog names no group).
+func TestGroupOffEntriesAreNormalized(t *testing.T) {
+	repo := newRepo(t)
+	client, model := startMock(t, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
+	o := opts(t, repo, client, model)
+	cfg := config.Defaults()
+	cfg.Tools.Groups.Load = nil
+	cfg.Tools.Groups.Off = nil
+	cfg.Plugins.Enabled = map[string]bool{"scan": true}
+	o.Config = cfg
+	s, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	loaded, err := s.Load("deep")
+	if err != nil || len(loaded) == 0 {
+		t.Fatalf("the deep group is not held with nothing off: %v %v", loaded, err)
+	}
+
+	o = opts(t, repo, client, model)
+	cfg = config.Defaults()
+	cfg.Tools.Groups.Load = nil
+	cfg.Tools.Groups.Off = []string{"Deep", " deep "} // another case and padding: the same group
+	cfg.Plugins.Enabled = map[string]bool{"scan": true}
+	o.Config = cfg
+	s2, err := session.New(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if _, err := s2.Load("deep"); err == nil {
+		t.Error("the deep group loaded although it is off (written in another case or padded)")
+	}
+	if slices.Contains(specNames(s2), "scan") {
+		t.Errorf("scan is offered although the deep group is off: %v", specNames(s2))
+	}
+	tl, ok := s2.Registry.Get("tools")
+	if !ok {
+		t.Fatal("the tools tool is gone")
+	}
+	if desc := tl.Spec().Description; strings.Contains(desc, "deep") {
+		t.Errorf("the catalog offers the deep group although it is off: %s", desc)
+	}
+}
+
 // The tools tool loads a group through the session, as an agent would: the call returns what loaded, and the tool is in
 // the registry afterwards.
 func TestToolsToolLoadsAGroupThroughTheSession(t *testing.T) {

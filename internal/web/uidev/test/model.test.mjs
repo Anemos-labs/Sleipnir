@@ -250,6 +250,24 @@ test('the end of a running call bumps the entry revision each time: a second log
   assert.equal(m.running.length, 0, 'the running record is dropped once the call ends');
 });
 
+test('the end of a running call filters its images like the append path: a non-hex entry never reaches the entry', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c1', running: true }));
+  const e = m.running.find(r => r.tid === 'c1').e;
+  const hex = 'a'.repeat(64);
+  // the completion carries one valid reference, one that is not a 64-char lowercase hex blob, and a non-string: only the
+  // valid one is stored, as on the append path
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c1', out: 'ok', ok: true, images: [hex, '../etc/passwd', 42] }));
+  assert.deepEqual(e.images, [hex], 'only the valid hex reference is stored on the in-place path too');
+  // an unbounded list is capped at 8, as on the append path
+  const SL2 = setup(), m2 = SL2.model.newModel(session([]));
+  SL2.model.reduce(m2, SL2.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c2', running: true }));
+  const e2 = m2.running.find(r => r.tid === 'c2').e;
+  const many = Array.from({ length: 12 }, () => 'b'.repeat(64));
+  SL2.model.reduce(m2, SL2.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c2', out: 'ok', ok: true, images: many }));
+  assert.equal(e2.images.length, 8, 'the in-place completion caps the pictures at 8');
+});
+
 test('a running call whose row was trimmed from the channel still shows its result: the completion appends as an ordinary row', () => {
   const SL = setup(), m = SL.model.newModel(session([]));
   const cap = SL.model.CHAN_CAP;
