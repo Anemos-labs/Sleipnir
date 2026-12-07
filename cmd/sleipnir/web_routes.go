@@ -720,15 +720,16 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 	}
 	// The model the session ran with goes back into the request too, when the request names none and the server can still
 	// resolve it: a resume runs the session as it last ran, its model included, on the provider it ran on (the session.start
-	// carries both; a bare id alone would route to the default provider). A model the configuration no longer serves is left to
-	// the server's default rather than breaking the start.
+	// and the model.switch events carry both; a bare id alone would route to the default provider). A model the server cannot
+	// serve now is left to the server's default rather than breaking the start: with a live tab the check asks that tab,
+	// with none it asks whether the provider has a key, for the start would fail on a missing one.
 	if body.Model == "" {
 		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" {
 			ref := sum.Model
 			if sum.Provider != "" && !strings.Contains(ref, "/") {
 				ref = sum.Provider + "/" + ref
 			}
-			if h.checkModel(ref) == nil {
+			if h.checkModel(ref) == nil && h.resumeModelUsable(ref) {
 				body.Model = ref
 			}
 		}
@@ -792,8 +793,6 @@ func (h *webHostImpl) serverBaseline() baseline {
 	return base
 }
 
-// checkModel says whether a model can be used, as CheckModel of a live session says it (422 model); with no live session it is
-// left to the start, which says why in the tab.
 // noModelFor reports whether a session in dir that names no model would have none, resolving it as session.New does: from cfg, the
 // configuration the session is handed, when there is one; else from the configuration loaded for dir with home (the project's own
 // counts only when it is trusted), SLEIPNIR_MODEL included. A configuration that does not load is not this refusal's to report.
@@ -811,6 +810,8 @@ func noModelFor(cfg *config.Config, dir, home string, trustProject bool) bool {
 	return errors.Is(err, session.ErrNoModel)
 }
 
+// checkModel says whether a model can be used, as CheckModel of a live session says it (422 model); with no live session it is
+// left to the start, which says why in the tab.
 func (h *webHostImpl) checkModel(ref string) error {
 	if len(ref) > 300 {
 		return werr(http.StatusUnprocessableEntity, "model", "the model name is too long")
@@ -827,6 +828,22 @@ func (h *webHostImpl) checkModel(ref string) error {
 		}
 	}
 	return nil
+}
+
+// resumeModelUsable says whether a recorded model reference can be handed to a start that has no live session to ask: the
+// fixture serves everything, and a reference naming a built-in provider is usable when that provider has its key (the start
+// fails on a missing one, and the reference's provider must stay the recorded one). A reference naming no provider, or one the
+// configuration does not know, is left out: the default provider decides, as before.
+func (h *webHostImpl) resumeModelUsable(ref string) bool {
+	if h.fixture != nil {
+		return true
+	}
+	i := strings.IndexByte(ref, '/')
+	if i <= 0 {
+		return true
+	}
+	p, ok := session.LookupProvider(h.base.Config, ref[:i])
+	return !ok || p.Auth == config.AuthChatGPTPlan || p.APIKey() != ""
 }
 
 // noteTestsPreset records that the rules the tests preset adds come from it (the fourth answer of a question).

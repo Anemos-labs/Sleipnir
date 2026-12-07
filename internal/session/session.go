@@ -296,6 +296,14 @@ type Session struct {
 
 	Registry *tools.Registry
 	Specs    []core.ToolSpec
+	// toolsGen counts the tool-list publications (Load and syncToolsAll) and
+	// agentToolGen records the generation of the list each agent holds: an
+	// install of an older list than the newest published is refused, so a child
+	// attaching while a load publishes cannot leave itself on a stale list.
+	// toolsGenMu guards both.
+	toolsGen     uint64
+	agentToolGen map[*agent.Agent]uint64
+	toolsGenMu   sync.Mutex
 	// groups are the built-in tools held aside at the freeze (by group name) and
 	// the groups already loaded into the list. groupMu guards both; the tools
 	// tool reads them through Load.
@@ -1211,10 +1219,11 @@ func (s *Session) build(ctx context.Context) error {
 		if s.Tree != nil {
 			before = s.Tree.BeforeAnswer
 		}
-		return agent.New(agent.Config{
+		specs, gen := s.currentSpecs()
+		ag, err := agent.New(agent.Config{
 			ID: id, Role: roleName, Model: model, Provider: prov, Compactor: comp, CompactorModel: compModel, CompactorHealth: health,
 			Images: images,
-			Tools:  reg, ToolSpecs: s.currentSpecs(),
+			Tools:  reg, ToolSpecs: specs,
 			Const: constLayer, Shared: shared, RoleL: roleL,
 			Params: p, MaxTokensCeiling: ceiling, Effort: &s.effort, Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files,
 			Hot: func(id string) []core.Block {
@@ -1238,6 +1247,13 @@ func (s *Session) build(ctx context.Context) error {
 			Hooks: s.agentHooks(), OutagePatience: outagePatience(o.OutagePatience), WaitUnreachable: o.WaitUnreachable,
 			Barrier: s.agentBarrier(),
 		})
+		if err != nil {
+			return nil, err
+		}
+		// The agent is built with the session's list at its generation: record that, so a syncTools of an older list cannot
+		// replace it (childAttached and syncToolsAll install monotonically on the generation an agent holds).
+		s.setInstalledToolsGen(ag, gen)
+		return ag, nil
 	}
 	if err := s.buildTree(ctx, build); err != nil {
 		return err
@@ -1256,11 +1272,43 @@ func (s *Session) build(ctx context.Context) error {
 }
 
 // currentSpecs returns the session's frozen tool list as it stands: the list the
-// next agent is built with, and what a load changes.
-func (s *Session) currentSpecs() []core.ToolSpec {
+// next agent is built with, and what a load changes. The generation is the
+// publication that list belongs to: an agent built with it holds that
+// generation until a syncTools publishes a newer one to it.
+func (s *Session) currentSpecs() ([]core.ToolSpec, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.Specs
+	s.toolsGenMu.Lock()
+	defer s.toolsGenMu.Unlock()
+	return s.Specs, s.toolsGen
+}
+
+// bumpToolsGen records a tool-list publication and returns its generation number.
+func (s *Session) bumpToolsGen() uint64 {
+	s.toolsGenMu.Lock()
+	defer s.toolsGenMu.Unlock()
+	s.toolsGen++
+	return s.toolsGen
+}
+
+// installedToolsGen is the generation of the tool list an agent holds now: what
+// syncTools published to it, or 0 when nothing was published to it (it was
+// built with the session's list at its own generation, see currentSpecs).
+func (s *Session) installedToolsGen(ag *agent.Agent) uint64 {
+	s.toolsGenMu.Lock()
+	defer s.toolsGenMu.Unlock()
+	return s.agentToolGen[ag]
+}
+
+// setInstalledToolsGen records that syncTools published the list of generation
+// gen to an agent.
+func (s *Session) setInstalledToolsGen(ag *agent.Agent, gen uint64) {
+	s.toolsGenMu.Lock()
+	if s.agentToolGen == nil {
+		s.agentToolGen = map[*agent.Agent]uint64{}
+	}
+	s.agentToolGen[ag] = gen
+	s.toolsGenMu.Unlock()
 }
 
 // Loaded lists the on-demand tool groups already loaded into the list, sorted.
@@ -1283,12 +1331,17 @@ func (s *Session) Loaded() []string {
 // the goal have the tool from their first request. It returns the Load error
 // when the group cannot load (tools.groups.off names it, or it is not held):
 // the caller must not start the run then, whose agents would work without the
-// tool ensureGroup exists to give them.
+// tool ensureGroup exists to give them. Two starters racing for the same group
+// are not a failure: the one that finds the group already loaded succeeded too,
+// so only a group that genuinely cannot load aborts a run.
 func (s *Session) ensureGroup(name string) error {
 	if slices.Contains(s.Loaded(), name) {
 		return nil
 	}
 	if _, err := s.Load(name); err != nil {
+		if slices.Contains(s.Loaded(), name) {
+			return nil // another caller loaded it while this one asked: the group is there
+		}
 		s.notice("", err.Error())
 		return err
 	}
@@ -1338,38 +1391,53 @@ func (s *Session) Load(name string) ([]string, error) {
 	}
 	s.Specs = specs
 	s.mu.Unlock()
+	gen := s.bumpToolsGen()
 
 	names := make([]string, 0, len(members))
 	for _, t := range members {
 		names = append(names, t.Spec().Name)
 	}
 	sort.Strings(names)
-	s.syncToolsAll("loaded tool group " + name)
+	s.syncToolsAll(gen, "loaded tool group "+name)
 	return names, nil
 }
 
 // syncToolsAll tells every agent of the session the current tool list at its next
 // turn boundary: a group loaded for all of them at once, so the universal list
 // stays honest (AGENTS.md). Agents built after the load read the list when they
-// are built (currentSpecs); this is for the ones that already exist.
-func (s *Session) syncToolsAll(reason string) {
+// are built (currentSpecs); this is for the ones that already exist. gen is the
+// publication the list belongs to; an agent that already holds a newer list
+// keeps it, so a load never rolls one back.
+func (s *Session) syncToolsAll(gen uint64, reason string) {
 	s.mu.Lock()
 	specs := s.Specs
 	main := s.Agent
 	s.mu.Unlock()
-	if main != nil {
-		main.SyncTools(specs, reason)
-	}
+	s.syncToolsTo(main, specs, gen, reason)
 	if s.Tree != nil {
 		for _, st := range s.Tree.Snapshot() {
 			if st.State == tree.StateClosed {
 				continue
 			}
 			if a := s.Tree.AgentOf(st.ID); a != nil {
-				a.SyncTools(specs, reason)
+				s.syncToolsTo(a, specs, gen, reason)
 			}
 		}
 	}
+}
+
+// syncToolsTo installs the tool list of generation gen on an agent, unless the
+// agent already holds a newer list: a list published while the agent was being
+// built, or by a load that raced this install, must not be rolled back.
+func (s *Session) syncToolsTo(ag *agent.Agent, specs []core.ToolSpec, gen uint64, reason string) {
+	if ag == nil {
+		return
+	}
+	if g := s.installedToolsGen(ag); g >= gen {
+		return
+	}
+	ag.SyncTools(specs, reason)
+	s.setInstalledToolsGen(ag, gen)
 }
 
 // CompactorRole is the name under which models.roles and --role-model give the model that writes the

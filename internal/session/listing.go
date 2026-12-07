@@ -82,8 +82,9 @@ type Recorded struct {
 
 // Summary is what a listing reads from a session's log in one pass.
 type Summary struct {
-	// Model is the model of the last session.start; Provider is the provider it ran on (the session.start carries both, and a
-	// model id alone is not enough to route a resume: a bare id goes to the default provider). CostUSD the cost of the last
+	// Model is the model of the last model change of the session; Provider is the provider it ran on (the session.start and a
+	// model.switch both carry them, and a model id alone is not enough to route a resume: a bare id goes to the default provider).
+	// CostUSD the cost of the last
 	// session.end, and ListUSD and Plan what it says a subscription plan covered (the value at the API list price, shown with
 	// CostUSD and marked as the plan's; see session.Result). A run that wrote no session.end (it is still running, or its process
 	// died) adds what its model responses report, the cost_usd and list_usd the terminal's State sums: the last session.end's
@@ -154,6 +155,16 @@ func Summarize(path string) Summary {
 				started, s.Started, s.Cwd, s.Root = true, e.TS, d.Cwd, d.Root
 			}
 			s.Open = true
+		case events.TypeModelSwitch:
+			// The latest /model wins: a resume runs the session on the model it last ran on, not the one it started on. A switch
+			// without a provider keeps the provider it had (the bare id alone cannot route a resume).
+			var d struct{ To, Provider string }
+			if json.Unmarshal(e.Data, &d) == nil && d.To != "" {
+				s.Model = d.To
+				if d.Provider != "" {
+					s.Provider = d.Provider
+				}
+			}
 		case events.TypeAgentSpawn:
 			var d struct {
 				ID      string `json:"id"`

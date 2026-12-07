@@ -132,6 +132,32 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	}
 }
 
+// A session that ran /model resumes on the model it last ran on: the summary applies the model.switch events after the
+// session.start, so a listing and a resume name the switch's model and provider, not the one the session started with.
+func TestSummarizeAppliesTheLastModelSwitch(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)
+	writeLog(t, dir, t0, t0,
+		[3]any{"session.start", "", map[string]any{"model": "m-a", "provider": "openai", "cwd": "/p"}},
+		[3]any{"user.input", "mgr", map[string]any{"text": "go"}},
+		[3]any{"model.switch", "", map[string]any{"from": "m-a", "to": "m-b", "provider": "anthropic"}},
+		[3]any{"model.response", "mgr", map[string]any{"cost_usd": 0.1}},
+		[3]any{"session.end", "", map[string]any{"cost_usd": 0.2, "reason": "exit"}},
+	)
+	s := Summarize(filepath.Join(dir, "events.jsonl"))
+	if s.Model != "m-b" || s.Provider != "anthropic" {
+		t.Errorf("the summary names %q on %q, want the last switch m-b on anthropic", s.Model, s.Provider)
+	}
+	// A switch without a provider leaves the start's provider in place: the bare id alone cannot route a resume.
+	writeLog(t, dir, t0, t0,
+		[3]any{"session.start", "", map[string]any{"model": "m-a", "provider": "openai"}},
+		[3]any{"model.switch", "", map[string]any{"from": "m-a", "to": "m-b"}},
+	)
+	if s := Summarize(filepath.Join(dir, "events.jsonl")); s.Model != "m-b" || s.Provider != "openai" {
+		t.Errorf("a provider-less switch: %q on %q, want m-b on openai", s.Model, s.Provider)
+	}
+}
+
 func TestListRecordedNewestFirstWithLocksAndNames(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SLEIPNIR_HOME", filepath.Join(home, "state"))

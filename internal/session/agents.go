@@ -487,7 +487,8 @@ func (s *Session) childStarted(ctx context.Context, id, role, prompt string) str
 
 // childAttached gives a child the session's tool list as it stands, right after it is attached: a tool group a load published
 // while the child was being built reached the registry, but the child's own list was frozen before that, and syncToolsAll
-// skipped a child that was not attached yet; this closes the window.
+// skipped a child that was not attached yet; this closes the window. The install is monotonic on the session's tool-list
+// generation: a load that publishes a newer list while this runs wins, and the child is never left on an older one.
 func (s *Session) childAttached(id string, ag *agent.Agent) {
 	if ag == nil {
 		return
@@ -495,9 +496,13 @@ func (s *Session) childAttached(id string, ag *agent.Agent) {
 	s.mu.Lock()
 	specs := s.Specs
 	s.mu.Unlock()
-	if len(specs) > 0 {
-		ag.SyncTools(specs, "the session's tool list")
+	if len(specs) == 0 {
+		return
 	}
+	s.toolsGenMu.Lock()
+	gen := s.toolsGen
+	s.toolsGenMu.Unlock()
+	s.syncToolsTo(ag, specs, gen, "the session's tool list")
 }
 
 // externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider
