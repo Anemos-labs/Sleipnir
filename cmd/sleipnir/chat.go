@@ -293,7 +293,7 @@ func turnEnd(s *session.Session, res *session.Result, err error, took time.Durat
 }
 
 const chatHelp = `conversation
-/delivery [mode]   next objective: fix | merge | both | off | resume
+/delivery [mode]   stands until changed: fix | merge | both | off | resume
 /goal TEXT         work until it is met, judged on evidence (/goal: status)
 /research [d] Q    research Q on the web into a wiki (/research: the runs)
 /scan [d] [DIR]    map and hunt the repo, report what it proves (/scan: list)

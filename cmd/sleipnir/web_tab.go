@@ -799,7 +799,14 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 	t.mu.Lock()
 	running := t.active && t.cancel != nil
 	t.mu.Unlock()
-	if running {
+	// A steer joins the running turn and never reaches run(), where a queued item's delivery switches would be applied: an item
+	// whose switches would change the session's standing delivery state is retained for its own turn instead. An item with no
+	// switches, or with the ones the session already holds, steers as before.
+	steerReq := wire.MessageRequest{}
+	if it.delivery != nil {
+		steerReq.AutoFix, steerReq.AutoMerge = it.delivery[0], it.delivery[1]
+	}
+	if running && !t.deliveryChanges(steerReq) {
 		serr := t.Steer(ctx, it.prompt)
 		if serr == nil {
 			res.Steered = true

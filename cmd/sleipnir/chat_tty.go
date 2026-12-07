@@ -603,7 +603,7 @@ type chatCommand struct{ name, args, desc string }
 
 var chatCommands = []chatCommand{
 	{"help", "", "this text (and your custom commands and skills)"},
-	{"delivery", "[fix|merge|both|off|resume]", "GitHub automation for one objective"},
+	{"delivery", "[fix|merge|both|off|resume]", "GitHub automation that stands until changed"},
 	{"goal", "[text|pause|resume|clear]", "keep working until a goal is met, judged on evidence (--research=DEPTH researches first)"},
 	{"research", "[quick|standard|deep] QUESTION", "the agents research the question on the web and publish a wiki; alone, the runs; status|build|open|export RUN"},
 	{"scan", "[survey|standard|deep] [DIR]", "the agents map the repository at HEAD, hunt it for holes and report what they proved; alone, the scans; status|report|rerun|compare SCAN"},
