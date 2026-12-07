@@ -536,12 +536,13 @@
     /** Whether an attached picture is still being stored (a send is refused with a toast until it is). */
     const imagesPending = () => RS.imgs.some(it => !it.token && !it.err);
     const autosize = () => { inp.style.height = 'auto'; inp.style.height = Math.min(220, inp.scrollHeight) + 'px'; };
-    /** A queued line: its text and, once the server has it, Send now (a message only: it steers the running turn), Edit (takes it out and
-     *  puts it back in the composer) and × (takes it out). An action of the session (a goal change) has no buttons: it stays. */
+    /** A queued line: its text and, once the server has it, Send now (a message only: it steers the running turn, or starts a turn
+     *  at once when nothing runs), Edit (takes it out and puts it back in the composer) and × (takes it out). An action of the session
+     *  (a goal change) has no buttons: it stays. */
     function queuedHtml(q) {
       const k = q.kind || 'message', can = q.id && !q.local && k !== 'action', t = clip1(q.text, 80);
       return '<div class="ql" data-qid="' + esc(q.id || '') + '"><span class="qt" title="' + esc(q.text) + '">' + esc(q.text) + '</span>' + (can ? '<span class="qb">' +
-        (k === 'message' ? '<button type="button" data-qa="now" title="send it to the running turn now, as a steer: the agent reads it with its next step" aria-label="Send now: ' + esc(t) + '">Send now</button>' : '') +
+        (k === 'message' ? '<button type="button" data-qa="now" title="send it now: to the running turn as a steer the agent reads with its next step, or as a turn that starts at once when nothing runs" aria-label="Send now: ' + esc(t) + '">Send now</button>' : '') +
         '<button type="button" data-qa="edit" title="take it out of the queue and back into the message box" aria-label="Edit: ' + esc(t) + '">Edit</button>' +
         '<button type="button" data-qa="drop" class="qx" title="remove it from the queue" aria-label="Remove from the queue: ' + esc(t) + '">×</button></span>' : '') + '</div>';
     }

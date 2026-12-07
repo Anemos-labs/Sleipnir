@@ -64,17 +64,17 @@ test('a replay still pauses, plays at its speed and ends at the live edge', asyn
 });
 
 test('a recorded session can be resumed from its replay bar, before the replay ends', async () => {
-  const L = await boot({ route: (method, p) => method === 'POST' && p === '/api/sessions' ? { tab: { id: 'old-2', sid: 'r1', name: 'old', cwd: '/p/a', gen: 1, order: 3 } } : undefined });
-  const R = L.SL.sessions.make({ id: 'rec-r1', name: 'old', sid: 'r1', recorded: true, order: 9 });
+  const L = await boot({ route: (method, p) => method === 'POST' && p === '/api/sessions/resume' ? { tab: { id: 'old-2', sid: 'r1', name: 'old', cwd: '/p/a', gen: 1, order: 3 } } : undefined });
+  const R = L.SL.sessions.make({ id: 'rec-r1', name: 'old', sid: 'r1', recorded: true, resumable: true, order: 9 });
+  L.SL.sessions.reg.recorded.push({ id: 'r1', name: 'old', first: 'hi', model: '', cwd: '/p/a', resumable: true, ageS: 0, agents: 0, mb: 0 });
   R.reset([{ t: 0, k: 'say', who: 'you', text: 'hi', seq: 1 }, { t: 600, k: 'say', who: 'main', text: 'done', seq: 2 }], 2, 600);
   L.SL.act.switchSession('rec-r1'); R.seek(0, true); R.touch(); await frames(L, 10);
   assert.ok(R.replay, 'it plays');
   const b = L.$('#banner [data-act="resume"]');
   assert.ok(b, 'Resume is in the replay bar');
   b.click(); await L.settle();
-  assert.ok(L.$('#nsStart'), 'it opens New session'); assert.match(L.$('#nsCli').textContent, /--resume r1/, 'to resume it');
-  L.$('#nsStart').click(); for (let i = 0; i < 5; i++) { L.advance(300); await L.settle(); }
-  assert.equal(L.posts.find(p => p.path === '/api/sessions').body.resume, 'r1');
+  assert.equal(L.posts.find(p => p.path === '/api/sessions/resume').body.from, 'r1', 'it resumes r1 as it ran, no New session dialog');
+  assert.ok(!L.$('#nsStart'), 'no New session dialog');
   assert.equal(L.SL.sessions.get('rec-r1'), undefined, 'resumed, its read-only replay leaves the sidebar');
 });
 

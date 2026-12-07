@@ -766,8 +766,12 @@ type RecordedSession struct {
 	// marked as the plan's (session.Summary). A session whose last run wrote no session.end has the sum of that run's responses added.
 	List float64 `json:"list,omitempty"`
 	Plan bool    `json:"plan,omitempty"`
-	// Pinned says the session is pinned: the server tries to reopen it when it starts (one that needs a confirmation is left to the person).
+	// Pinned says the session is pinned: the server tries to reopen it when it starts (one that needs a confirmation is left to the
+	// person).
 	Pinned bool `json:"pinned,omitempty"`
+	// Effort is the reasoning effort the session last ran with (session.Meta), "" when it ran with none: a resume reads it back
+	// and runs the session as it last ran.
+	Effort string `json:"effort,omitempty"`
 }
 
 // PruneRequest asks what `sessions prune` would delete, or deletes it (Apply: the route needs an X-Confirm id).

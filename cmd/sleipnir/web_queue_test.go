@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -106,6 +107,59 @@ func TestWebHostQueuedLinesSendNowEditAndDrop(t *testing.T) {
 	if m.asked("second line") >= 0 || m.asked("fourth") >= 0 {
 		t.Errorf("a line taken out of the queue reached the model: %q", m.seen)
 	}
+}
+
+// A queued message sent now when nothing runs starts its turn at once: the line does not wait, and the model reads it. The idle
+// case is driven on the tab directly (a message sent to an idle tab runs at once, so nothing would otherwise wait in its queue).
+func TestWebHostSendNowStartsATurnWhenIdle(t *testing.T) {
+	project := webWorld(t)
+	m, base := newWebModel(t, sayScript("ok"))
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	wt := r.h.tab(tab.ID)
+	q := "/api/sessions/" + tab.ID + "/queue/"
+	// the tab is idle: nothing runs and nothing waits, so a line the page holds is delivered by its own turn at once
+	wt.mu.Lock()
+	idleID := "q999"
+	wt.queue = append(wt.queue, queued{id: idleID, text: "idle one", prompt: "idle one", display: "idle one", echo: true})
+	wt.mu.Unlock()
+	idle, err := wt.SendQueuedNow(context.Background(), idleID)
+	if err != nil {
+		t.Fatalf("send now on an idle tab: %v", err)
+	}
+	if idle.Steered {
+		t.Errorf("an idle send now steered: %+v", idle)
+	}
+	for i := 0; i < 200 && m.asked("idle one") < 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if m.asked("idle one") < 0 {
+		t.Errorf("the idle line never reached the model: %q", m.seen)
+	}
+	// a line whose id is not a queued line's shape is 400; one that is queued but gone is 404
+	if code, _ := r.do("POST", q+"nope"+"/now", nil); code != 400 {
+		t.Errorf("a bad queued id = %d, want 400", code)
+	}
+	if code, _ := r.do("POST", q+"q1"+"/now", nil); code != 404 {
+		t.Errorf("a line that is not queued = %d, want 404", code)
+	}
+	// a line queued behind a running turn is steered when sent now (the running case still works)
+	m.hold("wait for me")
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "wait for me"}, 200, nil)
+	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
+	var sent wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "second"}, 200, &sent)
+	if !sent.Queued {
+		t.Fatalf("the line queued behind the turn: %+v", sent)
+	}
+	var now wire.QueuedDrop
+	r.json("POST", q+sent.ID+"/now", nil, 200, &now)
+	if !now.Steered || now.Kind != "message" {
+		t.Errorf("send now while a turn runs = %+v, want steered", now)
+	}
+	r.waitEv(tab.ID, "steer", map[string]any{"text": "second"})
+	m.release("wait for me")
+	r.waitEv(tab.ID, "turn", map[string]any{"s": "end"})
 }
 
 // A message sent while the goal's own turn runs reaches that turn as a steer instead of waiting for its end, which for an agent waiting on its children

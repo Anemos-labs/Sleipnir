@@ -309,6 +309,7 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 		s.SetEffort(spec.effort)
 		t.refreshView(s) // still starting: nothing else calls into the session
 	}
+	recordEffort(s) // the effort the session runs with goes into the sidecar: a resume runs it back
 	t.mu.Lock()
 	origin := t.origin
 	t.origin = originLine{}

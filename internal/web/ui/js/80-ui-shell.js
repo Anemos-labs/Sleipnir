@@ -108,7 +108,7 @@
     sc.listen($('#banner'), 'click', e => {
       const S = SL.sessions.active; if (!S) return; const a = e.target.closest('[data-act]'), rp = e.target.closest('[data-rp]'), sp = e.target.closest('[data-sp]');
       if (a && a.dataset.act === 'live') { S.goLive(); S.touch(); return; }
-      if (a && a.dataset.act === 'resume') { const r = SL.sessions.recorded.find(x => x.id === S.sid); if (ui.dialogs) ui.dialogs.newSession({ resume: S.sid, model: r && r.model || undefined, cwd: r && r.cwd || S.meta.cwd || undefined }); return; }
+      if (a && a.dataset.act === 'resume') { resumeRecorded(S.sid); return; }
       if (a && a.dataset.act === 'replay') { S.seek(0, true); S.touch(); return; }
       if (sp) { if (!S.replay) S.seek(S.vt, true); S.replay.speed = +sp.dataset.sp; S.replay.playing = true; S.touch(); return; }
       if (!rp || rp.dataset.rp === 'seek') return; const k = rp.dataset.rp;
@@ -116,6 +116,10 @@
       else if (k === 'play') { if (!S.replay) S.seek(S.vt, true); else S.replay.playing = !S.replay.playing; }
       S.touch();
     });
+    /** Resume a recorded session as it ran (no New session dialog); the action's own fallback opens the dialog when it cannot be. */
+    function resumeRecorded(sid) {
+      const r = SL.act.resumeSession(sid); if (r && r.ok === false) ui.toast(r.why || 'that session cannot be resumed', 'warm');
+    }
     sc.listen($('#banner'), 'input', e => { const sl = e.target.closest('[data-rp="seek"]'); if (!sl) return; const S = SL.sessions.active; S.seek(+sl.value, false); S.touch(); });
     sc.listen($('#goalBtn'), 'click', () => ui.sheets.goal());
     sc.listen($('#brand'), 'click', e => { e.preventDefault(); SL.views.show('chat'); });

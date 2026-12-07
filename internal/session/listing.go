@@ -59,6 +59,9 @@ type Recorded struct {
 	// Duration spans the first session.start to the last event of the log.
 	Duration time.Duration
 	Agents   int
+	// Effort is the reasoning effort the session last ran with (session.Meta), "" when it ran with none: a resume reads it back
+	// and runs the session as it last ran.
+	Effort string
 	// Resumable: --resume can continue it. Interrupted: its last run ended by Ctrl-C or SIGTERM, or ended without a session.end
 	// while nothing holds the session (the process died). Locked: a process (another one, or this one) holds the session's lock.
 	Resumable, Interrupted, Locked bool
@@ -406,7 +409,7 @@ func ListRecordedDir(root string, now time.Time) ([]Recorded, error) {
 		r.Interrupted = c.sum.EndReason == EndInterrupted || (c.sum.Open && !r.Live)
 		r.Pinned = pinned[e.Name()]
 		if m, err := LoadMeta(dir); err == nil {
-			r.Name = m.Name
+			r.Name, r.Effort = m.Name, m.Effort
 		}
 		out = append(out, r)
 	}

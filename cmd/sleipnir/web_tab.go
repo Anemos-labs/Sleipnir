@@ -780,7 +780,7 @@ func (t *webTab) DropQueued(id string) (wire.QueuedDrop, error) {
 
 // SendQueuedNow takes a queued message out of the queue and delivers it at once (POST /api/sessions/{id}/queue/{qid}/now): to the
 // running turn as a steer, which the agent reads with its next step, or, when no turn runs (the line waited for a restart or a
-// command), as the next thing that runs. A slash line cannot steer (409 not_message). A steer the turn refuses (too long) puts the
+// command), as a turn that starts at once. A slash line cannot steer (409 not_message). A steer the turn refuses (too long) puts the
 // line back where it was.
 func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop, error) {
 	t.mu.Lock()
@@ -798,6 +798,7 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 	res := wire.QueuedDrop{ID: it.id, Text: it.full(), Kind: it.kind()}
 	t.mu.Lock()
 	running := t.active && t.cancel != nil
+	idle := t.idleLocked()
 	t.mu.Unlock()
 	// A steer joins the running turn and never reaches run(), where a queued item's delivery switches would be applied: an item
 	// whose switches would change the session's standing delivery state is retained for its own turn instead. An item with no
@@ -820,6 +821,22 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 			return wire.QueuedDrop{}, serr
 		}
 		// the turn ended meanwhile: the line runs next
+	} else if idle {
+		// nothing runs and nothing waits: the line is the next thing to run, and "now" starts its turn at once
+		it.id = ""
+		_, _, now, err := t.enqueue(it)
+		if err != nil {
+			t.putQueued(it, at)
+			t.publishMeta()
+			return wire.QueuedDrop{}, err
+		}
+		if !now {
+			t.putQueued(it, at) // the tab took work meanwhile: the line waits for it, as it did before
+			t.publishMeta()
+			return res, nil
+		}
+		t.publishMeta()
+		return res, nil
 	}
 	t.putQueued(it, 0)
 	t.publishMeta()
@@ -1780,6 +1797,7 @@ func (t *webTab) SetEffort(ctx context.Context, req wire.EffortRequest) (wire.Ef
 	wanted, applied := s.Effort()
 	t.refreshView(s)
 	t.sessMu.Unlock()
+	recordEffort(s) // the setting the session now runs with goes into the sidecar: a resume runs it back
 	if wanted == "" {
 		wanted = "default"
 	}
@@ -2540,3 +2558,14 @@ func firstDuration(ds ...time.Duration) time.Duration {
 
 // eventsPath is the events file of a session directory.
 func eventsPath(dir string) string { return filepath.Join(dir, "events.jsonl") }
+
+// recordEffort writes the reasoning effort a session runs with into its sidecar (web.json), so that a resume of it runs the
+// session back as it last ran. An effort of none clears it. A failure is not worth a row: the recording is a convenience for a
+// later resume, and the session itself already has the setting.
+func recordEffort(s *session.Session) {
+	if s == nil || s.Dir == "" {
+		return
+	}
+	want, _ := s.Effort()
+	_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Effort = want })
+}

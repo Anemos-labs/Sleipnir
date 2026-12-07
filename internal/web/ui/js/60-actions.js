@@ -177,10 +177,11 @@
     const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); if (!id) return { ok: false, why: 'that line is still on its way to the server' };
     return send(api().del(tab(S) + '/queue/' + api().seg(id)));
   });
-  /** A queued message is sent now: to the running turn as a steer (read with the agent's next step), or, with no turn running, next. */
+  /** A queued message is sent now: to the running turn as a steer (read with the agent's next step), or, with no turn running, as a
+   *  turn that starts at once. */
   act('sendQueuedNow', (id, sid) => {
     const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); if (!id) return { ok: false, why: 'that line is still on its way to the server' };
-    return send(api().post(tab(S) + '/queue/' + api().seg(id) + '/now'), d => toast(d && d.steered ? 'sent to the running turn: the agent reads it with its next step' : 'nothing was running: it runs next', 'quiet'));
+    return send(api().post(tab(S) + '/queue/' + api().seg(id) + '/now'), d => toast(d && d.steered ? 'sent to the running turn: the agent reads it with its next step' : 'nothing was running: its turn starts now', 'quiet'));
   });
   act('compact', (focus, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/compact', focus ? { focus } : {})); });
 
@@ -295,12 +296,21 @@
     const cur = S.pinWant !== undefined ? S.pinWant : S.pinned, pinned = on === undefined ? !cur : !!on; S.pinWant = pinned;
     const r = send(api().put(tab(S) + '/pin', { pinned }), () => toast(pinned ? 'pinned: sleipnir web reopens ' + S.name + ' when it starts' : 'unpinned ' + S.name, 'ok'));
     r.done.then(() => { if (S.pinWant === pinned) delete S.pinWant; }); return r; });
+  /** Resume a recorded session the way it ran: same model, mode, effort, cwd and flags, no New session dialog. `opt.settings` opens
+   *  the dialog instead (the "with settings" button). A resume the server refuses because the session cannot be resumed (its folder
+   *  is gone, or it ended before its first step) falls back to the New session dialog, which is what the screen offers for it. */
   act('resumeSession', (recId, opt) => {
     const rec = recId === 'latest' ? SL.sessions.recorded.find(r => r.resumable) : SL.sessions.recorded.find(r => r.id === recId);
     if (!rec) return { ok: false, why: recId === 'latest' ? 'no recorded session to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
     const body = Object.assign({ from: recId === 'latest' ? 'latest' : rec.id }, opt && opt.name ? { name: opt.name } : {});
+    if (opt && opt.settings) { if (ui.dialogs) ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); return { ok: true } }
     /* a resume asks for trust as a new session does (the same challenge): the same trust step */
-    return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => { if (r.declined) return true; if (r.code === 'hosted' && r.detail && r.detail.tab) { ACT.switchSession(r.detail.tab.id || r.detail.tab); toast(r.message, 'warm'); return true; } return false; });
+    return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => {
+      if (r.declined) return true;
+      if (r.code === 'hosted' && r.detail && r.detail.tab) { ACT.switchSession(r.detail.tab.id || r.detail.tab); toast(r.message, 'warm'); return true; }
+      if (r.code === 'not_resumable' || r.code === 'no_session') { if (ui.dialogs) ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); toast(r.message || 'that session cannot be resumed: open it in the New session dialog', 'warm'); return true; }
+      return false;
+    });
   });
   /** /restart [flags]: start again with other flags, the conversation carried. */
   /** A restart that the server refuses because another tab hosts that session (409 hosted, detail.tab) brings that tab forward. */
