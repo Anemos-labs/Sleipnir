@@ -493,15 +493,10 @@ func (s *Session) childAttached(id string, ag *agent.Agent) {
 	if ag == nil {
 		return
 	}
-	s.mu.Lock()
-	specs := s.Specs
-	s.mu.Unlock()
+	specs, gen := s.currentSpecs() // the list and its generation as one snapshot: a load cannot slip in between the two reads
 	if len(specs) == 0 {
 		return
 	}
-	s.toolsGenMu.Lock()
-	gen := s.toolsGen
-	s.toolsGenMu.Unlock()
 	s.syncToolsTo(ag, specs, gen, "the session's tool list")
 }
 

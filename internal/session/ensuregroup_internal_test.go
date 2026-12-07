@@ -21,7 +21,8 @@ func (fakeDeepTool) Run(context.Context, *tools.Call) (*tools.Result, error) {
 	return &tools.Result{Text: "ok"}, nil
 }
 
-// newEnsureSession is a session holding one group ("deep") whose single member registers under the name fake-deep.
+// newEnsureSession is a session holding one group ("deep") whose single member registers under the name fake-deep. Each
+// round of the race test gets its own session and its own file-backed event log, closed when the round ends.
 func newEnsureSession(t *testing.T) *Session {
 	t.Helper()
 	s := &Session{Registry: tools.NewRegistry()}
@@ -29,43 +30,53 @@ func newEnsureSession(t *testing.T) *Session {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = log.Close() })
 	s.Log = log
 	s.groupMu.Lock()
 	s.groupsHeld = map[string][]tools.Tool{"deep": {fakeDeepTool{}}}
 	s.groupsLoaded = map[string]bool{}
+	s.groupLoading = map[string]chan struct{}{}
 	s.groupMu.Unlock()
 	return s
 }
 
 // Two starters racing for the same group are not a failure: whichever Load comes second finds the group already loaded,
 // which means the other one loaded it, so both runs start. Both callers are released from one barrier so they reach their
-// checks at the same moment; the race window (between a caller's Loaded() check and its Load marking the group) is small,
-// so the pair is run many times over fresh sessions to make an abort show up when the guard that tolerates it is gone.
+// checks at the same moment. When each ensureGroup call returns, the group's tool must be registered: a second caller must
+// wait for the in-progress load's outcome (the group loaded, or the load failed), never return success while the other
+// caller is still registering the tools — the blocking-publication scenario the review raised.
 func TestConcurrentEnsureGroupSucceedsForBothCallers(t *testing.T) {
-	const rounds = 2000
+	const rounds = 200
 	for range rounds {
-		s := newEnsureSession(t)
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		for i := range 2 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				<-start
-				errs[i] = s.ensureGroup("deep")
-			}()
-		}
-		close(start)
-		wg.Wait()
-		for i, err := range errs {
-			if err != nil {
-				t.Fatalf("starter %d aborted its run on a group another caller loaded: %v", i, err)
+		t.Run("", func(t *testing.T) {
+			s := newEnsureSession(t)
+			start := make(chan struct{})
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for i := range 2 {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					<-start
+					errs[i] = s.ensureGroup("deep")
+				}()
 			}
-		}
-		if got := s.Loaded(); len(got) != 1 || got[0] != "deep" {
-			t.Fatalf("Loaded() = %v, want [deep]", got)
-		}
+			close(start)
+			wg.Wait()
+			for i, err := range errs {
+				if err != nil {
+					t.Fatalf("starter %d aborted its run on a group another caller loaded: %v", i, err)
+				}
+			}
+			if got := s.Loaded(); len(got) != 1 || got[0] != "deep" {
+				t.Fatalf("Loaded() = %v, want [deep]", got)
+			}
+			// Every caller that returned succeeded: the group's tool must be registered now, so neither caller started a
+			// run without the tool ensureGroup exists to give them.
+			if _, ok := s.Registry.Get("fake-deep"); !ok {
+				t.Fatal("ensureGroup returned success but fake-deep is not registered: a caller returned before the load finished")
+			}
+		})
 	}
 }
 

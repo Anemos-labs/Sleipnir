@@ -729,7 +729,7 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 			if sum.Provider != "" && !strings.Contains(ref, "/") {
 				ref = sum.Provider + "/" + ref
 			}
-			if h.checkModel(ref) == nil && h.resumeModelUsable(ref) {
+			if h.checkModel(ref) == nil && h.resumeModelUsable(ref, dir) {
 				body.Model = ref
 			}
 		}
@@ -831,10 +831,12 @@ func (h *webHostImpl) checkModel(ref string) error {
 }
 
 // resumeModelUsable says whether a recorded model reference can be handed to a start that has no live session to ask: the
-// fixture serves everything, and a reference naming a built-in provider is usable when that provider has its key (the start
-// fails on a missing one, and the reference's provider must stay the recorded one). A reference naming no provider, or one the
-// configuration does not know, is left out: the default provider decides, as before.
-func (h *webHostImpl) resumeModelUsable(ref string) bool {
+// fixture serves everything, and a reference naming a provider is usable when that provider can serve — it needs no key (a
+// local server such as ollama), is a ChatGPT plan (a sign-in the start checks), or has its key set. The check runs against the
+// configuration loaded for the folder the session resumes in (as noModelFor does), so a session that names its provider's key
+// variable under a name of its own keeps it, exactly as CheckModel of a live session keeps it. A reference naming no provider,
+// or one the configuration does not know, is left out: the default provider decides, as before.
+func (h *webHostImpl) resumeModelUsable(ref, dir string) bool {
 	if h.fixture != nil {
 		return true
 	}
@@ -842,8 +844,26 @@ func (h *webHostImpl) resumeModelUsable(ref string) bool {
 	if i <= 0 {
 		return true
 	}
-	p, ok := session.LookupProvider(h.base.Config, ref[:i])
-	return !ok || p.Auth == config.AuthChatGPTPlan || p.APIKey() != ""
+	p, ok := session.LookupProvider(h.resumeConfig(dir), ref[:i])
+	return !ok || p.Auth == config.AuthChatGPTPlan || p.APIKeyEnv == "" || p.APIKey() != ""
+}
+
+// resumeConfig is the configuration a session in dir loads as it starts (config.Load with dir, the server's home and the trust
+// the server's flags grant), or the one the server already holds. It is what a resume judges the recorded model against: the
+// same configuration the start would build the provider from.
+func (h *webHostImpl) resumeConfig(dir string) *config.Config {
+	if h.base.Config != nil {
+		return h.base.Config
+	}
+	home := h.base.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	cfg, _, err := config.Load(config.LoadOpts{Cwd: dir, Home: home, UntrustedProject: !(h.d.TrustProject || h.base.TrustProject)})
+	if err != nil {
+		return nil
+	}
+	return cfg
 }
 
 // noteTestsPreset records that the rules the tests preset adds come from it (the fourth answer of a question).

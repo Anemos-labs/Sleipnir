@@ -1,0 +1,55 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/anemos-labs/sleipnir/internal/session"
+)
+
+// writeUserConfig is a user configuration file with the given JSON at home.
+func writeUserConfig(t *testing.T, home, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(home, ".sleipnir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(home, ".sleipnir", "config.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A resume judges the recorded model against the configuration loaded for the folder the session resumes in, not against the
+// built-in providers alone: a session that names its provider's key variable under a name of its own (providers.openai.
+// api_key_env) keeps that reference when the variable is populated and the built-in one is not, exactly as the session's own
+// CheckModel keeps it.
+func TestResumeModelUsableChecksTheFoldersOwnConfiguration(t *testing.T) {
+	home := t.TempDir()
+	writeUserConfig(t, home, `{"providers":{"openai":{"api_key_env":"RESUME_TEST_KEY"}}}`)
+	t.Setenv("OPENAI_API_KEY", "") // the built-in variable stays unset
+	t.Setenv("RESUME_TEST_KEY", "sk-resume-test")
+	dir := t.TempDir()
+	h := &webHostImpl{base: session.Options{Home: home}} // a production host: base.Config is nil
+	if !h.resumeModelUsable("openai/gpt-4o", dir) {
+		t.Error("the recorded model was dropped: the folder's configuration names a populated api_key_env")
+	}
+	// The same reference with the named variable unset is not usable: the start would fail on a missing key.
+	t.Setenv("RESUME_TEST_KEY", "")
+	if h.resumeModelUsable("openai/gpt-4o", dir) {
+		t.Error("the recorded model was kept although the folder's api_key_env names an unset variable")
+	}
+}
+
+// A provider that needs no key (a local server such as ollama) serves whatever model it is named: the resume keeps a recorded
+// ollama reference that differs from the server default, instead of silently falling back to the default.
+func TestResumeModelUsableKeepsAKeylessProvider(t *testing.T) {
+	dir := t.TempDir()
+	h := &webHostImpl{base: session.Options{}} // no configuration at all: the built-ins, ollama included
+	if !h.resumeModelUsable("ollama/qwen3:8b", dir) {
+		t.Error("the recorded ollama model was dropped: the provider needs no key")
+	}
+	// A hosted provider with no key set is still refused: its start would fail.
+	if h.resumeModelUsable("openai/gpt-4o", dir) {
+		t.Error("the recorded openai model was kept although OPENAI_API_KEY is unset")
+	}
+}

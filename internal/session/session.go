@@ -296,20 +296,25 @@ type Session struct {
 
 	Registry *tools.Registry
 	Specs    []core.ToolSpec
-	// toolsGen counts the tool-list publications (Load and syncToolsAll) and
+	// toolsGen counts the tool-list publications (Load) and
 	// agentToolGen records the generation of the list each agent holds: an
 	// install of an older list than the newest published is refused, so a child
 	// attaching while a load publishes cannot leave itself on a stale list.
-	// toolsGenMu guards both.
+	// toolsGenMu guards both. A load bumps toolsGen inside the s.mu section
+	// that sets Specs (the one consistent publication of the pair), and every
+	// reader of the pair takes it under both locks (currentSpecs).
 	toolsGen     uint64
 	agentToolGen map[*agent.Agent]uint64
 	toolsGenMu   sync.Mutex
 	// groups are the built-in tools held aside at the freeze (by group name) and
 	// the groups already loaded into the list. groupMu guards both; the tools
-	// tool reads them through Load.
+	// tool reads them through Load. groupLoading records a load under way (the
+	// channel it signals on completion), so a second caller waits for the outcome
+	// instead of guessing from a mark that is set before the tools are registered.
 	groupMu      sync.Mutex
 	groupsHeld   map[string][]tools.Tool
 	groupsLoaded map[string]bool
+	groupLoading map[string]chan struct{}
 	Perm         *perm.Engine
 	Ckpt         *checkpoint.Store
 	Shared       *kv.Layer
@@ -1157,6 +1162,7 @@ func (s *Session) build(ctx context.Context) error {
 	s.groupMu.Lock()
 	s.groupsHeld = held
 	s.groupsLoaded = map[string]bool{}
+	s.groupLoading = map[string]chan struct{}{}
 	s.groupMu.Unlock()
 	pins := s.cfg.Tools.Groups
 	for _, g := range pins.Off {
@@ -1274,21 +1280,13 @@ func (s *Session) build(ctx context.Context) error {
 // currentSpecs returns the session's frozen tool list as it stands: the list the
 // next agent is built with, and what a load changes. The generation is the
 // publication that list belongs to: an agent built with it holds that
-// generation until a syncTools publishes a newer one to it.
+// generation until a syncTools publishes a newer one to it. The list and its
+// generation are published together under s.mu (Load), so reading both there
+// gives a pair that belongs together: a load cannot slip between the two reads.
 func (s *Session) currentSpecs() ([]core.ToolSpec, uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.toolsGenMu.Lock()
-	defer s.toolsGenMu.Unlock()
 	return s.Specs, s.toolsGen
-}
-
-// bumpToolsGen records a tool-list publication and returns its generation number.
-func (s *Session) bumpToolsGen() uint64 {
-	s.toolsGenMu.Lock()
-	defer s.toolsGenMu.Unlock()
-	s.toolsGen++
-	return s.toolsGen
 }
 
 // installedToolsGen is the generation of the tool list an agent holds now: what
@@ -1332,11 +1330,18 @@ func (s *Session) Loaded() []string {
 // when the group cannot load (tools.groups.off names it, or it is not held):
 // the caller must not start the run then, whose agents would work without the
 // tool ensureGroup exists to give them. Two starters racing for the same group
-// are not a failure: the one that finds the group already loaded succeeded too,
-// so only a group that genuinely cannot load aborts a run.
+// are not a failure: the one that finds a load under way waits for its outcome
+// (the group loads, or the load fails and this caller's own Load says why), so
+// only a group that genuinely cannot load aborts a run.
 func (s *Session) ensureGroup(name string) error {
 	if slices.Contains(s.Loaded(), name) {
 		return nil
+	}
+	if done, waiting := s.groupLoadDone(name); waiting {
+		<-done // a load of this group is under way: its outcome decides, not a mark set before the tools are in
+		if slices.Contains(s.Loaded(), name) {
+			return nil // the load in progress completed: the group is there
+		}
 	}
 	if _, err := s.Load(name); err != nil {
 		if slices.Contains(s.Loaded(), name) {
@@ -1346,6 +1351,31 @@ func (s *Session) ensureGroup(name string) error {
 		return err
 	}
 	return nil
+}
+
+// groupLoadDone reports whether a load of name is under way: when one is, it
+// returns the channel that load signals on completion (the caller waits for it);
+// when none is, it returns false. The channel is the per-group completion signal
+// a second caller waits on, so a load that is still registering its tools is
+// never mistaken for a load that finished.
+func (s *Session) groupLoadDone(name string) (chan struct{}, bool) {
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	if ch, ok := s.groupLoading[name]; ok {
+		return ch, true
+	}
+	return nil, false
+}
+
+// endGroupLoad finishes the load of name: it clears the in-progress mark and
+// signals every waiter that the load's outcome is decided.
+func (s *Session) endGroupLoad(name string, ch chan struct{}) {
+	s.groupMu.Lock()
+	if s.groupLoading != nil && s.groupLoading[name] == ch {
+		delete(s.groupLoading, name)
+	}
+	s.groupMu.Unlock()
+	close(ch)
 }
 
 // Load loads one on-demand tool group into the session's tool list and
@@ -1370,8 +1400,17 @@ func (s *Session) Load(name string) ([]string, error) {
 		s.groupMu.Unlock()
 		return nil, fmt.Errorf("group %q is already loaded", name)
 	}
+	var loading chan struct{}
+	if s.groupLoading == nil {
+		s.groupLoading = map[string]chan struct{}{}
+	}
+	// The loaded mark and the in-progress mark are set in one critical section: a second caller sees the group loaded only
+	// once the load has finished, and sees the load under way (and waits for its outcome) the whole time it runs.
+	loading = make(chan struct{})
 	s.groupsLoaded[name] = true
+	s.groupLoading[name] = loading
 	s.groupMu.Unlock()
+	defer s.endGroupLoad(name, loading)
 
 	s.mu.Lock()
 	reg := s.Registry
@@ -1389,16 +1428,22 @@ func (s *Session) Load(name string) ([]string, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
+	// The list and its generation are published as one snapshot: the generation is
+	// bumped inside the same s.mu section that sets s.Specs, so every reader
+	// takes the pair under s.mu (currentSpecs, and childAttached through it) and
+	// sees a list and a generation that belong together. A reader that took the
+	// old list never sees the new generation with it.
 	s.Specs = specs
+	s.toolsGen++
+	gen := s.toolsGen
 	s.mu.Unlock()
-	gen := s.bumpToolsGen()
 
 	names := make([]string, 0, len(members))
 	for _, t := range members {
 		names = append(names, t.Spec().Name)
 	}
 	sort.Strings(names)
-	s.syncToolsAll(gen, "loaded tool group "+name)
+	s.syncToolsAll(specs, gen, "loaded tool group "+name)
 	return names, nil
 }
 
@@ -1408,9 +1453,8 @@ func (s *Session) Load(name string) ([]string, error) {
 // are built (currentSpecs); this is for the ones that already exist. gen is the
 // publication the list belongs to; an agent that already holds a newer list
 // keeps it, so a load never rolls one back.
-func (s *Session) syncToolsAll(gen uint64, reason string) {
+func (s *Session) syncToolsAll(specs []core.ToolSpec, gen uint64, reason string) {
 	s.mu.Lock()
-	specs := s.Specs
 	main := s.Agent
 	s.mu.Unlock()
 	s.syncToolsTo(main, specs, gen, reason)
@@ -1428,16 +1472,25 @@ func (s *Session) syncToolsAll(gen uint64, reason string) {
 
 // syncToolsTo installs the tool list of generation gen on an agent, unless the
 // agent already holds a newer list: a list published while the agent was being
-// built, or by a load that raced this install, must not be rolled back.
+// built, or by a load that raced this install, must not be rolled back. The
+// check, the install and the record of the generation happen under one
+// toolsGenMu, so two concurrent loads of different groups cannot interleave:
+// the older load can no longer pass the check just before the newer one records
+// its generation, then install its older list over the newer one.
 func (s *Session) syncToolsTo(ag *agent.Agent, specs []core.ToolSpec, gen uint64, reason string) {
 	if ag == nil {
 		return
 	}
-	if g := s.installedToolsGen(ag); g >= gen {
+	s.toolsGenMu.Lock()
+	defer s.toolsGenMu.Unlock()
+	if g := s.agentToolGen[ag]; g >= gen {
 		return
 	}
 	ag.SyncTools(specs, reason)
-	s.setInstalledToolsGen(ag, gen)
+	if s.agentToolGen == nil {
+		s.agentToolGen = map[*agent.Agent]uint64{}
+	}
+	s.agentToolGen[ag] = gen
 }
 
 // CompactorRole is the name under which models.roles and --role-model give the model that writes the
