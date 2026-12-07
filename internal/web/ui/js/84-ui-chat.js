@@ -614,9 +614,10 @@
       const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
       /* the switches are sticky: they keep their state across sends (checked means "apply it to the messages I send", until they are
-         turned off), so a send carries them as they are and does not clear them. The send makes them the session's state, so the
-         local-newer guard is let go and the server's echo takes over. */
-      S.ui.deliveryLocal = false;
+         turned off), so a send carries them as they are and does not clear them. A send that names the switches changes the session's
+         state only when the message runs (it may queue behind a turn), so the local guard stays on until then: a meta frame of the
+         old state must not move the checkboxes under a queued choice. */
+      S.ui.deliveryLocal = delivery.autoFix || delivery.autoMerge;
       const r = SL.act.send(full, undefined, { text: full, delivery });
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
       if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
@@ -699,7 +700,7 @@
     sc.on('delivery-choice', e => { const S = SL.sessions.active; if (S && S.id === e.sid) { const d = S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; } });
     /* the server's standing delivery state (/delivery, a send, a goal) arrives with the meta: the switches follow it, so a choice
        survives a refused command and a reload, and a message never carries a state the session does not hold */
-    sc.on('meta', S => { if (!S || S.meta.autoFix == null || S.ui.deliveryLocal || deliveryBlock(S)) return; S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge; });
+    sc.on('meta', S => { if (!S || S.meta.autoFix == null || S.ui.deliveryLocal || deliveryBlock(S)) return; const cur = SL.sessions && SL.sessions.active; if (!cur || cur.id !== S.id) return; S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge; });
     /* what is pasted and attached belongs to the session it was pasted in: kept with it while another is shown, never sent to another */
     RS.owner = SL.sessions.active;
     const switchComposer = S => {

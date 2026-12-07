@@ -64,9 +64,9 @@ func werr(status int, code, msg string) *wire.Error {
 // queued is a line typed while something runs, or an action that waits for its turn: a message (prompt, display), a slash
 // command (line), or a host action (op).
 type queued struct {
-	// delivery is the state of the composer's switches when a message from the page was sent (both present: true turns delivery on,
-	// both false turns it off); nil when the line carries no switch state (a command, an action, a send that names neither).
-	delivery *[2]bool
+	// delivery is the composer's switches when a message from the page was sent: a named switch sets its value, a nil one keeps the
+	// state it has; nil itself when the line carries no switch state (a command, an action, a send that names neither).
+	delivery *[2]*bool
 	id       string
 	text     string // what meta.queued shows
 	prompt   string // a message: what reaches the agent
@@ -475,7 +475,17 @@ func (t *webTab) run(ctx context.Context, it queued) {
 		}
 	default:
 		if it.delivery != nil {
-			s.SetDelivery(it.delivery[0], it.delivery[1])
+			fix, merge := s.DeliverySettings() // a switch the message left out keeps the state it has
+			if it.delivery[0] != nil {
+				fix = *it.delivery[0]
+			}
+			if it.delivery[1] != nil {
+				merge = *it.delivery[1]
+			}
+			s.SetDelivery(fix, merge)
+			// the message became the standing state when it is taken: publish it before its turn runs, or the page would still
+			// show the old one while the message runs
+			t.publishMeta()
 		}
 		t.turn(ctx, s, it.prompt, it.display, it.echo)
 	}
@@ -663,16 +673,9 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	if t.steersContinuation(ctx, req) {
 		return wire.SendResult{Steered: true}, nil
 	}
-	var dlv *[2]bool
+	var dlv *[2]*bool
 	if req.AutoFix != nil || req.AutoMerge != nil {
-		af, am := false, false
-		if req.AutoFix != nil {
-			af = *req.AutoFix
-		}
-		if req.AutoMerge != nil {
-			am = *req.AutoMerge
-		}
-		dlv = &[2]bool{af, am}
+		dlv = &[2]*bool{req.AutoFix, req.AutoMerge} // each switch is named or left out: a left-out one keeps the state it has
 	}
 	it := queued{delivery: dlv, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
 	id, pos, now, err := t.enqueue(it)

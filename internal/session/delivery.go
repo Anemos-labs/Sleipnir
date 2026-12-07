@@ -96,7 +96,11 @@ const reviewGuide = "\n[Reviewers: answer every comment a review bot left on the
 func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	s.mu.Lock()
 	o := s.deliveryOptions
-	s.deliveryOptions = delivery.Options{}
+	s.deliveryOptions = delivery.Options{} // the one-shot authorization is spent; the standing intent stays
+	if o.AutoFix || o.AutoMerge {
+		s.deliveryIntent = o // a message carried its own state: it becomes the standing one
+	}
+	o = delivery.Options{AutoFix: s.deliveryIntent.AutoFix || o.AutoFix, AutoMerge: s.deliveryIntent.AutoMerge || o.AutoMerge}
 	s.mu.Unlock()
 	enabled := o.AutoFix || o.AutoMerge
 	if enabled && s.Perm != nil && s.Perm.GitMode() != perm.GitHub {

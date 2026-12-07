@@ -633,18 +633,25 @@
     function postImages(change) {
       const S = SL.sessions && SL.sessions.active, sid = S && S.id; if (!sid) return null;
       return net.post('/api/sessions/' + encodeURIComponent(sid) + '/image-settings', change).then(res => {
+        if (!res || !res.ok) {
+          /* the refusal is reported wherever the person is now: the edit did not happen, and silence would hide it. The controls
+             of the other session are not touched. */
+          toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err');
+          const cur = SL.sessions && SL.sessions.active;
+          if (cur && cur.id === sid) {
+            /* the refused edit is not the stored one: put the controls back to what is stored, or a cleared switch stays cleared
+               while the card says it is on. A newer queued edit answers for itself when it runs. */
+            const fx = document.getElementById('imgAttached'), fd = document.getElementById('imgDescribe');
+            if (D.images) { if (fx) fx.value = String(D.images.attached); if (fd) fd.checked = !!D.images.describe; }
+            if (sc.alive) paint(true);
+          }
+          if (SL.data) SL.data.load('models', { force: true });
+          return;
+        }
         /* the answer belongs to the tab it was asked for: if the person moved to another tab while it was in flight, the values
            of this one must not land on the other's card */
         const cur = SL.sessions && SL.sessions.active;
         if (!cur || cur.id !== sid) { if (SL.data) SL.data.load('models', { force: true }); return null; }
-        if (!res || !res.ok) {
-          toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err');
-          /* the refused edit is not the stored one: put the controls back to what is stored, or a cleared switch stays cleared
-             while the card says it is on. A newer queued edit answers for itself when it runs. */
-          const fx = document.getElementById('imgAttached'), fd = document.getElementById('imgDescribe');
-          if (D.images) { if (fx) fx.value = String(D.images.attached); if (fd) fd.checked = !!D.images.describe; }
-          if (sc.alive) paint(true); return;
-        }
         const d = res.data || {}; D.images = Object.assign({}, D.images, { attached: d.attached, describe: d.describe, applied: d.applied });
         toast((d.attached < 0 ? 'no image stays as a picture' : d.attached === 0 ? 'the newest image stays as a picture' : d.attached + ' images stay as pictures') + ', saved in ' + (d.file || D.saveFile || '~/.sleipnir/config.json') + (d.applied ? '. ' + d.applied : ''), d.over || d.note ? 'warm' : 'ok');
         if (d.over) toast(String(d.over), 'warm');
