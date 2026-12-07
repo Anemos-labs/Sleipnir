@@ -255,10 +255,10 @@
         push(m, chOf(ev.id), { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: '', ok: false, refused: true, reason: ev.reason, t: ev.t, spawn: '' }, ev);
         break;
       }
-      case 'more': {   /* a streaming message grows: every copy of it and the agent's stream record */
+      case 'more': {   /* a streaming message grows: every copy of it and the agent's stream record; the child streaming it is at work */
         const list = m.mids[ev.mid];
         if (list) list.forEach(e => { if (ev.text) e.text += ev.text; if (ev.end) e.done = true; });
-        Object.keys(m.streams).forEach(id => { const s = m.streams[id]; if (s.mid === ev.mid) { if (ev.text) s.text += ev.text; if (ev.end) s.done = true; } });
+        Object.keys(m.streams).forEach(id => { const s = m.streams[id]; if (s.mid === ev.mid) { if (ev.text) s.text += ev.text; if (ev.end) s.done = true; if (id !== MAIN && m.ag[id] && ev.t > (m.ag[id].lastT || 0)) m.ag[id].lastT = ev.t; } });
         if (ev.end) delete m.mids[ev.mid];   /* an ended message takes no more text: its index is let go */
         break;
       }

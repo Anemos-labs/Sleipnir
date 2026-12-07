@@ -608,7 +608,12 @@
       const imgs = RS.imgs.slice(), vs = v.charAt(0) !== '/' ? withImages(v, imgs).trim() : v;
       const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
       /* a slash line that is an action of the session (/goal TEXT) comes back into the composer when it is refused, as a message does */
-      if (v.charAt(0) === '/') { const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
+      if (v.charAt(0) === '/') {
+        /* /delivery sets the session's delivery state: the sticky switches follow it, or the next message would carry the old
+           state back (resume restores what the server kept, which the page does not know, and leaves them) */
+        const dl = /^\/delivery\s+(\S+)/.exec(v), dm = dl && { fix: [true, false], merge: [false, true], both: [true, true], off: [false, false] }[dl[1]];
+        if (dm) { S.ui.delivery = { autoFix: dm[0], autoMerge: dm[1] }; $('#autoFixCI').checked = dm[0]; $('#autoMergePR').checked = dm[1]; }
+        const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
       /* the agent and the transcript get the pasted text: the composer alone shows a chip in its place (a long message folds in the
          conversation instead, ufold) */
       const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);

@@ -98,9 +98,10 @@ type ImagesRequest struct {
 	Describe *bool `json:"describe,omitempty"`
 }
 
-// ImagesReply is the answer of POST /api/sessions/{id}/image-settings: the file written, the values the next start reads with where each
-// comes from, Applied naming a higher layer that still wins over the file, Note the warning that the file lost its comments, and Over
-// naming a layer above the user's file that keeps the value the save could not take.
+// ImagesReply is the answer of POST /api/sessions/{id}/image-settings: the file written, the effective values the next start reads
+// (where each comes from travels with GET /api/models' images, not here), Applied saying whether the running session carries them
+// already, Note the warning that the file lost its comments, and Over naming a layer above the user's file that keeps a value the
+// save could not take.
 type ImagesReply struct {
 	OK       bool   `json:"ok"`
 	File     string `json:"file"`
