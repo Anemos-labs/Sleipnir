@@ -1175,10 +1175,15 @@ func (s *Session) build(ctx context.Context) error {
 	}
 	s.Registry, s.Specs = reg, specs
 	// The groups the configuration names (tools.groups.load) are loaded now, so the session starts with the tools
-	// the person asked for in the list.
+	// the person asked for in the list. Each entry is normalized the way Load normalizes it (lower-cased and trimmed) and
+	// loaded once: a repeated entry must not fail the start with "already loaded", and an entry written in another case
+	// must still find its group.
+	seen := map[string]bool{}
 	for _, g := range s.cfg.Tools.Groups.Load {
-		if _, ok := held[g]; ok {
-			if _, err := s.Load(g); err != nil {
+		name := strings.ToLower(strings.TrimSpace(g))
+		if _, ok := held[name]; ok && !seen[name] {
+			seen[name] = true
+			if _, err := s.Load(name); err != nil {
 				return err
 			}
 		}
@@ -1330,41 +1335,24 @@ func (s *Session) Loaded() []string {
 // when the group cannot load (tools.groups.off names it, or it is not held):
 // the caller must not start the run then, whose agents would work without the
 // tool ensureGroup exists to give them. Two starters racing for the same group
-// are not a failure: the one that finds a load under way waits for its outcome
-// (the group loads, or the load fails and this caller's own Load says why), so
-// only a group that genuinely cannot load aborts a run.
+// are not a failure: Load carries the outcome of the load under way to the
+// second caller (it waits for it, then takes the group or tries the load itself),
+// so a caller never returns success while the other is still registering the
+// tools, and only a group that genuinely cannot load aborts a run.
 func (s *Session) ensureGroup(name string) error {
 	if slices.Contains(s.Loaded(), name) {
 		return nil
 	}
-	if done, waiting := s.groupLoadDone(name); waiting {
-		<-done // a load of this group is under way: its outcome decides, not a mark set before the tools are in
-		if slices.Contains(s.Loaded(), name) {
-			return nil // the load in progress completed: the group is there
-		}
-	}
 	if _, err := s.Load(name); err != nil {
 		if slices.Contains(s.Loaded(), name) {
-			return nil // another caller loaded it while this one asked: the group is there
+			// another caller loaded it while this one asked: the loaded mark is set only once the registration has
+			// succeeded, so the group is there and its tools are in.
+			return nil
 		}
 		s.notice("", err.Error())
 		return err
 	}
 	return nil
-}
-
-// groupLoadDone reports whether a load of name is under way: when one is, it
-// returns the channel that load signals on completion (the caller waits for it);
-// when none is, it returns false. The channel is the per-group completion signal
-// a second caller waits on, so a load that is still registering its tools is
-// never mistaken for a load that finished.
-func (s *Session) groupLoadDone(name string) (chan struct{}, bool) {
-	s.groupMu.Lock()
-	defer s.groupMu.Unlock()
-	if ch, ok := s.groupLoading[name]; ok {
-		return ch, true
-	}
-	return nil, false
 }
 
 // endGroupLoad finishes the load of name: it clears the in-progress mark and
@@ -1378,40 +1366,67 @@ func (s *Session) endGroupLoad(name string, ch chan struct{}) {
 	close(ch)
 }
 
+// namesOf lists the tool names of a group's members, sorted.
+func namesOf(members []tools.Tool) []string {
+	names := make([]string, 0, len(members))
+	for _, t := range members {
+		names = append(names, t.Spec().Name)
+	}
+	sort.Strings(names)
+	return names
+}
+
 // Load loads one on-demand tool group into the session's tool list and
 // returns the tool names that loaded. It is the declared cache event: the group's
 // tools are put back into the registry, the frozen list is re-freezed, and every
 // agent of the session (the main one and the children, built or still to be
 // built) is told the new list at its next turn boundary (agent.SyncTools). A
-// group that is not held, or already loaded, is refused with a reason the model
-// can act on.
+// group that is not held is refused with a reason the model can act on; a group
+// that is already loaded says so in the same way. A load of the group under way
+// is waited for: when it succeeded the caller finds the group loaded (the
+// refusal means the group is there, its tools in), when it failed the caller's
+// own load runs. The loaded mark is set only once the registration has
+// succeeded, so no caller ever sees the group loaded while its tools are still
+// going in.
 func (s *Session) Load(name string) ([]string, error) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if name == "" {
 		return nil, errors.New("group is the name of a group listed in the tools tool's description")
 	}
-	s.groupMu.Lock()
-	members, ok := s.groupsHeld[name]
-	if !ok {
+	for {
+		s.groupMu.Lock()
+		members, ok := s.groupsHeld[name]
+		if !ok {
+			s.groupMu.Unlock()
+			return nil, fmt.Errorf("no tool group named %q; the tools tool lists the groups that load on demand", name)
+		}
+		if s.groupsLoaded[name] {
+			s.groupMu.Unlock()
+			return nil, fmt.Errorf("group %q is already loaded", name)
+		}
+		if ch, waiting := s.groupLoading[name]; waiting {
+			// a load of this group is under way: wait for its outcome outside the lock, then take the group or load it
+			s.groupMu.Unlock()
+			<-ch
+			continue
+		}
+		if s.groupLoading == nil {
+			s.groupLoading = map[string]chan struct{}{}
+		}
+		loading := make(chan struct{})
+		s.groupLoading[name] = loading
 		s.groupMu.Unlock()
-		return nil, fmt.Errorf("no tool group named %q; the tools tool lists the groups that load on demand", name)
+		return s.registerGroup(name, members, loading)
 	}
-	if s.groupsLoaded[name] {
-		s.groupMu.Unlock()
-		return nil, fmt.Errorf("group %q is already loaded", name)
-	}
-	var loading chan struct{}
-	if s.groupLoading == nil {
-		s.groupLoading = map[string]chan struct{}{}
-	}
-	// The loaded mark and the in-progress mark are set in one critical section: a second caller sees the group loaded only
-	// once the load has finished, and sees the load under way (and waits for its outcome) the whole time it runs.
-	loading = make(chan struct{})
-	s.groupsLoaded[name] = true
-	s.groupLoading[name] = loading
-	s.groupMu.Unlock()
-	defer s.endGroupLoad(name, loading)
+}
 
+// registerGroup does the work of Load for a group whose in-progress mark is set
+// (loading, cleared and signalled when it ends): the members go into the registry,
+// the frozen list is re-freezed and published with its generation, and the loaded
+// mark is set only once the registration has succeeded — a failed load leaves the
+// group unloaded, so the next caller's load runs and says why.
+func (s *Session) registerGroup(name string, members []tools.Tool, loading chan struct{}) (names []string, err error) {
+	defer s.endGroupLoad(name, loading)
 	s.mu.Lock()
 	reg := s.Registry
 	for _, t := range members {
@@ -1422,9 +1437,6 @@ func (s *Session) Load(name string) ([]string, error) {
 		for _, t := range members {
 			reg.Remove(t.Spec().Name)
 		}
-		s.groupMu.Lock()
-		s.groupsLoaded[name] = false
-		s.groupMu.Unlock()
 		s.mu.Unlock()
 		return nil, err
 	}
@@ -1432,17 +1444,17 @@ func (s *Session) Load(name string) ([]string, error) {
 	// bumped inside the same s.mu section that sets s.Specs, so every reader
 	// takes the pair under s.mu (currentSpecs, and childAttached through it) and
 	// sees a list and a generation that belong together. A reader that took the
-	// old list never sees the new generation with it.
+	// old list never sees the new generation with it. The loaded mark goes with
+	// the publication: from here the group is loaded and its tools are in.
 	s.Specs = specs
 	s.toolsGen++
 	gen := s.toolsGen
+	s.groupMu.Lock()
+	s.groupsLoaded[name] = true
+	s.groupMu.Unlock()
 	s.mu.Unlock()
 
-	names := make([]string, 0, len(members))
-	for _, t := range members {
-		names = append(names, t.Spec().Name)
-	}
-	sort.Strings(names)
+	names = namesOf(members)
 	s.syncToolsAll(specs, gen, "loaded tool group "+name)
 	return names, nil
 }

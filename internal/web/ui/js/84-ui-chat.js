@@ -413,7 +413,7 @@
     el.addEventListener('mouseover', ev => {
       const S = L.S; if (!L.m || !S || !S.meta) return;
       const row = ev.target && ev.target.closest && ev.target.closest('.msg'); if (!row) return;
-      const rec = L.rows.find(r => r.el === row || (r.el && r.el.contains && r.el.contains(row))); if (!rec || !rec.e || !rec.hov) return;
+      const rec = L.rows.find(r => !r.card && (r.el === row || (r.el && r.el.contains && r.el.contains(row)))); if (!rec || !rec.e || !rec.hov) return;
       const hov = hoverAt(S, rec.e); if (!hov || rec.hov === hov) return;
       const cur = row.getAttribute('title') || '', from = hov.split(' · ')[0], to = rec.hov.split(' · ')[0];
       if (!to || cur.indexOf(to) < 0) return;

@@ -259,10 +259,15 @@ test('a running call whose row was trimmed from the channel still shows its resu
   // rows keep coming: the channel grows past its cap and folds its oldest 500 entries, the running call's row among them
   for (let i = 0; i < cap; i++) SL.model.reduce(m, SL.model.clean({ t: 2 + i, k: 'sys', text: 'filler ' + i }));
   assert.ok(!m.chan.main.includes(m.running[0].e), 'the running call\'s entry is no longer in the channel');
+  // the call was counted when it started: one call counts once
+  const stepsAtStart = m.steps, callsAtStart = m.ag.main.calls;
+  assert.equal(stepsAtStart, 1); assert.equal(callsAtStart, 1);
   // the call ends: its result must still reach the conversation as an ordinary row, not update a detached entry
   SL.model.reduce(m, SL.model.clean({ t: cap + 3, k: 'tool', id: 'main', name: 'Bash', arg: 'long job', tid: 't1', out: 'done', ok: true }));
   assert.equal(m.running.length, 0, 'the running record is gone');
   const e = m.chan.main[m.chan.main.length - 1];
   assert.equal(e.k, 'tool'); assert.equal(e.name, 'Bash'); assert.equal(e.out, 'done'); assert.ok(e.ok !== false, 'the result is shown');
   assert.equal(e.tid, 't1');
+  assert.equal(m.steps, stepsAtStart, 'the trimmed completion does not count the call a second time');
+  assert.equal(m.ag.main.calls, callsAtStart, 'the trimmed completion does not count the call a second time');
 });

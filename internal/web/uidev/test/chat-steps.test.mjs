@@ -188,3 +188,31 @@ test('a running Agent spawn call whose row is a card keeps the card when the cal
   assert.equal(L.SL.agents.reveal('scout'), true, 'the child opens through the Agents panel');
   assert.deepEqual(L.errors, []);
 });
+
+test('a nested row keeps its own hover title: the parent spawn card does not rewrite it with its own time', async () => {
+  const T = Date.now(), D = clockedDate(T);
+  const L = await boot({ globals: { Date: D } });
+  // the roster has the child; its start line is history an hour old, so the card's row carries "1 hour ago" when drawn
+  await L.event('agent', { id: 'scout', s: 'running', turns: 1, prompt: 'scout the repo' });
+  await L.event('sys', { ch: 'main', glyph: '+', text: 'started scout (research, m)', ag: 'scout', at: T - 3600000 });
+  await L.step(0.1);
+  const card = L.doc.querySelector('#talk .acard[data-agent="scout"]');
+  assert.ok(card, 'the child has a card in the conversation');
+  L.SL.agents.toggle('scout');   // open it: its transcript shows inside the card
+  await L.step(0.1);
+  // a fresh child row, drawn a moment ago with its own time
+  await L.event('tool', { id: 'scout', name: 'Read', arg: 'handler.go', out: '10 lines', ok: true, at: T });
+  await L.step(0.1);
+  const rows = card.querySelectorAll('.ac-log .msg.tool');
+  const row = rows[rows.length - 1];
+  assert.ok(row, 'the child\'s row is in the opened card');
+  assert.match(row.getAttribute('title') || '', /just now/, 'the child\'s row was drawn a moment ago, with its own time');
+  // an hour passes with both on screen; the pointer reaches the child's row
+  D.set(T + 3600000);
+  row.dispatchEvent(new FakeEvent('mouseover', { bubbles: true }));
+  await L.step(0.1);
+  const title = row.getAttribute('title') || '';
+  assert.match(title, /1 hour ago/, 'the child\'s row says when IT happened when the pointer reaches it');
+  assert.doesNotMatch(title, /2 hours ago/, 'the parent spawn card does not rewrite it with its own older time');
+  assert.deepEqual(L.errors, []);
+});

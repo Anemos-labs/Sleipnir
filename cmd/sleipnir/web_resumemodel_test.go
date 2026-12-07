@@ -43,8 +43,11 @@ func TestResumeModelUsableChecksTheFoldersOwnConfiguration(t *testing.T) {
 // A provider that needs no key (a local server such as ollama) serves whatever model it is named: the resume keeps a recorded
 // ollama reference that differs from the server default, instead of silently falling back to the default.
 func TestResumeModelUsableKeepsAKeylessProvider(t *testing.T) {
+	t.Setenv("OPENAI_API_KEY", "") // the built-in variable stays unset, whatever the machine carries
 	dir := t.TempDir()
-	h := &webHostImpl{base: session.Options{}} // no configuration at all: the built-ins, ollama included
+	// No configuration at all: the built-ins, ollama included. The temporary home keeps the developer's own configuration
+	// (and any key it names) out of the decision.
+	h := &webHostImpl{base: session.Options{Home: t.TempDir()}}
 	if !h.resumeModelUsable("ollama/qwen3:8b", dir) {
 		t.Error("the recorded ollama model was dropped: the provider needs no key")
 	}

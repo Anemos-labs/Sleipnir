@@ -148,10 +148,13 @@
            long call does not look like nothing is happening. Only a row with a call id can be updated: an end with no running row of
            the same id is a row of its own. */
         const live = ev.tid ? m.running.find(r => r.ag === (ev.id || MAIN) && r.tid === ev.tid) : null;
+        let countedAtStart = false;
         if (live && !((m.chan[chOf(live.ag)] || []).includes(live.e))) {
           /* the running row's entry was trimmed from its channel (the channel keeps CHAN_CAP entries): the record in m.running is stale.
-             The completion falls through and appends as an ordinary row, so its result still reaches the conversation. */
+             The completion falls through and appends as an ordinary row, so its result still reaches the conversation. The call was
+             already counted when it started, so the append path's count is skipped here: one call counts once. */
           m.running.splice(m.running.indexOf(live), 1);
+          countedAtStart = true;
         } else if (live) {
           // the finished call updates the row it started with, in place: m.chan and the log keep that entry by reference, so
           // replacing the object would leave the transcript showing the running row with no output.
@@ -166,7 +169,7 @@
           m.running.splice(m.running.indexOf(live), 1);
           break;
         }
-        if (A) A.calls++; m.steps++;
+        if (!countedAtStart) { if (A) A.calls++; m.steps++; }
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
         if (ev.running && ev.tid) e.running = true; // the row of a call that started and not finished shows its running mark
         /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */

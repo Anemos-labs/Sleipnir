@@ -720,16 +720,17 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 	}
 	// The model the session ran with goes back into the request too, when the request names none and the server can still
 	// resolve it: a resume runs the session as it last ran, its model included, on the provider it ran on (the session.start
-	// and the model.switch events carry both; a bare id alone would route to the default provider). A model the server cannot
-	// serve now is left to the server's default rather than breaking the start: with a live tab the check asks that tab,
-	// with none it asks whether the provider has a key, for the start would fail on a missing one.
+	// and the model.switch events carry both; a bare id alone would route to the default provider). A model that cannot be
+	// served now is left to the server's default rather than breaking the start. The decision is made only against the
+	// configuration of the folder being resumed (resumeModelUsable): a live tab in another folder must not decide it, for
+	// that tab's own configuration would judge a reference this session never sees.
 	if body.Model == "" {
 		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" {
 			ref := sum.Model
 			if sum.Provider != "" && !strings.Contains(ref, "/") {
 				ref = sum.Provider + "/" + ref
 			}
-			if h.checkModel(ref) == nil && h.resumeModelUsable(ref, dir) {
+			if len(ref) <= 300 && h.resumeModelUsable(ref, dir) {
 				body.Model = ref
 			}
 		}
