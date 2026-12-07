@@ -452,6 +452,17 @@ tool list or permission rules.
 | `web_allow_hosts` | list of strings | `[]` | yes | Hosts `web_fetch` may reach even though the guard would block them: a name (`docs.internal`), an IP, `host:port`, `[::1]:8080`, or `*.corp.example` (subdomains only, not the apex) |
 | `browser_path` | string | `""` | at start | The Chrome or Chromium the browser tool runs ([Browser](BROWSER.md)); empty finds one on `PATH` or in the usual install places. `~` and `${VAR}` are expanded |
 | `builtin_skills` | boolean | `true` | at start | Offers the skills that ship with Sleipnir to the `skill` tool; see [Skills](EXTENDING.md#2-skills). Older name of the `builtin-skills` plugin ([Plugins](PLUGINS.md)) |
+| `groups.load` | list of strings | `[]` | at start | On-demand tool groups a session loads at startup, so their tools are in every request's list from the first one. The groups: `web` (web_fetch, web_search, browser), `deep` (research, scan, pentest), `harness` (sleipnir). An agent may load a group on demand with the `tools` tool regardless |
+| `groups.off` | list of strings | `[]` | at start | On-demand tool groups a session never offers, even when a plugin registers their tools: held out of the catalog and out of the list |
+
+`groups` decides which of the specialised tools are in the list every request carries. The default list is small: the file
+tools, the shell, the coordination the prompt assumes (delegation, recall, the plan, memory, the skill tool) and the `tools`
+catalog tool. The rest are held aside in groups — `web`, `deep` and `harness` (above) — and load on demand: an agent that
+needs one of them loads the group with `tools {"action": "load", "group": "<name>"}`, and its tools join the list from the
+agent's next request. A scan, a research run or a pentest loads the groups it needs when it starts, so its agents have the
+tools from their first request. Loading is a declared prompt-cache event (the tools layer changes once for every agent of
+the session; see [docs/CACHE-DESIGN.md](CACHE-DESIGN.md)). `groups.load` puts those tools in every request from the start;
+`groups.off` keeps a group out of the session entirely.
 
 `web_allow_hosts` is an exemption from the private-network guard, not a list of the only hosts the agent may fetch:
 public hosts are reachable, subject to permissions. Whether a fetch is allowed at all is decided by `permissions`:

@@ -50,6 +50,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/review"
 	"github.com/anemos-labs/sleipnir/internal/sandbox"
 	"github.com/anemos-labs/sleipnir/internal/skills"
+	"github.com/anemos-labs/sleipnir/internal/toolgroups"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 	browsertool "github.com/anemos-labs/sleipnir/internal/tools/browser"
 	"github.com/anemos-labs/sleipnir/internal/tools/fs"
@@ -295,9 +296,15 @@ type Session struct {
 
 	Registry *tools.Registry
 	Specs    []core.ToolSpec
-	Perm     *perm.Engine
-	Ckpt     *checkpoint.Store
-	Shared   *kv.Layer
+	// groups are the built-in tools held aside at the freeze (by group name) and
+	// the groups already loaded into the list. groupMu guards both; the tools
+	// tool reads them through Load.
+	groupMu      sync.Mutex
+	groupsHeld   map[string][]tools.Tool
+	groupsLoaded map[string]bool
+	Perm         *perm.Engine
+	Ckpt         *checkpoint.Store
+	Shared       *kv.Layer
 	// frontier is the session's frontier help, resolved once (frontierHelp).
 	frontierOnce sync.Once
 	frontier     tree.Frontier
@@ -1134,11 +1141,34 @@ func (s *Session) build(ctx context.Context) error {
 	// the policy lets anyone delegate (a refusal says so).
 	treeTool := &tree.Tool{}
 	reg.Register(treeTool)
+	// The specialised tools are held aside and load on demand through the tools catalog tool (internal/toolgroups),
+	// the way MCP tools past their budget do (internal/mcp/deferred.go). A group the configuration turns off
+	// (tools.groups.off) is never offered; a group it names (tools.groups.load) is loaded now, so the session starts
+	// with the tools the person asked for in the list.
+	held := toolgroups.Hold(reg)
+	s.groupMu.Lock()
+	s.groupsHeld = held
+	s.groupsLoaded = map[string]bool{}
+	s.groupMu.Unlock()
+	pins := s.cfg.Tools.Groups
+	for _, g := range pins.Off {
+		delete(held, g)
+	}
+	reg.Register(toolgroups.NewTool(held, s))
 	specs, err := reg.Specs()
 	if err != nil {
 		return err
 	}
 	s.Registry, s.Specs = reg, specs
+	// The groups the configuration names (tools.groups.load) are loaded now, so the session starts with the tools
+	// the person asked for in the list.
+	for _, g := range s.cfg.Tools.Groups.Load {
+		if _, ok := held[g]; ok {
+			if _, err := s.Load(g); err != nil {
+				return err
+			}
+		}
+	}
 	s.budget = o.BudgetUSD
 	images, err := s.imagePolicy(ctx, o)
 	if err != nil {
@@ -1184,7 +1214,7 @@ func (s *Session) build(ctx context.Context) error {
 		return agent.New(agent.Config{
 			ID: id, Role: roleName, Model: model, Provider: prov, Compactor: comp, CompactorModel: compModel, CompactorHealth: health,
 			Images: images,
-			Tools:  reg, ToolSpecs: specs,
+			Tools:  reg, ToolSpecs: s.currentSpecs(),
 			Const: constLayer, Shared: shared, RoleL: roleL,
 			Params: p, MaxTokensCeiling: ceiling, Effort: &s.effort, Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files,
 			Hot: func(id string) []core.Block {
@@ -1223,6 +1253,118 @@ func (s *Session) build(ctx context.Context) error {
 	s.newSolo = mk
 	s.Agent = a
 	return nil
+}
+
+// currentSpecs returns the session's frozen tool list as it stands: the list the
+// next agent is built with, and what a load changes.
+func (s *Session) currentSpecs() []core.ToolSpec {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Specs
+}
+
+// Loaded lists the on-demand tool groups already loaded into the list, sorted.
+func (s *Session) Loaded() []string {
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	var out []string
+	for g, on := range s.groupsLoaded {
+		if on {
+			out = append(out, g)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ensureGroup loads a group when it is not loaded yet, and says nothing when it
+// already is: the features that drive agents through a held tool (a scan, a
+// research run, a pentest) call it before they start, so the agents that run
+// the goal have the tool from their first request.
+func (s *Session) ensureGroup(name string) {
+	if slices.Contains(s.Loaded(), name) {
+		return
+	}
+	if _, err := s.Load(name); err != nil {
+		s.notice("", err.Error())
+	}
+}
+
+// Load loads one on-demand tool group into the session's tool list and
+// returns the tool names that loaded. It is the declared cache event: the group's
+// tools are put back into the registry, the frozen list is re-freezed, and every
+// agent of the session (the main one and the children, built or still to be
+// built) is told the new list at its next turn boundary (agent.SyncTools). A
+// group that is not held, or already loaded, is refused with a reason the model
+// can act on.
+func (s *Session) Load(name string) ([]string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return nil, errors.New("group is the name of a group listed in the tools tool's description")
+	}
+	s.groupMu.Lock()
+	members, ok := s.groupsHeld[name]
+	if !ok {
+		s.groupMu.Unlock()
+		return nil, fmt.Errorf("no tool group named %q; the tools tool lists the groups that load on demand", name)
+	}
+	if s.groupsLoaded[name] {
+		s.groupMu.Unlock()
+		return nil, fmt.Errorf("group %q is already loaded", name)
+	}
+	s.groupsLoaded[name] = true
+	s.groupMu.Unlock()
+
+	s.mu.Lock()
+	reg := s.Registry
+	for _, t := range members {
+		reg.Register(t)
+	}
+	specs, err := reg.Specs()
+	if err != nil {
+		for _, t := range members {
+			reg.Remove(t.Spec().Name)
+		}
+		s.groupMu.Lock()
+		s.groupsLoaded[name] = false
+		s.groupMu.Unlock()
+		s.mu.Unlock()
+		return nil, err
+	}
+	s.Specs = specs
+	s.mu.Unlock()
+
+	names := make([]string, 0, len(members))
+	for _, t := range members {
+		names = append(names, t.Spec().Name)
+	}
+	sort.Strings(names)
+	s.syncToolsAll("loaded tool group " + name)
+	return names, nil
+}
+
+// syncToolsAll tells every agent of the session the current tool list at its next
+// turn boundary: a group loaded for all of them at once, so the universal list
+// stays honest (AGENTS.md). Agents built after the load read the list when they
+// are built (currentSpecs); this is for the ones that already exist.
+func (s *Session) syncToolsAll(reason string) {
+	s.mu.Lock()
+	specs := s.Specs
+	main := s.Agent
+	s.mu.Unlock()
+	if main != nil {
+		main.SyncTools(specs, reason)
+	}
+	if s.Tree != nil {
+		for _, st := range s.Tree.Snapshot() {
+			if st.State == tree.StateClosed {
+				continue
+			}
+			if a := s.Tree.AgentOf(st.ID); a != nil {
+				a.SyncTools(specs, reason)
+			}
+		}
+	}
 }
 
 // CompactorRole is the name under which models.roles and --role-model give the model that writes the

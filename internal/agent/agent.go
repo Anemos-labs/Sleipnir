@@ -708,6 +708,22 @@ func (a *Agent) SyncShared(shared, role *kv.Layer, reason string) {
 	}
 }
 
+// SyncTools installs a new tool list at a turn boundary. It is a declared rebase
+// like SyncShared: the tools layer sits in front of every block of the prompt,
+// so a changed list re-prices the whole prefix for the agent's next request and
+// the epoch bump legitimises the shorter prefix the cache guard sees. The list
+// is the same for every agent of the session, before and after a load: a group
+// loads for all of them at once (the session calls this on each agent).
+func (a *Agent) SyncTools(specs []core.ToolSpec, reason string) {
+	a.mu.Lock()
+	a.stack.Tools = specs
+	a.epoch++
+	a.mu.Unlock()
+	a.emit(events.TypeLayerCommit, map[string]any{
+		"scope": "tools-sync", "reason": reason, "tools": len(specs),
+	})
+}
+
 // push appends a turn to the thread and records it in the archive and log.
 func (a *Agent) push(t core.Turn) core.Turn {
 	t = a.thread.Append(t)

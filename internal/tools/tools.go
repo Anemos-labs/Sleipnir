@@ -209,6 +209,18 @@ func (r *Registry) Get(name string) (Tool, bool) {
 	return t, ok
 }
 
+// Remove takes a tool out of the registry by name and returns it. A removed tool
+// is no longer in Specs or Names, and Register puts it back.
+func (r *Registry) Remove(name string) (Tool, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	t, ok := r.tools[name]
+	if ok {
+		delete(r.tools, name)
+	}
+	return t, ok
+}
+
 // Names returns the registered tool names, sorted.
 func (r *Registry) Names() []string {
 	r.mu.RLock()

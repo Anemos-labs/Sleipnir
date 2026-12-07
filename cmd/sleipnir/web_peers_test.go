@@ -100,7 +100,10 @@ func TestSessionsOfAServerSeeAndMessageEachOther(t *testing.T) {
 	r.json("POST", "/api/sessions", wire.NewSessionRequest{Cwd: project, Name: "bee"}, 201, &created)
 	bee := r.ready(created.Tab.ID)
 	a, b := r.h.tab(first.ID), r.h.tab(bee.ID)
-	a.session().Perm.SetMode(perm.ModeBypass) // a message to another session is a change, which accept-edits asks the person about
+	a.session().Perm.SetMode(perm.ModeBypass)              // a message to another session is a change, which accept-edits asks the person about
+	if _, err := a.session().Load("harness"); err != nil { // the agent's script calls the sleipnir tool, which loads on demand
+		t.Fatalf("the harness group does not load: %v", err)
+	}
 
 	list := webHarnessHost{a}.PeerList()
 	if len(list) != 2 || !list[0].Self || list[1].Self || list[1].ID != "bee" || list[1].State != "idle" || list[1].Dir != project {
@@ -223,6 +226,9 @@ func TestTheSessionsActionOfTheTool(t *testing.T) {
 	a := r.h.tab(first.ID)
 	s := a.session()
 	s.Perm.SetMode(perm.ModeBypass)
+	if _, err := s.Load("harness"); err != nil {
+		t.Fatalf("the harness group does not load: %v", err)
+	}
 	tool, _ := s.Registry.Get(session.HarnessToolName)
 	call := func(args map[string]any) string {
 		b, _ := json.Marshal(args)
@@ -307,6 +313,9 @@ func TestAnAgentWaitsForTheAnswer(t *testing.T) {
 	r.ready(created.Tab.ID)
 	a, b := r.h.tab(first.ID), r.h.tab(created.Tab.ID)
 	a.session().Perm.SetMode(perm.ModeBypass)
+	if _, err := a.session().Load("harness"); err != nil { // the agent's script calls the sleipnir tool, which loads on demand
+		t.Fatalf("the harness group does not load: %v", err)
+	}
 	if _, err := (webHarnessHost{a}).PeerWait(a.ctx, "bee", time.Second); err == nil || !strings.Contains(err.Error(), "no answer from bee is due") {
 		t.Errorf("a wait for nothing: %v", err)
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/kv"
+	"github.com/anemos-labs/sleipnir/internal/toolgroups"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 	browsertool "github.com/anemos-labs/sleipnir/internal/tools/browser"
 	"github.com/anemos-labs/sleipnir/internal/tools/fs"
@@ -29,10 +30,20 @@ type searchStub struct{}
 
 func (searchStub) Search(context.Context, string, int) ([]web.SearchResult, error) { return nil, nil }
 
+// groupLoader stands in for the session's LoadGroup: the tools catalog tool is
+// built over a set of held tools, and its description is the same whether a
+// group can load or not.
+type groupLoader struct{ loaded map[string]bool }
+
+func (g *groupLoader) Load(name string) ([]string, error) { return nil, nil }
+func (g *groupLoader) Loaded() []string                   { return nil }
+
 // sessionRegistry registers the tools of a session the way Session.build does
 // (internal/session/session.go): the file, shell, web and browser tools, recall, skill, and the
-// delegation tool. MCP servers, which a person configures, are not part of it. The
-// registry's Specs is the exact list every agent of the session sends.
+// delegation tool, then holds the on-demand tool groups aside and puts the tools
+// catalog tool in their place. MCP servers, which a person configures, are not
+// part of it. The registry's Specs is the exact list every agent of the session
+// sends.
 func sessionRegistry(t *testing.T, search bool) *tools.Registry {
 	t.Helper()
 	reg := tools.NewRegistry()
@@ -49,6 +60,8 @@ func sessionRegistry(t *testing.T, search bool) *tools.Registry {
 	reg.Register(recall.New(kv.NewArchive(nil)))
 	reg.Register(skilltool.New(nil))
 	reg.Register(&tree.Tool{})
+	held := toolgroups.Hold(reg)
+	reg.Register(toolgroups.NewTool(held, &groupLoader{}))
 	return reg
 }
 
