@@ -35,6 +35,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/delivery"
 	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/goal"
 	"github.com/anemos-labs/sleipnir/internal/harden"
 	"github.com/anemos-labs/sleipnir/internal/hooks"
 	"github.com/anemos-labs/sleipnir/internal/kv"
@@ -365,8 +366,11 @@ type Session struct {
 	// tool holds the main agent's plan to them (planCheck).
 	goalMarks []plan.Mark
 	goalOn    bool
-	started   bool
-	closed    bool
+	// goal is the standing goal's state as last saved or judged (goal.go), under mu, for the plan tool's change marker: a plan
+	// changed after a verdict says the verdict predates the new plan.
+	goal    *goal.State
+	started bool
+	closed  bool
 	// endReason is why the session ended (SetEndReason), for the SessionEnd hooks.
 	endReason string
 	// budget is the most the session may spend (0: no limit): --budget-usd.
@@ -1012,7 +1016,8 @@ func (s *Session) build(ctx context.Context) error {
 	reg := tools.NewRegistry()
 	archive := kv.NewArchive(s.Blobs)
 	s.archive = archive
-	plans := plan.NewStore() // each agent's plan: the plan tool sets it, the hot tail shows it back (internal/plan)
+	plans := plan.NewStore()      // each agent's plan: the plan tool sets it, the hot tail shows it back (internal/plan)
+	plans.OnChange(s.goalChanged) // a plan changed after a verdict: the verdict predates the new plan (goal.go)
 	s.plans = plans
 	if s.opts.Resume != "" {
 		restorePlans(filepath.Join(s.Dir, "events.jsonl"), plans) // a resumed agent keeps the plan it had

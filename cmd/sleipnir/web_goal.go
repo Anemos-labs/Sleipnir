@@ -53,7 +53,11 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 		}
 		fmt.Fprintf(out, "goal (%s): %s\ncontinuations %d of %d", state, tools.SanitizeForTerminal(g.Objective), g.Turns, g.Max)
 		if g.Reason != "" {
-			fmt.Fprintf(out, "; the judge's last word: %s", tools.SanitizeForTerminal(g.Reason))
+			if g.Unjudged {
+				fmt.Fprintf(out, "; the judge's last word predates your last plan change: %s", tools.SanitizeForTerminal(g.Reason))
+			} else {
+				fmt.Fprintf(out, "; the judge's last word: %s", tools.SanitizeForTerminal(g.Reason))
+			}
 		}
 		fmt.Fprintln(out)
 		if steps := s.GoalPlan(); len(steps) > 0 {

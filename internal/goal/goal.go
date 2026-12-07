@@ -37,7 +37,7 @@ type State struct {
 	Repeats   int    // consecutive turns without progress
 	Done      bool   // the judge found it met
 	// Unjudged says the goal paused on a turn the judge did not rule on (interrupted, failed, cut short by a restart, or a judge that
-	// could not be asked): what the judge said last predates it.
+	// could not be asked), or its plan changed after the verdict: what the judge said last predates it. A judged turn clears it.
 	Unjudged bool `json:",omitempty"`
 	// Outages counts the turns in a row that failed, or whose judge could not be asked, on a provider outage and were sent on
 	// without the person (MaxOutageTurns);

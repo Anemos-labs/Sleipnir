@@ -494,6 +494,8 @@ func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) 
 		return pause("the judge could not be asked (" + short(tools.SanitizeForTerminal(err.Error()), 100) + ")")
 	}
 	j.Judged, j.Verdict = true, v
+	// The judge ruled on this turn, so its verdict is current even if the plan changed mid-turn (goalChanged marked it unjudged).
+	g.Unjudged = false
 	g.Outages, g.UnheardAnswer = 0, ""
 	reason := tools.SanitizeForTerminal(v.Reason)
 	g.NoteVerdict(v)
@@ -606,12 +608,32 @@ const goalEvent = "goal.state"
 // the objective boundary; JudgeGoal refuses a goal whose boundary was not saved.
 func (s *Session) SaveGoal(g *goal.State) {
 	s.noteMarks(g)
+	s.mu.Lock()
+	s.goal = g // the plan tool's change marker reads the live goal (goalChanged)
+	s.mu.Unlock()
 	if g != nil && g.StartSeq == 0 {
 		g.StartSeq, _ = s.Log.Emit("", "goal.start", map[string]any{"objective": g.Objective})
 	}
 	if _, err := s.Log.Emit("", goalEvent, map[string]any{"goal": g}); err == nil {
 		s.noteObjective(g)
 	}
+}
+
+// goalChanged marks the goal unjudged when a plan changes after a verdict: what the judge said last predates the new plan, and the
+// page must not show it as the current verdict. Called by the plan store when any agent's plan changes (build registers it);
+// it is not a pause: the goal keeps working and is judged again after the turn.
+func (s *Session) goalChanged(agent string, _ []plan.Item) {
+	a := s.Main()
+	if a == nil || a.ID() != agent {
+		return // only the main agent's plan is the goal's requirement list
+	}
+	s.mu.Lock()
+	g := s.goal
+	s.mu.Unlock()
+	if g == nil || g.Done || g.Unjudged || (g.Reason == "" && len(g.Verdicts) == 0) {
+		return // no goal, or its last verdict already says it predates something
+	}
+	g.Unjudged = true
 }
 
 // noteMarks remembers the milestones of the goal (none when it is cleared or met) for the plan tool's check.

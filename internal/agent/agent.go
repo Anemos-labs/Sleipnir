@@ -420,10 +420,11 @@ type Agent struct {
 	truncated               bool
 	truncWindow, truncPrior int
 	truncWithdrawn          bool
-	rep                     repeatGuard // the run's failed calls (see repeat.go); used by run only
-	narrate                 string      // the narration reminder the next tool batch carries; used by run only
-	tests                   testGuard   // a failing test run followed by edits to tests only (see testguard.go); used by run only
-	win                     stepWindow  // the run's step windows (see steps.go); used by run only
+	rep                     repeatGuard       // the run's failed calls (see repeat.go); used by run only
+	loops                   answerRepeatGuard // the run's repeated answers (see repeats.go); used by run only
+	narrate                 string            // the narration reminder the next tool batch carries; used by run only
+	tests                   testGuard         // a failing test run followed by edits to tests only (see testguard.go); used by run only
+	win                     stepWindow        // the run's step windows (see steps.go); used by run only
 
 	// Hot tail persistence (kv.HotPersist).
 	hotFP  string // fingerprint of the newest persisted notice ("" when none)
@@ -794,6 +795,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 	verifyNudges := 0 // times a finished answer was sent back because code was changed and no test ran since
 	leakNudges := 0   // times an answer was sent back because it held the markup of a tool call and no call
 	answerNudges := 0 // times an answer was sent back by BeforeAnswer
+	loopNudges := 0   // times an answer was sent back because the model said the same thing over and over
 	quiet := 0        // responses in a row that called tools and said nothing
 	a.beginImageRun()
 	if len(input) > 0 {
@@ -807,6 +809,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		}
 	}
 	a.rep.reset()
+	a.loops.reset()
 	a.tests.reset(a.cfg.VerifyHint)
 	phase := "between" // what a cancellation interrupted, for agent.cancel
 	defer func() {
@@ -888,6 +891,9 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		res.Stop = resp.Stop
 		turn := a.pushResponse(resp, epoch)
 		calls := turn.ToolCalls()
+		// The looped-answer guard (repeats.go) reads the text of every response, with or without calls: a model that says the
+		// same thing over and over between its calls is going in circles even while it works.
+		a.loops.observe(kv.AnswerText(turn))
 		hit := a.outputLimit() // the limit this response was cut off at, before it is raised
 		if resp.Stop == core.StopMaxTokens {
 			a.raiseOutputLimit()
@@ -919,11 +925,28 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			// On the run's last step a note that sends the answer back has no step left to be answered in: the run would end with
 			// ErrStepLimit instead of the answer it has. The harness's notes are skipped there; a Stop hook still has its say.
 			more := step+1 < limit || a.cfg.ExtendSteps && !a.win.grace
+			// The model said the same thing over and over (repeats.go): it is told so and sent on, bounded per run, never stopped.
+			// It waits until the other checks have had their say (a Stop hook, mail, children, the plan, the tests): a loop is only
+			// a loop when nothing else is wrong with the answer. A check that sends the answer back resets the streak, so the loop
+			// guard never fires over a note the harness has just given.
+			loopDue := more && a.loops.streak >= answerRepeatNudge && loopNudges < maxAnswerRepeatNudges
 			// A call written as text is not an answer (leak.go): the model is told what it wrote, and the work goes on.
+			// Reasoning is not an answer, but markup in it says the model meant to call a tool (the gateway cut the call out of
+			// the stream, or the model wrote it as plain text): with no answer to take and no call to run, the run would end on
+			// nothing. It is told so and asked to make the call, bounded per run like the answer leak, never ended on it.
 			if m := leakedCall(res.Text); more && m != "" && leakNudges < maxLeakNudges {
 				leakNudges++
 				note := fmt.Sprintf("[harness] Your last message was not an answer: it held part of your chat format (%s) where a tool call should be, and no tool ran. Make the call again, one call, with its arguments as JSON, or give your answer in plain words.", m)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "leak", "note": note})
+				a.loops.resetStreak()
+				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
+				continue
+			}
+			if m := leakedCall(kv.ReasoningText(turn)); more && m != "" && strings.TrimSpace(res.Text) == "" && leakNudges < maxLeakNudges {
+				leakNudges++
+				note := fmt.Sprintf("[harness] Your last response held part of your chat format (%s) in its reasoning, and no tool call came with it. Reasoning is not a call: make the call again, one call, with its arguments as JSON, or give your answer in plain words.", m)
+				a.emit(events.TypeAgentStuck, map[string]any{"phase": "leak", "note": note})
+				a.loops.resetStreak()
 				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
 				continue
 			}
@@ -935,6 +958,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			// stays in the inbox for the caller to see (PendingInbox).
 			if more && a.PendingInbox() > 0 && mailRounds < maxMailRounds {
 				mailRounds++
+				a.loops.resetStreak()
 				continue
 			}
 			// A Stop hook may send the agent back to work (run the tests, fix the
@@ -944,6 +968,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 					vetoes++
 					// A nudge from the harness, not something the user typed: it must
 					// not be pinned into the instructions notes as the user's word.
+					a.loops.resetStreak()
 					a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text("[stop hook] " + o.Reason)}, limit-step-1))
 					continue
 				}
@@ -953,6 +978,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 				if note := f(a.cfg.ID); note != "" {
 					answerNudges++
 					a.emit(events.TypeAgentStuck, map[string]any{"phase": "children", "note": note})
+					a.loops.resetStreak()
 					a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
 					continue
 				}
@@ -963,6 +989,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 				planNudges++
 				note := fmt.Sprintf("[harness] Your plan still has %d open step(s) (see it above). Do them, or send the plan again with the steps that are done marked done and the ones you no longer mean removed, then give your answer.", open)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "plan", "note": note})
+				a.loops.resetStreak()
 				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
 				continue
 			}
@@ -971,6 +998,18 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 				verifyNudges++
 				note := fmt.Sprintf("[harness] You changed code and have not run the tests since. Run `%s` and fix what fails, or say plainly why you cannot, before you give your answer.", a.cfg.VerifyHint)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "verify", "note": note})
+				a.loops.resetStreak()
+				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
+				continue
+			}
+			// Nothing else is wrong with the answer, and it is the same one the model has said again and again (repeats.go):
+			// it is told so and sent on, bounded per run, never stopped for looping.
+			if loopDue {
+				loopNudges++
+				note := answerRepeatNote(a.loops.streak)
+				a.loops.resetStreak()
+				a.emit(events.TypeAgentStuck, map[string]any{"phase": "loop", "note": note})
+				a.cfg.Sink.Notice(a.cfg.ID, "warn", "the response repeated the same answer: nudging the model to try another approach")
 				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
 				continue
 			}
