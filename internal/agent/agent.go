@@ -1302,11 +1302,20 @@ func (a *Agent) takeInbox() []core.Block {
 	return blocks
 }
 
-// PendingInbox reports how many queued messages await the next turn boundary.
+// PendingInbox reports how many queued messages await the next turn boundary. A message whose still says it no longer
+// holds is not counted: takeInbox would drop it unread, and a caller that asks whether anything waits to read (the wake of
+// a finished child, the inbox turn) must not act on a note the agent has already answered.
 func (a *Agent) PendingInbox() int {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	return len(a.inbox)
+	taken := a.inbox
+	a.mu.Unlock()
+	n := 0
+	for _, m := range taken {
+		if m.still == nil || m.still() { // outside the lock: still reads the harness's state
+			n++
+		}
+	}
+	return n
 }
 
 // PendingPerson reports whether something the person typed (Steer) awaits the next turn boundary.

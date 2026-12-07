@@ -64,14 +64,16 @@ func werr(status int, code, msg string) *wire.Error {
 // queued is a line typed while something runs, or an action that waits for its turn: a message (prompt, display), a slash
 // command (line), or a host action (op).
 type queued struct {
-	autoFix, autoMerge bool
-	id                 string
-	text               string // what meta.queued shows
-	prompt             string // a message: what reaches the agent
-	display            string // a message: what the transcript shows
-	echo               bool   // a message: echo display as the person's row
-	line               string // a slash command
-	op                 func(ctx context.Context, s *session.Session)
+	// delivery is the state of the composer's switches when a message from the page was sent (both present: true turns delivery on,
+	// both false turns it off); nil when the line carries no switch state (a command, an action, a send that names neither).
+	delivery *[2]bool
+	id       string
+	text     string // what meta.queued shows
+	prompt   string // a message: what reaches the agent
+	display  string // a message: what the transcript shows
+	echo     bool   // a message: echo display as the person's row
+	line     string // a slash command
+	op       func(ctx context.Context, s *session.Session)
 }
 
 // webTab is a tab: see the top of this file. Its methods are safe for concurrent use.
@@ -472,8 +474,8 @@ func (t *webTab) run(ctx context.Context, it queued) {
 			t.note("◇", strings.TrimRight(res.Output, "\n"))
 		}
 	default:
-		if it.autoFix || it.autoMerge {
-			s.SetDelivery(it.autoFix, it.autoMerge)
+		if it.delivery != nil {
+			s.SetDelivery(it.delivery[0], it.delivery[1])
 		}
 		t.turn(ctx, s, it.prompt, it.display, it.echo)
 	}
@@ -661,7 +663,18 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	if t.steersContinuation(ctx, req) {
 		return wire.SendResult{Steered: true}, nil
 	}
-	it := queued{autoFix: req.AutoFix, autoMerge: req.AutoMerge, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
+	var dlv *[2]bool
+	if req.AutoFix != nil || req.AutoMerge != nil {
+		af, am := false, false
+		if req.AutoFix != nil {
+			af = *req.AutoFix
+		}
+		if req.AutoMerge != nil {
+			am = *req.AutoMerge
+		}
+		dlv = &[2]bool{af, am}
+	}
+	it := queued{delivery: dlv, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
 	id, pos, now, err := t.enqueue(it)
 	if err != nil {
 		return wire.SendResult{}, err
@@ -676,7 +689,7 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 // a child's report): the goal yields to the person only between turns. A message that changes delivery or is too long for a steer,
 // one sent while the judge rules, and one sent during a turn on the person's own message, waits in the queue as before.
 func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest) bool {
-	if req.AutoFix || req.AutoMerge || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
+	if req.AutoFix != nil || req.AutoMerge != nil || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
 		return false
 	}
 	t.mu.Lock()

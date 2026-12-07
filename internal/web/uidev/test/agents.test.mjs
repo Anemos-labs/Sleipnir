@@ -147,23 +147,23 @@ test('the last line follows the child: its streamed words while it writes, else 
   assert.equal(txt(c.querySelector('.ac-l')), 'now the paging');
 });
 
-test('the Agents tab lists the tree in order, indented by depth; a row opens its child\'s pane, the main agent\'s row the conversation', async () => {
+test('the Agents tab lists the tree with the recently active first, indented by depth; a row opens its child\'s pane, the main agent\'s row the conversation', async () => {
   const L = await page(), SL = L.SL;
   SL.ui.panel.show('agents'); await L.step(0.5);
   assert.equal(L.$('#app').dataset.panel, 'open'); assert.equal(L.$('#panel').hidden, false);
   assert.equal(L.$('.ptab[data-ptab="agents"]').getAttribute('aria-selected'), 'true');
   let rows = L.doc.querySelectorAll('#panelBody .at-row');
-  assert.deepEqual(rows.map(r => r.dataset.reveal), ['main', 'survey', 'cat', 'tests']);
-  assert.deepEqual(rows.map(r => /--d:(\d+)/.exec(r.getAttribute('style'))[1]), ['0', '1', '1', '2']);
-  assert.deepEqual(rows.map(r => r.dataset.life), ['idle', 'idle', 'running', 'running']);
+  assert.deepEqual(rows.map(r => r.dataset.reveal), ['main', 'cat', 'tests', 'survey'], 'the children at work first, the done one last');
+  assert.deepEqual(rows.map(r => /--d:(\d+)/.exec(r.getAttribute('style'))[1]), ['0', '1', '2', '1']);
+  assert.deepEqual(rows.map(r => r.dataset.life), ['idle', 'running', 'running', 'idle']);
   assert.match(txt(L.$('#panelBody .at-head')), /3 child agents/);
   assert.ok(rows[0].classList.contains('cur'), 'the conversation is the main agent\'s');
-  rows[3].click(); await L.step(0.5);
+  rows[2].click(); await L.step(0.5);
   assert.equal(SL.sessions.active.ui.focus, 'tests', 'its pane opened');
   assert.equal(L.$('#agentPane').hidden, false);
   assert.match(txt(L.$('#agentPane .ap-path')), /Main agent ?› ?cat ?› ?tests/);
   rows = L.doc.querySelectorAll('#panelBody .at-row');
-  assert.ok(rows[3].classList.contains('cur') && !rows[0].classList.contains('cur'), 'its row is marked');
+  assert.ok(rows[2].classList.contains('cur') && !rows[0].classList.contains('cur'), 'its row is marked');
   rows[0].click(); await L.step(0.5);
   assert.equal(L.$('#agentPane').hidden, true, 'the main agent\'s row is the conversation'); assert.equal(SL.sessions.active.ui.focus, '');
   SL.ui.panel.close(); await L.step(0.1);
@@ -198,6 +198,19 @@ test('four or more children at work are one row that opens; one that failed or e
   L.$('.acfold').click(); await L.settle();
   assert.deepEqual(hidden(), []);
   assert.match(L.SL.agents.treeHtml(L.SL.sessions.active, L.SL.sessions.active.m), /data-treefold[^]*5 working · 1 queued/);
+  assert.deepEqual(L.errors, []);
+});
+
+test('the Agents tab lists the recently active first, not the order they started in: a child that moved last rises to the top', async () => {
+  const L = await page(), SL = L.SL;
+  SL.ui.panel.show('agents'); await L.step(0.5);
+  const rows = () => L.doc.querySelectorAll('#panelBody .at-row[data-reveal]:not([data-treefold])');
+  assert.deepEqual([...rows()].map(r => r.dataset.reveal), ['main', 'cat', 'tests', 'survey'], 'the children at work first');
+  /* survey ended first and cat is still running; when survey starts again (the last event of all) it takes the top of the children */
+  await send(L, 'agent', { id: 'survey', s: 'running', turns: 2, prompt: 'map the rest' }); await L.step(1);
+  assert.deepEqual([...rows()].map(r => r.dataset.reveal), ['main', 'survey', 'cat', 'tests'], 'the child seen at work last leads the children at work');
+  await send(L, 'agent', { id: 'survey', s: 'idle', turns: 2, report: 'done' }); await L.step(1);
+  assert.deepEqual([...rows()].map(r => r.dataset.reveal), ['main', 'cat', 'tests', 'survey'], 'and sinks again once it is done');
   assert.deepEqual(L.errors, []);
 });
 

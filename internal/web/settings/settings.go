@@ -114,6 +114,7 @@ func (s *service) register() {
 	srv.HandleFunc("GET /api/models", s.handleModels, web.RouteOpts{WriteTimeout: 60 * time.Second})
 	srv.HandleFunc("POST /api/models/fav", s.handleFav, web.RouteOpts{})
 	srv.HandleFunc("POST /api/models/default", s.handleDefault, web.RouteOpts{})
+	srv.HandleFunc("POST /api/sessions/{id}/image-settings", s.handleImages, web.RouteOpts{})
 	srv.HandleFunc("GET /api/sessions/{id}/permissions", s.handlePermissions, web.RouteOpts{})
 	srv.HandleFunc("POST /api/permissions/git", s.handleGitSave, web.RouteOpts{})
 	srv.HandleFunc("POST /api/permissions/mode", s.handleModeSave, web.RouteOpts{})

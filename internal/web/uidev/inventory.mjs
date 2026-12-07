@@ -222,6 +222,8 @@ export const SETTING_MAP = [
   [/^use\*$/, { scope: 'config', keys: ['models.default', 'models.roles.*'] }],
   [/^role\*$|^do:models-(apply|discard)$/, { scope: 'config', keys: ['models.default', 'models.roles.*'] }],
   [/^seg:effort$/, { scope: 'state', note: 'reasoning effort of the session (/effort); no configuration key' }],
+  [/^id:imgAttached$/, { scope: 'config', keys: ['cache.attached_images'] }],
+  [/^id:imgDescribe$/, { scope: 'config', keys: ['cache.describe_images'] }],
   [/^seg:semmem$/, { scope: 'config', keys: ['memory.semantic'] }],
   // Agents: the delegation policy of the user's configuration, and the one staged for the session's next start
   [/^id:agOff$/, { scope: 'config', keys: ['agents.off'], flag: 'no-agents' }],

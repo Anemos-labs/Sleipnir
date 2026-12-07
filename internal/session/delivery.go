@@ -74,6 +74,10 @@ func (s *Session) DeliveryCommand(arg string) string {
 	return "GitHub automation set for the next objective: " + f[0]
 }
 
+// reviewGuide rides on every delivered objective: a review bot's threads are closed with a reply in each, then resolved, because
+// the review gate stays failed while any thread stands unanswered and a comment outside the threads leaves one standing.
+const reviewGuide = "\n[Reviewers: every comment a review bot leaves on the pull request is answered before the work ends -- a reply in its own thread saying what changed, or why it does not apply, then resolving that thread; the review status stays red while any thread is open, and answering only in the conversation leaves the thread open.]"
+
 // Run executes a turn and, when explicitly enabled, the durable GitHub lifecycle.
 // Waiting on remote checks consumes no model requests. The process owns the loop,
 // so disconnecting a browser does not cancel it; cancellation pauses it.
@@ -129,6 +133,7 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		s.delivery = nil // subsequent objectives require fresh authorization or explicit resume
 	}()
 	prompt := objective + fmt.Sprintf("\n[GitHub delivery for this objective: auto-fix=%t, auto-merge=%t. Implement and verify the work, then directly commit, push and create or reuse its pull request. Inspect CI and reviews including CodeRabbit. Preserve the objective and repair existing tasks. The harness handles waiting and merging; do not enable auto-merge or merge through tools yourself.]", o.AutoFix, o.AutoMerge)
+	prompt += reviewGuide
 	result, err := s.runTurn(ctx, prompt)
 	if err != nil {
 		return result, err

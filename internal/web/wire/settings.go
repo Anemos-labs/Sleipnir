@@ -53,6 +53,9 @@ type ModelsView struct {
 	// MemorySemantic is memory.semantic as a new session reads it (roles, provider or off): whether the embedder and reranker
 	// search memory, and whether the provider's catalogue fills a role left unset.
 	MemorySemantic string `json:"memorySemantic"`
+	// Images is how the models' pictures reach the agents as a new session reads them (cache.attached_images,
+	// cache.describe_images), with where each comes from and whether the running session carries them already.
+	Images ImagesView `json:"images"`
 }
 
 // SavedModel is the default model of a role as the configuration holds it, and where it comes from.
@@ -72,6 +75,38 @@ type SavedModel struct {
 type DefaultRequest struct {
 	Ref  string `json:"ref"`
 	Role string `json:"role,omitempty"`
+}
+
+// ImagesView is how the models' pictures reach the agents, as the configuration holds them: Attached is cache.attached_images (the
+// most images one request carries, 0 the default of one, -1 none), Describe cache.describe_images (false retires a picture to a
+// placeholder instead of a written description), each with the layer it comes from. Applied says the running session carries these
+// values already ("" unknown); a change is kept for the sessions that start after it.
+type ImagesView struct {
+	Attached     int    `json:"attached"`
+	Describe     bool   `json:"describe"`
+	AttachedFrom string `json:"attachedFrom,omitempty"`
+	DescribeFrom string `json:"describeFrom,omitempty"`
+	Applied      string `json:"applied,omitempty"`
+}
+
+// ImagesRequest keeps the image-retention knobs in the user's configuration (cache.attached_images, cache.describe_images), so that
+// the sessions that start after it read them. A field left nil is not changed.
+type ImagesRequest struct {
+	// Attached is cache.attached_images: -1 (none), 0 (the default, one) or a count up to 20.
+	Attached *int `json:"attached,omitempty"`
+	// Describe is cache.describe_images: false replaces a retired image by a placeholder, true (the default) by a description.
+	Describe *bool `json:"describe,omitempty"`
+}
+
+// ImagesReply is the answer of POST /api/sessions/{id}/image-settings: the file written, the values the next start reads with where each
+// comes from, Applied naming a higher layer that still wins over the file, and Note the warning that the file lost its comments.
+type ImagesReply struct {
+	OK       bool   `json:"ok"`
+	File     string `json:"file"`
+	Attached int    `json:"attached"`
+	Describe bool   `json:"describe"`
+	Applied  string `json:"applied,omitempty"`
+	Note     string `json:"note,omitempty"`
 }
 
 // DefaultReply is the answer of POST /api/models/default: the file written, the default the next start reads for the role, and Over,

@@ -91,7 +91,7 @@
     const A0 = m.ag[r.id];
     if (A0) { Object.assign(A0, { parent: r.parent || A0.parent, depth: r.depth || A0.depth, name: r.name || A0.name, work: r.work || A0.work, model: r.model || A0.model, isolation: r.isolation || A0.isolation, external: !!r.external || A0.external }); if (r.spawn) A0.spawn = r.spawn; return A0; }
     const A = m.ag[r.id] = { id: r.id, parent: r.id === MAIN ? '' : (r.parent || MAIN), depth: r.id === MAIN ? 0 : (r.depth || 1), name: r.name || r.id, work: r.work || '', model: r.model || '', isolation: r.isolation || '', external: !!r.external, spawn: r.spawn || 0,
-      state: 'idle', doing: r.id === MAIN ? 'waits for the first message' : 'not started', life: null, lifeT: 0,
+      state: 'idle', doing: r.id === MAIN ? 'waits for the first message' : 'not started', life: null, lifeT: 0, lastT: 0,
       rd: 0, un: 0, out: 0, wr: 0, cost: null, saved: null, layers: null, reqSince: null, down: null, calls: 0, ratios: [], rtimes: [], rcompact: [], pendingCompact: false, rmarks: [], nreq: 0, lastReq: -999, spawned: r.id === MAIN, stateT: 0 };
     m.order.push(r.id); if (!m.chan[chOf(r.id)]) m.chan[chOf(r.id)] = [];
     return A;
@@ -117,6 +117,9 @@
   function reduce(m, ev) {
     m.t = ev.t; m.ver++;
     const A = ev.id && ev.k !== 'interrupt' ? ensure(m, ev.id) : null;
+    /* when each agent was last seen at work (its own events, or a line about it): the Agents tab lists the recently active first */
+    const who = A ? A.id : ev.ag && ev.ag !== MAIN && m.ag[ev.ag] ? ev.ag : '';
+    if (who && ev.t > (m.ag[who].lastT || 0)) m.ag[who].lastT = ev.t;
     switch (ev.k) {
       case 'say': {
         if (ev.who === 'you') push(m, 'main', { k: 'you', text: ev.text, t: ev.t, point: ev.point || 0 }, ev);

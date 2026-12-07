@@ -389,10 +389,12 @@ type RewindPlan struct {
 }
 
 // MessageRequest is a line sent from the composer: Text is what reaches the agent, Display what the transcript shows (the line as
-// typed, when it differs), ClientID makes a repeated request return the first answer.
+// typed, when it differs), ClientID makes a repeated request return the first answer. AutoFix and AutoMerge carry the state of the
+// composer's switches when the page sends from them (a pointer to a bool: present, either true or false, so unchecking a switch turns
+// delivery off for the message); a send that names neither leaves the session's delivery as it is.
 type MessageRequest struct {
-	AutoFix   bool   `json:"autoFix,omitempty"`
-	AutoMerge bool   `json:"autoMerge,omitempty"`
+	AutoFix   *bool  `json:"autoFix,omitempty"`
+	AutoMerge *bool  `json:"autoMerge,omitempty"`
 	Text      string `json:"text"`
 	Display   string `json:"display,omitempty"`
 	ClientID  string `json:"clientId,omitempty"`

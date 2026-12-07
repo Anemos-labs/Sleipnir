@@ -108,7 +108,7 @@
       D.serviceRoles = (Array.isArray(v.roles) ? v.roles : []).filter(x => x && typeof x.name === 'string').map(x => ({ name: x.name, desc: String(x.desc || '') }));
       D.serviceOrder = Array.isArray(v.roleOrder) && v.roleOrder.length ? v.roleOrder.filter(x => typeof x === 'string') : D.serviceRoles.map(x => x.name);
       D.roleModels = Object.assign({}, v.roleModels || {}); G.roleModels = Object.assign({}, D.roleModels); D.embedders = (v.embedders || []).slice(); D.rerankers = (v.rerankers || []).slice(); D.vision = (v.vision || []).slice();
-      D.efforts = (v.efforts || []).slice(); D.modelErrors = (v.errors || []).slice(); D.suggested = typeof v.suggested === 'string' ? v.suggested : ''; D.modelsNote = v.configNote || ''; D.saved = v.saved && typeof v.saved === 'object' ? Object.assign({}, v.saved) : {}; D.saveFile = v.saveFile || ''; D.memorySemantic = typeof v.memorySemantic === 'string' && v.memorySemantic ? v.memorySemantic : 'roles';
+      D.efforts = (v.efforts || []).slice(); D.modelErrors = (v.errors || []).slice(); D.suggested = typeof v.suggested === 'string' ? v.suggested : ''; D.modelsNote = v.configNote || ''; D.saved = v.saved && typeof v.saved === 'object' ? Object.assign({}, v.saved) : {}; D.saveFile = v.saveFile || ''; D.memorySemantic = typeof v.memorySemantic === 'string' && v.memorySemantic ? v.memorySemantic : 'roles'; D.images = v.images && typeof v.images === 'object' ? Object.assign({ attached: 0, describe: true }, v.images) : { attached: 0, describe: true };
       SL.bus.emit('models-changed');
     },
     providers(v) {
