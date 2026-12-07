@@ -31,12 +31,13 @@ func (s *Session) DeliverySettings() (fix, merge bool) {
 	return s.deliveryIntent.AutoFix, s.deliveryIntent.AutoMerge
 }
 
-// DeliveryCommand configures the next objective or explicitly resumes a paused
-// workflow. The host executes commands between turns.
+// DeliveryCommand sets the session's delivery state or explicitly resumes a paused workflow. The host executes commands between
+// turns. The state stands until it is changed: every objective that follows runs with it unless its message carries switches of
+// its own.
 func (s *Session) DeliveryCommand(arg string) string {
 	f := strings.Fields(arg)
 	if len(f) == 0 {
-		return "usage: /delivery fix|merge|both|off|resume (applies to one objective)"
+		return "usage: /delivery fix|merge|both|off|resume (the choice stands until changed)"
 	}
 	switch f[0] {
 	case "fix", "merge", "both":
@@ -81,7 +82,7 @@ func (s *Session) DeliveryCommand(arg string) string {
 	default:
 		return "usage: /delivery fix|merge|both|off|resume"
 	}
-	return "GitHub automation set for the next objective: " + f[0]
+	return "GitHub automation set: " + f[0] + ", until changed"
 }
 
 // reviewGuide rides on a delivered objective while auto-fix is on: a review bot's comments are answered before the work ends --

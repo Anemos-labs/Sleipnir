@@ -456,9 +456,9 @@ Usage of chat:
   -allow value
         a permission rule that needs no question in this run, repeatable: 'Bash(go test:*)', 'Edit(docs/**)'; the name tests stands for the build and test commands of most projects (go, cargo, npm, pnpm, yarn, node, pytest, unittest, mvn, gradle, dotnet and make: test, build, check, lint, format and vet, go mod init and tidy; ruff, mypy, pyright, tsc and eslint checks of the workspace; a Python virtual environment in the workspace (create it, install into it from the package index, test with it); curl or wget to this machine only (127.0.0.1, localhost, [::1]); no other install or download); more in docs/CONFIGURATION.md
   -auto-fix
-        repair CI and PR review findings for the next objective
+        repair CI and PR review findings (the choice stands until changed)
   -auto-merge
-        merge the next objective PR when checks and repository requirements pass
+        merge the PR when checks and repository requirements pass (the choice stands until changed)
   -budget-usd float
         stop when spend reaches this many US dollars, child agents included
   -compact-at int
@@ -2992,7 +2992,7 @@ flags:
 |---|---|
 | `/help` (also `/?`) | this list, your custom commands, and a pointer to the skills |
 | `/goal [text\|pause\|resume\|clear]` | with text, set a standing goal and start on it: the agents keep working until a judge finds it met on evidence (`--research=DEPTH` researches first); alone, where the goal stands and its plan (`docs/UX.md`) |
-| `/delivery [fix\|merge\|both\|off\|resume]` | GitHub automation for the next objective: repair CI and review findings, merge when the checks pass, or both; needs full GitHub access (`--git github`) (`docs/GITHUB-DELIVERY.md`) |
+| `/delivery [fix\|merge\|both\|off\|resume]` | GitHub automation, standing until changed: repair CI and review findings, merge when the checks pass, or both; needs full GitHub access (`--git github`) (`docs/GITHUB-DELIVERY.md`) |
 | `/plugins [enable\|disable\|reset ID]` | the session's plugins and their state, or switch one on or off for the next start (`docs/PLUGINS.md`) |
 | `/mcp` | the tool servers of the session: state and tools (`docs/MCP.md`) |
 | `/status` | model, mode, session and its directory, budget, and the cost so far |

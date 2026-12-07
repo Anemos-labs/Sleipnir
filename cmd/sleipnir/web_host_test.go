@@ -1273,3 +1273,54 @@ func TestMessageCarriesDeliveryTriState(t *testing.T) {
 	r.json("POST", path+"/stop", nil, 200, nil)
 	m.releaseAll()
 }
+
+// A message that names one delivery switch leaves the other as it is: dispatch applies the named switch over the standing state,
+// and the state the message ran with is what the objective is authorized with.
+func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
+	m, base := newWebModel(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "objective done"} })
+	world := webWorld(t)
+	base.Config.Permissions.Git = perm.GitHub // delivery publishes, which only the github git mode allows
+	r := newWebRig(t, soloDefaults(world), base)
+	tab := r.ready("")
+	path := "/api/sessions/" + tab.ID
+	dir := r.h.tab(tab.ID).session().Dir
+	readState := func() (fix, merge bool) {
+		data, err := os.ReadFile(filepath.Join(dir, "delivery.json"))
+		if err != nil {
+			t.Fatalf("delivery.json: %v", err)
+		}
+		var state struct{ AutoFix, AutoMerge bool }
+		if err := json.Unmarshal(data, &state); err != nil {
+			t.Fatal(err)
+		}
+		return state.AutoFix, state.AutoMerge
+	}
+	waitAsked := func(word string) {
+		deadline := time.Now().Add(20 * time.Second)
+		for m.asked(word) < 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if m.asked(word) < 0 {
+			t.Fatal("the message did not reach model")
+		}
+	}
+	// auto-merge stands; a message naming only auto-fix off keeps auto-merge.
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery merge"}, 200, nil)
+	off := false
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-one", AutoFix: &off}, 200, nil)
+	waitAsked("delivery-partial-one")
+	fix, merge := readState()
+	if !merge || fix {
+		t.Errorf("the message ran with %+v, want auto-fix off and auto-merge kept", struct{ AutoFix, AutoMerge bool }{fix, merge})
+	}
+	// the symmetric case: auto-fix stands; a message naming only auto-merge off keeps auto-fix.
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-two", AutoMerge: &off}, 200, nil)
+	waitAsked("delivery-partial-two")
+	fix, merge = readState()
+	if !fix || merge {
+		t.Errorf("the message ran with %+v, want auto-fix kept and auto-merge off", struct{ AutoFix, AutoMerge bool }{fix, merge})
+	}
+	r.json("POST", path+"/stop", nil, 200, nil)
+	m.releaseAll()
+}

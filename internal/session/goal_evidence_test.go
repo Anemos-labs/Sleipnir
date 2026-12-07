@@ -337,8 +337,8 @@ func TestDeliveryNeedsFullGitHubAccessWhenItIsAsked(t *testing.T) {
 	for _, tc := range []struct{ git, line, want string }{
 		{perm.GitLocal, "fix", "auto-fix and auto-merge need full GitHub access; this session's is Off (--git local): /restart --git github allows them"},
 		{perm.GitFork, "both", "auto-fix and auto-merge need full GitHub access; this session's is Fork only (--git fork): /restart --git github allows them"},
-		{perm.GitHub, "merge", "GitHub automation set for the next objective: merge"},
-		{perm.GitLocal, "off", "GitHub automation set for the next objective: off"},
+		{perm.GitHub, "merge", "GitHub automation set: merge, until changed"},
+		{perm.GitLocal, "off", "GitHub automation set: off, until changed"},
 	} {
 		eng, err := perm.NewEngine(perm.Config{Root: dir, Git: tc.git})
 		if err != nil {
