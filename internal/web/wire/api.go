@@ -229,6 +229,10 @@ type MetaPatch struct {
 	ResumedFrom *RecordedSession   `json:"resumedFrom,omitempty"`
 	Queued      *[]QueuedLine      `json:"queued,omitempty"`
 	Running     *bool              `json:"running,omitempty"`
+	// AutoFix and AutoMerge are the person's standing delivery state (the composer's switches): what the session's next objective
+	// is authorized with when a message carries no switches of its own.
+	AutoFix   *bool `json:"autoFix,omitempty"`
+	AutoMerge *bool `json:"autoMerge,omitempty"`
 	// Jobs are the background jobs the session's agents started (dev servers, watchers), oldest first, with the local addresses
 	// their output named, then the strays their finished commands left running (Job.Kind "stray"): what /jobs lists.
 	Jobs *[]Job `json:"jobs,omitempty"`

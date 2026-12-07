@@ -689,6 +689,7 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 // a child's report): the goal yields to the person only between turns. A message that changes the delivery state, is too long for a
 // steer, is sent while the judge rules, or is sent during a turn on the person's own message, waits in the queue as before. The
 // composer's sticky switches ride with every message; a message that leaves them as they are changes nothing and steers as before.
+// The comparison is against the standing delivery state, which Run does not consume: a goal's turn in flight does not change it.
 func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest) bool {
 	if t.deliveryChanges(req) || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
 		return false
@@ -699,8 +700,8 @@ func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest
 	return on && t.steer(ctx, req.Text, req.Display) == nil
 }
 
-// deliveryChanges reports whether a message's delivery state differs from the session's. A message with no switch state never
-// changes it; one that names a switch the session does not already hold does.
+// deliveryChanges reports whether a message's delivery state differs from the session's standing state. A message with no switch
+// state never changes it; one that names a switch the session does not already hold does.
 func (t *webTab) deliveryChanges(req wire.MessageRequest) bool {
 	if req.AutoFix == nil && req.AutoMerge == nil {
 		return false
@@ -709,11 +710,11 @@ func (t *webTab) deliveryChanges(req wire.MessageRequest) bool {
 	if s == nil {
 		return true // nothing to compare with yet
 	}
-	o := s.Options()
-	if req.AutoFix != nil && *req.AutoFix != o.AutoFix {
+	fix, merge := s.DeliverySettings()
+	if req.AutoFix != nil && *req.AutoFix != fix {
 		return true
 	}
-	return req.AutoMerge != nil && *req.AutoMerge != o.AutoMerge
+	return req.AutoMerge != nil && *req.AutoMerge != merge
 }
 
 // kind is what a queued item is, as wire.QueuedLine says it: a message, a slash command, or an action of the host.
@@ -2280,6 +2281,8 @@ func (t *webTab) meta() wire.MetaPatch {
 		m.Budget = ptr(view.budget)
 		m.Rules = ptr(t.rulesOf(s))
 		m.Jobs = ptr(webJobs(s))
+		fix, merge := s.DeliverySettings()
+		m.AutoFix, m.AutoMerge = ptr(fix), ptr(merge)
 	} else {
 		m.Model, m.Mode = ptr(o.Model), ptr(string(o.Mode))
 		m.Budget = ptr(o.BudgetUSD)

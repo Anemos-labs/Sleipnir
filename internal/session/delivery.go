@@ -13,12 +13,22 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/skills/mdfile"
 )
 
-// SetDelivery selects automation for the next objective. Hosts serialize this
+// SetDelivery selects automation for the next objective. It keeps the standing delivery state (DeliverySettings) as well, so the
+// page can compare a message's switches with the state it shows, and Run does not consume that state. Hosts serialize this
 // with turns so queued messages cannot change the current objective's authority.
 func (s *Session) SetDelivery(fix, merge bool) {
 	s.mu.Lock()
 	s.deliveryOptions = delivery.Options{AutoFix: fix, AutoMerge: merge}
+	s.deliveryIntent = delivery.Options{AutoFix: fix, AutoMerge: merge}
 	s.mu.Unlock()
+}
+
+// DeliverySettings is the person's standing delivery state (the composer's switches): what Run's next objective is authorized
+// with when no message carries its own. Run consumes deliveryOptions, not this.
+func (s *Session) DeliverySettings() (fix, merge bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deliveryIntent.AutoFix, s.deliveryIntent.AutoMerge
 }
 
 // DeliveryCommand configures the next objective or explicitly resumes a paused
