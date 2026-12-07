@@ -247,7 +247,15 @@ func (s *service) handleImages(w http.ResponseWriter, r *http.Request) {
 		note = "" // nothing was written: the comments are still there
 	}
 	v := s.imagesView(tc)
-	reply(w, wire.ImagesReply{OK: true, File: s.display(path), Attached: v.Attached, Describe: v.Describe, Applied: v.Applied, Note: note}, nil)
+	out := wire.ImagesReply{OK: true, File: s.display(path), Attached: v.Attached, Describe: v.Describe, Applied: v.Applied, Note: note}
+	// A layer above the user's file (the project's own file, an environment variable) keeps a value the save could not take:
+	// say so, or the person reads the saved value as the one in force.
+	if req.Attached != nil && v.Attached != *req.Attached && v.AttachedFrom != "" {
+		out.Over = "saved, but " + v.AttachedFrom + " sets cache.attached_images to " + strconv.Itoa(v.Attached) + ", and it wins over your file: change or remove it there"
+	} else if req.Describe != nil && v.Describe != *req.Describe && v.DescribeFrom != "" {
+		out.Over = "saved, but " + v.DescribeFrom + " sets cache.describe_images, and it wins over your file: change or remove it there"
+	}
+	reply(w, out, nil)
 }
 
 // modelsReply is wire.ModelsView with ConfigNote: when the user's configuration file has comments, the sentence that warns that a

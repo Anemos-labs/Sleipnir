@@ -686,16 +686,34 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 }
 
 // steersContinuation delivers a message as a steer when the running turn is the goal's own (or a turn on another session's message or
-// a child's report): the goal yields to the person only between turns. A message that changes delivery or is too long for a steer,
-// one sent while the judge rules, and one sent during a turn on the person's own message, waits in the queue as before.
+// a child's report): the goal yields to the person only between turns. A message that changes the delivery state, is too long for a
+// steer, is sent while the judge rules, or is sent during a turn on the person's own message, waits in the queue as before. The
+// composer's sticky switches ride with every message; a message that leaves them as they are changes nothing and steers as before.
 func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest) bool {
-	if req.AutoFix != nil || req.AutoMerge != nil || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
+	if t.deliveryChanges(req) || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
 		return false
 	}
 	t.mu.Lock()
 	on := t.goalTurn && t.active && len(t.queue) == 0
 	t.mu.Unlock()
 	return on && t.steer(ctx, req.Text, req.Display) == nil
+}
+
+// deliveryChanges reports whether a message's delivery state differs from the session's. A message with no switch state never
+// changes it; one that names a switch the session does not already hold does.
+func (t *webTab) deliveryChanges(req wire.MessageRequest) bool {
+	if req.AutoFix == nil && req.AutoMerge == nil {
+		return false
+	}
+	s := t.session()
+	if s == nil {
+		return true // nothing to compare with yet
+	}
+	o := s.Options()
+	if req.AutoFix != nil && *req.AutoFix != o.AutoFix {
+		return true
+	}
+	return req.AutoMerge != nil && *req.AutoMerge != o.AutoMerge
 }
 
 // kind is what a queued item is, as wire.QueuedLine says it: a message, a slash command, or an action of the host.

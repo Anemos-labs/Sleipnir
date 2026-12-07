@@ -165,7 +165,7 @@
 
   /* ---- what each cache reads ---- */
   const ROUTES = {
-    models: () => '/api/models', providers: () => '/api/providers', projects: () => '/api/projects', recorded: () => '/api/recorded', cli: () => '/api/cli',
+    models: (tab) => '/api/models' + (tab ? '?tab=' + encodeURIComponent(tab) : ''), providers: () => '/api/providers', projects: () => '/api/projects', recorded: () => '/api/recorded', cli: () => '/api/cli',
     schedule: () => '/api/schedule', doctor: () => '/api/doctor/endpoints', runs: () => '/api/runs', update: () => '/api/update', machine: () => '/api/machine', frontier: () => '/api/frontier', review: () => '/api/review',
     agents: () => { const t = activeId(); return '/api/agents' + (t ? '?tab=' + encodeURIComponent(t) : ''); },
     permissions: id => tabPath(id) + '/permissions', trust: id => tabPath(id) + '/trust', mcp: id => tabPath(id) + '/mcp', skills: id => tabPath(id) + '/skills', config: id => tabPath(id) + '/config',
@@ -186,10 +186,14 @@
     if (PER_TAB.has(name) && !tab) return Promise.resolve(false);
     const key = name + '|' + (tab || '');
     if (inflight[key] && !opts.force) return inflight[key];
-    const p = SL.api.get(route(tab)).then(r => {
+    // the models view carries the selected tab's fields (its images, saved models and effort levels): ask for that tab's, and
+    // drop the answer when the person moved to another tab while it was in flight
+    const want = name === 'models' ? (opts.tab || activeId()) : null;
+    const p = SL.api.get(route(name === 'models' ? want : tab)).then(r => {
       delete inflight[key];
       if (!r.ok) { if (opts.loud && r.status) SL.ui && SL.ui.toast && SL.ui.toast(r.message, 'err'); return false; }
       if (tab && tab !== activeId() && !opts.keep) return false;   // the person switched tabs meanwhile: the per-tab cache belongs to the active tab
+      if (want && want !== activeId()) return false;               // the models view belongs to the tab it was asked for
       try { map[name](r.data || {}); } catch (e) { console.error('data ' + name, e); return false; }
       loaded[key] = Date.now(); bump(name); return true;
     });
@@ -217,6 +221,7 @@
     const tab = activeId(); if (!tab) return;
     loadSlash(tab);
     PER_TAB.forEach(n => { if (Object.keys(loaded).some(k => k.indexOf(n + '|') === 0)) load(n, { tab }); });
+    if (Object.keys(loaded).some(k => k.indexOf('models|') === 0)) load('models', { force: true });   // the tab's images, saved models and effort levels are its own
   }
 
   SL.D = D;

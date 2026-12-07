@@ -41,10 +41,12 @@ func (Tool) Spec() core.ToolSpec {
 			"cancel, merge (merge a child's worktree into your directory now, after manual merge or a conflict), close (end a child " +
 			"and remove its worktree). Start several children with separate spawn calls in one response, then wait for them all: wait " +
 			"blocks until they report, so never poll them with sleep or ls loops. Where a child works: a worktree child starts from a snapshot " +
-			"of your directory (your uncommitted changes included) and works in its own copy of it, not in your directory — name paths in its " +
-			"brief relative to the project root, and say what it may change; its changes merge back when its turn ends well, or by merge. A " +
-			"spawn that fails to record the parent's files means your directory holds something git cannot snapshot (a nested repository " +
-			"without commits is one): clean that up, or give the child another isolation. Action ask puts one question to an external frontier " +
+			"of your directory (your uncommitted changes included; files git ignores, a local .env for one, are not in it) and works in its own copy " +
+			"of it, not in your directory, in the same subdirectory of the copy that you work in — name paths in its brief relative to that directory " +
+			"(or give it the root-relative path to use), and say what it may change; its changes merge back when its turn ends well, or by merge " +
+			"(a reviewer's copy never merges: read its report, do not merge it). A spawn that fails to record the parent's files usually means your " +
+			"directory holds something git cannot snapshot (a nested repository without commits is one), but read the error it gives for the cause: " +
+			"clean the directory up, or give the child another isolation. Action ask puts one question to an external frontier " +
 			"agent, only where your context says the session allows it. " +
 			"The models you may use for each kind of work are listed in your context.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{` +

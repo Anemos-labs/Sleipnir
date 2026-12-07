@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/config"
@@ -66,5 +67,28 @@ func TestTheImageKnobsAreKeptAndShown(t *testing.T) {
 	// The reply names the configuration path as the page shows it.
 	if r.File == "" || r.File != e.svc.display(cfgPath) {
 		t.Errorf("the reply names %q, want the configuration path as the page shows it", r.File)
+	}
+}
+
+// A layer above the user's file keeps a value the save could not take: the reply names it, or the person reads the saved value as
+// the one in force. The environment is such a layer (SLEIPNIR_CACHE_ATTACHED_IMAGES over cache.attached_images).
+func TestTheImageSaveSaysWhenAnotherLayerWins(t *testing.T) {
+	t.Setenv("SLEIPNIR_CACHE_ATTACHED_IMAGES", "7")
+	e := newEnv(t, nil)
+	var r wire.ImagesReply
+	e.ok(http.MethodPost, "/api/sessions/t1/image-settings", wire.ImagesRequest{Attached: intPtr(2)}, nil, &r)
+	if !r.OK {
+		t.Fatalf("the save was refused: %+v", r)
+	}
+	if r.Attached != 7 {
+		t.Errorf("the effective value is %d, want the environment's 7", r.Attached)
+	}
+	if r.Over == "" || !strings.Contains(r.Over, "cache.attached_images") {
+		t.Errorf("the reply does not name the winning layer: %+v", r)
+	}
+	// The user's file still holds what was asked: the winning layer is named, not written over.
+	saved, _, _ := config.Load(config.LoadOpts{Home: e.home, UntrustedProject: true, Environ: func() []string { return nil }})
+	if saved.Cache.AttachedImages != 2 {
+		t.Errorf("the file holds %d, want the saved 2", saved.Cache.AttachedImages)
 	}
 }

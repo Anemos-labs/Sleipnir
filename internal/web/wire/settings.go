@@ -99,7 +99,8 @@ type ImagesRequest struct {
 }
 
 // ImagesReply is the answer of POST /api/sessions/{id}/image-settings: the file written, the values the next start reads with where each
-// comes from, Applied naming a higher layer that still wins over the file, and Note the warning that the file lost its comments.
+// comes from, Applied naming a higher layer that still wins over the file, Note the warning that the file lost its comments, and Over
+// naming a layer above the user's file that keeps the value the save could not take.
 type ImagesReply struct {
 	OK       bool   `json:"ok"`
 	File     string `json:"file"`
@@ -107,6 +108,7 @@ type ImagesReply struct {
 	Describe bool   `json:"describe"`
 	Applied  string `json:"applied,omitempty"`
 	Note     string `json:"note,omitempty"`
+	Over     string `json:"over,omitempty"`
 }
 
 // DefaultReply is the answer of POST /api/models/default: the file written, the default the next start reads for the role, and Over,

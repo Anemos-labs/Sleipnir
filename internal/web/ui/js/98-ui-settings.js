@@ -634,7 +634,8 @@
       return net.post('/api/sessions/' + encodeURIComponent(sid) + '/image-settings', change).then(res => {
         if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
         const d = res.data || {}; D.images = Object.assign({}, D.images, { attached: d.attached, describe: d.describe, applied: d.applied });
-        toast((d.attached < 0 ? 'no image stays as a picture' : d.attached === 0 ? 'the newest image stays as a picture' : d.attached + ' images stay as pictures') + ', saved in ' + (d.file || D.saveFile || '~/.sleipnir/config.json') + (d.applied ? '. ' + d.applied : ''), d.note ? 'warm' : 'ok');
+        toast((d.attached < 0 ? 'no image stays as a picture' : d.attached === 0 ? 'the newest image stays as a picture' : d.attached + ' images stay as pictures') + ', saved in ' + (d.file || D.saveFile || '~/.sleipnir/config.json') + (d.applied ? '. ' + d.applied : ''), d.over || d.note ? 'warm' : 'ok');
+        if (d.over) toast(String(d.over), 'warm');
         if (d.note) toast(String(d.note), 'warm');
         if (SL.data) SL.data.load('models', { force: true });
         if (sc.alive) paint(true);

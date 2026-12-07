@@ -74,9 +74,11 @@ func (s *Session) DeliveryCommand(arg string) string {
 	return "GitHub automation set for the next objective: " + f[0]
 }
 
-// reviewGuide rides on every delivered objective: a review bot's threads are closed with a reply in each, then resolved, because
-// the review gate stays failed while any thread stands unanswered and a comment outside the threads leaves one standing.
-const reviewGuide = "\n[Reviewers: every comment a review bot leaves on the pull request is answered before the work ends -- a reply in its own thread saying what changed, or why it does not apply, then resolving that thread; the review status stays red while any thread is open, and answering only in the conversation leaves the thread open.]"
+// reviewGuide rides on a delivered objective while auto-fix is on: a review bot's comments are answered before the work ends --
+// a finding with a thread by a reply in it, then resolving it; a finding without one (outside the diff, a nitpick) by a comment on
+// the pull request naming its files, which is where those answers are read from. While auto-fix is off the controller's own
+// read-only authority governs the review turns, and the guide is not added: resolving findings is not theirs to do.
+const reviewGuide = "\n[Reviewers: answer every comment a review bot left on the pull request before the work ends. A finding that sits in a thread gets a reply in that thread (what changed, or why it does not apply) and is resolved there. A finding with no thread -- outside the diff, or a nitpick -- is answered in a comment on the pull request that mentions @coderabbitai and names each file path it is about; that comment is where those answers are read from. The review stays red until every thread is resolved and every threadless finding has its comment.]"
 
 // Run executes a turn and, when explicitly enabled, the durable GitHub lifecycle.
 // Waiting on remote checks consumes no model requests. The process owns the loop,
@@ -133,7 +135,9 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		s.delivery = nil // subsequent objectives require fresh authorization or explicit resume
 	}()
 	prompt := objective + fmt.Sprintf("\n[GitHub delivery for this objective: auto-fix=%t, auto-merge=%t. Implement and verify the work, then directly commit, push and create or reuse its pull request. Inspect CI and reviews including CodeRabbit. Preserve the objective and repair existing tasks. The harness handles waiting and merging; do not enable auto-merge or merge through tools yourself.]", o.AutoFix, o.AutoMerge)
-	prompt += reviewGuide
+	if o.AutoFix {
+		prompt += reviewGuide
+	}
 	result, err := s.runTurn(ctx, prompt)
 	if err != nil {
 		return result, err

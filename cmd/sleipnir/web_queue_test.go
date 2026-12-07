@@ -164,3 +164,37 @@ func TestWebHostAMessageDuringTheGoalsTurnSteersIt(t *testing.T) {
 		t.Errorf("a message never reached the model: %q", m.seen)
 	}
 }
+
+// The composer's sticky switches ride with every message: during the goal's own turn, a message carrying the switches as they are
+// (both off, the session's state) still steers, while one that changes delivery (auto-fix on) waits for the turn to end.
+func TestWebHostTheStickySwitchesStillSteer(t *testing.T) {
+	project := webWorld(t)
+	m, base := newWebModel(t, func(c *mock.Call) mock.Reply {
+		if strings.Contains(c.System, "You judge whether") {
+			return mock.Reply{Text: `{"verdict":"done","reason":"done","left":[]}`}
+		}
+		return mock.Reply{Text: "working on it"}
+	})
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	m.hold("make it build")
+	r.json("POST", "/api/sessions/"+tab.ID+"/goal", wire.GoalRequest{Action: "set", Text: "make it build"}, 200, nil)
+	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
+	off := false
+	var res wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "use make, not go build", AutoFix: &off, AutoMerge: &off}, 200, &res)
+	if !res.Steered || res.Queued {
+		t.Fatalf("a message carrying the unchanged switches = %+v, want steered", res)
+	}
+	on := true
+	var later wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "and turn auto-fix on", AutoFix: &on}, 200, &later)
+	if later.Steered || !later.Queued {
+		t.Errorf("a message that changes delivery = %+v, want queued", later)
+	}
+	m.release("make it build")
+	r.waitEv(tab.ID, "goal", map[string]any{"s": "met"})
+	if m.asked("use make, not go build") < 0 {
+		t.Errorf("the steered message never reached the model")
+	}
+}
