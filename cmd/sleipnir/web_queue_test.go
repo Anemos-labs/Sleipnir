@@ -130,6 +130,9 @@ func TestWebHostSendNowStartsATurnWhenIdle(t *testing.T) {
 	if idle.Steered {
 		t.Errorf("an idle send now steered: %+v", idle)
 	}
+	if !idle.Started {
+		t.Errorf("an idle send now did not say it started: %+v", idle)
+	}
 	for i := 0; i < 200 && m.asked("idle one") < 0; i++ {
 		time.Sleep(20 * time.Millisecond)
 	}
@@ -301,8 +304,8 @@ func TestWebHostSendNowKeepsTheItemThatChangesDelivery(t *testing.T) {
 	// the message that would change delivery is retained, not steered: its switches apply when it runs as its own turn
 	var now wire.QueuedDrop
 	r.json("POST", q+fixID+"/now", nil, 200, &now)
-	if now.Steered || now.ID != fixID {
-		t.Errorf("send now of the delivery-changing message = %+v, want retained", now)
+	if now.Steered || now.ID != fixID || now.Started {
+		t.Errorf("send now of the delivery-changing message = %+v, want retained, not steered and not started", now)
 	}
 	// a message that changes nothing steers as before
 	var now2 wire.QueuedDrop

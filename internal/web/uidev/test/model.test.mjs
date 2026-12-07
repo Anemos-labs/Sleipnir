@@ -249,3 +249,20 @@ test('the end of a running call bumps the entry revision each time: a second log
   assert.equal(e.rev, 1, 'the end of the call bumps the revision'); assert.equal(e.running, undefined);
   assert.equal(m.running.length, 0, 'the running record is dropped once the call ends');
 });
+
+test('a running call whose row was trimmed from the channel still shows its result: the completion appends as an ordinary row', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  const cap = SL.model.CHAN_CAP;
+  // a running call starts on an otherwise empty channel: its row is the oldest entry, and m.running holds its record
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'long job', tid: 't1', running: true }));
+  assert.equal(m.running.length, 1, 'the running call has its record');
+  // rows keep coming: the channel grows past its cap and folds its oldest 500 entries, the running call's row among them
+  for (let i = 0; i < cap; i++) SL.model.reduce(m, SL.model.clean({ t: 2 + i, k: 'sys', text: 'filler ' + i }));
+  assert.ok(!m.chan.main.includes(m.running[0].e), 'the running call\'s entry is no longer in the channel');
+  // the call ends: its result must still reach the conversation as an ordinary row, not update a detached entry
+  SL.model.reduce(m, SL.model.clean({ t: cap + 3, k: 'tool', id: 'main', name: 'Bash', arg: 'long job', tid: 't1', out: 'done', ok: true }));
+  assert.equal(m.running.length, 0, 'the running record is gone');
+  const e = m.chan.main[m.chan.main.length - 1];
+  assert.equal(e.k, 'tool'); assert.equal(e.name, 'Bash'); assert.equal(e.out, 'done'); assert.ok(e.ok !== false, 'the result is shown');
+  assert.equal(e.tid, 't1');
+});

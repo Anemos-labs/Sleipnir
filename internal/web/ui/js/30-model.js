@@ -148,7 +148,11 @@
            long call does not look like nothing is happening. Only a row with a call id can be updated: an end with no running row of
            the same id is a row of its own. */
         const live = ev.tid ? m.running.find(r => r.ag === (ev.id || MAIN) && r.tid === ev.tid) : null;
-        if (live) {
+        if (live && !((m.chan[chOf(live.ag)] || []).includes(live.e))) {
+          /* the running row's entry was trimmed from its channel (the channel keeps CHAN_CAP entries): the record in m.running is stale.
+             The completion falls through and appends as an ordinary row, so its result still reaches the conversation. */
+          m.running.splice(m.running.indexOf(live), 1);
+        } else if (live) {
           // the finished call updates the row it started with, in place: m.chan and the log keep that entry by reference, so
           // replacing the object would leave the transcript showing the running row with no output.
           const e = live.e;

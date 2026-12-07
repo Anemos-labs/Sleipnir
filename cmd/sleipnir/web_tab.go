@@ -781,7 +781,9 @@ func (t *webTab) DropQueued(id string) (wire.QueuedDrop, error) {
 // SendQueuedNow takes a queued message out of the queue and delivers it at once (POST /api/sessions/{id}/queue/{qid}/now): to the
 // running turn as a steer, which the agent reads with its next step, or, when no turn runs (the line waited for a restart or a
 // command), as a turn that starts at once. A slash line cannot steer (409 not_message). A steer the turn refuses (too long) puts the
-// line back where it was.
+// line back where it was. The answer says which happened: Steered when the line joined the running turn, Started when it started its
+// own turn at once; when neither is true the line waits in the queue — retained because its delivery switches would change the
+// session's standing state, or because the tab took work between the idle check and the start.
 func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop, error) {
 	t.mu.Lock()
 	for _, q := range t.queue {
@@ -836,6 +838,7 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 			t.publishMeta()
 			return res, nil
 		}
+		res.Started = true
 		t.publishMeta()
 		return res, nil
 	}

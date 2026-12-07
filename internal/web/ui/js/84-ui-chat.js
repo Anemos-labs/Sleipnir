@@ -348,6 +348,7 @@
       const card = opts.card ? opts.card(e, S, m) : null;
       if (card === false) return null;   /* an entry a card stands for elsewhere (a spawn row whose card is already placed) */
       const node = card || frag(rowHtml(e, S, m)); if (!node) return null; const rec = { e, el: node, card: !!card, seen: e.rev || 0 };
+      rec.hov = hoverAt(S, e);   /* the words the row's title carries when drawn: the hover refresh only replaces those, never a title drawn without them */
       if (!card && isStep(e)) { const g = groupFor(e, S); g.body.appendChild(node); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
       else { el.appendChild(node); L.grp = null; }
       L.rows.push(rec);
@@ -358,12 +359,15 @@
       if (!card && e.k === 'peer') $$('[data-peer-tab]', node).forEach(b => b.addEventListener('click', () => { if (Object.prototype.hasOwnProperty.call(SL.sessions.reg.byId, b.dataset.peerTab)) SL.sessions.activate(b.dataset.peerTab); }));
       return rec;
     }
-    /** A tool entry the reducer updated in place (its running row finished): redraw the row it stands for, in the same place. */
+    /** A tool entry the reducer updated in place (its running row finished): redraw the row it stands for, in the same place. A row
+       that stands for a child's card is not redrawn — the card keeps its place and the agent-card update path refreshes it — the row
+       only moves to the revision it now carries, so it is not redrawn again either. */
     function redrawTool(rec, S, m) {
       const e = rec.e, was = !!rec.wasRefused;
       rec.seen = e.rev || 0;
       if (e && e.k === 'tool' && rec.g && !!e.refused !== was) { rec.g.refused = Math.max(0, rec.g.refused + (e.refused ? 1 : -1)); paintGroup(rec.g, S); }
       rec.wasRefused = !!e.refused;
+      if (rec.card) return;
       const fresh = frag(rowHtml(e, S, m)); if (!fresh) return;
       const old = rec.el, keep = L.stick;
       if (rec.g && rec.g.body.contains(old)) {
@@ -371,6 +375,7 @@
       } else old.replaceWith(fresh);
       const dv = old.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove();
       rec.el = fresh;
+      rec.hov = hoverAt(S, e);   /* the redrawn row's title carries fresh words: the hover refresh compares against them */
       if (keep) L.toEdge();
     }
     function foldOld() {
@@ -381,6 +386,7 @@
     }
     /** Bring the log in line with the model: append new entries; rebuild after a session, model or cache-detail change. */
     L.sync = function (S, m, force) {
+      L.S = S;
       const list = m.chan[L.ch] || [], mode = SL.settings.cache;
       if (force || L.m !== m || L.sid !== S.id || L.mode !== mode || list.length < L.pos || L.vb !== S.ui.verbose) {
         L.vb = S.ui.verbose; el.innerHTML = ''; L.rows = []; L.stream = []; L.think = []; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
@@ -400,6 +406,19 @@
       for (const rec of L.rows) { const e = rec.e; if (e && (e.rev || 0) !== (rec.seen || 0)) redrawTool(rec, S, m); }
       if (added) { foldOld(); if (L.stick) L.toEdge(); else { L.newCount += added; if (opts.onAdd) opts.onAdd(added); } }
     };
+    /** The relative words of a row's hover title are worked out when the row is drawn and never change with them: when the pointer
+       reaches a row whose title carries them, the title is recalculated from the entry it was drawn from (the real time when it carries
+       one, else the session's clock), so a row left open an hour later says "an hour ago", not "just now". Only the words the title
+       was drawn with are replaced, so a title drawn without them (an unknown time) is left alone. */
+    el.addEventListener('mouseover', ev => {
+      const S = L.S; if (!L.m || !S || !S.meta) return;
+      const row = ev.target && ev.target.closest && ev.target.closest('.msg'); if (!row) return;
+      const rec = L.rows.find(r => r.el === row || (r.el && r.el.contains && r.el.contains(row))); if (!rec || !rec.e || !rec.hov) return;
+      const hov = hoverAt(S, rec.e); if (!hov || rec.hov === hov) return;
+      const cur = row.getAttribute('title') || '', from = hov.split(' · ')[0], to = rec.hov.split(' · ')[0];
+      if (!to || cur.indexOf(to) < 0) return;
+      row.setAttribute('title', cur.replace(to, from)); rec.hov = hov;
+    });
     /** Streaming text: each growing row shows what has been typed by view time vt. */
     L.frame = function (vt) {
       /* reasoning that streams: its count grows on its folded line, and its text when it is open; it ends as Thought */

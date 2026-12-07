@@ -115,3 +115,32 @@ test('a slash command run from the list leaves no draft behind: it does not come
   assert.equal(L.$('#input').value, '', 'the box stays empty when the page draws the session again');
   assert.equal(L.store.has('sleipnir.web.draft.s-a'), false, 'nothing is kept for a reload');
 });
+
+/** What the page has toasted since the last call. */
+const toasts = L => L.doc.querySelectorAll('#toasts .toast');
+/** A queued message sent now whose send did not start a turn: retained behind the running turn (its delivery switches change the
+ *  session's standing state) or because the tab took work meanwhile. The toast must not claim an immediate start. */
+async function retainedL() {
+  const L = await boot({ route: (m, p) => /^\/api\/sessions\/a\/queue\/q\d+\/now$/.test(p) ? { id: 'q2', text: 'second', kind: 'message' } : undefined });
+  await L.frame('meta', { tab: 'a', patch: { running: true, queued: [{ id: 'q2', text: 'second', kind: 'message' }] } });
+  await L.step(0.1);
+  return L;
+}
+test('Send now of a line retained behind the running turn does not claim its turn starts now', async () => {
+  const L = await retainedL();
+  await click(L, 'q2', 'now');
+  const t = toasts(L);
+  assert.equal(t.length, 1);
+  assert.doesNotMatch(t[0].textContent, /starts now|nothing was running/, 'the retained case says nothing of an immediate start');
+  assert.match(t[0].textContent, /queue|waits/, 'it says the line waits for its own turn');
+});
+test('Send now that really started the turn says so; a steer keeps its words', async () => {
+  const A = await boot({ route: (m, p) => /^\/api\/sessions\/a\/queue\/q\d+\/now$/.test(p) ? { id: 'q2', text: 'second', kind: 'message', started: true } : undefined });
+  await A.frame('meta', { tab: 'a', patch: { queued: [{ id: 'q2', text: 'second', kind: 'message' }] } });
+  await A.step(0.1);
+  await click(A, 'q2', 'now');
+  assert.match(toasts(A)[0].textContent, /starts now/);
+  const B = await running();
+  await click(B, 'q2', 'now');
+  assert.match(toasts(B)[0].textContent, /running turn/);
+});

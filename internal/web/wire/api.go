@@ -185,12 +185,14 @@ type QueuedLine struct {
 }
 
 // QueuedDrop is the answer to dropping a queued line or sending it now: the line as it was queued, so the page can put its text back
-// in the message box, and Steered when it went to the running turn as a steer (false: it runs next, as nothing was running).
+// in the message box, Steered when it went to the running turn as a steer, and Started when it started its own turn at once (false:
+// it waits in the queue — retained because its delivery switches change the session's standing state, or the tab took work meanwhile).
 type QueuedDrop struct {
 	ID      string `json:"id"`
 	Text    string `json:"text"`
 	Kind    string `json:"kind"`
 	Steered bool   `json:"steered,omitempty"`
+	Started bool   `json:"started,omitempty"`
 }
 
 // MetaPatch is a change to a tab's meta, the settings and state of the session that the page shows (its directory, model, mode,

@@ -181,7 +181,7 @@
    *  turn that starts at once. */
   act('sendQueuedNow', (id, sid) => {
     const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); if (!id) return { ok: false, why: 'that line is still on its way to the server' };
-    return send(api().post(tab(S) + '/queue/' + api().seg(id) + '/now'), d => toast(d && d.steered ? 'sent to the running turn: the agent reads it with its next step' : 'nothing was running: its turn starts now', 'quiet'));
+    return send(api().post(tab(S) + '/queue/' + api().seg(id) + '/now'), d => toast(d && d.steered ? 'sent to the running turn: the agent reads it with its next step' : d && d.started ? 'nothing was running: its turn starts now' : 'the line waits in the queue for its own turn', 'quiet'));
   });
   act('compact', (focus, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(api().post(tab(S) + '/compact', focus ? { focus } : {})); });
 
