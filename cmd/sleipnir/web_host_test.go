@@ -1313,7 +1313,9 @@ func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
 	if !merge || fix {
 		t.Errorf("the message ran with %+v, want auto-fix off and auto-merge kept", struct{ AutoFix, AutoMerge bool }{fix, merge})
 	}
-	// the symmetric case: auto-fix stands; a message naming only auto-merge off keeps auto-fix.
+	// the symmetric case: auto-fix stands; a message naming only auto-merge off keeps auto-fix. The second message is held so the
+	// turn is still running when /stop arrives (an idle tab would answer 409).
+	m.hold("delivery-partial-two")
 	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
 	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-two", AutoMerge: &off}, 200, nil)
 	waitAsked("delivery-partial-two")
