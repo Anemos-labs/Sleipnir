@@ -119,6 +119,10 @@ type Deps struct {
 	// OnStart runs before a child's first turn, on the turn's goroutine; the text it returns is added to the end of the first
 	// prompt (a SubagentStart hook's additional context). Nil runs nothing.
 	OnStart func(ctx context.Context, id, role, prompt string) string
+	// Attached is told, with a child's id and the agent just built for it, when the child is attached and reachable through
+	// AgentOf: the session gives it the tool list as it stands, so a tool group a load published while the child was being built
+	// (and therefore read the old list) reaches it. Nil: nothing is told.
+	Attached func(id string, ag *agent.Agent)
 	// TurnEnded is told, with the child's id, when a child's turn has ended (well, failed or cancelled) and before its parent hears
 	// of it: the session ends what the child's commands left running in the foreground (a server started with "server &"), so
 	// a port it holds is free for the next command. Nil: nothing is told.

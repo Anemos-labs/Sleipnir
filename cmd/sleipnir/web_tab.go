@@ -822,8 +822,9 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 		}
 		// the turn ended meanwhile: the line runs next
 	} else if idle {
-		// nothing runs and nothing waits: the line is the next thing to run, and "now" starts its turn at once
-		it.id = ""
+		// nothing runs and nothing waits: the line is the next thing to run, and "now" starts its turn at once. The line keeps its
+		// queue id so the queue controls still address it, and enqueue put it in the queue exactly once: when the tab took work
+		// between the idle check and here, it waits under that id (no second copy is inserted).
 		_, _, now, err := t.enqueue(it)
 		if err != nil {
 			t.putQueued(it, at)
@@ -831,7 +832,7 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 			return wire.QueuedDrop{}, err
 		}
 		if !now {
-			t.putQueued(it, at) // the tab took work meanwhile: the line waits for it, as it did before
+			// the tab took work meanwhile: enqueue already queued the line, so it waits for the tab and keeps its id
 			t.publishMeta()
 			return res, nil
 		}

@@ -303,12 +303,12 @@
     const rec = recId === 'latest' ? SL.sessions.recorded.find(r => r.resumable) : SL.sessions.recorded.find(r => r.id === recId);
     if (!rec) return { ok: false, why: recId === 'latest' ? 'no recorded session to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
     const body = Object.assign({ from: recId === 'latest' ? 'latest' : rec.id }, opt && opt.name ? { name: opt.name } : {});
-    if (opt && opt.settings) { if (ui.dialogs) ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); return { ok: true } }
+    if (opt && opt.settings) { if (SL.ui && SL.ui.dialogs) SL.ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); return { ok: true } }
     /* a resume asks for trust as a new session does (the same challenge): the same trust step */
     return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => {
       if (r.declined) return true;
       if (r.code === 'hosted' && r.detail && r.detail.tab) { ACT.switchSession(r.detail.tab.id || r.detail.tab); toast(r.message, 'warm'); return true; }
-      if (r.code === 'not_resumable' || r.code === 'no_session') { if (ui.dialogs) ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); toast(r.message || 'that session cannot be resumed: open it in the New session dialog', 'warm'); return true; }
+      if (r.code === 'not_resumable' || r.code === 'no_session') { if (SL.ui && SL.ui.dialogs) SL.ui.dialogs.newSession({ resume: rec.id, model: rec.model || undefined, cwd: rec.cwd || undefined }); toast(r.message || 'that session cannot be resumed: open it in the New session dialog', 'warm'); return true; }
       return false;
     });
   });

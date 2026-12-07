@@ -719,11 +719,18 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 		body.Effort = effort
 	}
 	// The model the session ran with goes back into the request too, when the request names none and the server can still
-	// resolve it: a resume runs the session as it last ran, its model included. A model the configuration no longer serves is
-	// left to the server's default rather than breaking the start.
+	// resolve it: a resume runs the session as it last ran, its model included, on the provider it ran on (the session.start
+	// carries both; a bare id alone would route to the default provider). A model the configuration no longer serves is left to
+	// the server's default rather than breaking the start.
 	if body.Model == "" {
-		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" && h.checkModel(sum.Model) == nil {
-			body.Model = sum.Model
+		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" {
+			ref := sum.Model
+			if sum.Provider != "" && !strings.Contains(ref, "/") {
+				ref = sum.Provider + "/" + ref
+			}
+			if h.checkModel(ref) == nil {
+				body.Model = ref
+			}
 		}
 	}
 	if body.Cwd == "" {

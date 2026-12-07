@@ -79,14 +79,17 @@ type Recorded struct {
 
 // Summary is what a listing reads from a session's log in one pass.
 type Summary struct {
-	// Model is the model of the last session.start; CostUSD the cost of the last session.end, and ListUSD and Plan what it says a
-	// subscription plan covered (the value at the API list price, shown with CostUSD and marked as the plan's; see session.Result).
-	// A run that wrote no session.end (it is still running, or its process died) adds what its model responses report, the
-	// cost_usd and list_usd the terminal's State sums: the last session.end's figures plus those of the responses after it.
-	Model   string
-	CostUSD float64
-	ListUSD float64
-	Plan    bool
+	// Model is the model of the last session.start; Provider is the provider it ran on (the session.start carries both, and a
+	// model id alone is not enough to route a resume: a bare id goes to the default provider). CostUSD the cost of the last
+	// session.end, and ListUSD and Plan what it says a subscription plan covered (the value at the API list price, shown with
+	// CostUSD and marked as the plan's; see session.Result). A run that wrote no session.end (it is still running, or its process
+	// died) adds what its model responses report, the cost_usd and list_usd the terminal's State sums: the last session.end's
+	// figures plus those of the responses after it.
+	Model    string
+	Provider string
+	CostUSD  float64
+	ListUSD  float64
+	Plan     bool
 	// First is the first input a person typed (a task the harness handed out is not one), with its whitespace collapsed; empty when
 	// nothing was asked.
 	First string
@@ -141,9 +144,9 @@ func Summarize(path string) Summary {
 		}
 		switch e.Type {
 		case events.TypeSessionStart:
-			var d struct{ Model, Cwd, Root string }
+			var d struct{ Model, Provider, Cwd, Root string }
 			_ = json.Unmarshal(e.Data, &d)
-			s.Model = d.Model
+			s.Model, s.Provider = d.Model, d.Provider
 			if !started {
 				started, s.Started, s.Cwd, s.Root = true, e.TS, d.Cwd, d.Root
 			}

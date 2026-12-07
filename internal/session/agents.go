@@ -250,6 +250,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 		Assignment: func(spec tree.ChildSpec) string { return childAssignment(spec, pol.WithDefaults().MaxDepth) },
 		Definition: s.definition, Definitions: s.definitionNames,
 		OnStart:   s.childStarted,
+		Attached:  s.childAttached,
 		TurnEnded: s.shell.EndAgent,
 		Closed:    s.shell.CloseAgent,
 		Build: func(ctx context.Context, spec tree.ChildSpec, sink agent.Sink) (*agent.Agent, error) {
@@ -482,6 +483,21 @@ func (s *Session) childStarted(ctx context.Context, id, role, prompt string) str
 	}
 	res := s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SubagentStart, Agent: id, Role: role, Extra: map[string]any{"prompt": clip(prompt, 4000)}})
 	return res.AdditionalContext
+}
+
+// childAttached gives a child the session's tool list as it stands, right after it is attached: a tool group a load published
+// while the child was being built reached the registry, but the child's own list was frozen before that, and syncToolsAll
+// skipped a child that was not attached yet; this closes the window.
+func (s *Session) childAttached(id string, ag *agent.Agent) {
+	if ag == nil {
+		return
+	}
+	s.mu.Lock()
+	specs := s.Specs
+	s.mu.Unlock()
+	if len(specs) > 0 {
+		ag.SyncTools(specs, "the session's tool list")
+	}
 }
 
 // externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider

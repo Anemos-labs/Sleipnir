@@ -147,14 +147,20 @@
            the same id is a row of its own. */
         const live = ev.tid ? m.running.find(r => r.ag === (ev.id || MAIN) && r.tid === ev.tid) : null;
         if (live) {
-          live.e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid, spawn: spawnName(ev.name, ev.arg) };
-          if (Array.isArray(ev.images)) live.e.images = ev.images; if (ev.mem) live.e.mem = ev.mem; if (ev.refused) live.e.ok = false;
-          live.e.dirty = true;
+          // the finished call updates the row it started with, in place: m.chan and the log keep that entry by reference, so
+          // replacing the object would leave the transcript showing the running row with no output.
+          const e = live.e;
+          e.name = ev.name; e.arg = ev.arg; e.out = ev.out; e.ok = ev.ok !== false; e.refused = !!ev.refused; e.reason = ev.reason;
+          e.file = ev.file; e.add = ev.add; e.del = ev.del; e.t = ev.t; e.tid = ev.tid; e.spawn = spawnName(ev.name, ev.arg);
+          delete e.running;
+          if (Array.isArray(ev.images)) e.images = ev.images; if (ev.mem) e.mem = ev.mem; if (ev.refused) e.ok = false;
+          e.dirty = true;
           m.running.splice(m.running.indexOf(live), 1);
           break;
         }
         if (A) A.calls++; m.steps++;
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
+        if (ev.running && ev.tid) e.running = true; // the row of a call that started and not finished shows its running mark
         /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */
         if (Array.isArray(ev.images)) { const imgs = ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8); if (imgs.length) e.images = imgs; }
         if (ev.refused) { m.refused++; e.ok = false; }

@@ -1280,14 +1280,19 @@ func (s *Session) Loaded() []string {
 // ensureGroup loads a group when it is not loaded yet, and says nothing when it
 // already is: the features that drive agents through a held tool (a scan, a
 // research run, a pentest) call it before they start, so the agents that run
-// the goal have the tool from their first request.
-func (s *Session) ensureGroup(name string) {
+// the goal have the tool from their first request. It returns the Load error
+// when the group cannot load (tools.groups.off names it, or it is not held):
+// the caller must not start the run then, whose agents would work without the
+// tool ensureGroup exists to give them.
+func (s *Session) ensureGroup(name string) error {
 	if slices.Contains(s.Loaded(), name) {
-		return
+		return nil
 	}
 	if _, err := s.Load(name); err != nil {
 		s.notice("", err.Error())
+		return err
 	}
+	return nil
 }
 
 // Load loads one on-demand tool group into the session's tool list and

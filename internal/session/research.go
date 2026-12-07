@@ -147,8 +147,12 @@ func (s *Session) StartResearch(question, depth, mode, projectGoal string) (stri
 	if !s.pluginOn(plugin.Goal) {
 		return "", fmt.Errorf("a research run is driven as a goal, and the goal plugin is off: /plugins enable goal")
 	}
-	s.ensureGroup("deep") // the goal's agents run the research tool, which loads on demand
-	s.ensureGroup("web")  // and fetch pages with web_fetch, as the research protocol says
+	if err := s.ensureGroup("deep"); err != nil {
+		return "", fmt.Errorf("a research run is driven by the research tool, which loads on demand: %w", err)
+	}
+	if err := s.ensureGroup("web"); err != nil {
+		return "", fmt.Errorf("the research protocol fetches pages with web_fetch, which loads on demand: %w", err)
+	}
 	r, err := s.research.Create(question, depth, mode, projectGoal)
 	if err != nil {
 		return "", err
