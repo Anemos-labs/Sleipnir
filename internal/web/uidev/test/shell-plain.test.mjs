@@ -91,14 +91,14 @@ test('a rebuilt view whose start-up lines are as many as before but hold a warni
 test('the GitHub switches explain themselves, and are off with the reason while the Delivery plugin is off', async () => {
   const on = await page(true);
   assert.equal(on.$('#autoFixCI').disabled, false); assert.match(on.$('#autoFixLab').getAttribute('title'), /pull request/);
-  assert.match(on.$('#deliveryWhy').textContent, /next message/);
+  assert.match(on.$('#deliveryWhy').textContent, /messages you send/);
   const L = await page(false);
   assert.equal(L.$('#autoFixCI').disabled, true); assert.equal(L.$('#autoMergePR').disabled, true);
   assert.match(L.$('#deliveryWhy').textContent, /Delivery plugin/); assert.match(L.$('#autoMergeLab').getAttribute('title'), /^Off: the Delivery plugin is turned off/);
   L.$('#autoFixCI').checked = true; L.$('#autoFixCI').dispatchEvent(new FakeEvent('change', { bubbles: true }));
   await L.type('ship it'); L.press('enter'); await L.settle();
   const sent = L.posts.filter(p => p.path.endsWith('/messages')).at(-1);
-  assert.equal(sent.body.autoFix, undefined, 'a switch that is off sends nothing');
+  assert.equal(sent.body.autoFix, false, 'a switch that is off sends off: the session\'s delivery stays off');
 });
 
 test('the GitHub switches are off with the reason when the server has no gh command', async () => {

@@ -29,3 +29,22 @@ func TestAStaleNoticeIsDroppedWhenTheMailIsTaken(t *testing.T) {
 		t.Fatalf("an inbox of stale notices gave %v", blocks)
 	}
 }
+
+// A stale notice is not counted as waiting mail: the wake of a finished child and the inbox turn ask whether anything
+// waits to read, and must not run a turn over a note takeInbox would drop (the child's report was read by agent wait already).
+func TestAPendingInboxDoesNotCountStaleNotices(t *testing.T) {
+	a := &Agent{}
+	if n := a.PendingInbox(); n != 0 {
+		t.Fatalf("an empty inbox counts %d", n)
+	}
+	read := false
+	a.SendIf("[harness] Your child agent c1 finished. Read its report with agent action wait (id c1).", func() bool { return !read })
+	a.SendIf("[mail m2 from harness] still true", func() bool { return true })
+	if n := a.PendingInbox(); n != 2 {
+		t.Fatalf("the inbox counts %d waiting messages, want 2 (both notices still hold)", n)
+	}
+	read = true // the agent read the report through agent wait meanwhile
+	if n := a.PendingInbox(); n != 1 {
+		t.Fatalf("the inbox counts %d waiting messages after the report was read, want 1 (the live notice only)", n)
+	}
+}

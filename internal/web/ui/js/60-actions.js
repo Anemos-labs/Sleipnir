@@ -113,14 +113,10 @@
     const S = ses(sid); if (!S) return { ok: false }; text = String(text || '').trim(); if (!text) return { ok: false, why: '/goal needs text' };
     if (Array.from(text).length > goalMax()) return { ok: false, why: 'the goal is longer than ' + goalMax().toLocaleString('en') + ' characters: shorten it (the text is kept)' };
     if (why(S)) return refuse(S);
-    const delivery = Object.assign({}, S.ui.delivery || {}), body = { action: 'set', text };
-    if (delivery.autoFix) body.autoFix = true; if (delivery.autoMerge) body.autoMerge = true;
-    const r = goal(S, body);
-    if (r && r.ok !== false) {
-      const cleared = {}; S.ui.delivery = cleared; SL.bus.emit('delivery-choice', { sid: S.id });
-      if (r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && S.ui.delivery === cleared) { S.ui.delivery = delivery; SL.bus.emit('delivery-choice', { sid: S.id }); } });
-    }
-    return r;
+    /* the switches are sticky, as on a message: the goal carries them as they are and does not consume them */
+    const body = { action: 'set', text };
+    if (S.ui.delivery && (S.ui.delivery.autoFix || S.ui.delivery.autoMerge)) { body.autoFix = !!S.ui.delivery.autoFix; body.autoMerge = !!S.ui.delivery.autoMerge; }
+    return goal(S, body);
   });
   act('pauseGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'active') return { ok: false, why: 'no active goal to pause' }; return goal(S, { action: 'pause' }); });
   act('resumeGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'paused') return { ok: false, why: 'the goal is not paused' }; return goal(S, { action: 'resume' }); });
@@ -220,7 +216,11 @@
     if (S.hist[S.hist.length - 1] !== display) S.hist.push(display);
     const busy = SL.calc.turnRunning(S.wm) || S.meta.running === true, local = busy ? { id: '', text: display, local: true } : null;
     if (local) { S.ui.queued.push(local); S.touch(); }
-    const body = { text: full, clientId: api().cid() }; if (opt && opt.autoFix) body.autoFix = true; if (opt && opt.autoMerge) body.autoMerge = true; if (full !== display) body.display = display;
+    const body = { text: full, clientId: api().cid() };
+    /* the composer's switches travel with the message as they are, true or false: a send names them only when the caller says so
+       (opt.delivery), so a send without them leaves the session's delivery as it is */
+    if (opt && opt.delivery) { body.autoFix = !!opt.delivery.autoFix; body.autoMerge = !!opt.delivery.autoMerge; }
+    if (full !== display) body.display = display;
     return send(whenStarted(() => api().post(tab(S) + '/messages', body)), res => { if (res && res.stopped) toast(String(res.stopped), 'warm'); /* the message asked the agents to stop: the harness stopped it */ if (local && !(res && res.queued)) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } },
       () => { if (local) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } return false; });
   });

@@ -270,9 +270,16 @@
       const rowsH = ALL_ROLES().map(r => { const now = curModel(S, r), cur = shownModel(S, r), pend = cur !== now, unk = cur && (D.model(cur) || {}).in == null;
         return '<tr' + (pend ? ' class="pend"' : '') + '><td class="bright" style="width:130px"><b>' + esc(roleName(r)) + '</b></td><td class="dim">' + esc(r === 'default' ? 'the main agent, and the child agents the delegation policy leaves on it' : desc(r)) + '</td><td><select data-role="' + esc(r) + '" aria-label="model for ' + esc(roleName(r)) + '">' + modelOpts(cur, r === 'default' ? '' : roleUnset(r), roleRefs(r), ROLE_KIND[r] && ROLE_KIND[r][1]) + '</select>' + (pend ? ' ' + tag('now ' + (now || 'the session’s model'), 'warm', 'runs on it until the changes are applied') : '') + (unk ? ' ' + tag('price unknown', 'warm') : '') + '</td></tr>'; }).join('');
       const applied = ef.applied && ef.applied !== S.meta.effort ? ' · this model: <b>' + esc(ef.applied) + '</b>' : '';
+      const img = D.images || { attached: 0, describe: true };
+      const imgOpts = [[-1, 'none: every image reaches the model as its description'], [0, 'the newest one (default)']];
+      for (let i = 1; i <= 20; i++) imgOpts.push([i, String(i)]);
+      const imgFrom = img.attachedFrom ? ' from <span class="mono">' + esc(img.attachedFrom) + '</span>' : '';
       return card('settings.roles.roles', 'Service roles', cli('models', 'models'), pendingBar(S) + '<table class="tbl"><tbody>' + rowsH + '</tbody></table><p class="stubnote">A service role serves the session rather than an agent: it folds conversations (compactor), rules on a goal (judge), answers when a model fails (fallback), searches the memory by meaning (embedder, reranker) and reads pictures (vision). One left on the session’s model runs on it. Changes wait until you apply them; the session then starts again once and keeps its conversation. <span class="dim mono">--role-model ROLE=MODEL</span></p>' +
         row('Memory search', seg('semmem', SEM_MODES, D.memorySemantic || 'roles', 'Semantic memory'), esc(SEM_HELP[D.memorySemantic || 'roles'] || SEM_HELP.roles) + '; saved in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ' for the sessions started next', '', 'memory.semantic')) +
-        card('settings.roles.effort', 'Reasoning effort', '', row('Effort', seg('effort', efforts(), S.meta.effort, 'Reasoning effort'), 'how long the models think before they answer; each model takes the closest level it supports', '', '/effort') + '<p class="stubnote">Current: <b id="effNow">' + esc(S.meta.effort) + '</b>' + applied + '. Effort applies to the turns from now on; it never changes the cached prefix.</p>');
+        card('settings.roles.effort', 'Reasoning effort', '', row('Effort', seg('effort', efforts(), S.meta.effort, 'Reasoning effort'), 'how long the models think before they answer; each model takes the closest level it supports', '', '/effort') + '<p class="stubnote">Current: <b id="effNow">' + esc(S.meta.effort) + '</b>' + applied + '. Effort applies to the turns from now on; it never changes the cached prefix.</p>') +
+        card('settings.roles.images', 'Images', '', row('Images kept as pictures', '<select id="imgAttached" aria-label="Images kept as pictures"' + (S.id ? '' : ' disabled title="open a session to save defaults for the sessions started after it"') + '>' + imgOpts.map(o => '<option value="' + o[0] + '"' + (Number(img.attached) === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select>', 'how many of the newest images one request still carries as pictures; the older ones, and those of earlier turns, are replaced in the model’s history by a description of each' + imgFrom + (S.id ? '' : '. No session is open: open one to save the default the sessions started after it take'), 'imgAttached', 'cache.attached_images') +
+          row('Describe retired images', '<label class="tgl"><input type="checkbox" role="switch" id="imgDescribe"' + (img.describe ? ' checked' : '') + (S.id ? '' : ' disabled title="open a session to save defaults for the sessions started after it"') + ' aria-label="Describe retired images"><span class="trk"></span></label>', 'on (default): a retired image is replaced by a description a model writes for it; off: by a short placeholder, saving the request each image costs', 'imgDescribe', 'cache.describe_images') +
+          '<p class="stubnote">Saved in ' + esc(D.saveFile || '~/.sleipnir/config.json') + '; the sessions started after it read it. ' + esc(img.applied || '') + '</p>');
     };
     /** The Agents page: the policy a new session reads (editable: the models, the limits, external agents), and the running session's. */
     B.agents = (S, ST) => {
@@ -621,7 +628,41 @@
         toast((body.enabled ? 'frontier help on' : 'frontier help off') + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
       });
     }
+    /** keep the image-retention knobs in the user's file: change over them (POST .../image-settings writes only the fields it is given). */
+    function saveImages(change) { queuedSave('images', change, postImages); }
+    function postImages(change) {
+      const S = SL.sessions && SL.sessions.active, sid = S && S.id; if (!sid) return null;
+      return net.post('/api/sessions/' + encodeURIComponent(sid) + '/image-settings', change).then(res => {
+        if (!res || !res.ok) {
+          /* the refusal is reported wherever the person is now: the edit did not happen, and silence would hide it. The controls
+             of the other session are not touched. */
+          toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err');
+          const cur = SL.sessions && SL.sessions.active;
+          if (cur && cur.id === sid) {
+            /* the refused edit is not the stored one: put the controls back to what is stored, or a cleared switch stays cleared
+               while the card says it is on. A newer queued edit answers for itself when it runs. */
+            const fx = document.getElementById('imgAttached'), fd = document.getElementById('imgDescribe');
+            if (D.images) { if (fx) fx.value = String(D.images.attached); if (fd) fd.checked = !!D.images.describe; }
+            if (sc.alive) paint(true);
+          }
+          if (SL.data) SL.data.load('models', { force: true });
+          return;
+        }
+        /* the answer belongs to the tab it was asked for: if the person moved to another tab while it was in flight, the values
+           of this one must not land on the other's card */
+        const cur = SL.sessions && SL.sessions.active;
+        if (!cur || cur.id !== sid) { if (SL.data) SL.data.load('models', { force: true }); return null; }
+        const d = res.data || {}; D.images = Object.assign({}, D.images, { attached: d.attached, describe: d.describe, applied: d.applied });
+        toast((d.attached < 0 ? 'no image stays as a picture' : d.attached === 0 ? 'the newest image stays as a picture' : d.attached + ' images stay as pictures') + ', saved in ' + (d.file || D.saveFile || '~/.sleipnir/config.json') + (d.applied ? '. ' + d.applied : ''), d.over || d.note ? 'warm' : 'ok');
+        if (d.over) toast(String(d.over), 'warm');
+        if (d.note) toast(String(d.note), 'warm');
+        if (SL.data) SL.data.load('models', { force: true });
+        if (sc.alive) paint(true);
+      });
+    }
     sc.listen(page, 'change', e => {
+      if (e.target.id === 'imgAttached') { const n = Number(e.target.value); if (!isFinite(n) || n < -1 || n > 20) { toast('between -1 (none) and 20', 'warm'); return; } saveImages({ attached: Math.round(n) }); return; }
+      if (e.target.id === 'imgDescribe') { saveImages({ describe: !!e.target.checked }); return; }
       if (e.target.id === 'frEnabled') { saveFrontier({ enabled: !!e.target.checked }); return; }
       if (e.target.id === 'rvModel') { saveReview({ model: e.target.value }); return; }
       if (e.target.id === 'rvReason') { saveReview({ reasoning: !!e.target.checked }); return; }

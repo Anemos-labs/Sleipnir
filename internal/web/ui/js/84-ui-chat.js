@@ -613,17 +613,21 @@
          conversation instead, ufold) */
       const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
-      const r = SL.act.send(full, undefined, Object.assign({ text: full }, delivery));
-      if (r && r.ok !== false) { S.ui.delivery = {}; $('#autoFixCI').checked = false; $('#autoMergePR').checked = false; }
+      /* the switches are sticky: they keep their state across sends (checked means "apply it to the messages I send", until they are
+         turned off), so a send carries them as they are and does not clear them. A send that names the switches changes the session's
+         state only when the message runs (it may queue behind a turn), so the local guard stays on until then: a meta frame of the
+         old state must not move the checkboxes under a queued choice. */
+      S.ui.deliveryLocal = delivery.autoFix || delivery.autoMerge;
+      const r = SL.act.send(full, undefined, { text: full, delivery });
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
       if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
-      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { const back = restore(S, v, pasted, imgs); if (back) { S.ui.delivery = delivery; $('#autoFixCI').checked = delivery.autoFix; $('#autoMergePR').checked = delivery.autoMerge; } if (!back) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
+      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { restore(S, v, pasted, imgs); ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
       composerUpdate(S);
     }
-    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; }));
+    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) { S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; S.ui.deliveryLocal = true; } }));
     /* ---------- the GitHub switches: what they do, and why they are off when they cannot work ---------- */
-    const DLV_ON = 'GitHub, for your next message only: open a pull request, fix CI and reviews, merge when green.';
-    const DLV_TIP = { autoFixCI: 'Sleipnir opens a pull request for the work of your next message, then fixes failing CI checks and review comments until they pass (needs the gh command signed in to GitHub)', autoMergePR: 'Sleipnir merges that pull request on GitHub once its checks and the repository\'s rules pass (needs the gh command signed in to GitHub)' };
+    const DLV_ON = 'GitHub, for the messages you send from now on, until you turn it off: open a pull request, fix CI and reviews, merge when green.';
+    const DLV_TIP = { autoFixCI: 'Sleipnir opens a pull request for the work of your messages, then fixes failing CI checks and review comments until they pass, until you turn it off (needs the gh command signed in to GitHub)', autoMergePR: 'Sleipnir merges that pull request on GitHub once its checks and the repository\'s rules pass, until you turn it off (needs the gh command signed in to GitHub)' };
     /** Why the switches cannot be used now ('' when they can): the Delivery plugin is off, the session is read-only, or it does not
      *  publish to GitHub (its git mode is local or fork). Whether the gh
      *  command is signed in is not known to the page (no route or field reports it); a send whose GitHub step fails says so in the chat. */
@@ -694,6 +698,9 @@
     }
     sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); keepDraft(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) { inp.value = S.ui.draft || ''; autosize(); } ui.approvals.render(S, S.wm); });
     sc.on('delivery-choice', e => { const S = SL.sessions.active; if (S && S.id === e.sid) { const d = S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; } });
+    /* the server's standing delivery state (/delivery, a send, a goal) arrives with the meta: the switches follow it, so a choice
+       survives a refused command and a reload, and a message never carries a state the session does not hold */
+    sc.on('meta', S => { if (!S || S.meta.autoFix == null || S.ui.deliveryLocal || deliveryBlock(S)) return; const cur = SL.sessions && SL.sessions.active; if (!cur || cur.id !== S.id) return; S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge; });
     /* what is pasted and attached belongs to the session it was pasted in: kept with it while another is shown, never sent to another */
     RS.owner = SL.sessions.active;
     const switchComposer = S => {

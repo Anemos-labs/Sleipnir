@@ -259,6 +259,15 @@
   }
 
   /* ---------- the Agents tab of the side panel: the whole tree ---------- */
+  /** The children of the main agent, the recently active first: those at work now (running or waiting for an answer), then the ones
+   *  seen at work last (the model's lastT), then the ones never seen; the order they started in breaks every tie. In a long session the
+   *  children that matter are the ones that moved last, and a list in spawn order buries them. The conversation's cards keep the order
+   *  the children started in, where a card sits next to what its parent said before starting it. */
+  function recentFirst(m, kids) {
+    const loud = id => { const s = M().lifeOf(m.ag[id], m); return s === 'running' || s === 'waiting'; }, started = new Map();
+    kids.forEach((id, i) => started.set(id, i));
+    return kids.slice().sort((a, b) => (loud(b) - loud(a)) || ((m.ag[b].lastT || 0) - (m.ag[a].lastT || 0)) || (started.get(a) - started.get(b)));
+  }
   /** The tree as rows: the main agent, then every child in tree order, each indented by its depth. */
   function treeHtml(S, m) {
     if (!m) return '';
@@ -269,9 +278,9 @@
       '<span class="ac-st">' + ui.lifeMark(life) + '</span><span class="at-t"><span class="at-1"><span class="ac-n">' + esc(id === 'main' ? 'Main agent' : label(m, id)) + '</span>' + (A.work ? '<span class="ac-w">' + esc(A.work) + '</span>' : '') + '<span class="sp"></span><span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(spend(m, id) || '') + '</span></span>' +
       '<span class="at-2"><span class="ac-m">' + esc(modelName(A.model)) + '</span><span class="at-l">' + esc(clip1(id === 'main' ? (mainA.doing || '') : lastLine(m, A, life), 160)) + '</span></span></span></button>';
     let h = '<div class="at-head"><b>' + kids.length + ' child agent' + (kids.length === 1 ? '' : 's') + '</b>' + (sum ? '<span class="dim">' + esc(sum) + '</span>' : '') + '</div><div class="at-list" role="list">' + row('main', mainA, mainLife, 0);
-    const calm = quietOnes(m), hush = kids.filter(id => calm.has(id)), fold = hush.length >= FOLD, open = fold && !!S.ui.treeFold, gone = new Set(fold && !open ? hush : []);
+    const calm = quietOnes(m), order = recentFirst(m, kids), hush = order.filter(id => calm.has(id)), fold = hush.length >= FOLD, open = fold && !!S.ui.treeFold, gone = new Set(fold && !open ? hush : []);
     if (fold) h += '<button type="button" class="at-row at-fold" data-treefold data-life="running" style="--d:1" aria-expanded="' + open + '">' + foldHtml(m, hush, open) + '</button>';
-    kids.forEach(id => { if (gone.has(id)) return; const A = m.ag[id]; h += row(id, A, M().lifeOf(A, m), Math.max(1, A.depth || 1)); });
+    order.forEach(id => { if (gone.has(id)) return; const A = m.ag[id]; h += row(id, A, M().lifeOf(A, m), Math.max(1, A.depth || 1)); });
     h += '</div>';
     if (!kids.length) h += '<p class="at-none">No child agents yet. The main agent starts one with its agent tool when a piece of the work can run on its own: a survey, a change in its own worktree, tests, a review. Its card shows up in the conversation and here.</p>';
     return h;

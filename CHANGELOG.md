@@ -7,6 +7,20 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The image-retention knobs (`cache.attached_images`, `cache.describe_images`) are settable from the page: Settings › Models ›
+  Images chooses how many of the newest images stay as pictures and whether a retired image is described or replaced by a
+  placeholder, saved in the user's configuration for the sessions started after it (`POST /api/sessions/{id}/image-settings`; a
+  running session keeps what it started with). The keys leave the terminal-only list of the settings parity contract.
+- The `agent` tool's description tells an agent where a worktree child works (a snapshot of the parent's directory, its own copy,
+  paths named relative to the project root) and what a spawn that cannot record the parent's files means (something in the directory
+  git cannot snapshot). Prompt cache: a one-time change of the stable tool layer the agents' tool list carries (the description grows
+  by about 520 bytes); afterwards the bytes are stable again. No session-specific bytes change.
+- The GitHub delivery objective tells the agent how to work with reviewer bots: every review thread gets an outcome (a reply saying
+  what was done or why the finding does not apply, then resolved) before the end, because the review gate fails while a thread is
+  unanswered however green CI is. This text rides on the objective's own message, so it changes no cached layer.
+- A stale mail notice (one whose `still` says it no longer holds) is not counted as waiting mail, so the wake of a finished child
+  and the inbox turn do not run a turn over a note that would be dropped unread — a child's report read through `agent wait` no
+  longer leaves a phantom turn behind. No prompt bytes change.
 - A session started from the page keeps its name in its directory's `web.json` sidecar from the start, so every list that reads the
   recording — the page's sidebar and Sessions view, the resume dialog, `sleipnir sessions` — shows the name the live tab shows (the
   folder it works in, or the one given when it was made) instead of the session's id. A name given by renaming is never replaced.

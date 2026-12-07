@@ -1930,6 +1930,20 @@
      "scope": "view"
     },
     {
+     "id": "id:imgAttached",
+     "scope": "config",
+     "keys": [
+      "cache.attached_images"
+     ]
+    },
+    {
+     "id": "id:imgDescribe",
+     "scope": "config",
+     "keys": [
+      "cache.describe_images"
+     ]
+    },
+    {
      "id": "id:mq",
      "scope": "view"
     },

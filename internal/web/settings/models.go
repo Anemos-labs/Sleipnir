@@ -97,6 +97,7 @@ func (s *service) handleModels(w http.ResponseWriter, r *http.Request) {
 	v := s.modelsView(res, f, cfg, tc)
 	v.Saved, v.SaveFile = s.savedModels(tc, v.RoleOrder), s.display(config.UserConfigPath(s.o.Home))
 	v.MemorySemantic = s.semanticMode(tc)
+	v.Images = s.imagesView(tc)
 	reply(w, modelsReply{ModelsView: v, ConfigNote: s.commentsNote()}, nil)
 }
 
@@ -179,6 +180,80 @@ func (s *service) handleDefault(w http.ResponseWriter, r *http.Request) {
 		case s.o.Model != "" && s.o.Model != req.Ref && out.Saved.Key == "models.default":
 			out.Over = "saved; this server was started with --model " + s.o.Model + ", which its new sessions start on: start it without --model to use your file"
 		}
+	}
+	reply(w, out, nil)
+}
+
+// imagesView reads the image-retention knobs of the configuration a new session of tc (or, with no tab, of the server's directory)
+// would start from, with the layer each comes from; the zero view when the configuration does not load.
+func (s *service) imagesView(tc *tabCtx) wire.ImagesView {
+	v := wire.ImagesView{Describe: true}
+	cfg, rep, err := s.savedLoad(tc)
+	if err != nil || cfg == nil {
+		return v
+	}
+	v.Attached, v.Describe = cfg.Cache.AttachedImages, cfg.Cache.DescribeImages == nil || *cfg.Cache.DescribeImages
+	if rep != nil {
+		v.AttachedFrom, v.DescribeFrom = s.display(rep.Origins["cache.attached_images"]), s.display(rep.Origins["cache.describe_images"])
+	}
+	if tc != nil && tc.info.Config != nil {
+		d := tc.info.Config.Cache.DescribeImages == nil || *tc.info.Config.Cache.DescribeImages
+		if tc.info.Config.Cache.AttachedImages == v.Attached && d == v.Describe {
+			v.Applied = "the session runs on these already"
+		} else {
+			v.Applied = "the session runs on what it started with; a change is kept for the sessions that start after it"
+		}
+	}
+	return v
+}
+
+// handleImages is POST /api/sessions/{id}/image-settings: keep the image-retention knobs (cache.attached_images, cache.describe_images) in
+// the user's configuration, so that the sessions that start after it read them. A running session's agents hold their image policy
+// from the start: the answer says when a change takes. A field left out is not changed. Repeating it changes nothing.
+func (s *service) handleImages(w http.ResponseWriter, r *http.Request) {
+	var req wire.ImagesRequest
+	if !web.DecodeJSON(w, r, &req) {
+		return
+	}
+	if req.Attached != nil && (*req.Attached < -1 || *req.Attached > 20) {
+		web.WriteError(w, fail(http.StatusBadRequest, "bad_request", "the number of images a request carries is between -1 (none attached) and 20"))
+		return
+	}
+	tc, err := s.tabOf(r)
+	if err != nil {
+		web.WriteError(w, err)
+		return
+	}
+	cache := map[string]any{}
+	if req.Attached != nil {
+		cache["attached_images"] = *req.Attached
+	}
+	if req.Describe != nil {
+		cache["describe_images"] = *req.Describe
+	}
+	if len(cache) == 0 {
+		web.WriteError(w, fail(http.StatusBadRequest, "bad_request", "name a number of images or a description switch"))
+		return
+	}
+	note := s.commentsNote()
+	path := config.UserConfigPath(s.o.Home)
+	if err := config.Save(path, map[string]any{"cache": cache}); err != nil {
+		web.Logf(r, "image settings not saved")
+		web.WriteError(w, fail(http.StatusUnprocessableEntity, "rejected", "your configuration file could not be changed (it does not load: see `sleipnir config`)"))
+		return
+	}
+	web.Logf(r, "image settings saved")
+	if s.commentsNote() != "" {
+		note = "" // nothing was written: the comments are still there
+	}
+	v := s.imagesView(tc)
+	out := wire.ImagesReply{OK: true, File: s.display(path), Attached: v.Attached, Describe: v.Describe, Applied: v.Applied, Note: note}
+	// A layer above the user's file (the project's own file, an environment variable) keeps a value the save could not take:
+	// say so, or the person reads the saved value as the one in force.
+	if req.Attached != nil && v.Attached != *req.Attached && v.AttachedFrom != "" {
+		out.Over = "saved, but " + v.AttachedFrom + " sets cache.attached_images to " + strconv.Itoa(v.Attached) + ", and it wins over your file: change or remove it there"
+	} else if req.Describe != nil && v.Describe != *req.Describe && v.DescribeFrom != "" {
+		out.Over = "saved, but " + v.DescribeFrom + " sets cache.describe_images, and it wins over your file: change or remove it there"
 	}
 	reply(w, out, nil)
 }

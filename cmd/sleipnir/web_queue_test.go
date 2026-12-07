@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -163,4 +164,98 @@ func TestWebHostAMessageDuringTheGoalsTurnSteersIt(t *testing.T) {
 	if m.asked("use make, not go build") < 0 || m.asked("while judging") < 0 {
 		t.Errorf("a message never reached the model: %q", m.seen)
 	}
+}
+
+// The composer's sticky switches ride with every message: during the goal's own turn, a message carrying the switches as they are
+// (both off, the session's state) still steers, while one that changes delivery (auto-fix on) waits for the turn to end.
+func TestWebHostTheStickySwitchesStillSteer(t *testing.T) {
+	project := webWorld(t)
+	m, base := newWebModel(t, func(c *mock.Call) mock.Reply {
+		if strings.Contains(c.System, "You judge whether") {
+			return mock.Reply{Text: `{"verdict":"done","reason":"done","left":[]}`}
+		}
+		return mock.Reply{Text: "working on it"}
+	})
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	m.hold("make it build")
+	r.json("POST", "/api/sessions/"+tab.ID+"/goal", wire.GoalRequest{Action: "set", Text: "make it build"}, 200, nil)
+	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
+	off := false
+	var res wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "use make, not go build", AutoFix: &off, AutoMerge: &off}, 200, &res)
+	if !res.Steered || res.Queued {
+		t.Fatalf("a message carrying the unchanged switches = %+v, want steered", res)
+	}
+	on := true
+	var later wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "and turn auto-fix on", AutoFix: &on}, 200, &later)
+	if later.Steered || !later.Queued {
+		t.Errorf("a message that changes delivery = %+v, want queued", later)
+	}
+	m.release("make it build")
+	r.waitEv(tab.ID, "goal", map[string]any{"s": "met"})
+	if m.asked("use make, not go build") < 0 {
+		t.Errorf("the steered message never reached the model")
+	}
+}
+
+// A queued message that would change the delivery state cannot be sent now: a steer joins the running turn and never reaches the
+// dispatch that applies the switches, so the message is retained for its own turn. A message that changes nothing steers.
+func TestWebHostSendNowKeepsTheItemThatChangesDelivery(t *testing.T) {
+	project := webWorld(t)
+	m, base := newWebModel(t, func(c *mock.Call) mock.Reply {
+		if strings.Contains(c.System, "You judge whether") {
+			return mock.Reply{Text: `{"verdict":"done","reason":"done","left":[]}`}
+		}
+		return mock.Reply{Text: "working on it"}
+	})
+	base.Config.Permissions.Git = perm.GitHub
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	q := "/api/sessions/" + tab.ID + "/queue/"
+	m.hold("slow one")
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "slow one"}, 200, nil)
+	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
+	// /delivery fix queues behind the turn; a message naming auto-fix on queues behind it, as does a plain one.
+	var cmd wire.CommandResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, &cmd)
+	if !strings.HasPrefix(cmd.Output, "queued") {
+		t.Fatalf("the command queued: %+v", cmd)
+	}
+	on := true
+	var res, plain wire.SendResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "delivery change", AutoFix: &on}, 200, &res)
+	if !res.Queued {
+		t.Fatalf("the message queued: %+v", res)
+	}
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "plain line"}, 200, &plain)
+	if !plain.Queued {
+		t.Fatalf("the plain message queued: %+v", plain)
+	}
+	// the ids come from the queue listing, which reads the session as it is now
+	var list wire.CommandResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/queue"}, 200, &list)
+	ids := map[string]string{}
+	for _, l := range *r.h.tab(tab.ID).meta().Queued {
+		ids[l.Text] = l.ID
+	}
+	fixID, plainID := ids["delivery change"], ids["plain line"]
+	if fixID == "" || plainID == "" {
+		t.Fatalf("the queued lines are not listed: %s", list.Output)
+	}
+	// the message that would change delivery is retained, not steered: its switches apply when it runs as its own turn
+	var now wire.QueuedDrop
+	r.json("POST", q+fixID+"/now", nil, 200, &now)
+	if now.Steered || now.ID != fixID {
+		t.Errorf("send now of the delivery-changing message = %+v, want retained", now)
+	}
+	// a message that changes nothing steers as before
+	var now2 wire.QueuedDrop
+	r.json("POST", q+plainID+"/now", nil, 200, &now2)
+	if !now2.Steered || now2.ID != plainID {
+		t.Errorf("send now of the unchanged message = %+v, want steered", now2)
+	}
+	r.json("POST", "/api/sessions/"+tab.ID+"/stop", nil, 200, nil)
+	m.releaseAll()
 }

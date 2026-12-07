@@ -64,14 +64,16 @@ func werr(status int, code, msg string) *wire.Error {
 // queued is a line typed while something runs, or an action that waits for its turn: a message (prompt, display), a slash
 // command (line), or a host action (op).
 type queued struct {
-	autoFix, autoMerge bool
-	id                 string
-	text               string // what meta.queued shows
-	prompt             string // a message: what reaches the agent
-	display            string // a message: what the transcript shows
-	echo               bool   // a message: echo display as the person's row
-	line               string // a slash command
-	op                 func(ctx context.Context, s *session.Session)
+	// delivery is the composer's switches when a message from the page was sent: a named switch sets its value, a nil one keeps the
+	// state it has; nil itself when the line carries no switch state (a command, an action, a send that names neither).
+	delivery *[2]*bool
+	id       string
+	text     string // what meta.queued shows
+	prompt   string // a message: what reaches the agent
+	display  string // a message: what the transcript shows
+	echo     bool   // a message: echo display as the person's row
+	line     string // a slash command
+	op       func(ctx context.Context, s *session.Session)
 }
 
 // webTab is a tab: see the top of this file. Its methods are safe for concurrent use.
@@ -472,8 +474,18 @@ func (t *webTab) run(ctx context.Context, it queued) {
 			t.note("◇", strings.TrimRight(res.Output, "\n"))
 		}
 	default:
-		if it.autoFix || it.autoMerge {
-			s.SetDelivery(it.autoFix, it.autoMerge)
+		if it.delivery != nil {
+			fix, merge := s.DeliverySettings() // a switch the message left out keeps the state it has
+			if it.delivery[0] != nil {
+				fix = *it.delivery[0]
+			}
+			if it.delivery[1] != nil {
+				merge = *it.delivery[1]
+			}
+			s.SetDelivery(fix, merge)
+			// the message became the standing state when it is taken: publish it before its turn runs, or the page would still
+			// show the old one while the message runs
+			t.publishMeta()
 		}
 		t.turn(ctx, s, it.prompt, it.display, it.echo)
 	}
@@ -661,7 +673,11 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	if t.steersContinuation(ctx, req) {
 		return wire.SendResult{Steered: true}, nil
 	}
-	it := queued{autoFix: req.AutoFix, autoMerge: req.AutoMerge, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
+	var dlv *[2]*bool
+	if req.AutoFix != nil || req.AutoMerge != nil {
+		dlv = &[2]*bool{req.AutoFix, req.AutoMerge} // each switch is named or left out: a left-out one keeps the state it has
+	}
+	it := queued{delivery: dlv, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
 	id, pos, now, err := t.enqueue(it)
 	if err != nil {
 		return wire.SendResult{}, err
@@ -673,16 +689,35 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 }
 
 // steersContinuation delivers a message as a steer when the running turn is the goal's own (or a turn on another session's message or
-// a child's report): the goal yields to the person only between turns. A message that changes delivery or is too long for a steer,
-// one sent while the judge rules, and one sent during a turn on the person's own message, waits in the queue as before.
+// a child's report): the goal yields to the person only between turns. A message that changes the delivery state, is too long for a
+// steer, is sent while the judge rules, or is sent during a turn on the person's own message, waits in the queue as before. The
+// composer's sticky switches ride with every message; a message that leaves them as they are changes nothing and steers as before.
+// The comparison is against the standing delivery state, which Run does not consume: a goal's turn in flight does not change it.
 func (t *webTab) steersContinuation(ctx context.Context, req wire.MessageRequest) bool {
-	if req.AutoFix || req.AutoMerge || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
+	if t.deliveryChanges(req) || utf8.RuneCountInString(strings.TrimSpace(req.Text)) > maxSteerLen {
 		return false
 	}
 	t.mu.Lock()
 	on := t.goalTurn && t.active && len(t.queue) == 0
 	t.mu.Unlock()
 	return on && t.steer(ctx, req.Text, req.Display) == nil
+}
+
+// deliveryChanges reports whether a message's delivery state differs from the session's standing state. A message with no switch
+// state never changes it; one that names a switch the session does not already hold does.
+func (t *webTab) deliveryChanges(req wire.MessageRequest) bool {
+	if req.AutoFix == nil && req.AutoMerge == nil {
+		return false
+	}
+	s := t.session()
+	if s == nil {
+		return true // nothing to compare with yet
+	}
+	fix, merge := s.DeliverySettings()
+	if req.AutoFix != nil && *req.AutoFix != fix {
+		return true
+	}
+	return req.AutoMerge != nil && *req.AutoMerge != merge
 }
 
 // kind is what a queued item is, as wire.QueuedLine says it: a message, a slash command, or an action of the host.
@@ -764,7 +799,14 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 	t.mu.Lock()
 	running := t.active && t.cancel != nil
 	t.mu.Unlock()
-	if running {
+	// A steer joins the running turn and never reaches run(), where a queued item's delivery switches would be applied: an item
+	// whose switches would change the session's standing delivery state is retained for its own turn instead. An item with no
+	// switches, or with the ones the session already holds, steers as before.
+	steerReq := wire.MessageRequest{}
+	if it.delivery != nil {
+		steerReq.AutoFix, steerReq.AutoMerge = it.delivery[0], it.delivery[1]
+	}
+	if running && !t.deliveryChanges(steerReq) {
 		serr := t.Steer(ctx, it.prompt)
 		if serr == nil {
 			res.Steered = true
@@ -2249,6 +2291,8 @@ func (t *webTab) meta() wire.MetaPatch {
 		m.Budget = ptr(view.budget)
 		m.Rules = ptr(t.rulesOf(s))
 		m.Jobs = ptr(webJobs(s))
+		fix, merge := s.DeliverySettings()
+		m.AutoFix, m.AutoMerge = ptr(fix), ptr(merge)
 	} else {
 		m.Model, m.Mode = ptr(o.Model), ptr(string(o.Mode))
 		m.Budget = ptr(o.BudgetUSD)

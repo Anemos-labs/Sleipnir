@@ -13,20 +13,31 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/skills/mdfile"
 )
 
-// SetDelivery selects automation for the next objective. Hosts serialize this
+// SetDelivery selects automation for the next objective. It keeps the standing delivery state (DeliverySettings) as well, so the
+// page can compare a message's switches with the state it shows, and Run does not consume that state. Hosts serialize this
 // with turns so queued messages cannot change the current objective's authority.
 func (s *Session) SetDelivery(fix, merge bool) {
 	s.mu.Lock()
 	s.deliveryOptions = delivery.Options{AutoFix: fix, AutoMerge: merge}
+	s.deliveryIntent = delivery.Options{AutoFix: fix, AutoMerge: merge}
 	s.mu.Unlock()
 }
 
-// DeliveryCommand configures the next objective or explicitly resumes a paused
-// workflow. The host executes commands between turns.
+// DeliverySettings is the person's standing delivery state (the composer's switches): what Run's next objective is authorized
+// with when no message carries its own. Run consumes deliveryOptions, not this.
+func (s *Session) DeliverySettings() (fix, merge bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deliveryIntent.AutoFix, s.deliveryIntent.AutoMerge
+}
+
+// DeliveryCommand sets the session's delivery state or explicitly resumes a paused workflow. The host executes commands between
+// turns. The state stands until it is changed: every objective that follows runs with it unless its message carries switches of
+// its own.
 func (s *Session) DeliveryCommand(arg string) string {
 	f := strings.Fields(arg)
 	if len(f) == 0 {
-		return "usage: /delivery fix|merge|both|off|resume (applies to one objective)"
+		return "usage: /delivery fix|merge|both|off|resume (the choice stands until changed)"
 	}
 	switch f[0] {
 	case "fix", "merge", "both":
@@ -71,8 +82,14 @@ func (s *Session) DeliveryCommand(arg string) string {
 	default:
 		return "usage: /delivery fix|merge|both|off|resume"
 	}
-	return "GitHub automation set for the next objective: " + f[0]
+	return "GitHub automation set: " + f[0] + ", until changed"
 }
+
+// reviewGuide rides on a delivered objective while auto-fix is on: a review bot's comments are answered before the work ends --
+// a finding with a thread by a reply in it, then resolving it; a finding without one (outside the diff, a nitpick) by a comment on
+// the pull request naming its files, which is where those answers are read from. While auto-fix is off the controller's own
+// read-only authority governs the review turns, and the guide is not added: resolving findings is not theirs to do.
+const reviewGuide = "\n[Reviewers: answer every comment a review bot left on the pull request before the work ends. A finding that sits in a thread gets a reply in that thread (what changed, or why it does not apply) and is resolved there. A finding with no thread -- outside the diff, or a nitpick -- is answered in a comment on the pull request that mentions @coderabbitai and names each file path it is about; that comment is where those answers are read from. The review stays red until every thread is resolved and every threadless finding has its comment.]"
 
 // Run executes a turn and, when explicitly enabled, the durable GitHub lifecycle.
 // Waiting on remote checks consumes no model requests. The process owns the loop,
@@ -80,7 +97,11 @@ func (s *Session) DeliveryCommand(arg string) string {
 func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	s.mu.Lock()
 	o := s.deliveryOptions
-	s.deliveryOptions = delivery.Options{}
+	s.deliveryOptions = delivery.Options{} // the one-shot authorization is spent; the standing intent stays
+	if o.AutoFix || o.AutoMerge {
+		s.deliveryIntent = o // a message carried its own state: it becomes the standing one
+	}
+	o = delivery.Options{AutoFix: s.deliveryIntent.AutoFix || o.AutoFix, AutoMerge: s.deliveryIntent.AutoMerge || o.AutoMerge}
 	s.mu.Unlock()
 	enabled := o.AutoFix || o.AutoMerge
 	if enabled && s.Perm != nil && s.Perm.GitMode() != perm.GitHub {
@@ -129,6 +150,9 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		s.delivery = nil // subsequent objectives require fresh authorization or explicit resume
 	}()
 	prompt := objective + fmt.Sprintf("\n[GitHub delivery for this objective: auto-fix=%t, auto-merge=%t. Implement and verify the work, then directly commit, push and create or reuse its pull request. Inspect CI and reviews including CodeRabbit. Preserve the objective and repair existing tasks. The harness handles waiting and merging; do not enable auto-merge or merge through tools yourself.]", o.AutoFix, o.AutoMerge)
+	if o.AutoFix {
+		prompt += reviewGuide
+	}
 	result, err := s.runTurn(ctx, prompt)
 	if err != nil {
 		return result, err

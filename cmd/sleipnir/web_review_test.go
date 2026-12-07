@@ -572,7 +572,7 @@ func TestWebDeliveryCommandReportsItsResult(t *testing.T) {
 	tab := r.ready("")
 	for _, tc := range []struct{ line, want string }{
 		{"/delivery both", "auto-fix and auto-merge need full GitHub access; this session's is Off (--git local): /restart --git github allows them"},
-		{"/delivery off", "GitHub automation set for the next objective: off"},
+		{"/delivery off", "GitHub automation set: off, until changed"},
 		{"/delivery resume", "no delivery workflow to resume"},
 	} {
 		var res wire.CommandResult

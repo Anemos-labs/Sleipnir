@@ -224,8 +224,11 @@ type Session struct {
 	// shownAtStart are the warnings of the session itself an earlier start of this resumed session logged (startNotice).
 	shownAtStart    map[string]bool
 	delivery        *delivery.Controller
-	deliveryOptions delivery.Options
-	opts            Options
+	deliveryOptions delivery.Options // the next objective's one-shot authorization: Run consumes it
+	// deliveryIntent is the person's standing delivery state (the composer's switches): SetDelivery keeps it, Run does not consume
+	// it, and DeliverySettings reports it, so the page can compare a message's switches with the state it shows.
+	deliveryIntent delivery.Options
+	opts           Options
 	// newSolo builds the single agent again on the session's current Provider and Model (SwitchModel).
 	newSolo func() (*agent.Agent, error)
 	plans   *plan.Store // each agent's plan, which a standing goal reads as its requirements (goal.go)
@@ -502,7 +505,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	if o.Git, err = sessionGitMode(o, cfg.Permissions.Git); err != nil {
 		return nil, fmt.Errorf("permissions: %w", err)
 	}
-	s := &Session{opts: o, cfg: cfg, cfgRep: rep, trust: tinfo, plugins: plugs, deliveryOptions: delivery.Options{AutoFix: o.AutoFix, AutoMerge: o.AutoMerge}}
+	s := &Session{opts: o, cfg: cfg, cfgRep: rep, trust: tinfo, plugins: plugs, deliveryOptions: delivery.Options{AutoFix: o.AutoFix, AutoMerge: o.AutoMerge}, deliveryIntent: delivery.Options{AutoFix: o.AutoFix, AutoMerge: o.AutoMerge}}
 	if o.Savepoints {
 		s.barrier = agent.NewSavepointBarrier()
 	}

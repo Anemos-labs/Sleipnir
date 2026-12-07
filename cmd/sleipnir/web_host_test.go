@@ -1218,3 +1218,111 @@ func TestRelWithinSeesThroughASymbolicLink(t *testing.T) {
 		}
 	}
 }
+
+// The composer's delivery switches travel with a message as they are, even when both are off: the switches are the state of the
+// messages sent from now on, so a send carries them and a send with both off turns delivery off for its objective. A message with
+// no switch state leaves delivery as it is.
+func TestMessageCarriesDeliveryTriState(t *testing.T) {
+	m, base := newWebModel(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "objective done"} })
+	m.hold("delivery-msg-two")
+	world := webWorld(t)
+	base.Config.Permissions.Git = perm.GitHub // delivery publishes, which only the github git mode allows
+	r := newWebRig(t, soloDefaults(world), base)
+	tab := r.ready("")
+	path := "/api/sessions/" + tab.ID
+	dir := r.h.tab(tab.ID).session().Dir
+	// Delivery is on through the command. A message with both switches off turns it off for its objective: the objective runs
+	// plainly, with no delivery of its own.
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
+	off := false
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-msg-one", AutoFix: &off, AutoMerge: &off}, 200, nil)
+	deadline := time.Now().Add(20 * time.Second)
+	for m.asked("delivery-msg-one") < 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m.asked("delivery-msg-one") < 0 {
+		t.Fatal("the first message did not reach model")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "delivery.json")); err == nil {
+		t.Fatal("a message with both switches off ran under delivery")
+	}
+	// Delivery is on again, and a message with no switch state leaves it: its objective runs under delivery.
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-msg-two"}, 200, nil)
+	deadline = time.Now().Add(20 * time.Second)
+	for m.asked("delivery-msg-two") < 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m.asked("delivery-msg-two") < 0 {
+		t.Fatal("the second message did not reach model")
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "delivery.json"))
+	if err != nil {
+		t.Fatalf("a message with no switch state left delivery off: %v", err)
+	}
+	var state struct {
+		AutoFix, AutoMerge bool
+		Objective          string
+	}
+	if err := json.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	if !state.AutoFix || state.AutoMerge || !strings.Contains(state.Objective, "delivery-msg-two") {
+		t.Fatalf("the message lost its delivery state: %s", data)
+	}
+	r.json("POST", path+"/stop", nil, 200, nil)
+	m.releaseAll()
+}
+
+// A message that names one delivery switch leaves the other as it is: dispatch applies the named switch over the standing state,
+// and the state the message ran with is what the objective is authorized with.
+func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
+	m, base := newWebModel(t, func(*mock.Call) mock.Reply { return mock.Reply{Text: "objective done"} })
+	world := webWorld(t)
+	base.Config.Permissions.Git = perm.GitHub // delivery publishes, which only the github git mode allows
+	r := newWebRig(t, soloDefaults(world), base)
+	tab := r.ready("")
+	path := "/api/sessions/" + tab.ID
+	dir := r.h.tab(tab.ID).session().Dir
+	readState := func() (fix, merge bool) {
+		data, err := os.ReadFile(filepath.Join(dir, "delivery.json"))
+		if err != nil {
+			t.Fatalf("delivery.json: %v", err)
+		}
+		var state struct{ AutoFix, AutoMerge bool }
+		if err := json.Unmarshal(data, &state); err != nil {
+			t.Fatal(err)
+		}
+		return state.AutoFix, state.AutoMerge
+	}
+	waitAsked := func(word string) {
+		deadline := time.Now().Add(20 * time.Second)
+		for m.asked(word) < 0 && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if m.asked(word) < 0 {
+			t.Fatal("the message did not reach model")
+		}
+	}
+	// auto-merge stands; a message naming only auto-fix off keeps auto-merge.
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery merge"}, 200, nil)
+	off := false
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-one", AutoFix: &off}, 200, nil)
+	waitAsked("delivery-partial-one")
+	fix, merge := readState()
+	if !merge || fix {
+		t.Errorf("the message ran with %+v, want auto-fix off and auto-merge kept", struct{ AutoFix, AutoMerge bool }{fix, merge})
+	}
+	// the symmetric case: auto-fix stands; a message naming only auto-merge off keeps auto-fix. The second message is held so the
+	// turn is still running when /stop arrives (an idle tab would answer 409).
+	m.hold("delivery-partial-two")
+	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-two", AutoMerge: &off}, 200, nil)
+	waitAsked("delivery-partial-two")
+	fix, merge = readState()
+	if !fix || merge {
+		t.Errorf("the message ran with %+v, want auto-fix kept and auto-merge off", struct{ AutoFix, AutoMerge bool }{fix, merge})
+	}
+	r.json("POST", path+"/stop", nil, 200, nil)
+	m.releaseAll()
+}

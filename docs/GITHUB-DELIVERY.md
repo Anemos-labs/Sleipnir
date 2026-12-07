@@ -5,8 +5,8 @@ the two switches under the web page's message box. Delivery publishes, so it nee
 (`--git github` or `permissions.git`; see [Configuration](CONFIGURATION.md)); in the default `local` mode (Off) and in `fork`
 mode (Fork only) the switches are off with `Needs full GitHub access` beside them, the objective runs without delivery, and
 `/delivery fix`, `merge` or `both` is refused with the flag that allows it. The terminal equivalents are `--auto-fix`, `--auto-merge`
-and `/delivery fix|merge|both|off`. These choices apply to messages and standing goals, including `/goal TEXT`, and
-reset for the next objective.
+and `/delivery fix|merge|both|off`. These choices apply to messages and standing goals, including `/goal TEXT`, and stand until
+they are changed: a message that carries no switches of its own runs with them.
 `gh` must be installed and authenticated for the repository.
 
 Every push, pull request, comment and review delivery makes passes the publish guard ([Configuration](CONFIGURATION.md), `permissions.git`):

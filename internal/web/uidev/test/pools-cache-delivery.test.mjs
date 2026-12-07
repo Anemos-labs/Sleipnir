@@ -21,7 +21,7 @@ test('600 requests retain cumulative counts and render a bounded window of reada
   L.$('[data-cache-page="latest"]').click(); await L.settle(); assert.equal(labels().at(-1), 600);
 });
 
-test('GitHub toggles belong to one objective and do not leak across tabs', async () => {
+test('the GitHub switches are sticky: they keep their state across sends, and belong to the session they were set in', async () => {
   const L = await boot({ two: true });
   L.$('#autoFixCI').checked = true; L.$('#autoFixCI').dispatchEvent(new FakeEvent('change', { bubbles: true }));
   L.$('#autoMergePR').checked = true; L.$('#autoMergePR').dispatchEvent(new FakeEvent('change', { bubbles: true }));
@@ -30,10 +30,14 @@ test('GitHub toggles belong to one objective and do not leak across tabs', async
   await L.type('repair this'); L.press('enter'); await L.settle();
   const sent = L.posts.filter(p => p.path.endsWith('/messages')).at(-1);
   assert.equal(sent.body.autoFix, true); assert.equal(sent.body.autoMerge, true);
-  assert.equal(L.$('#autoFixCI').checked, false); assert.equal(L.$('#autoMergePR').checked, false);
+  assert.equal(L.$('#autoFixCI').checked, true, 'the switches keep their state across sends'); assert.equal(L.$('#autoMergePR').checked, true);
   await L.type('another objective'); L.press('enter'); await L.settle();
   const next = L.posts.filter(p => p.path.endsWith('/messages')).at(-1);
-  assert.equal(next.body.autoFix, undefined); assert.equal(next.body.autoMerge, undefined);
+  assert.equal(next.body.autoFix, true, 'the next message carries them as they are'); assert.equal(next.body.autoMerge, true);
+  L.$('#autoFixCI').checked = false; L.$('#autoFixCI').dispatchEvent(new FakeEvent('change', { bubbles: true }));
+  await L.type('and off again'); L.press('enter'); await L.settle();
+  const off = L.posts.filter(p => p.path.endsWith('/messages')).at(-1);
+  assert.equal(off.body.autoFix, false, 'unchecking turns delivery off for the message'); assert.equal(off.body.autoMerge, true);
 });
 
 
@@ -72,14 +76,14 @@ test('following again returns to the latest cache page even for the same agent',
   assert.equal(L.doc.querySelectorAll('.hbar .nn').at(-1).textContent, '100');
 });
 
-test('standing goals consume automation choices without authorizing later goals', async () => {
+test('a standing goal carries the sticky automation choices without consuming them', async () => {
  const L=await boot();
  for (const id of ['autoFixCI','autoMergePR']) { L.$('#'+id).checked=true; L.$('#'+id).dispatchEvent(new FakeEvent('change',{bubbles:true})); }
  await L.type('/goal repair and deliver'); L.press('enter'); await L.settle();
  const sent=L.posts.filter(p=>p.path.endsWith('/goal')).at(-1);
  assert.equal(sent.body.action,'set'); assert.equal(sent.body.autoFix,true); assert.equal(sent.body.autoMerge,true);
- assert.equal(L.$('#autoFixCI').checked,false); assert.equal(L.$('#autoMergePR').checked,false);
+ assert.equal(L.$('#autoFixCI').checked,true, 'the switches keep their state'); assert.equal(L.$('#autoMergePR').checked,true);
  L.SL.act.setGoal('another objective'); await L.settle();
  const next=L.posts.filter(p=>p.path.endsWith('/goal')).at(-1);
- assert.equal(next.body.autoFix,undefined); assert.equal(next.body.autoMerge,undefined);
+ assert.equal(next.body.autoFix,true, 'the next goal carries them as they are'); assert.equal(next.body.autoMerge,true);
 });

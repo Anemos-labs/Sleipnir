@@ -38,8 +38,8 @@ type chatFlagSet struct {
 // registerChatFlags defines every flag of `sleipnir chat` on fs, with the descriptions the help prints.
 func registerChatFlags(fs *flag.FlagSet) *chatFlagSet {
 	f := &chatFlagSet{}
-	f.autoFix = fs.Bool("auto-fix", false, "repair CI and PR review findings for the next objective")
-	f.autoMerge = fs.Bool("auto-merge", false, "merge the next objective PR when checks and repository requirements pass")
+	f.autoFix = fs.Bool("auto-fix", false, "repair CI and PR review findings (the choice stands until changed)")
+	f.autoMerge = fs.Bool("auto-merge", false, "merge the PR when checks and repository requirements pass (the choice stands until changed)")
 	f.model = fs.String("model", "", "model: provider/model or a bare id for the default provider")
 	f.cwd = fs.String("cwd", "", "working directory")
 	f.mode = fs.String("mode", "", "permissions: default | accept-edits | plan | bypass | yolo")
