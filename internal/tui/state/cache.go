@@ -62,6 +62,7 @@ func (s *State) onAnomaly(e events.Event, t time.Time) {
 		Action       string `json:"action"`
 		Error        string `json:"error"`
 		NotesTokens  int64  `json:"notes_tokens"`
+		ImageTokens  int    `json:"image_tokens"`
 	}
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
@@ -69,7 +70,7 @@ func (s *State) onAnomaly(e events.Event, t time.Time) {
 	s.totals.Anomalies++
 	an := Anomaly{Seq: e.Seq, T: t, Agent: clip(e.Agent, textID), Kind: clip(p.Kind, textID), Layer: clip(p.Diverged, textID), Req: clip(p.Req, textID),
 		Expected: clampTokens(p.ExpectedRead), Actual: clampTokens(p.ActualRead), Missed: clampTokens(p.Missed),
-		Note: clean(firstOf(p.Action, p.Error), textLine)}
+		Note: clean(firstOf(p.Action, p.Error), textLine), ImageTokens: p.ImageTokens}
 	if an.Kind == "" {
 		an.Kind = "unknown"
 	}

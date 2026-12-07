@@ -278,7 +278,13 @@ func (k *chatLook) anomalyLines(a state.Anomaly, who string, width int) []cell.L
 	n := clean(a.Note)
 	if n == "" && a.Layer == "" && a.Kind == "low_hit" {
 		// The guard found no layer that changed, so the prompt was what it had been: whose miss it is.
-		n = "the prompt prefix did not change: the endpoint did not serve it"
+		// When images are present, the estimate is unreliable: the estimator counts them at a fixed
+		// 1500 tokens but the provider bills by actual dimensions, making the scale and expected wrong.
+		if a.ImageTokens > 0 {
+			n = "the prompt contains images; cache availability and estimate accuracy are unverified"
+		} else {
+			n = "the prompt prefix did not change: the endpoint did not serve it"
+		}
 	}
 	if n != "" {
 		out = append(out, paragraph(k.st.dim, "  "+n, width)...)

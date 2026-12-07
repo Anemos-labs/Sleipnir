@@ -317,16 +317,27 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 
 	if anomaly {
+		imgTok := kv.PromptImageTokens(r.Prompt)
 		a.emit(events.TypeCacheAnomaly, map[string]any{
 			"kind": "low_hit", "req": reqID, "expected_read": expected, "actual_read": u.CacheReadTokens,
-			"missed": missed, "diverged": check.Diverged,
+			"missed": missed, "diverged": check.Diverged, "image_tokens": imgTok,
 		})
 		if streak == 0 {
 			why, level := "", "warn"
 			if !check.Drift {
 				// The guard checks internal blocks, not the server's rendered prompt
 				// or cache boundaries. A stable prefix does not identify the cause.
-				why, level = " (internal prefix is stable; cache availability and API rendering are unverified)", "info"
+				// When images are present, the estimate is also unreliable: the
+				// estimator counts them at a fixed 1500 tokens, but the provider
+				// bills by actual dimensions, making the scale and expected wrong.
+				// In that case, say the cache availability is unverified rather
+				// than blaming the endpoint.
+				imgTok := kv.PromptImageTokens(r.Prompt)
+				if imgTok > 0 {
+					why, level = " (prompt contains images; cache availability and estimate accuracy are unverified)", "info"
+				} else {
+					why, level = " (internal prefix is stable; cache availability and API rendering are unverified)", "info"
+				}
 			}
 			a.cfg.Sink.Notice(a.cfg.ID, level, fmt.Sprintf(CacheMissNoticePrefix+" ~%d tokens read from cache, got %d%s", expected, u.CacheReadTokens, why))
 		}

@@ -366,16 +366,19 @@ type Answer struct {
 // did: the endpoint's own miss), MissUSD what the miss cost at list price when the price is known. Quiet says that the terminal's chat
 // would not say it without /verbose (state.BreakNotices: the endpoint's own miss that cost less than a cent, or one past the first
 // three): the page leaves it out of the feed, the cards and the count, and keeps it in the Cache view.
+// ImageTokens is the estimated cost of the prompt's images (0 when none): when present, the estimate is unreliable because the
+// estimator counts images at a fixed 1500 tokens but the provider bills by actual dimensions.
 type Break struct {
 	Base
-	ID       string  `json:"id"`
-	Kind     string  `json:"kind"`
-	Read     int     `json:"read"`
-	Expected int     `json:"expected"`
-	Why      string  `json:"why"`
-	Layer    string  `json:"layer,omitempty"`
-	MissUSD  float64 `json:"missUsd,omitempty"`
-	Quiet    bool    `json:"quiet,omitempty"`
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Read        int     `json:"read"`
+	Expected    int     `json:"expected"`
+	Why         string  `json:"why"`
+	Layer       string  `json:"layer,omitempty"`
+	MissUSD     float64 `json:"missUsd,omitempty"`
+	Quiet       bool    `json:"quiet,omitempty"`
+	ImageTokens int     `json:"imageTokens,omitempty"`
 }
 
 // Compact is a compaction of an agent's thread: the tokens before (From) and after (To), and the signed change in percent.
