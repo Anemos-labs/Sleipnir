@@ -153,7 +153,7 @@ test('a compaction row says what the cache did only when the moment is known, in
   for (const h of [sys('background job j1 exited 1: ' + IMG, 'be-1'), sys('a child was started · <script>window.__pwn=1</script>', 'main'), sys('be-1: the merge had conflicts', COVER)]) {
     assert.ok(!broken(h), h); assert.ok(!/<script/i.test(h), h);
   }
-  assert.match(sys('a panic in be-1\'s output sink was recovered', 'be-1'), /<div class="msg sys" data-ag="be-1"><span class="sg" aria-hidden="true">⚠<\/span><span>a panic in be-1&#39;s output sink was recovered/);
+  assert.match(sys('a panic in be-1\'s output sink was recovered', 'be-1'), /<div class="msg sys" data-ag="be-1"(?: title="[^"]*")?><span class="sg" aria-hidden="true">⚠<\/span><span>a panic in be-1&#39;s output sink was recovered/);
 });
 
 test('a long question: the command, the reason and the change are bounded blocks, each says how long it is and offers its end', () => {

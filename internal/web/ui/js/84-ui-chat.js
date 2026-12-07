@@ -166,6 +166,27 @@
   /** The time of day of an entry or event: its real time when the server sent one (`at`, history), else the session's start plus t. */
   const todAt = (S, e) => e && e.at ? hms(e.at) : tod(S.meta.t0, e ? e.t : 0);
   U.todAt = todAt; ui.todAt = todAt;
+  /** When an entry happened, in words for a hover: “3 minutes ago”. The entry's own time when it carries one (history), else the
+   *  session's clock; the session's start when neither is known. */
+  function agoAt(S, e) {
+    if (!e) return '';
+    const now = Date.now();
+    let when = 0;
+    if (e.at) when = e.at;
+    else if (S && S.meta && S.meta.t0) when = S.meta.t0 + e.t * 1000;
+    else if (S && S.startedAt) when = S.startedAt + e.t * 1000;
+    if (!when) return '';
+    const sec = Math.max(0, Math.round((now - when) / 1000));
+    if (sec < 45) return 'just now';
+    if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + (Math.round(sec / 60) === 1 ? ' minute ago' : ' minutes ago');
+    if (sec < 86400) { const h = Math.round(sec / 3600); return h + (h === 1 ? ' hour ago' : ' hours ago'); }
+    if (sec < 604800) { const d = Math.round(sec / 86400); return d + (d === 1 ? ' day ago' : ' days ago'); }
+    if (sec < 2592000) { const w = Math.round(sec / 604800); return w + (w === 1 ? ' week ago' : ' weeks ago'); }
+    const mo = Math.round(sec / 2592000); return mo + (mo === 1 ? ' month ago' : ' months ago');
+  }
+  /** The hover title of a transcript row: when it happened, in words, and its time of day. */
+  const hoverAt = (S, e) => { const a = agoAt(S, e), t = todAt(S, e); return a ? esc(a) + (t ? ' · ' + esc(t) : '') : (t ? esc(t) : ''); };
+  U.agoAt = agoAt;
   const OPEN = { providers: 'Open Providers', models: 'Open Models' };
   /** An agent's words as the terminal draws them: Markdown (SL.media.md escapes every piece of text it is given), plain text when the
    *  renderer is not loaded. */
@@ -221,32 +242,33 @@
   const copyBar = text => '<div class="sft"><button type="button" class="lnk msgcopy" data-copymsg="' + esc(text) + '" title="Copy the message as it was written (Markdown)" aria-label="Copy the message">Copy</button></div>';
   /** The markup of one transcript entry (an entry of m.chan). Every string of the server is escaped. */
   function rowHtml(e, S, m) {
-    const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"';
+    const T = todAt(S, e), at = ' data-ag="' + esc(e.ag || '') + '"', hov = hoverAt(S, e);
     switch (e.k) {
-      case 'you': return '<div class="msg you" data-ag="you"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + (longLines(e.text) ? ' clamp' : '') + '">' + chip(e.text, S) + '</div>' +
+      case 'you': return '<div class="msg you" data-ag="you" title="' + hov + '"><div class="ub' + (String(e.text).charAt(0) === '/' ? ' code' : '') + (longLines(e.text) ? ' clamp' : '') + '">' + chip(e.text, S) + '</div>' +
         (longLines(e.text) ? '<button type="button" class="lnk ufold" data-ufold aria-expanded="false">Show all ' + longLines(e.text) + ' lines</button>' : '') + '<div class="uft">' + (ui.rewind && ui.rewind.can(S, e) ? ui.rewind.html(e) : '') + '<time>' + T + '</time></div></div>';
-      case 'say': return '<div class="msg say"' + at + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div>' +
+      case 'say': return '<div class="msg say"' + at + (hov ? ' title="' + hov + '"' : '') + '><div class="mt md" ' + (e.stream ? 'data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"' : '') + '>' + (e.stream ? '' : prose(e.text)) + '</div>' +
         (e.stream ? '' : copyBar(e.text)) + '</div>';
       case 'sys': if (e.origin) return '<div class="msg origin"><span aria-hidden="true">' + esc(e.glyph) + '</span><span>' + esc(e.text) + '</span></div>';
         /* the row that counts the notices the rate limit held back (wire.Sys.More) opens to list them */
         if (e.more) return '<div class="msg sys smore"><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><details' + (e.mOpen ? ' open' : '') + '><summary>' + esc(e.text) + '</summary><ul>' + e.more.map(l => '<li><span class="sg" aria-hidden="true">' + esc((l && l.glyph) || '◇') + '</span><span>' + (l && l.ag && String(l.text).indexOf(l.ag) < 0 ? '<b>' + esc(l.ag) + '</b> ' : '') + esc(l && l.text) + '</span></li>').join('') + '</ul></details></div>';
-        return '<div class="msg sys"' + (e.ag ? at : '') + '><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + (e.plan ? ' <span class="dim">' + nm(S.plan.length) + ' steps: see the goal plan</span>' : '') + (own(OPEN, e.open) ? ' <button class="btn sm" type="button" data-open-page="' + esc(e.open) + '">' + esc(OPEN[e.open]) + '</button>' : '') + '</span></div>';
+        return '<div class="msg sys"' + (e.ag ? at : '') + (hov ? ' title="' + hov + '"' : '') + '><span class="sg" aria-hidden="true">' + esc(e.glyph || '◇') + '</span><span>' + esc(e.text) + (e.plan ? ' <span class="dim">' + nm(S.plan.length) + ' steps: see the goal plan</span>' : '') + (own(OPEN, e.open) ? ' <button class="btn sm" type="button" data-open-page="' + esc(e.open) + '">' + esc(OPEN[e.open]) + '</button>' : '') + '</span></div>';
       case 'tool': {
         if (e.images && e.images.length && !e._imgRow) return '<div class="msg toolimg"' + at + '>' + rowHtml(Object.assign({}, e, { _imgRow: true }), S, m) + toolImgs(S, e) + '</div>';
         const dt = detailable(e, S), tida = dt ? ' data-tid="' + esc(e.tid) + '"' : '', db = dt ? '<button class="tdet-b" type="button" data-tooldet title="the whole command and its whole output" aria-label="Show the whole call and its output"><svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5L9 7M6.5 13.5h-4v-4M2.5 13.5L7 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' : '';
-        if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
+        if (e.refused) return '<div class="msg tool refused' + (dt ? ' detailable' : '') + '"' + at + tida + (hov ? ' title="' + hov + '"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span><span class="rsn">refused: ' + esc(e.reason || '') + '</span></span>' + db + '</div>';
         const fl = e.file ? ' data-file="' + esc(e.file) + '"' : '';
         /* a call that has started and not finished: its name and argument with a running mark, no output and no ✓/✕ yet; the end updates this row in place */
-        if (e.running) return '<div class="msg tool running"' + at + tida + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span></span><span class="ts run" title="running" aria-label="running">◌</span></div>';
+        if (e.running) return '<div class="msg tool running"' + at + tida + (hov ? ' title="' + hov + '"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span></span><span class="ts run" title="running" aria-label="running">◌</span></div>';
         /* an edit or a write of a live session: its change opens here, under the row (the row itself opens the whole file) */
         const dfb = e.file && dt && /^(edit|write)$/i.test(String(e.name)) ? '<button class="tdiff-b" type="button" data-tdiff aria-expanded="false" title="show this change here, under the row" aria-label="Show the diff of this change">diff <span aria-hidden="true">▾</span></button>' : '';
-        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (e.file ? ' title="open ' + esc(e.file) + ' in Changes"' : dt ? ' title="the whole command and its output"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + dfb + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
+        const tt = [hov, e.file ? 'open ' + esc(e.file) + ' in Changes' : dt ? 'the whole command and its output' : ''].filter(Boolean).join(' · ');
+        return '<div class="msg tool' + (e.file ? ' openable' : dt ? ' detailable' : '') + '"' + at + fl + tida + (tt ? ' title="' + tt + '"' : '') + '><span class="tg">' + toolIcon(e.name) + '</span><span class="tb"><b>' + esc(e.name) + '</b><span class="ta">' + esc(e.arg || '') + '</span>' + (nm(e.add) ? '<span class="ok num">+' + nm(e.add) + '</span>' + (nm(e.del) ? '<span class="err num">−' + nm(e.del) + '</span>' : '') : '') + (e.out ? '<span class="out">' + esc(e.out) + '</span>' : '') + thumb(e, S) + '</span>' + dfb + db + '<span class="ts ' + (e.ok === false ? 'err">✕' : 'ok">✓') + '</span></div>';
       }
       /* a quiet break (wire.Break.Quiet) is drawn with qbrk: the log shows it only with /verbose on */
-      case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ', layer ' + esc(e.layer) : ''; return '<div class="msg break' + qb + '"' + at + ' title="' + esc(ui.breakTitle ? ui.breakTitle(e) : '') + '"><span aria-hidden="true">⚠</span><b>cache break</b><span>' + esc(e.ag) + ' · ' + esc(e.kind) + lay + ' · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected' + '<span class="qfull"> · extra ≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span></span><em>' + esc(e.why) + '</em></div>'; }
-      case 'compact': { const note = calc.compactNote(e, false); return '<div class="msg compact"' + at + '><span aria-hidden="true">◆</span><b>compacted</b><span class="num">' + fmtK(nm(e.from)) + ' → ' + fmtK(nm(e.to)) + '</span><span>' + (nm(e.pct) > 0 ? '+' : '−') + Math.abs(nm(e.pct)) + '%' + (e.ag && e.ag !== 'main' ? ' · ' + esc(e.ag) : '') + (note ? ' · ' + note : '') + (e.fallback ? ' · folded by the harness: the compactor’s patch could not be used' : '') + '</span></div>'; }
-      case 'stream': if (e.think) return thinkHtml(e, at); return e.code ? '<div class="msg stream code"' + at + (e.file ? ' data-file="' + esc(e.file) + '"' : '') + '><div class="who">' + TOOL_IC.edit + '<span>' + esc(e.file || 'writing') + '</span></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>'
-        : '<div class="msg say"' + at + '><div class="mt md" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></div></div>';
+      case 'break': { const qb = e.quiet ? ' qbrk' : '', lay = e.layer ? ', layer ' + esc(e.layer) : ''; return '<div class="msg break' + qb + '"' + at + ' title="' + esc([ui.breakTitle ? ui.breakTitle(e) : '', hov].filter(Boolean).join(' · ')) + '"><span aria-hidden="true">⚠</span><b>cache break</b><span>' + esc(e.ag) + ' · ' + esc(e.kind) + lay + ' · read ' + nm(e.read) + ' of ' + fmtK(nm(e.expected)) + ' expected' + '<span class="qfull"> · extra ≈ ' + fmtUsd(e.missUsd > 0 ? e.missUsd : nm(e.expected) * 0.9 / 1e6, 4) + (e.missUsd > 0 ? '' : ' (est.)') + '</span></span><em>' + esc(e.why) + '</em></div>'; }
+      case 'compact': { const note = calc.compactNote(e, false); return '<div class="msg compact"' + at + (hov ? ' title="' + hov + '"' : '') + '><span aria-hidden="true">◆</span><b>compacted</b><span class="num">' + fmtK(nm(e.from)) + ' → ' + fmtK(nm(e.to)) + '</span><span>' + (nm(e.pct) > 0 ? '+' : '−') + Math.abs(nm(e.pct)) + '%' + (e.ag && e.ag !== 'main' ? ' · ' + esc(e.ag) : '') + (note ? ' · ' + note : '') + (e.fallback ? ' · folded by the harness: the compactor’s patch could not be used' : '') + '</span></div>'; }
+      case 'stream': if (e.think) return thinkHtml(e, at + (hov ? ' title="' + hov + '"' : '')); return e.code ? '<div class="msg stream code"' + at + (hov ? ' title="' + hov + '"' : '') + (e.file ? ' data-file="' + esc(e.file) + '"' : '') + '><div class="who">' + TOOL_IC.edit + '<span>' + esc(e.file || 'writing') + '</span></div><pre class="st" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></pre></div>'
+        : '<div class="msg say"' + at + (hov ? ' title="' + hov + '"' : '') + '><div class="mt md" data-full="' + esc(e.text) + '" data-t0="' + nm(e.t) + '" data-rate="' + nm(e.rate, 70) + '"></div></div>';
       /* how long the turn ran, the tool calls every agent made while it ran (none is not said), what the session has spent: the terminal's
          line under a turn says the same */
       case 'final': { const c = e.spent || calc.totals(m), d = e.dur == null ? null : Math.round(nm(e.dur)), n = nm(e.steps, nm(m.steps)); return '<div class="msg final">' + (d == null ? '' : U.elapsed(d) + ' · ') + (n > 0 ? n + (n === 1 ? ' tool call · ' : ' tool calls · ') : '') + U.fmtSpend(c, 2) + U.planTag(c) + (SL.settings.cache === 'full' && c.prompt ? ' · cache hit ' + c.pct + '%' : '') + '</div>'; }
@@ -514,7 +536,7 @@
 
 
     /* ---------- composer ---------- */
-    const inp = $('#input'), form = $('#composer'), SLASH = { open: false, items: [], idx: 0, mode: 'cmd' }, slashEl = $('#slash'), RS = { pasted: [], hi: -1, imgs: [] };
+    const inp = $('#input'), form = $('#composer'), SLASH = { open: false, items: [], idx: 0, mode: 'cmd' }, slashEl = $('#slash'), RS = { pasted: [], hi: -1, imgs: [], held: null };
     /* ---------- attached images: pasted, dropped or picked; each is stored by the session and travels in the message as a token ---------- */
     const strip = $('#imgStrip'), MAX_IMG = 20 * 1024 * 1024;
     /** The message as sent: the text, then the token of each attached picture ([[image:REF|name]]); the agent numbers them
@@ -551,6 +573,32 @@
     /** Whether an attached picture is still being stored (a send is refused with a toast until it is). */
     const imagesPending = () => RS.imgs.some(it => !it.token && !it.err);
     const autosize = () => { inp.style.height = 'auto'; inp.style.height = Math.min(220, inp.scrollHeight) + 'px'; };
+    /** Whether the caret is on the first visual line of the composer: the start, or a line that has not wrapped at the box's
+     *  width (to the reader a wrapped line is a new one, so the caret on a lower wrapped line is not on the top one). The wrap
+     *  width is measured from the box where the page can, and estimated from the text where it cannot (no layout). */
+    function onTopVisualLine(el) {
+      const at = el.selectionStart;
+      if (at === 0) return true;
+      const before = el.value.slice(0, at);
+      if (before.indexOf('\n') >= 0) return false; // a break above: the caret is below the first line
+      return !wrappedAt(el, before);
+    }
+    /** Whether a line with no break of its own is long enough to wrap at the composer's width: measured from the box where the
+     *  page has layout, estimated (about 0.55em per character, the composer's font) where it does not. */
+    function wrappedAt(el, line) {
+      const cs = typeof getComputedStyle === 'function' ? getComputedStyle(el) : null;
+      const width = cs && cs.width ? parseFloat(cs.width) : 0;
+      const size = cs && cs.fontSize ? parseFloat(cs.fontSize) : 13;
+      if (width > 0 && size > 0) {
+        const cvs = typeof document !== 'undefined' && document.createElement ? document.createElement('canvas') : null;
+        const ctx = cvs && cvs.getContext ? cvs.getContext('2d') : null;
+        if (ctx) {
+          ctx.font = (cs.fontWeight || '400') + ' ' + size + 'px ' + (cs.fontFamily || 'monospace');
+          return ctx.measureText(line).width > width - 20;
+        }
+      }
+      return line.length * size * 0.55 > 640; // no layout to measure: a generous first-line width
+    }
     /** A queued line: its text and, once the server has it, Send now (a message only: it steers the running turn, or starts a turn
      *  at once when nothing runs), Edit (takes it out and puts it back in the composer) and × (takes it out). An action of the session
      *  (a goal change) has no buttons: it stays. */
@@ -690,8 +738,28 @@
         if (q && !S.readOnly) { e.preventDefault(); editQueued(S, q); return; }
       }
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey) {
-        const S = SL.sessions.active, h = S.hist, atTop = inp.selectionStart === 0 || inp.value.indexOf('\n') < 0, atEnd = inp.value.indexOf('\n') < 0 || inp.selectionStart === inp.value.length;
-        if (e.key === 'ArrowUp' && atTop && h.length) { e.preventDefault(); RS.hi = Math.min(h.length - 1, RS.hi + 1); inp.value = h[h.length - 1 - RS.hi]; autosize(); } else if (e.key === 'ArrowDown' && atEnd && RS.hi >= 0) { e.preventDefault(); RS.hi--; inp.value = RS.hi < 0 ? '' : h[h.length - 1 - RS.hi]; autosize(); }
+        const S = SL.sessions.active, h = S.hist;
+        if (e.key === 'ArrowUp' && h.length) {
+          /* as in the terminal, but from the first visual line: a line that wraps at the box's width counts as its width's
+             worth of lines, because to the reader a wrapped line is a new one. What is being written is kept: Down brings it
+             back, and Up from it recalls the history without losing it. */
+          if (onTopVisualLine(inp)) {
+            e.preventDefault();
+            if (inp.value && RS.hi < 0) { RS.held = inp.value; } // the words being written are kept, not lost
+            RS.hi = Math.min(h.length - 1, RS.hi + 1);
+            inp.value = h[h.length - 1 - RS.hi];
+            inp.setSelectionRange(inp.value.length, inp.value.length);
+            autosize();
+          }
+        } else if (e.key === 'ArrowDown' && RS.hi >= 0) {
+          /* back down through the recalled history, then the words being written when recall ends */
+          e.preventDefault();
+          RS.hi--;
+          inp.value = RS.hi < 0 ? (RS.held != null ? RS.held : '') : h[h.length - 1 - RS.hi];
+          if (RS.hi < 0) { RS.held = null; }
+          inp.setSelectionRange(inp.value.length, inp.value.length);
+          autosize();
+        }
       }
     });
     sc.listen(inp, 'paste', e => {
