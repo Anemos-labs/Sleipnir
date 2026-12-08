@@ -158,6 +158,13 @@ test('compactNote: a compaction says its price only when the planner decided on 
   assert.equal(note({ moment: 'warm' }, false), 'a declared, priced rebase');
   assert.equal(note({ moment: 'warm' }, true), 'the cache was warm: a declared, priced rebase');
   assert.equal(note({ moment: 'warm', mode: 'fork' }, false), 'a declared, priced rebase', 'a known moment is the whole note');
+  // A cold rewrite of a negligible cache (a ~2% hit) is noise: it says how the thread was folded, not that the rewrite was free.
+  for (const long of [false, true]) {
+    assert.equal(note({ moment: 'cold', hit_worth: false, mode: 'fork' }, long), 'fork compaction');
+    assert.equal(note({ moment: 'cold', hit_worth: false, mode: 'mask' }, long), 'mask compaction');
+    assert.equal(note({ moment: 'cold', hit_worth: false }, long), '', 'no mode to say when the hit was negligible');
+  }
+  assert.equal(note({ moment: 'cold', hit_worth: true }, false), 'cache rewritten while cold: free', 'a meaningful hit still claims the free rewrite');
   for (const long of [false, true]) {
     assert.equal(note({ moment: '', mode: 'emergency' }, long), 'emergency compaction');
     assert.equal(note({ mode: 'mask' }, long), 'mask compaction');

@@ -399,12 +399,13 @@ type Agent struct {
 
 	// Cache state (see warm.go).
 	lastStart         time.Time
-	mainReqs          int  // completed main-thread requests
-	promptTokens      int  // the input of the latest answered main request: how full the context is
-	reportsCache      bool // the provider has reported cache reads or writes at least once
-	lastMiss          bool // the previous request read far less than the guard expected
-	lastEstAll        int  // estimated and reported size of the previous main prompt,
-	lastTotalIn       int  // for scaling the guard's estimates to provider tokens
+	mainReqs          int     // completed main-thread requests
+	promptTokens      int     // the input of the latest answered main request: how full the context is
+	reportsCache      bool    // the provider has reported cache reads or writes at least once
+	lastMiss          bool    // the previous request read far less than the guard expected
+	lastReadRatio     float64 // cache reads as a share of the previous request's input; -1 when the provider reported no usage
+	lastEstAll        int     // estimated and reported size of the previous main prompt,
+	lastTotalIn       int     // for scaling the guard's estimates to provider tokens
 	lastReqEpoch      uint64
 	lastReqLen        int    // thread length at the previous main request
 	renderEffort      string // effort of the previous rendered request, including failed attempts

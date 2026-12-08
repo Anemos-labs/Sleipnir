@@ -138,6 +138,10 @@ test('a compaction row says what the cache did only when the moment is known, in
   const S = SL.sessions.get('a'), m = SL.model.newModel(S);
   const row = (moment, mode) => SL.chat.rowHtml({ k: 'compact', ag: 'be-1', from: 9000, to: 1000, pct: -89, moment, mode, t: 1 }, S, m);
   assert.match(row('cold'), /cache rewritten while cold: free/); assert.doesNotMatch(row('cold'), /priced rebase/);
+  const rowWorth = (worth, mode) => SL.chat.rowHtml({ k: 'compact', ag: 'be-1', from: 9000, to: 1000, pct: -89, moment: 'cold', hit_worth: worth, mode, t: 1 }, S, m);
+  assert.doesNotMatch(rowWorth(false, 'fork'), /while cold|free|nothing extra/, 'a 2% hit is not worth a free claim');
+  assert.match(rowWorth(false, 'fork'), / · fork compaction</);
+  assert.match(rowWorth(true, 'fork'), /cache rewritten while cold: free/, 'a meaningful hit still claims it');
   assert.match(row('warm'), /a declared, priced rebase/); assert.doesNotMatch(row('warm'), /while cold|onerror/);
   /* no plan before the commit: nobody chose the moment and the log does not tell the price, so the row claims neither a rebase nor a saving */
   for (const moment of ['', undefined, IMG, 'lukewarm']) {

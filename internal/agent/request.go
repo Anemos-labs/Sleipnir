@@ -300,6 +300,11 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 	anomaly := judged && missed >= floor
 	a.lastMiss = judged && u.CacheReadTokens*10 < expected*7
+	if totalIn > 0 && u.CacheReadTokens > 0 {
+		a.lastReadRatio = float64(u.CacheReadTokens) / float64(totalIn)
+	} else {
+		a.lastReadRatio = -1
+	}
 	streak := a.anomStreak
 	if anomaly {
 		a.anomStreak++

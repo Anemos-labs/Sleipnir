@@ -629,3 +629,45 @@ func TestOtherRestartsDoNotCarryTheGoal(t *testing.T) {
 		t.Errorf("restartCarries = %v", restartCarries)
 	}
 }
+
+// The page's Apply posts several service roles' models in one Roles map; the session restarts once, carrying every change, and a
+// change that names a role that is not a service role, or the main agent's model, is refused.
+func TestModelRolesMapAppliesTogether(t *testing.T) {
+	project := webWorld(t)
+	_, base := newWebModel(t, sayScript("ok"))
+	r := newWebRig(t, sessionDefaults(project), base)
+	tab := r.ready("")
+	wt := r.h.tab(tab.ID)
+	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "first"}, 200, nil)
+	r.waitEv(tab.ID, "final", nil) // a session with a turn can be resumed, and the restart carries its conversation
+	var res struct{ Restarted bool }
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"reranker": "mock/mock-1", "judge": "mock/mock-1"}}, 200, &res)
+	if !res.Restarted {
+		t.Error("a roles map did not restart the session")
+	}
+	if sid := r.waitForSID(tab.ID, 2); sid != tab.SID {
+		t.Errorf("the restart did not carry the conversation: sid %s, want %s", sid, tab.SID)
+	}
+	wt.mu.Lock()
+	got, gen := append([]string(nil), wt.args...), wt.gen
+	wt.mu.Unlock()
+	if gen != 2 {
+		t.Errorf("one request made %d generations", gen)
+	}
+	for _, want := range []string{"reranker=mock/mock-1", "judge=mock/mock-1"} {
+		if i := slices.Index(got, want); i < 1 || got[i-1] != "--role-model" {
+			t.Errorf("the restart's arguments %q lack --role-model %s", got, want)
+		}
+	}
+
+	// A role that is not a service role, the main agent's model among the roles, or an empty model changes nothing.
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"tester": "mock/mock-1"}}); code != 422 {
+		t.Errorf("a role that is not a service role = %d", code)
+	}
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"default": "mock/mock-1"}}); code != 422 {
+		t.Errorf("the main agent's model among the roles = %d", code)
+	}
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"reranker": " "}}); code != 422 {
+		t.Errorf("an empty model = %d", code)
+	}
+}

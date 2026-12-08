@@ -391,10 +391,12 @@ case 'tool': {
     },
     /** What a compaction (a row of the conversation, an entry of m.compactions) says about its moment, in the terminal's words: the
      *  cache rewritten while cold costs nothing extra (short: the conversation's row; long: the Cache page's note), at a warm moment it is a
-     *  declared, priced rebase. A compaction that no plan preceded has no moment and so no price: it says how it was made ("emergency
-     *  compaction", as the terminal's feed does), or nothing when the server did not say. Only the words of this table are ever returned. */
+     *  declared, priced rebase. A cold moment whose previous cache hit was too small to matter (hit_worth false) says how the thread was
+     *  folded instead: claiming a free rewrite of a 2% cache is noise. A compaction that no plan preceded has no moment and so no price:
+     *  it says how it was made ("emergency compaction", as the terminal's feed does), or nothing when the server did not say. Only the
+     *  words of this table are ever returned. */
     compactNote(c, long) {
-      if (c && c.moment === 'cold') return long ? 'the cache was cold, so the rewrite cost nothing extra' : 'cache rewritten while cold: free';
+      if (c && c.moment === 'cold' && c.hit_worth !== false) return long ? 'the cache was cold, so the rewrite cost nothing extra' : 'cache rewritten while cold: free';
       if (c && c.moment === 'warm') return long ? 'the cache was warm: a declared, priced rebase' : 'a declared, priced rebase';
       return c && (c.mode === 'fork' || c.mode === 'mask' || c.mode === 'emergency') ? c.mode + ' compaction' : '';
     },

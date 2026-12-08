@@ -199,7 +199,9 @@ func (k *chatLook) foldRecord(c state.Compaction, who string, width int) []cell.
 	}
 	switch c.Moment {
 	case "cold":
-		bits = append(bits, "cache rewritten while cold: free")
+		if c.HitWorth == nil || *c.HitWorth {
+			bits = append(bits, "cache rewritten while cold: free")
+		}
 	case "warm":
 		bits = append(bits, "a declared, priced rebase")
 	}

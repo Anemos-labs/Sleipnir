@@ -388,6 +388,10 @@ type Compaction struct {
 	// Moment says whether the cache was cold when the planner decided ("cold": the rewrite that follows costs nothing extra, the
 	// entry had expired anyway; "warm": it is a declared, priced rebase), or "unknown" (an emergency compaction has no plan).
 	Moment string `json:"moment"`
+	// HitWorth is nil when a cold rewrite is worth a note (the default, including records made before this field existed), and points
+	// to false when the previous request's cache hit was below 5% of its input and the "free" claim is noise. The planner's
+	// warm/cold pricing is unchanged.
+	HitWorth *bool `json:"hit_worth,omitempty"`
 	// At is the hit-ratio index the commit precedes (see Mark).
 	At int `json:"at"`
 }

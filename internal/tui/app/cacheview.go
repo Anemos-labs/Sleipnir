@@ -407,7 +407,9 @@ func compactPanel(s Scene, a *state.Agent, w int) []cell.Line {
 	m.add(st.dim, c.Mode)
 	switch c.Moment {
 	case "cold":
-		m.add(st.dim, " · ").add(st.good, "the cache was cold").add(st.dim, ", so the rewrite cost nothing extra")
+		if c.HitWorth == nil || *c.HitWorth {
+			m.add(st.dim, " · ").add(st.good, "the cache was cold").add(st.dim, ", so the rewrite cost nothing extra")
+		}
 	case "warm":
 		m.add(st.dim, " · ").add(st.warn, "the cache was warm").add(st.dim, ": a declared, priced rebase")
 	}

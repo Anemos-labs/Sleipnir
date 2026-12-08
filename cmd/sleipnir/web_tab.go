@@ -1689,6 +1689,10 @@ func (t *webTab) SetModel(ctx context.Context, req wire.ModelRequest) error {
 
 // setModel is SetModel, reporting whether the session starts again.
 func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, error) {
+	// Roles (the page's Apply) carries several service roles' models in one restart; Ref/Role names one change or the main model.
+	if len(req.Roles) > 0 {
+		return t.setRoles(ctx, req)
+	}
 	ref := strings.TrimSpace(req.Ref)
 	if ref == "" || len(ref) > 300 {
 		return false, werr(http.StatusUnprocessableEntity, "model", "name a model: provider/model")
@@ -1744,6 +1748,35 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 		return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
 	}
 	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", RoleModels: map[string]string{role: ref}})
+}
+
+// setRoles applies the Roles map of a ModelRequest: several service roles' models in one restart. It refuses a role that is not a
+// service role or a model the session cannot use, so the page's Apply never reports success for a change that did not happen.
+func (t *webTab) setRoles(ctx context.Context, req wire.ModelRequest) (bool, error) {
+	s := t.session()
+	roles := make(map[string]string, len(req.Roles))
+	for role, ref := range req.Roles {
+		role, ref = strings.TrimSpace(role), strings.TrimSpace(ref)
+		if role == "" || role == "default" {
+			return false, werr(http.StatusUnprocessableEntity, "model", "the main agent's model is chosen on the catalogue, not with the roles")
+		}
+		if !session.ServiceRole(role) {
+			return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
+		}
+		if ref == "" || len(ref) > 300 {
+			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+role+": provider/model")
+		}
+		if s != nil {
+			if _, err := s.CheckModel(ref); err != nil {
+				return false, werr(http.StatusUnprocessableEntity, "model", role+": "+clip(err.Error(), 300))
+			}
+		}
+		roles[role] = ref
+	}
+	if s == nil {
+		return t.restartFailed(ctx, roles)
+	}
+	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", RoleModels: roles})
 }
 
 // goOnPrompt is what the agent is told when its turn was stopped to move it to another model.

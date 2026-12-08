@@ -2532,6 +2532,7 @@
    "budget (--budget-usd)",
    "trust, tools and memory",
    "lesson memory (--role-model embedder=…)",
+   "reranker (--role-model reranker=…)",
    "sandbox (--sandbox)",
    "compaction at (--compact-at)"
   ],
@@ -2605,6 +2606,7 @@
    "nsMore",
    "nsName",
    "nsProjects",
+   "nsReranker",
    "nsRule",
    "nsRuleErr",
    "nsRuleEx",

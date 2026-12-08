@@ -119,6 +119,7 @@ func (s *State) onCompactPlan(e events.Event, t time.Time) {
 	var p struct {
 		Decision string `json:"decision"`
 		Warm     *bool  `json:"warm"`
+		HitWorth *bool  `json:"hit_worth"`
 	}
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
@@ -129,7 +130,10 @@ func (s *State) onCompactPlan(e events.Event, t time.Time) {
 	}
 	a.plan = planInfo{}
 	if p.Warm != nil {
-		a.plan = planInfo{known: true, warm: *p.Warm}
+		a.plan = planInfo{known: true, warm: *p.Warm, hitWorth: true}
+		if p.HitWorth != nil {
+			a.plan.hitWorth = *p.HitWorth
+		}
 	}
 	if p.Decision == "start" {
 		a.Compacting = true
@@ -229,6 +233,10 @@ func (s *State) onCompactCommit(e events.Event, t time.Time) {
 				c.Moment = "warm"
 				if !a.plan.warm {
 					c.Moment = "cold"
+				}
+				if !a.plan.hitWorth {
+					f := false
+					c.HitWorth = &f
 				}
 			}
 			a.plan = planInfo{}

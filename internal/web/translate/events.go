@@ -47,11 +47,14 @@ type UseX struct {
 // chose and whose price the log does not tell. Mode is how the thread was folded, in the State's words: "fork" (the compactor model's
 // patch), "mask" (bulky results folded without a model) or "emergency" (the harness's own safety net); absent when the State does not
 // know the commit. Fallback says the compactor's patch could not be used and the harness folded the thread with its own.
+// HitWorth is false when the previous request's cache hit was too small for the free rewrite to be worth a note; it is absent
+// (and so true, as before) for events recorded without it.
 type CompactX struct {
 	wire.Compact
 	Moment   string `json:"moment,omitempty"`
 	Mode     string `json:"mode,omitempty"`
 	Fallback bool   `json:"fallback,omitempty"`
+	HitWorth *bool  `json:"hit_worth,omitempty"`
 }
 
 // ReqX is a req event with Mark: "epoch" when the agent took a new shared prefix before the request (layer.commit shared-sync, the
