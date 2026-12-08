@@ -149,7 +149,10 @@ func TestWebHostSendNowStartsATurnWhenIdle(t *testing.T) {
 	// a line queued behind a running turn is steered when sent now (the running case still works)
 	m.hold("wait for me")
 	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "wait for me"}, 200, nil)
-	r.waitEv(tab.ID, "turn", map[string]any{"s": "start"})
+	// the SECOND turn's start, not the idle case's: the frame log is scanned from the beginning, and the idle turn's start frame
+	// is already in it — matching that one returns before this turn runs, and the send-now below then lands in the window
+	// between turns, where nothing runs and the queue is not empty yet (neither steered nor started).
+	r.waitEvN(2, tab.ID, "turn", map[string]any{"s": "start"})
 	var sent wire.SendResult
 	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "second"}, 200, &sent)
 	if !sent.Queued {
