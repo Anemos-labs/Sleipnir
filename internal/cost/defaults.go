@@ -20,7 +20,8 @@ func anthropicCache(minPrefix int) CacheModel {
 // 1024-token floor and 128-token increments (what a cache write costs is the
 // price's: OpenAI's own API charges a premium, see openai; gateways do not).
 // Retention is short in memory; the planner treats it as ~5 minutes unless the
-// request asks for extended retention.
+// request asks for extended retention. Reads refresh the lifetime at no charge, so 5 minutes is the default lifetime since the
+// last write or read, not a hard expiry since the first request: many providers keep an entry longer than its nominal lifetime.
 func openaiCache() CacheModel {
 	return CacheModel{
 		Auto:             true,

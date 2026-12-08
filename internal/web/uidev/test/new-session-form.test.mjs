@@ -243,3 +243,47 @@ test('closing a dialog that is gone leaves the one opened since alone', async ()
   assert.equal(L.SL.ui.hasModal(), true, 'the second dialog is still open');
   assert.ok(L.$('#second'));
 });
+
+test('the reranker is offered in the New session dialog: the models of the reranking providers, sent as roleModels.reranker and in the command line, with an explanation when none is available', async () => {
+  const modelsRoute = rerankers => (m, p) => {
+    if (p === '/api/hello') return { boot: 'b1', streamAfter: 7, server: { addr: '127.0.0.1:7777' }, tabs: [], active: '', ui: {}, defaults: Object.assign({}, DEFAULTS) };
+    if (p === '/api/models') return { models: [{ ref: 'm', ctx: 1, in: 1, out: 2, cached: 0.1 }], favs: [], roles: [], roleOrder: [], roleModels: {}, embedders: [], rerankers: rerankers };
+  };
+  // with a reranking model: it is offered, choosing it fills the role and the command line, and Start sends it
+  const L = await boot({ route: modelsRoute(['acme/rerank-v2']) });
+  L.SL.ui.dialogs.newSession({ cwd: '/p/a' }); await L.settle(); L.advance(200); await L.settle();
+  const sel = L.$('#nsReranker');
+  assert.ok(sel, 'the reranker select is in the dialog');
+  assert.match(sel.innerHTML, /value="acme\/rerank-v2"/, 'the reranking model is offered: ' + sel.innerHTML);
+  assert.match(sel.innerHTML, /<option value(="")? selected>none<\/option>/, "none (left on the session's model) is offered");
+  sel.value = 'acme/rerank-v2'; sel.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  assert.match(cli(L), /--role-model reranker=acme\/rerank-v2( |$)/, 'the choice is in the command line');
+  await start(L);
+  assert.equal(spec(L).roleModels.reranker, 'acme/rerank-v2');
+  // without one: the blank option stays and the dialog says none is available
+  const N = await boot({ route: modelsRoute([]) });
+  N.SL.ui.dialogs.newSession({ cwd: '/p/a' }); await N.settle(); N.advance(200); await N.settle();
+  const nsel = N.$('#nsReranker');
+  assert.ok(nsel, 'the reranker select is in the dialog even with nothing to offer');
+  assert.match(nsel.parentElement.textContent, /No reranking model is available/, 'the dialog explains the blank');
+  await start(N);
+  assert.equal('reranker' in (spec(N).roleModels || {}), false, 'nothing is sent while none is chosen');
+});
+
+test('the "no reranking model" notice follows the catalogue: a dialog opened before the models arrive shows the notice, and the options and the notice update when the catalogue does', async () => {
+  let rerankers = [];
+  const L = await boot({ route: (m, p) => {
+    if (p === '/api/hello') return { boot: 'b1', streamAfter: 7, server: { addr: '127.0.0.1:7777' }, tabs: [], active: '', ui: {}, defaults: Object.assign({}, DEFAULTS) };
+    if (p === '/api/models') return { models: [{ ref: 'm', ctx: 1, in: 1, out: 2, cached: 0.1 }], favs: [], roles: [], roleOrder: [], roleModels: {}, embedders: [], rerankers: rerankers };
+  } });
+  L.SL.ui.dialogs.newSession({ cwd: '/p/a' }); await L.settle(); L.advance(200); await L.settle();
+  assert.match(L.$('#nsRerankerWhy').textContent, /No reranking model is available/, 'the notice shows while the catalogue holds none');
+  rerankers = ['acme/rerank-v2'];
+  await L.SL.data.load('models', { force: true }); await L.settle();
+  assert.equal(L.$('#nsRerankerWhy').textContent, '', 'the notice clears when the catalogue brings a reranking model');
+  assert.match(L.$('#nsReranker').innerHTML, /value="acme\/rerank-v2"/, 'the reranking model is offered after the refresh');
+  // an empty catalogue keeps the notice: it is shown whenever the list is empty, not only at open
+  rerankers = [];
+  await L.SL.data.load('models', { force: true }); await L.settle();
+  assert.match(L.$('#nsRerankerWhy').textContent, /No reranking model is available/, 'the notice is back when the catalogue empties');
+});

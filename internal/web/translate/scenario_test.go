@@ -92,6 +92,7 @@ func fullScenario(tb testing.TB) *harness {
 	})
 	step(5*time.Millisecond, "catalogue", "tool.result", map[string]any{"id": "w1", "name": "write", "error": false})
 	step(10*time.Millisecond, "catalogue", "cache.anomaly", map[string]any{"kind": "low_hit", "expected_read": 4500, "actual_read": 0, "req": "r2"})
+	step(10*time.Millisecond, "catalogue", "compact.plan", map[string]any{"decision": "start", "mode": "fork", "reason": "prompt near context window", "warm": false, "hit_worth": false})
 	step(10*time.Millisecond, "catalogue", "compact.commit", map[string]any{"snap_tokens": 1400, "spine_added": 125, "retained_tokens": 500})
 	step(10*time.Millisecond, "", "checkpoint", map[string]any{"id": "cp_0007", "label": "turn 1: build the shop", "files": []string{}, "agents": []string{}, "time": h.now().Format(time.RFC3339Nano)})
 	step(2*time.Second, "", "checkpoint", map[string]any{"id": "cp_0007", "label": "turn 1: build the shop", "files": []string{"api/catalog/items.go"}, "agents": []string{"catalogue"}, "time": h.now().Format(time.RFC3339Nano), "added": 3, "removed": 1})

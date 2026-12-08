@@ -72,6 +72,7 @@ func (a *Agent) boundary(ctx context.Context) {
 	}
 	a.mu.Lock()
 	st := a.plannerStateLocked()
+	hit := a.hitShareLocked()
 	rp := a.comp.ready
 	running := a.comp.running
 	cooling := !a.comp.failedAt.IsZero() && a.cfg.Now().Sub(a.comp.failedAt) < compactionCooldown
@@ -136,6 +137,7 @@ func (a *Agent) boundary(ctx context.Context) {
 		a.emit(events.TypeCompactPlan, map[string]any{
 			"decision": "start", "mode": modeName(d.Mode), "reason": d.Reason, "warm": st.Warm,
 			"thread_tokens": st.ThreadTokens, "maskable_tokens": st.MaskableTokens, "net_ite": d.NetITE,
+			"hit_worth": coldWorthReporting(hit),
 		})
 		if d.Mode == kv.ModeMask {
 			a.mu.Lock()
@@ -168,12 +170,14 @@ func (a *Agent) considerCompaction(ctx context.Context, rp *readyPatch, st kv.St
 	a.mu.Lock()
 	o := a.outcomeLocked(rp)
 	held := a.reqN - rp.atReq
+	hit := a.hitShareLocked()
 	a.mu.Unlock()
 	d := a.cfg.Planner.ShouldCommit(st, o)
 	a.emit(events.TypeCompactPlan, map[string]any{
 		"decision": "commit?", "yes": d.Yes, "net_ite": d.NetITE, "reason": d.Reason, "warm": st.Warm,
 		"thread_tokens": st.ThreadTokens, "snap_tokens": o.SnapTokens, "tail_tokens": o.TailTokens,
 		"age_ms": a.cfg.Now().Sub(rp.at).Milliseconds(), "held_requests": held,
+		"hit_worth": coldWorthReporting(hit),
 	})
 	if d.Yes {
 		if err := a.commit(ctx, rp, d.Reason); err != nil {
@@ -218,6 +222,22 @@ func (a *Agent) stackPrefixTokens(s kv.Stack) int {
 		prefix += l.Tokens(a.est)
 	}
 	return prefix
+}
+
+// hitShareLocked returns the previous request's cache-read share for the compaction plan, or -1 when unreported. Callers hold a.mu.
+func (a *Agent) hitShareLocked() float64 {
+	if !a.reportsCache {
+		return -1
+	}
+	return a.lastReadRatio
+}
+
+// coldWorthReporting says whether a cold-moment rewrite is worth a note. The note claims the rewrite was free, meaningful only
+// when there was a cached prefix to lose: below 5% of the previous request's input the prefix was too small to mention. A provider
+// that reports no cache usage leaves the ratio unknown (-1) and the note is kept. A warm moment is never suppressed: a priced
+// rebase is a real cost whatever the previous hit ratio was.
+func coldWorthReporting(ratio float64) bool {
+	return ratio < 0 || ratio >= 0.05
 }
 
 // plannerStateLocked measures the agent for the planner, in tokens as sent.

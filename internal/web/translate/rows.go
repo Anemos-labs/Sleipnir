@@ -196,19 +196,26 @@ func (t *Translator) compact(e events.Event, ts float64, at int64) {
 	if from > 0 {
 		pct = int(roundHalfAway(float64(to-from) / float64(from) * 100))
 	}
-	moment, mode, fallback := t.compactFacts(e)
-	t.put(&CompactX{Compact: wire.Compact{ID: uiID(e.Agent), From: from, To: to, Pct: pct}, Moment: moment, Mode: mode, Fallback: fallback}, ts, at, nil)
+	moment, mode, fallback, hitWorth := t.compactFacts(e)
+	x := &CompactX{Compact: wire.Compact{ID: uiID(e.Agent), From: from, To: to, Pct: pct}, Moment: moment, Mode: mode, Fallback: fallback}
+	if moment == "cold" && !hitWorth {
+		f := false
+		x.HitWorth = &f
+	}
+	t.put(x, ts, at, nil)
 }
 
 // compactFacts are what the State knows of the compaction the log event commits, as it worked them out for the terminal: whether the
 // cache was warm or cold when the planner decided on it ("warm", "cold"; "" for a compaction that had no plan, whose moment nobody
-// chose), how the thread was folded ("fork", "mask", "emergency"; "" when the State has no such commit), and whether the harness's
-// own patch replaced the compactor's.
-func (t *Translator) compactFacts(e events.Event) (moment, mode string, fallback bool) {
+// chose), how the thread was folded ("fork", "mask", "emergency"; "" when the State has no such commit), whether the harness's
+// own patch replaced the compactor's, and whether the previous request's cache hit was big enough to make a free rewrite worth a
+// note (false when it was below 5%; true when the plan predates that evidence).
+func (t *Translator) compactFacts(e events.Event) (moment, mode string, fallback, hitWorth bool) {
 	c, ok := t.st.LastCompaction(e.Agent)
 	if !ok || (e.Seq != 0 && c.Seq != e.Seq) {
-		return "", "", false
+		return "", "", false, true
 	}
+	hitWorth = c.HitWorth == nil || *c.HitWorth
 	fallback = c.Fallback && c.Mode == "fork" // the safety net and a mask fold without a compactor: no patch of its failed
 	switch c.Moment {
 	case "warm", "cold":
@@ -218,7 +225,7 @@ func (t *Translator) compactFacts(e events.Event) (moment, mode string, fallback
 	case "fork", "mask", "emergency":
 		mode = c.Mode
 	}
-	return moment, mode, fallback
+	return moment, mode, fallback, hitWorth
 }
 
 // roundHalfAway rounds to the nearest integer, halves away from zero.

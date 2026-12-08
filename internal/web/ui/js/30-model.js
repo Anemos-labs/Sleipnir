@@ -267,8 +267,11 @@ case 'tool': {
            and a compaction nobody planned (an emergency one, one a person asked for) has no moment: the page then states no price */
         const moment = ev.moment === 'cold' || ev.moment === 'warm' ? ev.moment : '', mode = ev.mode === 'fork' || ev.mode === 'mask' || ev.mode === 'emergency' ? ev.mode : '';
         const fallback = ev.fallback === true; /* the compactor's patch could not be used: the harness folded the thread itself */
-        if (A) A.pendingCompact = true; m.ncompactions++; m.compactions.push({ t: ev.t, id: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback }); capList(m.compactions, COMPACT_CAP);
-        push(m, chOf(ev.id), { k: 'compact', ag: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback, t: ev.t }, ev);
+        /* hit_worth rides along when the server says it (a cold rewrite too small to matter: compactNote stays quiet about it); when the field
+           is absent it is left out of both outputs, so an older event keeps its behaviour */
+        const worth = typeof ev.hit_worth === 'boolean' ? { hit_worth: ev.hit_worth } : {};
+        if (A) A.pendingCompact = true; m.ncompactions++; m.compactions.push(Object.assign({ t: ev.t, id: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback }, worth)); capList(m.compactions, COMPACT_CAP);
+        push(m, chOf(ev.id), Object.assign({ k: 'compact', ag: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback, t: ev.t }, worth), ev);
         break;
       }
       case 'stream': {   /* a child's prose (its card's transcript), a file being written by any agent (code), or any agent's reasoning (think) */
@@ -391,10 +394,12 @@ case 'tool': {
     },
     /** What a compaction (a row of the conversation, an entry of m.compactions) says about its moment, in the terminal's words: the
      *  cache rewritten while cold costs nothing extra (short: the conversation's row; long: the Cache page's note), at a warm moment it is a
-     *  declared, priced rebase. A compaction that no plan preceded has no moment and so no price: it says how it was made ("emergency
-     *  compaction", as the terminal's feed does), or nothing when the server did not say. Only the words of this table are ever returned. */
+     *  declared, priced rebase. A cold moment whose previous cache hit was too small to matter (hit_worth false) says how the thread was
+     *  folded instead: claiming a free rewrite of a 2% cache is noise. A compaction that no plan preceded has no moment and so no price:
+     *  it says how it was made ("emergency compaction", as the terminal's feed does), or nothing when the server did not say. Only the
+     *  words of this table are ever returned. */
     compactNote(c, long) {
-      if (c && c.moment === 'cold') return long ? 'the cache was cold, so the rewrite cost nothing extra' : 'cache rewritten while cold: free';
+      if (c && c.moment === 'cold' && c.hit_worth !== false) return long ? 'the cache was cold, so the rewrite cost nothing extra' : 'cache rewritten while cold: free';
       if (c && c.moment === 'warm') return long ? 'the cache was warm: a declared, priced rebase' : 'a declared, priced rebase';
       return c && (c.mode === 'fork' || c.mode === 'mask' || c.mode === 'emergency') ? c.mode + ' compaction' : '';
     },

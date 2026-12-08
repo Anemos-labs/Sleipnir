@@ -1449,3 +1449,40 @@ func TestCacheEcon_MailBehindATurnScopedBoardViewRidesTheNextTurn(t *testing.T) 
 		}
 	}
 }
+
+// A write-only response (cache writes reported, zero cache reads) is a known 0% hit share, not an unknown one: the plan's
+// hit_worth must suppress the cold note. Before the share was recorded for write-only responses, the ratio stayed unknown
+// (-1) and the note survived a response that proved nothing was cached.
+func TestCacheEcon_WriteOnlyUsageIsAKnownZeroShare(t *testing.T) {
+	prov := &cxProv{prof: cxAnthropicProfile()}
+	inner := cxWorkModel(8, nil)
+	prov.handle = func(p *cxProv, req *provider.Request) (*provider.Response, error) {
+		r, err := inner(p, req)
+		if r != nil {
+			r.Usage.CacheReadTokens = 0
+			r.Usage.CacheWrite5mTokens = 5000 // the provider reports writes only
+		}
+		return r, err
+	}
+	pl := tokenPlanner()
+	pl.SoftThreadTokens, pl.HardThreadTokens, pl.MinThreadTokens = 500, 900, 300
+	a, log := cxAgent(t, cxOpts{prov: prov, planner: pl, toolOut: func(json.RawMessage) *tools.Result {
+		return &tools.Result{Text: strings.Repeat("0123456789abcdef", 300)} // ~1.2k tokens per step: the thread crosses the soft limit
+	}})
+	if _, err := a.Run(context.Background(), "do the work"); err != nil {
+		t.Fatal(err)
+	}
+	plans := log.OfType(events.TypeCompactPlan)
+	if len(plans) == 0 {
+		t.Fatal("setup: no compaction plan was emitted")
+	}
+	for _, e := range plans {
+		var d struct {
+			HitWorth bool `json:"hit_worth"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		if d.HitWorth {
+			t.Fatal("a write-only response reports a known 0% hit share: the plan must not keep the cold note (hit_worth)")
+		}
+	}
+}

@@ -149,6 +149,15 @@ test('compact: the moment the planner decided at (warm or cold) and the mode are
   assert.deepEqual(plain(m.chan['be-1'].filter(e => e.k === 'compact').map(e => e.mode)), modes);
   SL.model.reduce(m, { t: 6, k: 'compact', id: 'main', from: 5000, to: 600, pct: -88 });
   assert.equal(m.chan.main.filter(e => e.k === 'compact').length, 1, 'the main agent\'s is a row of the conversation');
+  // hit_worth must ride through the reducer into both outputs: the render helpers receive what reduce kept, so a dropped field would
+  // show the free-rewrite note the server said was not worth it. An event without the field keeps the field absent (older events).
+  SL.model.reduce(m, { t: 7, k: 'compact', id: 'be-1', from: 9000, to: 1000, pct: -89, moment: 'cold', mode: 'fork', hit_worth: false });
+  const last = m.compactions[m.compactions.length - 1];
+  assert.equal(last.hit_worth, false, 'the Cache page\'s entry keeps the worth');
+  const row = m.chan['be-1'].filter(e => e.k === 'compact').slice(-1)[0];
+  assert.equal(row.hit_worth, false, 'the conversation row keeps the worth');
+  assert.equal(SL.calc.compactNote(last, false), 'fork compaction', 'the note the row earns says how it folded, not that it was free');
+  assert.equal('hit_worth' in m.compactions[0], false, 'an event without the field leaves the field absent');
 });
 
 test('compactNote: a compaction says its price only when the planner decided on its moment; one nobody planned says how it was made, or nothing', () => {
@@ -158,6 +167,13 @@ test('compactNote: a compaction says its price only when the planner decided on 
   assert.equal(note({ moment: 'warm' }, false), 'a declared, priced rebase');
   assert.equal(note({ moment: 'warm' }, true), 'the cache was warm: a declared, priced rebase');
   assert.equal(note({ moment: 'warm', mode: 'fork' }, false), 'a declared, priced rebase', 'a known moment is the whole note');
+  // A cold rewrite of a negligible cache (a ~2% hit) is noise: it says how the thread was folded, not that the rewrite was free.
+  for (const long of [false, true]) {
+    assert.equal(note({ moment: 'cold', hit_worth: false, mode: 'fork' }, long), 'fork compaction');
+    assert.equal(note({ moment: 'cold', hit_worth: false, mode: 'mask' }, long), 'mask compaction');
+    assert.equal(note({ moment: 'cold', hit_worth: false }, long), '', 'no mode to say when the hit was negligible');
+  }
+  assert.equal(note({ moment: 'cold', hit_worth: true }, false), 'cache rewritten while cold: free', 'a meaningful hit still claims the free rewrite');
   for (const long of [false, true]) {
     assert.equal(note({ moment: '', mode: 'emergency' }, long), 'emergency compaction');
     assert.equal(note({ mode: 'mask' }, long), 'mask compaction');

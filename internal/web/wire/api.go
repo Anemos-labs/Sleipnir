@@ -608,10 +608,12 @@ type ModeRequest struct {
 }
 
 // ModelRequest sets the model of the session's main agent (Role empty or "default") or of a service role (compactor, judge,
-// fallback, embedder, reranker or vision). The models child agents may use are the delegation policy's (AgentPolicy).
+// fallback, embedder, reranker or vision). Roles applies several service roles' models in one restart (role → model), so the page's
+// Apply sends every pending change at once. The models child agents may use are the delegation policy's (AgentPolicy).
 type ModelRequest struct {
-	Ref  string `json:"ref,omitempty"`
-	Role string `json:"role,omitempty"`
+	Ref   string            `json:"ref,omitempty"`
+	Role  string            `json:"role,omitempty"`
+	Roles map[string]string `json:"roles,omitempty"` // service roles' models to set together; wins over Role/Ref when not empty
 	// Now, for the main agent's model while a turn runs: the turn stops, the conversation moves, and the agent goes on with what it
 	// was doing on the new model (the way out when the model's provider does not answer). Without it the change waits for the turn.
 	Now bool `json:"now,omitempty"`

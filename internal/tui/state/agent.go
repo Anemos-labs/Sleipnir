@@ -39,8 +39,9 @@ type openReq struct {
 
 // planInfo is what the last compact.plan of an agent said about the moment.
 type planInfo struct {
-	known bool
-	warm  bool
+	known    bool
+	warm     bool
+	hitWorth bool // whether the previous request's cache hit was big enough that a cold rewrite is worth reporting; true when unknown
 }
 
 // touchInfo is the last time a prompt of the agent's was read from or written to the provider's cache.
