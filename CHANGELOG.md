@@ -21,6 +21,15 @@ they do not indicate whether a change has been released.
 - A stale mail notice (one whose `still` says it no longer holds) is not counted as waiting mail, so the wake of a finished child
   and the inbox turn do not run a turn over a note that would be dropped unread — a child's report read through `agent wait` no
   longer leaves a phantom turn behind. No prompt bytes change.
+- The default tool set is small again and the rest load on demand: every agent sends the file tools (read, write, edit,
+  apply_patch, glob, grep, ls), the shell (bash, bash_output, bash_kill), the coordination the prompt assumes (agent, recall,
+  plan, memory, skill) and a new `tools` catalog tool. The specialised tools are held aside in groups — `web` (web_fetch,
+  web_search, browser), `deep` (research, scan, pentest) and `harness` (sleipnir) — and an agent loads a group with the tools
+  tool ({"action": "load", "group": "<name>"}), whose tools then join the list for the rest of the run. A scan, a research run
+  or a pentest loads the groups it needs when it starts. `tools.groups.load` and `tools.groups.off` in the configuration pin
+  what a session loads or never offers. Prompt cache: a one-time change of the tools layer (about 4.5 KB smaller per request,
+  the held schemas out of the prefix); loading a group re-prices the tools layer for every agent of the session once (a
+  declared layer.commit event), and the tools layer is stable bytes again afterwards (docs/CACHE-DESIGN.md).
 - A session started from the page keeps its name in its directory's `web.json` sidecar from the start, so every list that reads the
   recording — the page's sidebar and Sessions view, the resume dialog, `sleipnir sessions` — shows the name the live tab shows (the
   folder it works in, or the one given when it was made) instead of the session's id. A name given by renaming is never replaced.

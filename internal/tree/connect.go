@@ -141,6 +141,11 @@ func (t *Tree) connectNative(ctx context.Context, n *Node, brief string) error {
 	t.mu.Lock()
 	n.ag, n.native = ag, na
 	t.mu.Unlock()
+	// the child is attached and reachable through AgentOf: tell the session, so a tool list a load published while this child was
+	// being built (and therefore read the old one) reaches it instead of skipping a child that was not attached yet.
+	if t.d.Attached != nil {
+		t.d.Attached(n.ID, ag)
+	}
 	n.closeIO = closeAll
 	go func() { _ = conn.Serve(t.ctx) }()
 	go func() { _ = n.client.Serve(t.ctx) }()

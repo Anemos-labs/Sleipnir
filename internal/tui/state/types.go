@@ -212,8 +212,8 @@ func (o Outage) Reason() string {
 }
 
 // Stuck is what agent.stuck said: the repetition guard told the agent it was repeating one failing call (phase "nudge", at the
-// fourth failure) or ended its run (phase "stop", at the eighth). The other phases of agent.stuck (plan, verify, leak) send an answer
-// back; no call failed, so they are a line of the feed (sentBack) and leave this alone.
+// fourth failure) or ended its run (phase "stop", at the eighth). The other phases of agent.stuck (plan, verify, leak, loop) send
+// an answer back; no call failed, so they are a line of the feed (sentBack) and leave this alone.
 type Stuck struct {
 	Phase  string    `json:"phase,omitempty"` // the last phase seen
 	Nudges int       `json:"nudges,omitempty"`
@@ -412,6 +412,9 @@ type Anomaly struct {
 	MissKnown bool    `json:"miss_known,omitempty"`
 	Note      string  `json:"note,omitempty"`
 	At        int     `json:"at"` // the hit-ratio index it concerns (see Mark)
+	// ImageTokens is the estimated cost of the prompt's images (0 when none): when present, the estimate is unreliable
+	// because the estimator counts images at a fixed 1500 tokens but the provider bills by actual dimensions.
+	ImageTokens int `json:"image_tokens,omitempty"`
 }
 
 // Price is dollars per million tokens, the shape of cost.Price.

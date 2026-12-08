@@ -780,8 +780,10 @@ func (t *webTab) DropQueued(id string) (wire.QueuedDrop, error) {
 
 // SendQueuedNow takes a queued message out of the queue and delivers it at once (POST /api/sessions/{id}/queue/{qid}/now): to the
 // running turn as a steer, which the agent reads with its next step, or, when no turn runs (the line waited for a restart or a
-// command), as the next thing that runs. A slash line cannot steer (409 not_message). A steer the turn refuses (too long) puts the
-// line back where it was.
+// command), as a turn that starts at once. A slash line cannot steer (409 not_message). A steer the turn refuses (too long) puts the
+// line back where it was. The answer says which happened: Steered when the line joined the running turn, Started when it started its
+// own turn at once; when neither is true the line waits in the queue — retained because its delivery switches would change the
+// session's standing state, or because the tab took work between the idle check and the start.
 func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop, error) {
 	t.mu.Lock()
 	for _, q := range t.queue {
@@ -798,6 +800,7 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 	res := wire.QueuedDrop{ID: it.id, Text: it.full(), Kind: it.kind()}
 	t.mu.Lock()
 	running := t.active && t.cancel != nil
+	idle := t.idleLocked()
 	t.mu.Unlock()
 	// A steer joins the running turn and never reaches run(), where a queued item's delivery switches would be applied: an item
 	// whose switches would change the session's standing delivery state is retained for its own turn instead. An item with no
@@ -820,6 +823,24 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 			return wire.QueuedDrop{}, serr
 		}
 		// the turn ended meanwhile: the line runs next
+	} else if idle {
+		// nothing runs and nothing waits: the line is the next thing to run, and "now" starts its turn at once. The line keeps its
+		// queue id so the queue controls still address it, and enqueue put it in the queue exactly once: when the tab took work
+		// between the idle check and here, it waits under that id (no second copy is inserted).
+		_, _, now, err := t.enqueue(it)
+		if err != nil {
+			t.putQueued(it, at)
+			t.publishMeta()
+			return wire.QueuedDrop{}, err
+		}
+		if !now {
+			// the tab took work meanwhile: enqueue already queued the line, so it waits for the tab and keeps its id
+			t.publishMeta()
+			return res, nil
+		}
+		res.Started = true
+		t.publishMeta()
+		return res, nil
 	}
 	t.putQueued(it, 0)
 	t.publishMeta()
@@ -1780,6 +1801,7 @@ func (t *webTab) SetEffort(ctx context.Context, req wire.EffortRequest) (wire.Ef
 	wanted, applied := s.Effort()
 	t.refreshView(s)
 	t.sessMu.Unlock()
+	recordEffort(s) // the setting the session now runs with goes into the sidecar: a resume runs it back
 	if wanted == "" {
 		wanted = "default"
 	}
@@ -2540,3 +2562,14 @@ func firstDuration(ds ...time.Duration) time.Duration {
 
 // eventsPath is the events file of a session directory.
 func eventsPath(dir string) string { return filepath.Join(dir, "events.jsonl") }
+
+// recordEffort writes the reasoning effort a session runs with into its sidecar (web.json), so that a resume of it runs the
+// session back as it last ran. An effort of none clears it. A failure is not worth a row: the recording is a convenience for a
+// later resume, and the session itself already has the setting.
+func recordEffort(s *session.Session) {
+	if s == nil || s.Dir == "" {
+		return
+	}
+	want, _ := s.Effort()
+	_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Effort = want })
+}

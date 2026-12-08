@@ -150,9 +150,14 @@ func TestToolRows(t *testing.T) {
 	s.ToolEnd("be-1", nobody, &tools.Result{Text: "approval required: npm i" + perm.NoOneToAsk, IsError: true}, 0)
 	h.drain()
 	evs := h.decoded()
-	rows := ofKind(evs, "tool")
+	rows := ofKindEnded(evs, "tool")
 	if len(rows) != len(cases)+3 {
 		t.Fatalf("%d rows for %d calls", len(rows), len(cases)+3)
+	}
+	// every call that started shows its row at once, running, with the same call id: the ends carry no running. The started calls
+	// are the cases, write and patch (len(cases)+2 running rows); the ended rows are len(cases)+3.
+	if all := ofKind(evs, "tool"); len(all) != 2*len(cases)+5 {
+		t.Errorf("%d tool rows in all, want %d (running rows of the started calls plus the ended rows)", len(all), 2*len(cases)+5)
 	}
 	for i, c := range cases {
 		if rows[i]["name"] != c.name || rows[i]["arg"] != c.arg {
@@ -360,7 +365,7 @@ func TestAMemoryChangeIsMarked(t *testing.T) {
 		s.ToolEnd("be-1", cl, c.res, time.Millisecond)
 	}
 	h.drain()
-	rows := ofKind(h.decoded(), "tool")
+	rows := ofKindEnded(h.decoded(), "tool")
 	var got []any
 	for _, r := range rows {
 		got = append(got, r["mem"])

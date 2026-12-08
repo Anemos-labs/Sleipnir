@@ -288,6 +288,9 @@ func (s *Session) StartScan(ctx context.Context, depth, focus string) (string, e
 	if !s.pluginOn(plugin.Goal) {
 		return "", errors.New("a scan is driven as a goal, and the goal plugin is off: /plugins enable goal")
 	}
+	if err := s.ensureGroup("deep"); err != nil {
+		return "", fmt.Errorf("a scan is driven by the scan tool, which loads on demand: %w", err)
+	}
 	if focus != "" {
 		abs := focus
 		if !filepath.IsAbs(abs) {
@@ -322,6 +325,9 @@ func (s *Session) RerunScan(ctx context.Context, slug string, pull bool) (string
 	}
 	if !s.pluginOn(plugin.Goal) {
 		return "", errors.New("a scan is driven as a goal, and the goal plugin is off: /plugins enable goal")
+	}
+	if err := s.ensureGroup("deep"); err != nil {
+		return "", fmt.Errorf("a scan is driven by the scan tool, which loads on demand: %w", err)
 	}
 	prev, err := s.scanOrNewest(slug)
 	if err != nil {

@@ -78,6 +78,9 @@ func TestBrowserToolDrivenByAModel(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := s.Load("web"); err != nil { // the browser tool loads on demand (the web group)
+			t.Fatal(err)
+		}
 		if _, err := s.Run(context.Background(), "sign up on the page"); err != nil {
 			t.Fatal(err)
 		}

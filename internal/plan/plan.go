@@ -328,18 +328,35 @@ func Frame(items []Item) string {
 
 // Store keeps each agent's plan.
 type Store struct {
-	mu sync.Mutex
-	by map[string][]Item
+	mu     sync.Mutex
+	by     map[string][]Item
+	change func(agent string, items []Item) // called on every change, outside the lock
 }
 
 // NewStore returns an empty store.
 func NewStore() *Store { return &Store{by: map[string][]Item{}} }
 
+// OnChange registers what runs when an agent's plan changes: the session's standing-goal marker, which says the last verdict
+// predates the new plan. fn may be nil (no change is announced), and is called outside the store's lock, so it may read the
+// store back. Set before the store is handed to the agents.
+func (s *Store) OnChange(fn func(agent string, items []Item)) {
+	if fn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.change = fn
+}
+
 // Set replaces an agent's plan with a normalized list.
 func (s *Store) Set(agent string, items []Item) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.by[agent] = append([]Item(nil), items...)
+	fn := s.change
+	s.mu.Unlock()
+	if fn != nil {
+		fn(agent, items)
+	}
 }
 
 // Get returns a copy of an agent's plan.

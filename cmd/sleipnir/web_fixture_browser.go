@@ -85,6 +85,7 @@ func (fx *webFixture) browser() (fixtureScenario, error) {
 		return mock.Reply{Text: "At desktop size the cart reads well. At phone size the Pay now button covers the total (site/index.html, the max-width: 600px rule positions it absolutely). The console has one warning: analytics is not configured. Point at anything else in the Browser tab and I will look at it."}
 	}, nil)
 	base.Config.Tools.BrowserPath = os.Getenv("SLEIPNIR_TOOLS_BROWSER_PATH")
+	base.Config.Tools.Groups.Load = []string{"web"} // the browser tool loads on demand; this scenario drives it
 	return fixtureScenario{name: "shop-site", project: project, base: base,
 		args:    []string{"--cwd", project, "--mode", "accept-edits"},
 		message: "look at the shop page at " + page + " and tell me what looks wrong"}, nil

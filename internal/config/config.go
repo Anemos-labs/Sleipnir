@@ -357,6 +357,20 @@ type Tools struct {
 	// BuiltinSkills offers the skills that ship with Sleipnir to the skill tool
 	// (skills.BuiltinNames). A skill of the same name elsewhere replaces one.
 	BuiltinSkills bool `json:"builtin_skills"`
+	// Groups pins the on-demand tool groups (internal/toolgroups).
+	Groups Groups `json:"groups,omitempty"`
+}
+
+// Groups pins the on-demand tool groups of a session. The zero value is the
+// built-in default: every group the built-ins register is held aside and loads
+// on demand through the tools tool.
+type Groups struct {
+	// Load names the groups a session loads at startup, so their tools are in
+	// every request's list from the first one.
+	Load []string `json:"load,omitempty"`
+	// Off names the groups a session never offers, even when a plugin registers
+	// their tools: they are held out of the catalog and out of the list.
+	Off []string `json:"off,omitempty"`
 }
 
 // Resources is the share of the computer the agents' commands live in, across every agent and every Sleipnir process of

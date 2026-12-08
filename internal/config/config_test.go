@@ -103,7 +103,7 @@ func TestEveryJSONTagIsSnakeCase(t *testing.T) {
 func TestSectionsMatchTheSpecifiedFields(t *testing.T) {
 	want := map[string][]string{
 		"Cache":         {"instruction_max_tokens", "shared_ttl", "min_layer_for_breakpoint", "compact_at_percent", "compact_threshold_tokens", "thread_soft_limit_tokens", "compaction_mode", "attached_images", "describe_images", "hot_max_tokens", "affinity_shards"},
-		"Tools":         {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "browser_path", "builtin_skills"},
+		"Tools":         {"max_output_chars", "default_timeout_sec", "max_timeout_sec", "web_allow_private", "web_allow_hosts", "browser_path", "builtin_skills", "groups"},
 		"Models":        {"default", "roles", "favorites"},
 		"Permissions":   {"mode", "git", "allow", "ask", "deny", "roles", "review"},
 		"CommandReview": {"level", "model", "reasoning", "threshold"},

@@ -52,7 +52,9 @@
   function clean(ev) {
     if (!ev || typeof ev !== 'object') return ev;
     ev.t = num(ev.t); if (ev.seq != null) ev.seq = num(ev.seq);
-    NUM_FIELDS.forEach(k => { if (ev[k] != null && typeof ev[k] !== 'number') ev[k] = num(ev[k]); });
+    /* the numeric fields are made plain, except for a tool's "out": that one is the call's one-line result (wire.Tool.Out), a
+       string, while a use event's "out" is the output token count — so only a use event's is coerced to a number */
+    NUM_FIELDS.forEach(k => { if (k === 'out' && ev.k === 'tool') return; if (ev[k] != null && typeof ev[k] !== 'number') ev[k] = num(ev[k]); });
     ID_FIELDS.forEach(k => { if (ev[k] != null && ev[k] !== '') { ev[k] = plainId(ev[k]); if (ev[k] === 'mgr') ev[k] = MAIN; } });
     ID_LISTS.forEach(k => { if (Array.isArray(ev[k])) ev[k] = ev[k].map(plainId).map(mainId); });
     if (ev.who === 'mgr') ev.who = MAIN;
@@ -80,7 +82,7 @@
     const m = { sid: S.id, t: 0, ver: 0, nid: 0, chat: !(opts && opts.noChat), ag: {}, order: [], q: null,
       plan: [], planEff: [], planMs: [], planText: null, verdict: '', verdictKind: '', left: [], goal: { state: S.meta.goalText ? 'active' : 'none' }, qs: [], anomalies: [], compactions: [], ncompactions: 0, nanom: 0, nloud: 0, ckpts: [],
       reqLog: [], flash: { t: -999, id: null }, lastReq: -9999, lastBreakT: -9999, streams: {}, diff: {}, rpm: 0, rpmHist: [], final: null, chan: { main: [] }, folded: {}, steps: 0, refused: 0, mem: 0,
-      mids: {}, midOrder: [], ttl: 0, r429: 0, retries: 0, inflight: 0, queued: 0, turn: false };
+      mids: {}, midOrder: [], ttl: 0, r429: 0, retries: 0, inflight: 0, queued: 0, turn: false, running: [] };
     cleanRoster(S.roster).forEach(r => addAgent(m, r));
     return m;
   }
@@ -141,14 +143,53 @@
         break;
       }
       case 'local': push(m, 'main', { k: 'local', title: ev.title, html: ev.html, t: ev.t }, ev); break;
-      case 'tool': {
-        if (A) A.calls++; m.steps++;
+      /* the pictures a tool call returned (a read image, a screenshot), by their blob: only 64-character lowercase hex references,
+   capped at 8. One helper for both the append path and the in-place completion, so neither can store what the other rejects. */
+function callImages(ev) {
+  if (!Array.isArray(ev.images)) return [];
+  return ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8);
+}
+
+case 'tool': {
+        /* a call that started through the sink shows its row at once (running); its end updates that row in place by its call id, so a
+           long call does not look like nothing is happening. Only a row with a call id can be updated: an end with no running row of
+           the same id is a row of its own. */
+        const live = ev.tid ? m.running.find(r => r.ag === (ev.id || MAIN) && r.tid === ev.tid) : null;
+        let countedAtStart = false;
+        if (live && !((m.chan[chOf(live.ag)] || []).includes(live.e))) {
+          /* the running row's entry was trimmed from its channel (the channel keeps CHAN_CAP entries): the record in m.running is stale.
+             The completion falls through and appends as an ordinary row, so its result still reaches the conversation. The call was
+             already counted when it started, so the append path's count is skipped here: one call counts once. */
+          m.running.splice(m.running.indexOf(live), 1);
+          countedAtStart = true;
+        } else if (live) {
+          // the finished call updates the row it started with, in place: m.chan and the log keep that entry by reference, so
+          // replacing the object would leave the transcript showing the running row with no output.
+          const e = live.e;
+          e.name = ev.name; e.arg = ev.arg; e.out = ev.out; e.ok = ev.ok !== false; e.refused = !!ev.refused; e.reason = ev.reason;
+          e.file = ev.file; e.add = ev.add; e.del = ev.del; e.t = ev.t; e.tid = ev.tid; e.spawn = spawnName(ev.name, ev.arg);
+          delete e.running;
+          /* the pictures the call returned go through the same filter and cap as the append path (callImages): one helper, so
+             the two paths cannot drift into storing a non-hex entry or an unbounded list */
+          const imgs = callImages(ev);
+          if (imgs.length) e.images = imgs;
+          if (ev.mem) e.mem = ev.mem; if (ev.refused) e.ok = false;
+          /* the revision counter says this entry changed; each log keeps its own last-drawn revision, so two logs holding the
+             entry (a child's card and its pane) each redraw it once instead of the first clearing a shared flag for the other */
+          e.rev = (e.rev || 0) + 1;
+          m.running.splice(m.running.indexOf(live), 1);
+          break;
+        }
+        if (!countedAtStart) { if (A) A.calls++; m.steps++; }
         const e = { k: 'tool', ag: ev.id, name: ev.name, arg: ev.arg, out: ev.out, ok: ev.ok !== false, refused: !!ev.refused, reason: ev.reason, file: ev.file, add: ev.add, del: ev.del, t: ev.t, tid: ev.tid || '', spawn: spawnName(ev.name, ev.arg) };
+        if (ev.running && ev.tid) e.running = true; // the row of a call that started and not finished shows its running mark
         /* the pictures the call returned (a read image, a screenshot), by their blob: the conversation shows them under the row */
-        if (Array.isArray(ev.images)) { const imgs = ev.images.filter(r => typeof r === 'string' && /^[0-9a-f]{64}$/.test(r)).slice(0, 8); if (imgs.length) e.images = imgs; }
+        const imgs = callImages(ev);
+        if (imgs.length) e.images = imgs;
         if (ev.refused) { m.refused++; e.ok = false; }
         if (ev.mem) m.mem++;   // the memory tool saved or removed a note: the Memory page counts it until it is opened
         push(m, chOf(ev.id), e, ev);
+        if (ev.running && ev.tid) m.running.push({ ag: ev.id || MAIN, tid: ev.tid, e });
         break;
       }
       case 'state': {

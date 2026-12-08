@@ -355,6 +355,10 @@ func (r *frameLog) waitEv(tab, kind string, want map[string]any) map[string]any 
 		if e == nil || e["k"] != kind || (tab != "" && e["_tab"] != tab) {
 			return false
 		}
+		// a tool call's start shows its row at once (running); a test waiting for the call looks at the row it ended with
+		if kind == "tool" && e["running"] == true {
+			return false
+		}
 		for k, v := range want {
 			if fmt.Sprint(e[k]) != fmt.Sprint(v) {
 				return false

@@ -113,6 +113,14 @@
       "reason": "limit of the tools: set in a configuration file or a SLEIPNIR_TOOLS_* variable in both interfaces; Settings > Configuration shows the effective value and its file read-only"
     },
     {
+      "item": "tools.groups.load",
+      "reason": "which on-demand tool groups a session loads at startup (internal/toolgroups): set in a configuration file or a SLEIPNIR_TOOLS_GROUPS_LOAD variable: set in a configuration file; the terminal has no equivalent, so the page needs one"
+    },
+    {
+      "item": "tools.groups.off",
+      "reason": "which on-demand tool groups a session never offers (internal/toolgroups): set in a configuration file or a SLEIPNIR_TOOLS_GROUPS_OFF variable: set in a configuration file; the terminal has no equivalent, so the page needs one"
+    },
+    {
       "item": "tools.max_output_chars",
       "reason": "limit of the tools: set in a configuration file or a SLEIPNIR_TOOLS_* variable in both interfaces; Settings > Configuration shows the effective value and its file read-only"
     },

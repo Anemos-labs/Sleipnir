@@ -317,17 +317,13 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 
 	if anomaly {
+		imgTok := kv.PromptImageTokens(r.Prompt)
 		a.emit(events.TypeCacheAnomaly, map[string]any{
 			"kind": "low_hit", "req": reqID, "expected_read": expected, "actual_read": u.CacheReadTokens,
-			"missed": missed, "diverged": check.Diverged,
+			"missed": missed, "diverged": check.Diverged, "image_tokens": imgTok,
 		})
 		if streak == 0 {
-			why, level := "", "warn"
-			if !check.Drift {
-				// The guard checks internal blocks, not the server's rendered prompt
-				// or cache boundaries. A stable prefix does not identify the cause.
-				why, level = " (internal prefix is stable; cache availability and API rendering are unverified)", "info"
-			}
+			why, level := cacheMissWhy(check.Drift, kv.PromptImageTokens(r.Prompt))
 			a.cfg.Sink.Notice(a.cfg.ID, level, fmt.Sprintf(CacheMissNoticePrefix+" ~%d tokens read from cache, got %d%s", expected, u.CacheReadTokens, why))
 		}
 	}
@@ -558,6 +554,20 @@ func retryNotice(pe *provider.Error, delay time.Duration) string {
 // CacheMissNoticePrefix starts the notice an agent gives when a response read much less from the cache than its prompt promised. A
 // program that draws cache breaks from the log (the chat on a terminal) leaves the notice out: it says what the break line says.
 const CacheMissNoticePrefix = "cache miss: expected"
+
+// cacheMissWhy is the ending of a cache miss notice for a stable internal prefix (a miss the guard cannot attribute to a changed
+// block): when the prompt carries images the estimate is unreliable too (the estimator counts an image at a fixed token guess,
+// while the provider bills by its dimensions), so the notice says the cache availability and the estimate are unverified rather
+// than blaming the endpoint; a text-only prompt says its prefix is stable. A drifted prefix has its own cause and gets no ending.
+func cacheMissWhy(drifted bool, imageTokens int) (why, level string) {
+	if drifted {
+		return "", "warn"
+	}
+	if imageTokens > 0 {
+		return " (prompt contains images; cache availability and estimate accuracy are unverified)", "info"
+	}
+	return " (internal prefix is stable; cache availability and API rendering are unverified)", "info"
+}
 
 // outage says whether a failure is the endpoint being down or overloaded, which OutagePatience waits out: it answered with a
 // status of 500 or more, or with 429. A failure in which nothing answered (provider.OutageUnanswered) is one only when unreachable

@@ -623,9 +623,13 @@ func (h *webHostImpl) newSession(w http.ResponseWriter, r *http.Request) {
 	_ = web.WriteJSON(w, http.StatusCreated, res)
 }
 
-// resumeRequest is the body of POST /api/sessions/resume: wire.ResumeRequest and the page's idempotency key.
+// resumeRequest is the body of POST /api/sessions/resume: wire.ResumeRequest and the page's idempotency key. Effort and Model
+// are the settings the resumed session should run with; the handler reads the recorded ones from the session's sidecar and log
+// when the request names none.
 type resumeRequest struct {
 	wire.ResumeRequest
+	Effort   string `json:"effort,omitempty"`
+	Model    string `json:"model,omitempty"`
 	ClientID string `json:"clientId,omitempty"`
 }
 
@@ -708,15 +712,46 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, werr(http.StatusConflict, "locked", "another process is using that session"))
 		return
 	}
+	// The effort the session last ran with goes back into the request: a resume runs the session as it last ran, its reasoning
+	// effort included (afterStart applies it once the session has started). The log's own record wins over a request that names
+	// none: session.New restores it from the log for a resume, and the request's effort is the one the person chose.
+	if effort, err := recordedEffort(dir); err == nil && effort != "" && body.Effort == "" {
+		body.Effort = effort
+	}
+	// The model the session ran with goes back into the request too, when the request names none and the server can still
+	// resolve it: a resume runs the session as it last ran, its model included, on the provider it ran on (the session.start
+	// and the model.switch events carry both; a bare id alone would route to the default provider). A model that cannot be
+	// served now is left to the server's default rather than breaking the start. The decision is made only against the
+	// configuration of the folder being resumed (resumeModelUsable): a live tab in another folder must not decide it, for
+	// that tab's own configuration would judge a reference this session never sees.
+	if body.Model == "" {
+		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" {
+			ref := sum.Model
+			if sum.Provider != "" && !strings.Contains(ref, "/") {
+				ref = sum.Provider + "/" + ref
+			}
+			if len(ref) <= 300 && h.resumeModelUsable(ref, dir) {
+				body.Model = ref
+			}
+		}
+	}
 	if body.Cwd == "" {
 		if sum := session.Summarize(eventsPath(dir)); sum.Cwd != "" {
 			if fi, err := os.Stat(sum.Cwd); err == nil && fi.IsDir() {
 				cwd = sum.Cwd
+			} else {
+				// the folder the session ran in is gone: it cannot be resumed as it was, and the page falls back to the New
+				// session dialog, which lets the person pick a folder.
+				writeErr(w, werr(http.StatusConflict, "not_resumable", "the folder the session ran in ("+sum.Cwd+") is gone: resume it in another folder from the New session dialog"))
+				return
 			}
 		}
 	}
 	d := h.d
 	d.Cwd = cwd
+	if body.Model != "" {
+		d.Model = body.Model
+	}
 	args := chatArgsOf(d, sid)
 	f, err := parseChatFlags(args)
 	if err != nil {
@@ -733,11 +768,21 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	spec := startSpec{args: args, name: strings.TrimSpace(body.Name), note: note, trusted: trusted}
+	spec := startSpec{args: args, name: strings.TrimSpace(body.Name), effort: body.Effort, note: note, trusted: trusted}
 	h.track(func() { _ = t.startGen(spec) })
 	res := map[string]any{"tab": t.Summary()}
 	h.idemDone(key, true, http.StatusCreated, res)
 	_ = web.WriteJSON(w, http.StatusCreated, res)
+}
+
+// recordedEffort reads the reasoning effort a recorded session last ran with from its sidecar (web.json): "" when it ran with
+// none or the sidecar cannot be read. A resume carries it so the session runs back as it last ran.
+func recordedEffort(dir string) (string, error) {
+	m, err := session.LoadMeta(dir)
+	if err != nil {
+		return "", err
+	}
+	return m.Effort, nil
 }
 
 // serverBaseline is what the server's own command line grants a session: its mode (without --mode, the default mode of the person's
@@ -749,8 +794,6 @@ func (h *webHostImpl) serverBaseline() baseline {
 	return base
 }
 
-// checkModel says whether a model can be used, as CheckModel of a live session says it (422 model); with no live session it is
-// left to the start, which says why in the tab.
 // noModelFor reports whether a session in dir that names no model would have none, resolving it as session.New does: from cfg, the
 // configuration the session is handed, when there is one; else from the configuration loaded for dir with home (the project's own
 // counts only when it is trusted), SLEIPNIR_MODEL included. A configuration that does not load is not this refusal's to report.
@@ -768,6 +811,8 @@ func noModelFor(cfg *config.Config, dir, home string, trustProject bool) bool {
 	return errors.Is(err, session.ErrNoModel)
 }
 
+// checkModel says whether a model can be used, as CheckModel of a live session says it (422 model); with no live session it is
+// left to the start, which says why in the tab.
 func (h *webHostImpl) checkModel(ref string) error {
 	if len(ref) > 300 {
 		return werr(http.StatusUnprocessableEntity, "model", "the model name is too long")
@@ -784,6 +829,46 @@ func (h *webHostImpl) checkModel(ref string) error {
 		}
 	}
 	return nil
+}
+
+// resumeModelUsable says whether a recorded model reference can be handed to a start that has no live session to ask: the
+// fixture serves everything, and a reference naming a provider is usable when that provider can serve — it needs no key (a
+// local server such as ollama), is a ChatGPT plan with a sign-in on this machine (ProviderReady: a start on a plan provider
+// without one fails with ErrNotConnected), or has its key set. The check runs against the
+// configuration loaded for the folder the session resumes in (as noModelFor does), so a session that names its provider's key
+// variable under a name of its own keeps it, exactly as CheckModel of a live session keeps it. A reference naming no provider,
+// or one the configuration does not know, is left out: the default provider decides, as before.
+func (h *webHostImpl) resumeModelUsable(ref, dir string) bool {
+	if h.fixture != nil {
+		return true
+	}
+	i := strings.IndexByte(ref, '/')
+	if i <= 0 {
+		return true
+	}
+	p, ok := session.LookupProvider(h.resumeConfig(dir), ref[:i])
+	if ok && p.Auth == config.AuthChatGPTPlan {
+		return session.ProviderReady(p)
+	}
+	return !ok || p.APIKeyEnv == "" || p.APIKey() != ""
+}
+
+// resumeConfig is the configuration a session in dir loads as it starts (config.Load with dir, the server's home and the trust
+// the server's flags grant), or the one the server already holds. It is what a resume judges the recorded model against: the
+// same configuration the start would build the provider from.
+func (h *webHostImpl) resumeConfig(dir string) *config.Config {
+	if h.base.Config != nil {
+		return h.base.Config
+	}
+	home := h.base.Home
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	cfg, _, err := config.Load(config.LoadOpts{Cwd: dir, Home: home, UntrustedProject: !(h.d.TrustProject || h.base.TrustProject)})
+	if err != nil {
+		return nil
+	}
+	return cfg
 }
 
 // noteTestsPreset records that the rules the tests preset adds come from it (the fourth answer of a question).

@@ -250,8 +250,12 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 		Assignment: func(spec tree.ChildSpec) string { return childAssignment(spec, pol.WithDefaults().MaxDepth) },
 		Definition: s.definition, Definitions: s.definitionNames,
 		OnStart:   s.childStarted,
+		Attached:  s.childAttached,
 		TurnEnded: s.shell.EndAgent,
-		Closed:    s.shell.CloseAgent,
+		Closed: func(id string) {
+			s.shell.CloseAgent(id)
+			s.childClosed(id)
+		},
 		Build: func(ctx context.Context, spec tree.ChildSpec, sink agent.Sink) (*agent.Agent, error) {
 			p, m, err := s.modelFor(ctx, spec.Rule.Ref)
 			if err != nil {
@@ -482,6 +486,37 @@ func (s *Session) childStarted(ctx context.Context, id, role, prompt string) str
 	}
 	res := s.hookAdapter.fire(ctx, hooks.Event{Name: hooks.SubagentStart, Agent: id, Role: role, Extra: map[string]any{"prompt": clip(prompt, 4000)}})
 	return res.AdditionalContext
+}
+
+// childAttached gives a child the session's tool list as it stands, right after it is attached: a tool group a load published
+// while the child was being built reached the registry, but the child's own list was frozen before that, and syncToolsAll
+// skipped a child that was not attached yet; this closes the window. The install is monotonic on the session's tool-list
+// generation: a load that publishes a newer list while this runs wins, and the child is never left on an older one.
+func (s *Session) childAttached(id string, ag *agent.Agent) {
+	if ag == nil {
+		return
+	}
+	s.childMu.Lock()
+	if s.childAgents == nil {
+		s.childAgents = map[string]*agent.Agent{}
+	}
+	s.childAgents[id] = ag
+	s.childMu.Unlock()
+	specs, gen := s.currentSpecs() // the list and its generation as one snapshot: a load cannot slip in between the two reads
+	if len(specs) == 0 {
+		return
+	}
+	s.syncToolsTo(ag, specs, gen, "the session's tool list")
+}
+
+// childClosed forgets a child that ended: its agent is gone, and the session must not keep it reachable through the
+// tool-generation map (the tree tells it by id, so the agent is remembered at attach time).
+func (s *Session) childClosed(id string) {
+	s.childMu.Lock()
+	ag := s.childAgents[id]
+	delete(s.childAgents, id)
+	s.childMu.Unlock()
+	s.forgetAgent(ag)
 }
 
 // externalEnv is what an external ACP agent starts with: the parent's environment without Sleipnir's own secrets (its provider

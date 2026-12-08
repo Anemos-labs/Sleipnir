@@ -243,3 +243,24 @@ test('a message of a child agent\'s pane has the message entries of the right-cl
   assert.equal(P.hidden, true, 'quoting writes to the main agent, which leaves the pane');
   assert.match(L.$('#input').value, /^> Writing the handler\./);
 });
+
+test('a running call of a child that finishes while both its card and its pane hold it: the pane shows the output too', async () => {
+  const L = await page(), c = card(L, 'cat');
+  L.SL.agents.toggle('cat'); await L.step(1);                  // the card is open in the conversation: it holds its own log
+  c.querySelector('.ac-h').click(); await L.step(1);          // and the pane holds cat's transcript beside it
+  const P = L.$('#agentPane');
+  assert.equal(P.hidden, false);
+  const cardLog = c.querySelector('.ac-b .ac-log');
+  assert.ok(cardLog, 'the card body holds its own log');
+  const paneLog = P.querySelector('.ac-log');
+  await send(L, 'tool', { id: 'cat', name: 'Bash', arg: 'go test ./...', tid: 'w9', running: true });
+  await L.step(1);
+  assert.match(txt(cardLog), /go test/, 'the running row is in the card');
+  assert.match(txt(paneLog), /go test/, 'and in the pane');
+  await send(L, 'tool', { id: 'cat', name: 'Bash', arg: 'go test ./...', tid: 'w9', out: 'ok: all tests passed', ok: true });
+  await L.step(1);
+  assert.match(txt(cardLog), /ok: all tests passed/, 'the card shows the finished call');
+  assert.match(txt(paneLog), /ok: all tests passed/, 'the pane shows it too: each log draws the entry\'s revision once');
+  assert.doesNotMatch(txt(paneLog), /◌/, 'the pane no longer shows it running');
+  assert.deepEqual(L.errors, []);
+});

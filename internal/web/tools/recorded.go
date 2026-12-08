@@ -40,10 +40,10 @@ func rowOf(r session.Recorded, now time.Time) recordedRow {
 		first = string([]rune(first)[:maxFirstShown]) + "…"
 	}
 	row := recordedRow{RecordedSession: wire.RecordedSession{
-		ID: r.ID, Name: runner.Clean(r.Name), First: runner.Clean(first), Model: runner.Clean(r.Model), Cost: r.CostUSD,
+		ID: r.ID, Name: runner.Clean(r.Name), First: runner.Clean(first), Model: runner.Clean(r.Model), Provider: runner.Clean(r.Provider), Cost: r.CostUSD,
 		MB: mb(r.Bytes), AgeS: max(now.Sub(r.LastWritten).Seconds(), 0), Agents: r.Agents, Resumable: r.Resumable,
 		Dur: r.Duration.Seconds(), Interrupted: r.Interrupted, Cwd: r.Cwd, LastWritten: r.LastWritten.UnixMilli(), Locked: r.Locked,
-		List: r.ListUSD, Plan: r.Plan, Pinned: r.Pinned,
+		List: r.ListUSD, Plan: r.Plan, Pinned: r.Pinned, Effort: r.Effort,
 	}, Live: r.Live}
 	return row
 }

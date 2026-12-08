@@ -199,6 +199,7 @@ var sentBack = map[string]string{
 	"plan":   "the answer was sent back: the plan still has open steps",
 	"verify": "the answer was sent back: code changed and no tests ran",
 	"leak":   "the message was sent back: it was a tool call written as text",
+	"loop":   "the answer was sent back: the model said the same thing again and again",
 	"steps":  "told to wrap up: the run is near its step limit and its last window changed little",
 }
 

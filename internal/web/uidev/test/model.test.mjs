@@ -237,3 +237,55 @@ test('a fork whose source was rewound still leaves out what it carried; one whos
   r = SL.calc.pageSpend([source, fork]);
   assert.ok(Math.abs(r.spent - 1.25) < 1e-9, 'spent ' + r.spent + ': the source still runs the log the fork copied');
 });
+
+test('the end of a running call bumps the entry revision each time: a second log holding the entry draws it too', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'go test', tid: 'c1', running: true }));
+  const e = m.running.find(r => r.tid === 'c1').e;
+  assert.equal(e.dirty, undefined, 'the shared dirty flag is gone');
+  assert.equal(e.rev, undefined, 'a running call has no revision yet');
+  const seen = 0;
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'go test', tid: 'c1', out: 'ok', ok: true }));
+  assert.equal(e.rev, 1, 'the end of the call bumps the revision'); assert.equal(e.running, undefined);
+  assert.equal(m.running.length, 0, 'the running record is dropped once the call ends');
+});
+
+test('the end of a running call filters its images like the append path: a non-hex entry never reaches the entry', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c1', running: true }));
+  const e = m.running.find(r => r.tid === 'c1').e;
+  const hex = 'a'.repeat(64);
+  // the completion carries one valid reference, one that is not a 64-char lowercase hex blob, and a non-string: only the
+  // valid one is stored, as on the append path
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c1', out: 'ok', ok: true, images: [hex, '../etc/passwd', 42] }));
+  assert.deepEqual(e.images, [hex], 'only the valid hex reference is stored on the in-place path too');
+  // an unbounded list is capped at 8, as on the append path
+  const SL2 = setup(), m2 = SL2.model.newModel(session([]));
+  SL2.model.reduce(m2, SL2.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c2', running: true }));
+  const e2 = m2.running.find(r => r.tid === 'c2').e;
+  const many = Array.from({ length: 12 }, () => 'b'.repeat(64));
+  SL2.model.reduce(m2, SL2.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'screenshot', tid: 'c2', out: 'ok', ok: true, images: many }));
+  assert.equal(e2.images.length, 8, 'the in-place completion caps the pictures at 8');
+});
+
+test('a running call whose row was trimmed from the channel still shows its result: the completion appends as an ordinary row', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  const cap = SL.model.CHAN_CAP;
+  // a running call starts on an otherwise empty channel: its row is the oldest entry, and m.running holds its record
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'long job', tid: 't1', running: true }));
+  assert.equal(m.running.length, 1, 'the running call has its record');
+  // rows keep coming: the channel grows past its cap and folds its oldest 500 entries, the running call's row among them
+  for (let i = 0; i < cap; i++) SL.model.reduce(m, SL.model.clean({ t: 2 + i, k: 'sys', text: 'filler ' + i }));
+  assert.ok(!m.chan.main.includes(m.running[0].e), 'the running call\'s entry is no longer in the channel');
+  // the call was counted when it started: one call counts once
+  const stepsAtStart = m.steps, callsAtStart = m.ag.main.calls;
+  assert.equal(stepsAtStart, 1); assert.equal(callsAtStart, 1);
+  // the call ends: its result must still reach the conversation as an ordinary row, not update a detached entry
+  SL.model.reduce(m, SL.model.clean({ t: cap + 3, k: 'tool', id: 'main', name: 'Bash', arg: 'long job', tid: 't1', out: 'done', ok: true }));
+  assert.equal(m.running.length, 0, 'the running record is gone');
+  const e = m.chan.main[m.chan.main.length - 1];
+  assert.equal(e.k, 'tool'); assert.equal(e.name, 'Bash'); assert.equal(e.out, 'done'); assert.ok(e.ok !== false, 'the result is shown');
+  assert.equal(e.tid, 't1');
+  assert.equal(m.steps, stepsAtStart, 'the trimmed completion does not count the call a second time');
+  assert.equal(m.ag.main.calls, callsAtStart, 'the trimmed completion does not count the call a second time');
+});

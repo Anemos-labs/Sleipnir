@@ -420,11 +420,12 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			Kind         string `json:"kind"`
 			ExpectedRead int    `json:"expected_read"`
 			ActualRead   int    `json:"actual_read"`
+			ImageTokens  int    `json:"image_tokens"`
 		}
 		if json.Unmarshal(e.Data, &p) == nil && !nonAgent(hid) {
 			kind := firstNonEmpty(p.Kind, "unknown")
 			b := &wire.Break{ID: uiID(hid), Kind: line(kind, capID), Read: max(p.ActualRead, 0), Expected: max(p.ExpectedRead, 0),
-				Why: line(anomalyWhy(kind), capWhy)}
+				Why: line(anomalyWhy(kind), capWhy), ImageTokens: p.ImageTokens}
 			// the State has the anomaly with the cost of its miss; the rule of the terminal's chat decides whether a person is told
 			an, ok := t.st.AnomalyAt(e.Seq)
 			if !ok {

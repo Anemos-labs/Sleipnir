@@ -185,12 +185,14 @@ type QueuedLine struct {
 }
 
 // QueuedDrop is the answer to dropping a queued line or sending it now: the line as it was queued, so the page can put its text back
-// in the message box, and Steered when it went to the running turn as a steer (false: it runs next, as nothing was running).
+// in the message box, Steered when it went to the running turn as a steer, and Started when it started its own turn at once (false:
+// it waits in the queue — retained because its delivery switches change the session's standing state, or the tab took work meanwhile).
 type QueuedDrop struct {
 	ID      string `json:"id"`
 	Text    string `json:"text"`
 	Kind    string `json:"kind"`
 	Steered bool   `json:"steered,omitempty"`
+	Started bool   `json:"started,omitempty"`
 }
 
 // MetaPatch is a change to a tab's meta, the settings and state of the session that the page shows (its directory, model, mode,
@@ -748,10 +750,13 @@ type VerifyHint struct {
 
 // RecordedSession is a session directory on disk that no tab hosts, as the Sessions view and the Resume dialog read it.
 type RecordedSession struct {
-	ID          string  `json:"id"`
-	Name        string  `json:"name,omitempty"`
-	First       string  `json:"first"`
-	Model       string  `json:"model"`
+	ID    string `json:"id"`
+	Name  string `json:"name,omitempty"`
+	First string `json:"first"`
+	Model string `json:"model"`
+	// Provider is the provider the session ran on (session.start carries both): a resume that names the model alone would
+	// route it to the default provider, so the page qualifies a bare id with this before it offers it.
+	Provider    string  `json:"provider,omitempty"`
 	Cost        float64 `json:"cost"`
 	MB          float64 `json:"mb"`
 	AgeS        float64 `json:"ageS"`
@@ -766,8 +771,12 @@ type RecordedSession struct {
 	// marked as the plan's (session.Summary). A session whose last run wrote no session.end has the sum of that run's responses added.
 	List float64 `json:"list,omitempty"`
 	Plan bool    `json:"plan,omitempty"`
-	// Pinned says the session is pinned: the server tries to reopen it when it starts (one that needs a confirmation is left to the person).
+	// Pinned says the session is pinned: the server tries to reopen it when it starts (one that needs a confirmation is left to the
+	// person).
 	Pinned bool `json:"pinned,omitempty"`
+	// Effort is the reasoning effort the session last ran with (session.Meta), "" when it ran with none: a resume reads it back
+	// and runs the session as it last ran.
+	Effort string `json:"effort,omitempty"`
 }
 
 // PruneRequest asks what `sessions prune` would delete, or deletes it (Apply: the route needs an X-Confirm id).

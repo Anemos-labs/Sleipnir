@@ -441,14 +441,15 @@ func (t *webTab) transcript() []peerRow {
 	for _, raw := range evs {
 		var e struct {
 			K, Who, Text, Glyph, Mid, To, Ch, Peer, ID, Name, Arg string
-			Reset, Reply                                          bool
+			Reset, Reply, Running                                 bool
 		}
 		if json.Unmarshal(raw, &e) != nil {
 			continue
 		}
 		switch e.K {
 		case "tool":
-			if e.ID == session.RootAgent {
+			// a call that has started shows its row at once (running); the count of the run is the calls that ended
+			if e.ID == session.RootAgent && !e.Running {
 				steps = append(steps, e.Name)
 				last = strings.TrimSpace(e.Name + " " + oneLineCLI(e.Arg, 80))
 			}

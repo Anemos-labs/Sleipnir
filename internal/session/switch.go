@@ -45,11 +45,19 @@ func (s *Session) SwitchModel(ctx context.Context, ref string) (string, error) {
 		}
 		return "", fmt.Errorf("/model: staying on %s: %w", oldModel.ID, err)
 	}
-	_ = old.Close() // waits for a compaction still running, and frees the old agent's archive index
+	_ = old.Close()    // waits for a compaction still running, and frees the old agent's archive index
+	s.forgetAgent(old) // the replaced agent is gone: the session must not keep it reachable through the tool-generation map
 	if _, aerr := agent.RebuildArchive(s.Dir, fresh.ID(), s.archive); aerr != nil {
 		s.notice("", "/model: the archive could not be re-indexed, so recall of folded turns may miss: "+aerr.Error())
 	}
+	// The replacement takes the session's tool list as it stands, at its generation: published under s.mu before the sync,
+	// so a load that published a newer list while the switch ran reaches the replacement through syncToolsAll instead of
+	// only the old agent, and the two can never cross (the generation an agent holds is monotonic).
+	s.mu.Lock()
 	s.Agent, s.modelRef = fresh, mr.String()
+	specs, gen := s.Specs, s.toolsGen
+	s.mu.Unlock()
+	s.syncToolsAll(specs, gen, "/model: the agent changed")
 	if s.Tree != nil {
 		s.Tree.SetRootModel(s.modelRef)
 	}

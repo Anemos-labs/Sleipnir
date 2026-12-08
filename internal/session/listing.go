@@ -52,13 +52,19 @@ const LiveWindow = 10 * time.Second
 // Recorded is a session directory as lists show it.
 type Recorded struct {
 	ID, Dir, First, Model, Cwd, Name string
-	CostUSD                          float64
-	Bytes                            int64
+	// Provider is the provider the session ran on (Summary.Provider): a resume that names the model alone would route it to the
+	// default provider, so a page qualifies a bare id with this before it offers it.
+	Provider string
+	CostUSD  float64
+	Bytes    int64
 	// LastWritten is the newest of the directory's and its log's modification times (the age prune judges by).
 	LastWritten time.Time
 	// Duration spans the first session.start to the last event of the log.
 	Duration time.Duration
 	Agents   int
+	// Effort is the reasoning effort the session last ran with (session.Meta), "" when it ran with none: a resume reads it back
+	// and runs the session as it last ran.
+	Effort string
 	// Resumable: --resume can continue it. Interrupted: its last run ended by Ctrl-C or SIGTERM, or ended without a session.end
 	// while nothing holds the session (the process died). Locked: a process (another one, or this one) holds the session's lock.
 	Resumable, Interrupted, Locked bool
@@ -76,14 +82,18 @@ type Recorded struct {
 
 // Summary is what a listing reads from a session's log in one pass.
 type Summary struct {
-	// Model is the model of the last session.start; CostUSD the cost of the last session.end, and ListUSD and Plan what it says a
-	// subscription plan covered (the value at the API list price, shown with CostUSD and marked as the plan's; see session.Result).
-	// A run that wrote no session.end (it is still running, or its process died) adds what its model responses report, the
-	// cost_usd and list_usd the terminal's State sums: the last session.end's figures plus those of the responses after it.
-	Model   string
-	CostUSD float64
-	ListUSD float64
-	Plan    bool
+	// Model is the model of the last model change of the session; Provider is the provider it ran on (the session.start and a
+	// model.switch both carry them, and a model id alone is not enough to route a resume: a bare id goes to the default provider).
+	// CostUSD the cost of the last
+	// session.end, and ListUSD and Plan what it says a subscription plan covered (the value at the API list price, shown with
+	// CostUSD and marked as the plan's; see session.Result). A run that wrote no session.end (it is still running, or its process
+	// died) adds what its model responses report, the cost_usd and list_usd the terminal's State sums: the last session.end's
+	// figures plus those of the responses after it.
+	Model    string
+	Provider string
+	CostUSD  float64
+	ListUSD  float64
+	Plan     bool
 	// First is the first input a person typed (a task the harness handed out is not one), with its whitespace collapsed; empty when
 	// nothing was asked.
 	First string
@@ -138,13 +148,23 @@ func Summarize(path string) Summary {
 		}
 		switch e.Type {
 		case events.TypeSessionStart:
-			var d struct{ Model, Cwd, Root string }
+			var d struct{ Model, Provider, Cwd, Root string }
 			_ = json.Unmarshal(e.Data, &d)
-			s.Model = d.Model
+			s.Model, s.Provider = d.Model, d.Provider
 			if !started {
 				started, s.Started, s.Cwd, s.Root = true, e.TS, d.Cwd, d.Root
 			}
 			s.Open = true
+		case events.TypeModelSwitch:
+			// The latest /model wins: a resume runs the session on the model it last ran on, not the one it started on. A switch
+			// without a provider keeps the provider it had (the bare id alone cannot route a resume).
+			var d struct{ To, Provider string }
+			if json.Unmarshal(e.Data, &d) == nil && d.To != "" {
+				s.Model = d.To
+				if d.Provider != "" {
+					s.Provider = d.Provider
+				}
+			}
 		case events.TypeAgentSpawn:
 			var d struct {
 				ID      string `json:"id"`
@@ -406,7 +426,7 @@ func ListRecordedDir(root string, now time.Time) ([]Recorded, error) {
 		r.Interrupted = c.sum.EndReason == EndInterrupted || (c.sum.Open && !r.Live)
 		r.Pinned = pinned[e.Name()]
 		if m, err := LoadMeta(dir); err == nil {
-			r.Name = m.Name
+			r.Name, r.Effort = m.Name, m.Effort
 		}
 		out = append(out, r)
 	}
@@ -435,7 +455,7 @@ func evictGone(root string, seen map[string]bool) {
 // recordedOf fills a listing row from what was read of the directory.
 func recordedOf(id, dir string, fi, log fs.FileInfo, c cachedListing) Recorded {
 	r := Recorded{
-		ID: id, Dir: dir, First: c.sum.First, Model: c.sum.Model, Cwd: c.sum.Cwd, CostUSD: c.sum.CostUSD, Bytes: c.bytes,
+		ID: id, Dir: dir, First: c.sum.First, Model: c.sum.Model, Provider: c.sum.Provider, Cwd: c.sum.Cwd, CostUSD: c.sum.CostUSD, Bytes: c.bytes,
 		Agents: c.sum.Agents, Resumable: c.resumable, ListUSD: c.sum.ListUSD, Plan: c.sum.Plan, Empty: c.sum.First == "" && c.sum.Started.IsZero(),
 	}
 	r.LastWritten = fi.ModTime()

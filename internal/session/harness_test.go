@@ -70,9 +70,13 @@ func harnessSession(t *testing.T) (*session.Session, func(args map[string]any) *
 	return s, harnessCaller(t, s)
 }
 
-// harnessCaller calls the sleipnir tool of s as the agent the person talks to.
+// harnessCaller calls the sleipnir tool of s as the agent the person talks to. The tool loads on demand (the harness group),
+// so the group is loaded first, as an agent would do with the tools tool.
 func harnessCaller(t *testing.T, s *session.Session) func(args map[string]any) *tools.Result {
 	t.Helper()
+	if _, err := s.Load("harness"); err != nil {
+		t.Fatalf("the harness group does not load: %v", err)
+	}
 	tool, ok := s.Registry.Get(session.HarnessToolName)
 	if !ok {
 		t.Fatalf("the standard profile has no %s tool: %v", session.HarnessToolName, specNames(s))

@@ -13,31 +13,32 @@ import (
 // lock. Every map is bounded: by the agents of the session (themselves bounded by internal/tui/state), by the open tool calls and
 // questions, or by an explicit cap.
 type deriveState struct {
-	ags      map[string]*agentOut // by agent id
-	ros      rosterOut
-	msgs     map[string]*message // the open prose message of an agent
-	codes    map[string]*message // the open code stream of a write (callKey of the agent and the tool call id)
-	thinks   map[string]*message // the open reasoning of an agent (a stream with Think set)
-	runs     map[string]*toolRun // open tool calls seen through the sink (callKey of the agent and the tool call id)
-	qs       map[string]*openQ   // open questions (question id)
-	qorder   []string
-	reqSide  map[string]bool // agent|req -> a side request (compactor)
-	goalKey  string
-	breaks   state.BreakNotices // which cache breaks the page is told of without /verbose (wire.Break.Quiet)
-	verdKey  string
-	warm     time.Time
-	gov      govOut
-	g0       int
-	gate     noticeGate
-	dedupe   noticeDedupe
-	lastErr  map[string]string
-	hold     map[string]holdInfo  // agent -> a sink tool start the log has not caught up with
-	pend     map[string]*pendTool // log-only tool rows waiting for their output (callKey of the agent and the tool call id)
-	plans    map[string]pendPlan  // agent -> a plan call waiting for its result: a plan the tool refused is not shown
-	hist     []string             // the person's lines
-	ckpts    map[string]*ckptOut  // cid
-	ckptSeen map[string]bool      // cid -> a ckpt event was journalled (the first is critical)
-	full     float64              // the session time of the last full pass over the agents
+	ags       map[string]*agentOut // by agent id
+	ros       rosterOut
+	msgs      map[string]*message // the open prose message of an agent
+	codes     map[string]*message // the open code stream of a write (callKey of the agent and the tool call id)
+	thinks    map[string]*message // the open reasoning of an agent (a stream with Think set)
+	heldThink []heldThink         // the reasoning streams a text boundary held: a trailing fragment of the sentence before it joins them before any end is sent
+	runs      map[string]*toolRun // open tool calls seen through the sink (callKey of the agent and the tool call id)
+	qs        map[string]*openQ   // open questions (question id)
+	qorder    []string
+	reqSide   map[string]bool // agent|req -> a side request (compactor)
+	goalKey   string
+	breaks    state.BreakNotices // which cache breaks the page is told of without /verbose (wire.Break.Quiet)
+	verdKey   string
+	warm      time.Time
+	gov       govOut
+	g0        int
+	gate      noticeGate
+	dedupe    noticeDedupe
+	lastErr   map[string]string
+	hold      map[string]holdInfo  // agent -> a sink tool start the log has not caught up with
+	pend      map[string]*pendTool // log-only tool rows waiting for their output (callKey of the agent and the tool call id)
+	plans     map[string]pendPlan  // agent -> a plan call waiting for its result: a plan the tool refused is not shown
+	hist      []string             // the person's lines
+	ckpts     map[string]*ckptOut  // cid
+	ckptSeen  map[string]bool      // cid -> a ckpt event was journalled (the first is critical)
+	full      float64              // the session time of the last full pass over the agents
 
 	mark       MessageMark // where the main agent's message being read starts in the log
 	logOnly    bool        // everything comes from the log (a followed log, a resumed session's history)
@@ -80,6 +81,7 @@ const (
 )
 
 // init makes the maps.
+
 func (d *deriveState) init() {
 	d.ags = map[string]*agentOut{}
 	d.ros.known = map[string]bool{}

@@ -5,7 +5,7 @@
 // how many children it is about, and the row that counts the notices the rate limit held back opens to list them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boot } from './pagedom.mjs';
+import { boot, FakeEvent } from './pagedom.mjs';
 
 const txt = el => (el ? el.textContent : '').replace(/\s+/g, ' ').trim();
 
@@ -119,5 +119,100 @@ test('a burst of child agents\' ends and merges is one line that says how many c
   assert.ok(g, 'the lines are one group');
   assert.match(txt(g.querySelector('.agrp-h')), /10 updates of 5 child agents: c1, c2, c3 and 2 more/);
   assert.equal(g.querySelectorAll('.agrp-b .msg.sys').length, 10, 'it opens to every line');
+  assert.deepEqual(L.errors, []);
+});
+
+test('a running call that finishes refused inside a collapsed group shows the refusal in the group header, without a rebuild', async () => {
+  const L = await boot();
+  await L.event('say', { who: 'you', text: 'go' });
+  await L.event('tool', { id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', running: true });
+  await L.event('tool', { id: 'main', name: 'Read', arg: 'a.go', tid: 'c2', running: true });
+  await L.step(5);
+  const groups = L.doc.querySelectorAll('#talk .agrp');
+  const g = Array.from(groups).find(x => /Bash/.test(txt(x.querySelector('.agrp-h'))));
+  assert.ok(g, 'the two running steps are one group');
+  assert.equal(g.classList.contains('open'), false, 'collapsed');
+  assert.doesNotMatch(txt(g.querySelector('.agrp-h')), /refused/);
+  /* the refusal arrives as the end of the running call: the group's cached count and its header follow it */
+  await L.event('tool', { id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', out: '', ok: false, refused: true, reason: 'dangerous' });
+  await L.step(0.1);
+  assert.match(txt(g.querySelector('.agrp-h')), /1 refused/, 'the collapsed group says the refusal');
+  assert.match(txt(g), /refused: dangerous/, 'the row itself shows it too');
+  assert.deepEqual(L.errors, []);
+});
+
+/** A controlled Date: the page's agoAt reads Date.now(), so the test moves time by setting the clock instead of waiting. */
+function clockedDate(start) {
+  const Real = Date; let now = start;
+  class D extends Real {
+    constructor(...a) { super(...(a.length ? a : [now])); }
+    static now() { return now; }
+  }
+  D.set = v => { now = v; };
+  return D;
+}
+
+test('a row left open says when it happened when the pointer reaches it, not only when it was drawn', async () => {
+  const T = Date.now(), D = clockedDate(T);
+  const L = await boot({ globals: { Date: D } });
+  // a history row carries its real time (at), the path agoAt reads for a row that is not "just now" by the session clock
+  await L.event('say', { who: 'you', text: 'hello', at: T });
+  await L.step(0.1);
+  const rows = L.doc.querySelectorAll('#talk .msg.you');
+  const row = rows[rows.length - 1];   // the row just sent: the snapshot's older line is before it
+  assert.ok(row);
+  assert.match(row.getAttribute('title') || '', /just now/, 'drawn a moment ago');
+  // an hour passes with the row still on screen; the pointer reaches it
+  D.set(T + 3600000);
+  row.dispatchEvent(new FakeEvent('mouseover', { bubbles: true }));
+  await L.step(0.1);
+  assert.match(row.getAttribute('title') || '', /hour ago/, 'the hover title is worked out now, not at draw time');
+  assert.deepEqual(L.errors, []);
+});
+
+test('a running Agent spawn call whose row is a card keeps the card when the call finishes', async () => {
+  const L = await boot();
+  // the roster already has the child: the spawn row's card stands in the conversation while the call runs
+  await L.event('say', { who: 'you', text: 'build it' });
+  await L.event('agent', { id: 'scout', s: 'queued', turns: 0, prompt: 'scout the repo' });
+  await L.event('tool', { id: 'main', name: 'Agent', arg: 'spawn scout (research)', tid: 's1', running: true });
+  await L.step(0.1);
+  const card = L.doc.querySelector('#talk .acard[data-agent="scout"]');
+  assert.ok(card, 'the card stands where the spawn row is');
+  // the call finishes: the completion redraw keeps the card (the card's own update path refreshes it)
+  await L.event('tool', { id: 'main', name: 'Agent', arg: 'spawn scout (research)', tid: 's1', out: 'started scout', ok: true });
+  await L.step(0.1);
+  const still = L.doc.querySelector('#talk .acard[data-agent="scout"]');
+  assert.ok(still, 'the card is still in the conversation after the completion redraw');
+  assert.equal(L.doc.querySelectorAll('#talk .msg.tool[data-tid="s1"]').length, 0, 'no ordinary tool row took its place');
+  assert.equal(L.SL.agents.reveal('scout'), true, 'the child opens through the Agents panel');
+  assert.deepEqual(L.errors, []);
+});
+
+test('a nested row keeps its own hover title: the parent spawn card does not rewrite it with its own time', async () => {
+  const T = Date.now(), D = clockedDate(T);
+  const L = await boot({ globals: { Date: D } });
+  // the roster has the child; its start line is history an hour old, so the card's row carries "1 hour ago" when drawn
+  await L.event('agent', { id: 'scout', s: 'running', turns: 1, prompt: 'scout the repo' });
+  await L.event('sys', { ch: 'main', glyph: '+', text: 'started scout (research, m)', ag: 'scout', at: T - 3600000 });
+  await L.step(0.1);
+  const card = L.doc.querySelector('#talk .acard[data-agent="scout"]');
+  assert.ok(card, 'the child has a card in the conversation');
+  L.SL.agents.toggle('scout');   // open it: its transcript shows inside the card
+  await L.step(0.1);
+  // a fresh child row, drawn a moment ago with its own time
+  await L.event('tool', { id: 'scout', name: 'Read', arg: 'handler.go', out: '10 lines', ok: true, at: T });
+  await L.step(0.1);
+  const rows = card.querySelectorAll('.ac-log .msg.tool');
+  const row = rows[rows.length - 1];
+  assert.ok(row, 'the child\'s row is in the opened card');
+  assert.match(row.getAttribute('title') || '', /just now/, 'the child\'s row was drawn a moment ago, with its own time');
+  // an hour passes with both on screen; the pointer reaches the child's row
+  D.set(T + 3600000);
+  row.dispatchEvent(new FakeEvent('mouseover', { bubbles: true }));
+  await L.step(0.1);
+  const title = row.getAttribute('title') || '';
+  assert.match(title, /1 hour ago/, 'the child\'s row says when IT happened when the pointer reaches it');
+  assert.doesNotMatch(title, /2 hours ago/, 'the parent spawn card does not rewrite it with its own older time');
   assert.deepEqual(L.errors, []);
 });

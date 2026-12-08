@@ -47,9 +47,10 @@
 
 
   /* ======================================================================== SHARED HELPERS */
-  /** What the cache-break mark says on hover, for the break it shows ({kind, layer} of m.flash). */
+  /** What the cache-break mark says on hover, for the break it shows ({kind, layer, imageTokens} of m.flash). */
   ui.breakTitle = f => f && f.kind === 'drift' ? 'cache break: the prompt prefix changed' + (f.layer ? ' (layer ' + f.layer + ')' : '') + ' without a declared rebase, so the cache was read only up to it'
     : f && f.layer ? 'cache break: layer ' + f.layer + ' of the prompt changed, so the cache was read only up to it'
+    : f && f.imageTokens ? 'cache break: the prompt contains images; cache availability and estimate accuracy are unverified'
     : 'cache break: the prompt prefix did not change, the endpoint did not serve it';
   /** The glyph and word of an agent's state (wire.State.S). */
   ui.SG = { think: ['◇', 'thinking'], tool: ['⚙', 'running a tool'], edit: ['✎', 'editing'], wait: ['◷', 'waiting'], ask: ['?', 'asks you'], idle: ['◌', 'idle'], done: ['✓', 'done'], stuck: ['⚠', 'stuck'] };

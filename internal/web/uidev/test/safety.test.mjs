@@ -153,7 +153,7 @@ test('a compaction row says what the cache did only when the moment is known, in
   for (const h of [sys('background job j1 exited 1: ' + IMG, 'be-1'), sys('a child was started · <script>window.__pwn=1</script>', 'main'), sys('be-1: the merge had conflicts', COVER)]) {
     assert.ok(!broken(h), h); assert.ok(!/<script/i.test(h), h);
   }
-  assert.match(sys('a panic in be-1\'s output sink was recovered', 'be-1'), /<div class="msg sys" data-ag="be-1"><span class="sg" aria-hidden="true">⚠<\/span><span>a panic in be-1&#39;s output sink was recovered/);
+  assert.match(sys('a panic in be-1\'s output sink was recovered', 'be-1'), /<div class="msg sys" data-ag="be-1"(?: title="[^"]*")?><span class="sg" aria-hidden="true">⚠<\/span><span>a panic in be-1&#39;s output sink was recovered/);
 });
 
 test('a long question: the command, the reason and the change are bounded blocks, each says how long it is and offers its end', () => {
@@ -237,7 +237,7 @@ test('a new session and a resume: the request goes first; the server\'s challeng
     return { status: 200, body: {} };
   };
   const { SL, state, toasts } = boot({ post, snaps: { a: snap('a', []) } });
-  await SL.live.start(); SL.sessions.reg.recorded = [{ id: '20261001-090000-0a7d55', resumable: true }];
+  await SL.live.start(); SL.sessions.reg.recorded = [{ id: 'demo-session', resumable: true }];
   const shown = []; SL.ui.trustStep = (ch, o) => { shown.push([ch, o]); return Promise.resolve(shown.length === 2 ? null : ch.confirm); };
   const r1 = await SL.act.newSession({ cwd: '/p/a', model: 'm', mode: 'yolo', rules: ['tests'] }).done;
   assert.equal(r1.ok, true);
@@ -247,7 +247,7 @@ test('a new session and a resume: the request goes first; the server\'s challeng
   const r2 = await SL.act.newSession({ cwd: '/p/a', model: 'm' }).done;
   assert.equal(r2.declined, true); assert.deepEqual(state.posts.map(p => p.path), ['/api/sessions'], 'a no sends nothing more'); assert.ok(!toasts.some(t => /trust/.test(t[0])));
   state.posts.length = 0;
-  const r3 = await SL.act.resumeSession('20261001-090000-0a7d55').done;
+  const r3 = await SL.act.resumeSession('demo-session').done;
   assert.equal(r3.ok, true); assert.deepEqual(state.posts.map(p => [p.path, p.confirm]), [['/api/sessions/resume', ''], ['/api/sessions/resume', 'tid3']]);
   assert.equal(shown.length, 3, 'the resume ran the same trust step');
 });
@@ -398,4 +398,18 @@ test('an image a person attached is drawn from the session as a picture with its
   assert.equal(broken(bad.replace(/<img src="[^"]*" alt="[^"]*" loading="lazy" decoding="async">/g, '')), false, bad);
   assert.doesNotMatch(chip('[[image:' + ref + ']]', { placeholder: true, id: 'x' }), /<img/);
   assert.equal(chip('[[image:short]]', S), '[[image:short]]');
+});
+
+test('a resume with settings, and the fallback after a refused one, prefill the recorded model on its provider', async () => {
+  const { SL, toasts } = boot({ snaps: { a: snap('a', []) }, post: (method, p) => p === '/api/sessions/resume' ? { status: 409, body: { error: 'the folder is gone', code: 'not_resumable' } } : { status: 200, body: {} } });
+  await SL.live.start();
+  SL.sessions.reg.recorded = [{ id: 'demo-session', resumable: true, model: 'claude-x', provider: 'anthropic', cwd: '/p/a' }];
+  const seeds = [];
+  SL.ui.dialogs = { newSession: seed => seeds.push(seed) };
+  SL.act.resumeSession('demo-session', { settings: true });
+  assert.deepEqual(plain(seeds[0]), { resume: 'demo-session', model: 'anthropic/claude-x', cwd: '/p/a' }, 'the "with settings" dialog is seeded with the provider-qualified reference');
+  const r = await SL.act.resumeSession('demo-session').done;
+  assert.equal(r.ok, false, 'the server refused the resume');
+  assert.deepEqual(plain(seeds[1]), { resume: 'demo-session', model: 'anthropic/claude-x', cwd: '/p/a' }, 'the refused resume falls back to the New session dialog with the same reference');
+  assert.deepEqual(plain(toasts), [['the folder is gone', 'warm']], 'and says why, in the words the server sent');
 });

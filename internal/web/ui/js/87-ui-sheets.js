@@ -90,7 +90,7 @@
     ui.modal({ title: 'Resume a session', kicker: '↺ /resume', desc: 'pick an earlier session from a menu, and continue it', wide: true, color: 'var(--accent)', body: body(), onMount(b, sc, close, rec) {
       sc.on('recorded-changed', () => { rec.body.innerHTML = body(); });
       sc.listen(b, 'click', e => {
-        const w = e.target.closest('[data-rs]'); if (w) { const r = SL.sessions.recorded.find(x => x.id === w.dataset.rs); if (r) { close(); dialogs.newSession({ resume: r.id, model: r.model || undefined, cwd: r.cwd || undefined }); } return; }
+        const w = e.target.closest('[data-rs]'); if (w) { const r = SL.sessions.recorded.find(x => x.id === w.dataset.rs); if (r) { close(); const res = SL.act.resumeSession(r.id, { settings: true }); if (res && res.ok === false) ui.toast(res.why, 'warm'); } return; }
         const x = e.target.closest('[data-r]'); if (!x) return; const r = SL.act.resumeSession(x.dataset.r); if (refused(r)) return; close(); if (r.done) r.done.then(res => { if (res.ok) ui.toast('resumed', 'ok'); });
       });
       if (SL.data) SL.data.load('recorded'); } });

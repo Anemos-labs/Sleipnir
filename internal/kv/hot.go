@@ -178,6 +178,19 @@ func isThinking(b core.Block) bool {
 	return b.Kind == core.BlockThinking || b.Kind == core.BlockRedactedThinking
 }
 
+// ReasoningText concatenates the reasoning blocks of a turn: what the model thought, without its answer, tool calls or
+// results. The harness reads this where it must not read the answer (the leak check of a response that made no call: markup
+// in reasoning says the model meant to call a tool, and reasoning is not an answer).
+func ReasoningText(t core.Turn) string {
+	var sb strings.Builder
+	for _, b := range t.Blocks {
+		if isThinking(b) {
+			sb.WriteString(b.Text)
+		}
+	}
+	return sb.String()
+}
+
 // StripThinkingTurn returns t without its thinking blocks and whether anything
 // was removed. The block slice is copied, never edited in place: snapshots share
 // turn storage with the live thread.

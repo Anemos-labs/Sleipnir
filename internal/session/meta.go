@@ -28,11 +28,14 @@ const (
 	maxMetaKey      = 4096
 )
 
-// Meta is the web sidecar of a session directory (web.json): its name and the person's reviewed marks (a project-relative path to
-// the version it was reviewed at).
+// Meta is the web sidecar of a session directory (web.json): its name, the person's reviewed marks (a project-relative path to
+// the version it was reviewed at) and the reasoning effort its last run set.
 type Meta struct {
 	Name     string            `json:"name,omitempty"`
 	Reviewed map[string]string `json:"reviewed,omitempty"`
+	// Effort is the normalized reasoning effort the session last ran with (session.SetEffort): "" is none. A resume reads it back
+	// and runs the session as it last ran.
+	Effort string `json:"effort,omitempty"`
 }
 
 // metaLocks serialises the writers of one directory's sidecar in this process.
