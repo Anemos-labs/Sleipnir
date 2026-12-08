@@ -630,8 +630,10 @@ func TestOtherRestartsDoNotCarryTheGoal(t *testing.T) {
 	}
 }
 
-// The page's Apply posts several service roles' models in one Roles map; the session restarts once, carrying every change, and a
-// change that names a role that is not a service role, or the main agent's model, is refused.
+// The page's Apply posts the models it staged in one Roles map: the session's own model under "default" (what the catalogue's
+// "choose for" stages) beside the service roles'. A session runs in place for its own model; with service roles' models the session
+// restarts once, carrying the main agent's model (--model) and every role in that one restart. A change that names a role that is
+// not a service role, or an empty model, is refused.
 func TestModelRolesMapAppliesTogether(t *testing.T) {
 	project := webWorld(t)
 	_, base := newWebModel(t, sayScript("ok"))
@@ -660,12 +662,43 @@ func TestModelRolesMapAppliesTogether(t *testing.T) {
 		}
 	}
 
-	// A role that is not a service role, the main agent's model among the roles, or an empty model changes nothing.
+	// The catalogue's "choose for the session" (role default) is the session's own model: alone it moves in place, without a restart.
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"default": "mock/mock-1"}}, 200, &res)
+	if res.Restarted {
+		t.Error("the session's own model changed with a restart, when it moves in place")
+	}
+	r.waitEv(tab.ID, "sys", map[string]any{"text": "model: mock/mock-1 (the conversation carries over; the prompt cache starts over)"})
+	if sid := r.waitForSID(tab.ID, 2); sid != tab.SID {
+		t.Errorf("an in-place model change restarted the session: sid %s, want %s", sid, tab.SID)
+	}
+
+	// The main agent's model beside the service roles' models: one restart carries --model and every role.
+	r.json("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"default": "mock/mock-1", "judge": "mock/mock-1"}}, 200, &res)
+	if !res.Restarted {
+		t.Error("the main agent's model with a role's did not restart the session")
+	}
+	if sid := r.waitForSID(tab.ID, 3); sid != tab.SID {
+		t.Errorf("the combined restart did not carry the conversation: sid %s, want %s", sid, tab.SID)
+	}
+	wt.mu.Lock()
+	got, gen = append([]string(nil), wt.args...), wt.gen
+	wt.mu.Unlock()
+	if gen != 3 {
+		t.Errorf("the combined change made %d generations", gen)
+	}
+	if i := slices.Index(got, "--model"); i < 0 || i+1 >= len(got) || got[i+1] != "mock/mock-1" {
+		t.Errorf("the combined restart's arguments %q lack --model mock/mock-1", got)
+	}
+	if i := slices.Index(got, "judge=mock/mock-1"); i < 1 || got[i-1] != "--role-model" {
+		t.Errorf("the combined restart's arguments %q lack --role-model judge=mock/mock-1", got)
+	}
+
+	// A role that is not a service role, or an empty model, changes nothing.
 	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"tester": "mock/mock-1"}}); code != 422 {
 		t.Errorf("a role that is not a service role = %d", code)
 	}
-	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"default": "mock/mock-1"}}); code != 422 {
-		t.Errorf("the main agent's model among the roles = %d", code)
+	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"default": " "}}); code != 422 {
+		t.Errorf("an empty model for the session = %d", code)
 	}
 	if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/model", wire.ModelRequest{Roles: map[string]string{"reranker": " "}}); code != 422 {
 		t.Errorf("an empty model = %d", code)
