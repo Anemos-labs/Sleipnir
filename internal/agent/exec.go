@@ -227,7 +227,7 @@ func (a *Agent) runOne(ctx context.Context, call core.Block) (out core.Block, ex
 	}
 	t, ok := a.cfg.Tools.Get(name)
 	if !ok {
-		res = tools.Errorf("%s", unknownToolMessage(a.cfg.Tools.Names(), call.ToolName))
+		res = tools.Errorf("%s", a.unknownToolError(call.ToolName))
 		res.Meta = withErrorKind(res.Meta, ErrKindUnknownTool)
 		return
 	}
@@ -506,6 +506,21 @@ func unknownToolMessage(names []string, name string) string {
 	msg := fmt.Sprintf("unknown tool %q. The tools are: %s.", name, strings.Join(names, ", "))
 	if s := suggestTool(names, name); s != "" {
 		msg += fmt.Sprintf(" Did you mean %q?", s)
+	}
+	return msg
+}
+
+// unknownToolError answers a call whose name is no tool of this agent: what the tools are, a suggestion when the name is close to
+// one, and — when the session holds the named tool aside in an on-demand group — the load that brings it into the list, so the
+// model loads the group instead of retrying the name.
+func (a *Agent) unknownToolError(name string) string {
+	msg := unknownToolMessage(a.cfg.Tools.Names(), name)
+	if a.cfg.HeldGroup != nil {
+		// The held lookup uses the bare name: a model that writes the tool's name with a namespace prefix (functions.research)
+		// still names a tool of a held group, and the refusal must say so (the original name stays in the message above).
+		if g := a.cfg.HeldGroup(BareToolName(name)); g != "" {
+			msg += fmt.Sprintf(" It is held aside in the %q group: load it with the tools tool ({\"action\": \"load\", \"group\": %q}) first.", g, g)
+		}
 	}
 	return msg
 }

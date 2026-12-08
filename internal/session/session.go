@@ -1241,7 +1241,7 @@ func (s *Session) build(ctx context.Context) error {
 		ag, err := agent.New(agent.Config{
 			ID: id, Role: roleName, Model: model, Provider: prov, Compactor: comp, CompactorModel: compModel, CompactorHealth: health,
 			Images: images,
-			Tools:  reg, ToolSpecs: specs,
+			Tools:  reg, ToolSpecs: specs, HeldGroup: s.HeldGroup,
 			Const: constLayer, Shared: shared, RoleL: roleL,
 			Params: p, MaxTokensCeiling: ceiling, Effort: &s.effort, Events: s.Log, Blobs: s.Blobs, Archive: archive, Files: files,
 			Hot: func(id string) []core.Block {
@@ -1344,6 +1344,23 @@ func (s *Session) Loaded() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// HeldGroup names the on-demand tool group that holds a tool, or "" when no group holds it (a default tool, or a name that is
+// no tool at all). It answers the unknown-tool call of a tool the model names before its group loads (research is held by the
+// deep group): the model is told the load to make instead of the call failing blind. A loaded group's tools are in the list, so
+// the dispatcher never asks about them.
+func (s *Session) HeldGroup(name string) string {
+	s.groupMu.Lock()
+	defer s.groupMu.Unlock()
+	for g, members := range s.groupsHeld {
+		for _, t := range members {
+			if t.Spec().Name == name {
+				return g
+			}
+		}
+	}
+	return ""
 }
 
 // ensureGroup loads a group when it is not loaded yet, and says nothing when it

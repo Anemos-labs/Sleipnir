@@ -152,6 +152,10 @@ type Config struct {
 	Tools           *tools.Registry
 	// ToolSpecs is the frozen, sorted tool list every agent in the session sends.
 	ToolSpecs []core.ToolSpec
+	// HeldGroup names the on-demand tool group that holds a tool not in the list, or "" when the tool belongs to no held group
+	// or none is set. A tool the model names that the session holds aside (research is held by the deep group) is answered with the
+	// load that brings it in, so the refusal costs the model no step.
+	HeldGroup func(tool string) string
 
 	// Layers. Const/Shared/Role are shared values; Notes and Spine start empty.
 	Const  *kv.Layer

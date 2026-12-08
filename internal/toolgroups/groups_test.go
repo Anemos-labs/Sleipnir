@@ -3,6 +3,7 @@ package toolgroups
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +132,71 @@ func TestCatalogTool(t *testing.T) {
 	}
 }
 
+// TestLoadResolvesAToolNameToItsGroup is the regression for the session that asked the catalog for a group named "research":
+// research is a tool of the deep group, so the load of the tool's name loads the group instead of dead-ending.
+func TestLoadResolvesAToolNameToItsGroup(t *testing.T) {
+	held := map[string][]tools.Tool{
+		"deep":    {&namedTool{name: "research"}, &namedTool{name: "scan"}},
+		"harness": {&namedTool{name: "sleipnir"}},
+	}
+	loader := newStubLoader()
+	tl := NewTool(held, loader)
+
+	// A tool of a held group: loading its name loads the group and says so.
+	res, err := tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"research"}`)})
+	if err != nil || res.IsError {
+		t.Fatalf("load of a tool's name: %v %+v", err, res)
+	}
+	if !slices.Contains(loader.Loaded(), "deep") {
+		t.Errorf("the group of the named tool did not load: %v", loader.Loaded())
+	}
+	if !strings.Contains(res.Text, "deep") || !strings.Contains(res.Text, "research") {
+		t.Errorf("the result must name the group and the tool: %s", res.Text)
+	}
+
+	// Asking again says the group is loaded and the tool is there to call by name.
+	res, _ = tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"research"}`)})
+	if res.IsError {
+		t.Fatalf("repeat load: %+v", res)
+	}
+	if !strings.Contains(res.Text, "loaded") {
+		t.Errorf("repeat load must say the group is loaded: %s", res.Text)
+	}
+
+	// A name that is no group and no tool of any held group lists the groups that load here.
+	res, _ = tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"nope"}`)})
+	if !res.IsError {
+		t.Fatalf("unknown name must fail: %+v", res)
+	}
+	for _, g := range []string{"deep", "harness"} {
+		if !strings.Contains(res.Text, g) {
+			t.Errorf("the refusal must name the groups that load: %s", res.Text)
+		}
+	}
+}
+
+// TestLoadOfALoadedGroupIsASuccess is the regression for the session that ran "tools load deep" on a session whose deep group
+// was already loaded and got back an error: it read the load as failed and kept guessing at tool names instead of calling the
+// tool the group holds. Loading an already-loaded group must be a success naming the group's tools.
+func TestLoadOfALoadedGroupIsASuccess(t *testing.T) {
+	held := map[string][]tools.Tool{"deep": {&namedTool{name: "research"}, &namedTool{name: "scan"}}}
+	loader := newStubLoader()
+	tl := NewTool(held, loader)
+
+	if _, err := loader.Load("deep"); err != nil {
+		t.Fatalf("first load: %v", err)
+	}
+	res, err := tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"deep"}`)})
+	if err != nil || res.IsError {
+		t.Fatalf("loading an already-loaded group must succeed: %v %+v", err, res)
+	}
+	for _, want := range []string{"deep", "already loaded", "research", "scan"} {
+		if !strings.Contains(res.Text, want) {
+			t.Errorf("the result must name the group, say it is loaded, and list its tools (%q): %s", want, res.Text)
+		}
+	}
+}
+
 // TestCatalogIsStableBytes checks that the tools tool's spec is stable: the same
 // held set gives the same bytes every time (it is part of the cached prefix).
 func TestCatalogIsStableBytes(t *testing.T) {
@@ -141,6 +207,59 @@ func TestCatalogIsStableBytes(t *testing.T) {
 	bb, _ := core.MarshalStable(b)
 	if string(ab) != string(bb) {
 		t.Errorf("the catalog tool's spec is not stable:\n%s\n%s", ab, bb)
+	}
+}
+
+// TestTwoLoadsRacingForAGroupAreBothASuccess is the regression for two agents loading the same group at the same time: the
+// second caller passes the not-loaded check before the first finishes, so its Load comes back with the "already loaded" error
+// Session.Load reports when the load under way won. The group is loaded and its tools are in, so the result is a success, not
+// an error (the same recheck Session.ensureGroup makes). The gated loader forces that interleaving deterministically.
+func TestTwoLoadsRacingForAGroupAreBothASuccess(t *testing.T) {
+	held := map[string][]tools.Tool{"deep": {&namedTool{name: "research"}, &namedTool{name: "scan"}}}
+	loader := newGatedLoader()
+	tl := NewTool(held, loader)
+
+	done := make(chan *tools.Result, 1)
+	go func() {
+		res, _ := tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"deep"}`)})
+		done <- res
+	}()
+	<-loader.entered   // the not-loaded check passed and the load is under way
+	close(loader.gate) // the other caller's load completes: the group is now loaded
+
+	res := <-done
+	if res == nil || res.IsError {
+		t.Fatalf("a racing load of a loaded group must be a success: %+v", res)
+	}
+	if !strings.Contains(res.Text, "deep") {
+		t.Errorf("the result must name the group: %s", res.Text)
+	}
+}
+
+// gatedLoader models the race deterministically: Loaded() says the group is not loaded until the gate opens, and a Load that
+// was already under way when the gate opens comes back with the "already loaded" error Session.Load reports.
+type gatedLoader struct {
+	entered chan struct{}
+	gate    chan struct{}
+	loaded  bool
+}
+
+func newGatedLoader() *gatedLoader {
+	return &gatedLoader{entered: make(chan struct{}), gate: make(chan struct{})}
+}
+
+func (l *gatedLoader) Load(name string) ([]string, error) {
+	close(l.entered)
+	<-l.gate // wait until the other caller's load has completed
+	return nil, errors.New("group is already loaded")
+}
+
+func (l *gatedLoader) Loaded() []string {
+	select {
+	case <-l.gate:
+		return []string{"deep"}
+	default:
+		return nil
 	}
 }
 
