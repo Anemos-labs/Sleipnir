@@ -76,6 +76,12 @@ func (s *Session) DeliveryCommand(arg string) string {
 		if c.State.Objective == "" || c.State.Phase == "merged" || c.State.Phase == "ready" {
 			return "no delivery workflow to resume"
 		}
+		// The opening bound counts failures inside one run; an explicit resume starts a new run and earns a fresh budget,
+		// so the saved counter does not pause the resumed run on its first discovery.
+		c.State.OpenAttempts = 0
+		if err := c.Save(); err != nil {
+			return err.Error()
+		}
 		s.delivery = c
 		s.SetDelivery(c.State.AutoFix, c.State.AutoMerge)
 		return "delivery restored; send a message to continue the saved objective"
