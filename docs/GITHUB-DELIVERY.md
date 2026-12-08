@@ -29,7 +29,12 @@ match that head repository and the local checkout commit, not just the branch na
 The intended base is the target repository's default branch unless configured with
 `git config branch.<name>.gh-merge-base <base-branch>` (replace the placeholders
 with the working branch and desired base). This is also the setting used by
-`gh pr create` for a nondefault base. Discovery refuses multiple open PRs matching
+`gh pr create` for a nondefault base. Discovery searches the checkout's current branch:
+when it finds no open pull request the agent is asked to open one, but a bounded
+number of rounds is allowed; after that delivery pauses with the reason instead
+of re-asking forever, because a PR on another branch (or a checkout that moves
+away from the PR's branch) stays invisible to discovery and re-asking cannot
+find it. Discovery refuses multiple open PRs matching
 the branch rather than selecting one arbitrarily. The controller pins the PR URL,
 head repository and base branch and rechecks the repository/base identity on later
 snapshots. To change that binding, configure the intended push remote/base and

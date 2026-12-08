@@ -40,7 +40,16 @@ type State struct {
 	ReleaseStamp    string    `json:"releaseStamp,omitempty"`
 	ReleaseEvidence string    `json:"releaseEvidence,omitempty"`
 	SettledAt       time.Time `json:"settledAt,omitempty"`
+	// OpenAttempts counts consecutive opening rounds that discovered no PR. It is reset whenever a PR is found, so it
+	// bounds only a repeated failure to discover one and never a delivery still making progress.
+	OpenAttempts int `json:"openAttempts,omitempty"`
 }
+
+// maxOpenAttempts bounds how many opening rounds discovery may repeat before delivery gives up. Re-asking the agent for a
+// pull request that discovery keeps not finding cannot succeed: the working branch discovery searches is the checkout's
+// current HEAD, and a PR the agent opens on another branch (or one the checkout later moves away from) is invisible to it.
+// A bounded failure that pauses delivery and says so beats an unbounded "Create a pull request" loop.
+const maxOpenAttempts = 3
 
 // Exec runs an argument-vector command in the objective's repository.
 type Exec func(context.Context, string, ...string) ([]byte, error)
@@ -120,6 +129,7 @@ func (c *Controller) Start(objective string, o Options) error {
 		return fmt.Errorf("pause the previous delivery before starting another objective")
 	}
 	c.State = State{Options: o, Objective: objective, Phase: "implementing"}
+	c.State.OpenAttempts = 0
 	return c.Save()
 }
 
@@ -212,10 +222,15 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		}
 		matches := strings.Fields(string(b))
 		if len(matches) == 0 {
+			c.State.OpenAttempts++
+			if c.State.OpenAttempts > maxOpenAttempts {
+				return d, fmt.Errorf("%d opening rounds found no open pull request on branch %q; the checkout HEAD and the pull request's branch must agree. Open the pull request (or check out its branch) and resume with /delivery resume", c.State.OpenAttempts, branch)
+			}
 			d.Prompt = "Create a pull request for this completed objective on its working branch. Commit and push the assembled verified work; reuse an existing matching PR. Give it a title in the repository's commit convention (Conventional Commits when it has none) and a description of what the change does, why, and how it was verified, for a reader who never saw the agents at work: no agent names, ids or talk between agents, no quotes or paraphrases of the person's request, no names of people and no machine paths. Do this directly without starting a child agent merely to open the PR."
 			d.Phase = "opening"
 			return c.finish(d)
 		}
+		c.State.OpenAttempts = 0
 		if len(matches) != 1 {
 			return d, fmt.Errorf("multiple open pull requests match branch %q; delivery cannot choose safely until the branch has one matching open PR", branch)
 		}

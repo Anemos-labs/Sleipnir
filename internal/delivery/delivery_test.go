@@ -562,6 +562,44 @@ func TestDiscoveryWithoutPRRequestsOpening(t *testing.T) {
 	}
 }
 
+// Discovery searches the checkout's current branch. A PR opened on another branch (or a checkout that moves away from it)
+// is invisible to discovery, and re-asking cannot find it: delivery must pause with a reason instead of re-issuing the
+// opening prompt forever. A delivery that finds its PR never trips the bound.
+func TestRepeatedDiscoveryFailurePausesInsteadOfLooping(t *testing.T) {
+	found := false
+	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+	c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "gh" && len(args) > 2 && args[0] == "pr" && args[1] == "list" {
+			if !found {
+				return nil, nil
+			}
+			return []byte(f.pr.URL + "\n"), nil
+		}
+		return f.exec(ctx, name, args...)
+	}
+	for i := 1; i <= maxOpenAttempts; i++ {
+		d, err := c.Step(context.Background())
+		if err != nil || d.Phase != "opening" || d.Prompt == "" {
+			t.Fatalf("round %d should ask for the PR: %+v %v", i, d, err)
+		}
+	}
+	if _, err := c.Step(context.Background()); err == nil {
+		t.Fatal("repeated empty discovery never gave up")
+	} else if !strings.Contains(err.Error(), "no open pull request") {
+		t.Fatalf("unexplained pause: %v", err)
+	}
+	saved, err := Load(c.Path, c.Exec)
+	if err != nil || saved.State.Phase != "opening" {
+		t.Fatalf("pause not checkpointed: %+v %v", saved, err)
+	}
+	// The counter bounds only a failure to discover: once the PR appears the delivery proceeds and it resets.
+	c.State.OpenAttempts = maxOpenAttempts
+	found = true
+	if _, err := c.Step(context.Background()); err != nil || c.State.OpenAttempts != 0 {
+		t.Fatalf("found PR did not reset the bound: %+v %v", c.State, err)
+	}
+}
+
 func TestDiscoveryRefusesAmbiguityAndHeadMismatch(t *testing.T) {
 	for _, scenario := range []string{"ambiguous", "head mismatch"} {
 		t.Run(scenario, func(t *testing.T) {
