@@ -42,6 +42,9 @@ func switchSession(t *testing.T) *Session {
 	prevRetryBase := agent.RetryBase
 	agent.RetryBase = time.Millisecond
 	t.Cleanup(func() { agent.RetryBase = prevRetryBase })
+	// The endpoint override is cleared so an inherited OTHER_BASE_URL cannot make describe fail before the replacement is
+	// built, which would leave the test waiting for a construction that never starts.
+	t.Setenv("OTHER_BASE_URL", "")
 	dir := switchRepo(t)
 	srv := mock.New(mock.Config{}, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	ts := srv.Start()
@@ -112,7 +115,14 @@ func TestSwitchModelTakesTheToolListAsItStands(t *testing.T) {
 	}
 	errCh := make(chan error, 1)
 	go func() { _, err := s.SwitchModel(context.Background(), "other/m2"); errCh <- err }()
-	<-constructed
+	// construction, switch failure, or a hang guard: a switch that fails before the replacement is built must report, not hang
+	select {
+	case <-constructed:
+	case err := <-errCh:
+		t.Fatalf("the switch failed before the replacement was built: %v", err)
+	case <-time.After(60 * time.Second):
+		t.Fatal("the switch never built the replacement")
+	}
 	if _, err := s.Load("deep"); err != nil {
 		t.Fatalf("the load during the switch failed: %v", err)
 	}
@@ -147,7 +157,13 @@ func TestSwitchModelWithoutALoadKeepsTheCurrentList(t *testing.T) {
 	}
 	errCh := make(chan error, 1)
 	go func() { _, err := s.SwitchModel(context.Background(), "other/m2"); errCh <- err }()
-	<-constructed
+	select {
+	case <-constructed:
+	case err := <-errCh:
+		t.Fatalf("the switch failed before the replacement was built: %v", err)
+	case <-time.After(60 * time.Second):
+		t.Fatal("the switch never built the replacement")
+	}
 	unblock() // no load in between
 	if err := <-errCh; err != nil {
 		t.Fatalf("the switch failed: %v", err)
