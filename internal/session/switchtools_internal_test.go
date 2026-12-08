@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,7 +39,9 @@ func switchRepo(t *testing.T) string {
 // second provider ("other") the switch can move to.
 func switchSession(t *testing.T) *Session {
 	t.Helper()
+	prevRetryBase := agent.RetryBase
 	agent.RetryBase = time.Millisecond
+	t.Cleanup(func() { agent.RetryBase = prevRetryBase })
 	dir := switchRepo(t)
 	srv := mock.New(mock.Config{}, func(c *mock.Call) mock.Reply { return mock.Reply{Text: "ok"} })
 	ts := srv.Start()
@@ -92,6 +95,10 @@ func TestSwitchModelTakesTheToolListAsItStands(t *testing.T) {
 	// The replacement is held just after it is built and before it is published: the window a load's publication falls into.
 	constructed := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	// a failure before the release would otherwise leave the switch goroutine blocked on <-release
+	t.Cleanup(unblock)
 	orig := s.newSolo
 	var once bool
 	s.newSolo = func() (*agent.Agent, error) {
@@ -109,7 +116,7 @@ func TestSwitchModelTakesTheToolListAsItStands(t *testing.T) {
 	if _, err := s.Load("deep"); err != nil {
 		t.Fatalf("the load during the switch failed: %v", err)
 	}
-	close(release)
+	unblock()
 	if err := <-errCh; err != nil {
 		t.Fatalf("the switch failed: %v", err)
 	}
@@ -124,6 +131,9 @@ func TestSwitchModelWithoutALoadKeepsTheCurrentList(t *testing.T) {
 	s := switchSession(t)
 	constructed := make(chan struct{})
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(unblock)
 	orig := s.newSolo
 	var once bool
 	s.newSolo = func() (*agent.Agent, error) {
@@ -138,7 +148,7 @@ func TestSwitchModelWithoutALoadKeepsTheCurrentList(t *testing.T) {
 	errCh := make(chan error, 1)
 	go func() { _, err := s.SwitchModel(context.Background(), "other/m2"); errCh <- err }()
 	<-constructed
-	close(release) // no load in between
+	unblock() // no load in between
 	if err := <-errCh; err != nil {
 		t.Fatalf("the switch failed: %v", err)
 	}
