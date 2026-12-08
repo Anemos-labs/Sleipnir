@@ -229,6 +229,12 @@ func (t *catalogTool) load(name string) (*tools.Result, error) {
 	}
 	names, err := t.loader.Load(name)
 	if err != nil {
+		// Two callers racing for the same group are not a failure: the loader reports the outcome of the load under way to
+		// the second caller, and when that load succeeded the group is loaded and its tools are in — the same recheck
+		// Session.ensureGroup makes.
+		if slices.Contains(t.loader.Loaded(), name) {
+			return &tools.Result{Text: fmt.Sprintf("group %s is already loaded: %s. Their tools are in your list; call them by name.", name, strings.Join(groupToolNames(t.held[name]), ", "))}, nil
+		}
 		return tools.Errorf("%s load: %v", ToolName, err), nil
 	}
 	sort.Strings(names)
@@ -269,6 +275,11 @@ func (t *catalogTool) loadToolName(name string) *tools.Result {
 		}
 		names, err := t.loader.Load(g.Name)
 		if err != nil {
+			// The group loaded under way by another caller finished first: its outcome is the load's, and the group is there
+			// with its tools in (the same recheck Session.ensureGroup makes).
+			if slices.Contains(t.loader.Loaded(), g.Name) {
+				return &tools.Result{Text: fmt.Sprintf("%q is a tool of the %s group, which is loaded: its tools are in your list; call %s directly", name, g.Name, name)}
+			}
 			return tools.Errorf("%s load: %q is a tool of the %s group, but the group could not load: %v", ToolName, name, g.Name, err)
 		}
 		sort.Strings(names)

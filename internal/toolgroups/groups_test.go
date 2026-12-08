@@ -3,6 +3,7 @@ package toolgroups
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -206,6 +207,59 @@ func TestCatalogIsStableBytes(t *testing.T) {
 	bb, _ := core.MarshalStable(b)
 	if string(ab) != string(bb) {
 		t.Errorf("the catalog tool's spec is not stable:\n%s\n%s", ab, bb)
+	}
+}
+
+// TestTwoLoadsRacingForAGroupAreBothASuccess is the regression for two agents loading the same group at the same time: the
+// second caller passes the not-loaded check before the first finishes, so its Load comes back with the "already loaded" error
+// Session.Load reports when the load under way won. The group is loaded and its tools are in, so the result is a success, not
+// an error (the same recheck Session.ensureGroup makes). The gated loader forces that interleaving deterministically.
+func TestTwoLoadsRacingForAGroupAreBothASuccess(t *testing.T) {
+	held := map[string][]tools.Tool{"deep": {&namedTool{name: "research"}, &namedTool{name: "scan"}}}
+	loader := newGatedLoader()
+	tl := NewTool(held, loader)
+
+	done := make(chan *tools.Result, 1)
+	go func() {
+		res, _ := tl.Run(context.Background(), &tools.Call{Input: json.RawMessage(`{"action":"load","group":"deep"}`)})
+		done <- res
+	}()
+	<-loader.entered   // the not-loaded check passed and the load is under way
+	close(loader.gate) // the other caller's load completes: the group is now loaded
+
+	res := <-done
+	if res == nil || res.IsError {
+		t.Fatalf("a racing load of a loaded group must be a success: %+v", res)
+	}
+	if !strings.Contains(res.Text, "deep") {
+		t.Errorf("the result must name the group: %s", res.Text)
+	}
+}
+
+// gatedLoader models the race deterministically: Loaded() says the group is not loaded until the gate opens, and a Load that
+// was already under way when the gate opens comes back with the "already loaded" error Session.Load reports.
+type gatedLoader struct {
+	entered chan struct{}
+	gate    chan struct{}
+	loaded  bool
+}
+
+func newGatedLoader() *gatedLoader {
+	return &gatedLoader{entered: make(chan struct{}), gate: make(chan struct{})}
+}
+
+func (l *gatedLoader) Load(name string) ([]string, error) {
+	close(l.entered)
+	<-l.gate // wait until the other caller's load has completed
+	return nil, errors.New("group is already loaded")
+}
+
+func (l *gatedLoader) Loaded() []string {
+	select {
+	case <-l.gate:
+		return []string{"deep"}
+	default:
+		return nil
 	}
 }
 

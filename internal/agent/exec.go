@@ -516,7 +516,9 @@ func unknownToolMessage(names []string, name string) string {
 func (a *Agent) unknownToolError(name string) string {
 	msg := unknownToolMessage(a.cfg.Tools.Names(), name)
 	if a.cfg.HeldGroup != nil {
-		if g := a.cfg.HeldGroup(name); g != "" {
+		// The held lookup uses the bare name: a model that writes the tool's name with a namespace prefix (functions.research)
+		// still names a tool of a held group, and the refusal must say so (the original name stays in the message above).
+		if g := a.cfg.HeldGroup(BareToolName(name)); g != "" {
 			msg += fmt.Sprintf(" It is held aside in the %q group: load it with the tools tool ({\"action\": \"load\", \"group\": %q}) first.", g, g)
 		}
 	}

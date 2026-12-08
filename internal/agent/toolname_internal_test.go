@@ -87,6 +87,16 @@ func TestUnknownToolErrorNamesTheHeldGroup(t *testing.T) {
 	if strings.Contains(msg, "held aside") {
 		t.Errorf("a name no group holds must not be told to load one: %s", msg)
 	}
+	// A namespace-qualified name still names a held tool: the hint is given (the bare name reaches the lookup), and a
+	// namespace-qualified name no group holds gets no hint either.
+	msg = a.unknownToolError("functions.research")
+	if !strings.Contains(msg, "held aside") || !strings.Contains(msg, `{"action": "load", "group": "deep"}`) {
+		t.Errorf("a namespace-qualified held tool must still be told the load: %s", msg)
+	}
+	msg = a.unknownToolError("functions.nope")
+	if strings.Contains(msg, "held aside") {
+		t.Errorf("an unknown namespace-qualified name must not be told to load one: %s", msg)
+	}
 }
 
 func TestEditDistance(t *testing.T) {
