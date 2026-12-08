@@ -111,6 +111,31 @@ func TestACompactionSaysWhetherTheCacheWasWarm(t *testing.T) {
 	}
 }
 
+// The page's row of a compaction says when the previous request's cache hit was too small for the free rewrite to be worth a note:
+// the field is false on that compaction only, and absent elsewhere (a plan predating the evidence, or a warm moment).
+func TestACompactionSaysWhenTheRewriteWasTooSmallToMatter(t *testing.T) {
+	h, b := compactionLog(t)
+	step := func(typ string, data map[string]any) {
+		h.feed(b.add(time.Second, "be-1", typ, data))
+	}
+	commit := func() {
+		step("compact.commit", map[string]any{"reason": "thread over its limit", "snap_tokens": 9000, "spine_added": 300, "retained_tokens": 700})
+	}
+	step("compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": false, "hit_worth": false})
+	commit()
+	step("compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": false}) // a plan predating the evidence
+	commit()
+	step("compact.plan", map[string]any{"decision": "start", "mode": "fork", "warm": true})
+	commit()
+	var worth []any
+	for _, e := range ofKind(h.decoded(), "compact") {
+		worth = append(worth, e["hit_worth"])
+	}
+	if want := []any{false, nil, nil}; !reflect.DeepEqual(worth, want) {
+		t.Fatalf("hit_worth of the three compactions: %v, want %v", worth, want)
+	}
+}
+
 // The page's row of a compaction says when the compactor's patch could not be used and the harness folded the thread itself, as the
 // terminal's chat does.
 func TestACompactionSaysWhenTheHarnessFoldedIt(t *testing.T) {
