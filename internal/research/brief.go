@@ -22,6 +22,7 @@ func Brief(r *Run) string {
 	}
 	w("Run `%s` · %s depth: %s.\n\n", r.Slug, d.Title, d.Summary)
 	w("The `research` tool keeps this run's ledger (plan, sources with their verified quotes, findings, snippets, gaps, page reviews) and its wiki. ")
+	w("`research` is one tool, not several: every step below names one of its actions, and the shorthand `research status` is the call `{\"action\": \"status\"}` to that tool (`research cite` is `{\"action\": \"cite\"}`, and so on); there is no separate status tool or research MCP server to call. ")
 	w("Leave `run` out of every call: the tool sends it to this run (`%s`). `research status` says, from the ledger alone, which phase the run is in and what is missing: every agent starts there, and the coordinator reads it after every round of work.\n\n", r.Slug)
 	if kick {
 		w("## The project\n\n%s\n\nThis research prepares that project: it finds how mature projects solve the same problems, which libraries and designs to choose and why, which pitfalls to avoid, and which code is worth learning from (with its license). The build starts from its results.\n\n",

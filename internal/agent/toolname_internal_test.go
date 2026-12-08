@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"github.com/anemos-labs/sleipnir/internal/tools"
 )
 
 func TestRepairToolName(t *testing.T) {
@@ -55,6 +57,35 @@ func TestUnknownToolMessageListsTheToolsAndSuggests(t *testing.T) {
 	// A suggestion must exist among the tools: an alias of a tool this agent does not have is not offered.
 	if msg := unknownToolMessage([]string{"bash"}, "search"); strings.Contains(msg, "Did you mean") {
 		t.Errorf("suggested a tool that is not there: %s", msg)
+	}
+}
+
+// TestUnknownToolErrorNamesTheHeldGroup is the regression for the session that kept calling the research tool without loading
+// its group: a tool the session holds aside in an on-demand group is answered with the load that brings it in, so the model
+// loads the group instead of retrying the name.
+func TestUnknownToolErrorNamesTheHeldGroup(t *testing.T) {
+	a := &Agent{cfg: Config{
+		Tools: tools.NewRegistry(),
+		HeldGroup: func(name string) string {
+			if name == "research" {
+				return "deep"
+			}
+			return ""
+		},
+	}}
+	msg := a.unknownToolError("research")
+	if !strings.Contains(msg, `unknown tool "research"`) {
+		t.Errorf("the message must name the tool: %s", msg)
+	}
+	for _, want := range []string{`"deep"`, "tools tool", `{"action": "load", "group": "deep"}`} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("the message must point at the load that brings the tool in (%q): %s", want, msg)
+		}
+	}
+	// A tool no group holds gets no hint: the plain unknown-tool message is the answer.
+	msg = a.unknownToolError("nope")
+	if strings.Contains(msg, "held aside") {
+		t.Errorf("a name no group holds must not be told to load one: %s", msg)
 	}
 }
 

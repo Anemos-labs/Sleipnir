@@ -28,6 +28,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -204,10 +205,27 @@ func (t *catalogTool) list() string {
 	return strings.TrimSpace(b.String())
 }
 
-// load loads one group through the session's loader.
+// load loads one group through the session's loader. A name that is not a group
+// but is a tool of one loads that group instead: the call is unambiguous (the
+// catalog's groups hold no tool twice), and refusing it costs the model a step
+// the same way a refused "task.get" costs one (see agent.actionCall). A name
+// that is neither is refused with the groups that actually load here, so the
+// answer says what to try instead of pointing back at this tool's description.
 func (t *catalogTool) load(name string) (*tools.Result, error) {
 	if name == "" {
 		return tools.Errorf("%s load: group is the name of a group listed in this tool's description", ToolName), nil
+	}
+	if _, ok := t.held[name]; !ok {
+		if res := t.loadToolName(name); res != nil {
+			return res, nil
+		}
+		return tools.Errorf("%s load: no tool group named %q; the groups that load on demand are %s", ToolName, name, heldGroupList(t.held)), nil
+	}
+	// Loading a group that is already loaded is not a failure: its tools are in the list and can be called, so the result is a
+	// success naming them. (A load that answered "already loaded" as an error left a model convinced the load had failed and it
+	// kept guessing instead of calling the tool.)
+	if slices.Contains(t.loader.Loaded(), name) {
+		return &tools.Result{Text: fmt.Sprintf("group %s is already loaded: %s. Their tools are in your list; call them by name.", name, strings.Join(groupToolNames(t.held[name]), ", "))}, nil
 	}
 	names, err := t.loader.Load(name)
 	if err != nil {
@@ -215,4 +233,60 @@ func (t *catalogTool) load(name string) (*tools.Result, error) {
 	}
 	sort.Strings(names)
 	return &tools.Result{Text: fmt.Sprintf("loaded group %s: %s. Their tools are in your list from your next request; call them by name.", name, strings.Join(names, ", "))}, nil
+}
+
+// groupToolNames lists the names of a group's members, sorted.
+func groupToolNames(members []tools.Tool) []string {
+	out := make([]string, 0, len(members))
+	for _, m := range members {
+		out = append(out, m.Spec().Name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// loadToolName loads the group holding a tool the load named ("research" is a
+// tool of the deep group): the group's tools load and the result says which
+// group they came from, or says the group is already loaded. nil when the name
+// is no tool of any held group, which the caller refuses.
+func (t *catalogTool) loadToolName(name string) *tools.Result {
+	for _, g := range groups {
+		if _, ok := t.held[g.Name]; !ok {
+			continue
+		}
+		holds := false
+		for _, m := range t.held[g.Name] {
+			if m.Spec().Name == name {
+				holds = true
+				break
+			}
+		}
+		if !holds {
+			continue
+		}
+		if slices.Contains(t.loader.Loaded(), g.Name) {
+			return &tools.Result{Text: fmt.Sprintf("%q is a tool of the %s group, which is loaded: its tools are in your list; call %s directly", name, g.Name, name)}
+		}
+		names, err := t.loader.Load(g.Name)
+		if err != nil {
+			return tools.Errorf("%s load: %q is a tool of the %s group, but the group could not load: %v", ToolName, name, g.Name, err)
+		}
+		sort.Strings(names)
+		return &tools.Result{Text: fmt.Sprintf("%q is a tool of the %s group, so %s loaded: %s. Their tools are in your list from your next request; call them by name.", name, g.Name, g.Name, strings.Join(names, ", "))}
+	}
+	return nil
+}
+
+// heldGroupList names the groups that hold tools in this session, in the catalog's order.
+func heldGroupList(held map[string][]tools.Tool) string {
+	var out []string
+	for _, g := range groups {
+		if len(held[g.Name]) > 0 {
+			out = append(out, g.Name)
+		}
+	}
+	if len(out) == 0 {
+		return "none in this session"
+	}
+	return strings.Join(out, ", ")
 }
