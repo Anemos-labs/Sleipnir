@@ -590,7 +590,10 @@ func TestRepeatedDiscoveryFailurePausesInsteadOfLooping(t *testing.T) {
 	}
 	saved, err := Load(c.Path, c.Exec)
 	if err != nil || saved.State.Phase != "opening" {
-		t.Fatalf("pause not checkpointed: %+v %v", saved, err)
+		t.Fatalf("the opening round was not checkpointed: %+v %v", saved, err)
+	}
+	if saved.State.OpenAttempts <= 0 {
+		t.Fatalf("the attempt count was not checkpointed: %+v", saved.State)
 	}
 	// The counter bounds only a failure to discover: once the PR appears the delivery proceeds and it resets.
 	c.State.OpenAttempts = maxOpenAttempts

@@ -129,7 +129,6 @@ func (c *Controller) Start(objective string, o Options) error {
 		return fmt.Errorf("pause the previous delivery before starting another objective")
 	}
 	c.State = State{Options: o, Objective: objective, Phase: "implementing"}
-	c.State.OpenAttempts = 0
 	return c.Save()
 }
 
@@ -224,7 +223,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		if len(matches) == 0 {
 			c.State.OpenAttempts++
 			if c.State.OpenAttempts > maxOpenAttempts {
-				return d, fmt.Errorf("%d opening rounds found no open pull request on branch %q; the checkout HEAD and the pull request's branch must agree. Open the pull request (or check out its branch) and resume with /delivery resume", c.State.OpenAttempts, branch)
+				return d, fmt.Errorf("discovery found no open pull request on branch %q %d rounds in a row; the checkout HEAD and the pull request's branch must agree. Open the pull request (or check out its branch) and resume with /delivery resume", branch, c.State.OpenAttempts)
 			}
 			d.Prompt = "Create a pull request for this completed objective on its working branch. Commit and push the assembled verified work; reuse an existing matching PR. Give it a title in the repository's commit convention (Conventional Commits when it has none) and a description of what the change does, why, and how it was verified, for a reader who never saw the agents at work: no agent names, ids or talk between agents, no quotes or paraphrases of the person's request, no names of people and no machine paths. Do this directly without starting a child agent merely to open the PR."
 			d.Phase = "opening"
