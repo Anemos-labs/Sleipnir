@@ -403,7 +403,7 @@ type Agent struct {
 	promptTokens      int     // the input of the latest answered main request: how full the context is
 	reportsCache      bool    // the provider has reported cache reads or writes at least once
 	lastMiss          bool    // the previous request read far less than the guard expected
-	lastReadRatio     float64 // cache reads as a share of the previous request's input; -1 when the provider reported no usage
+	lastReadRatio     float64 // cache reads as a share of the previous request's input; -1 when the usage was unavailable or estimated
 	lastEstAll        int     // estimated and reported size of the previous main prompt,
 	lastTotalIn       int     // for scaling the guard's estimates to provider tokens
 	lastReqEpoch      uint64

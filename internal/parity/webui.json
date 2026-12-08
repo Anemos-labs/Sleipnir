@@ -2607,6 +2607,7 @@
    "nsName",
    "nsProjects",
    "nsReranker",
+   "nsRerankerWhy",
    "nsRule",
    "nsRuleErr",
    "nsRuleEx",

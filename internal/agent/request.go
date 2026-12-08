@@ -300,7 +300,9 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	}
 	anomaly := judged && missed >= floor
 	a.lastMiss = judged && u.CacheReadTokens*10 < expected*7
-	if totalIn > 0 && u.CacheReadTokens > 0 {
+	// A share is known when the provider reported cache usage for a response that was not estimated: a write-only response then
+	// reads 0, which is evidence (nothing was worth reading), not an absence of evidence.
+	if reports && !guessed && totalIn > 0 {
 		a.lastReadRatio = float64(u.CacheReadTokens) / float64(totalIn)
 	} else {
 		a.lastReadRatio = -1
