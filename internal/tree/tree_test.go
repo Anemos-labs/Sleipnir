@@ -135,6 +135,7 @@ var callSeq atomic.Int64
 //	nest:F          spawn one writer of F, wait, answer
 //	edit:F:C        put F with content C, answer (used for conflicts)
 //	slow            put a file slowly forever (for cancel)
+//	echo            answer with the last user message it was sent
 func script(c *mock.Call) mock.Reply {
 	if strings.Contains(c.LastUser(), "<compactor-task>") {
 		return mock.Reply{Text: "{}"}
@@ -178,6 +179,8 @@ func script(c *mock.Call) mock.Reply {
 		return mock.Reply{Text: "reviewed: one finding, the error is not wrapped"}
 	case "slow":
 		return mock.Reply{Text: "still going", ToolCalls: []mock.ToolCall{call("block", map[string]any{})}}
+	case "echo":
+		return mock.Reply{Text: "heard: " + c.LastUser()}
 	}
 	return mock.Reply{Text: "no task"}
 }
@@ -2141,5 +2144,31 @@ func TestNoExternalAgentWhereTheSessionForbidsIt(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.dir, "ext.txt")); err == nil {
 		t.Error("the external agent wrote its file")
+	}
+}
+
+// A later prompt to a child names the child and who wrote it. A forked child's conversation holds the person's messages to its
+// parent, and an unframed prompt would read as one more of them: the child would take its parent's place.
+func TestALaterPromptToAChildSaysWhoItIsAndWhoWrites(t *testing.T) {
+	r := newRig(t, Policy{}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "e", Work: "research", Prompt: "TASK<echo>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", n.ID, "look again", false); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.tree.Wait(ctx, "main", []string{n.ID}, false)
+	if err != nil || len(st) != 1 {
+		t.Fatalf("wait: %+v %v", st, err)
+	}
+	want := "[harness] A message to you, child agent " + n.ID + ", from your parent main (not from the person):"
+	if !strings.Contains(st[0].Report, want) || !strings.Contains(st[0].Report, "look again") {
+		t.Errorf("the child heard %q, want the prompt framed with %q", st[0].Report, want)
 	}
 }

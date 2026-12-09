@@ -525,7 +525,7 @@ func TestForkedChildKnowsWhatItsParentKnew(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(repo, "secret.txt"), []byte("the codeword is PAPAYA\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var forkSaw, freshSaw, forkRecalled atomic.Bool
+	var forkSaw, freshSaw, forkRecalled, forkTold atomic.Bool
 	var forkCached, forkPrompt atomic.Int64
 	client, model := startMock(t, func(c *mock.Call) mock.Reply {
 		task, k := taskTurns(c)
@@ -538,6 +538,12 @@ func TestForkedChildKnowsWhatItsParentKnew(t *testing.T) {
 			switch k {
 			case 0:
 				forkSaw.Store(strings.Contains(all, "PAPAYA"))
+				// the line between its parent's turns and its own, and a card that says whose those turns are
+				forkTold.Store(strings.Contains(all, "Everything above this line is the conversation of your parent, main") &&
+					strings.Contains(all, "Those turns are main's, not yours") && strings.Contains(all, "You are not main") &&
+					// the conversation is the parent's as it stood at the spawn call, not later: the parent's own result of that call
+					// ("Started forked-1 ... collect its report") would tell the child it started itself and should wait for itself
+					!strings.Contains(all, "Started forked-1"))
 				forkCached.Store(int64(c.Cached))
 				forkPrompt.Store(int64(c.Prompt))
 				// the parent's turns are archived under the child's id too: its own recall finds what its parent read
@@ -577,6 +583,9 @@ func TestForkedChildKnowsWhatItsParentKnew(t *testing.T) {
 	}
 	if freshSaw.Load() {
 		t.Fatal("the fresh child knew the codeword it was never told")
+	}
+	if !forkTold.Load() {
+		t.Error("the forked child is not told that the turns it inherited are its parent's and that it is not its parent, or it sees its parent's result of the call that started it")
 	}
 	if !forkRecalled.Load() {
 		t.Error("the forked child's recall does not find the turns it inherited from its parent")

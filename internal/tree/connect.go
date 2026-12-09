@@ -124,7 +124,10 @@ func (t *Tree) connectNative(ctx context.Context, n *Node, brief string) error {
 		root = n.wt.Path
 	}
 	spec := ChildSpec{ID: n.ID, Parent: n.Parent, Name: n.Name, Work: n.Work, Depth: n.Depth, Rule: n.rule, Dir: n.Dir, Root: root,
-		Tree: n.wt != nil, ReadOnly: n.Isolation == IsoReadOnly, Brief: brief, Definition: n.Definition, Restore: n.restored, Fork: n.Fork && !n.restored, Call: n.call}
+		Tree: n.wt != nil, ReadOnly: n.Isolation == IsoReadOnly, Brief: brief, Definition: n.Definition, Restore: n.restored, Fork: n.Fork && !n.restored, Call: n.call, ForkFrom: n.forkFrom}
+	t.mu.Lock()
+	n.forkFrom = nil // the child's own conversation holds it from here
+	t.mu.Unlock()
 	ag, err := t.d.Build(ctx, spec, sink)
 	if err != nil {
 		return fmt.Errorf("could not build the agent: %w", err)
