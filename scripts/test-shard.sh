@@ -5,26 +5,27 @@
 #   sh scripts/test-shard.sh --plan SHARDS                   print what each shard runs, without compiling anything
 #   sh scripts/test-shard.sh --weights LOG                   print a weights file from the output of `go test ./...`
 #
-# Every package with tests belongs to exactly one shard. A package whose weight (scripts/test-weights.txt, seconds) is
-# above PART_SECONDS (default 150) is cut into parts by test name: part k of n runs the top-level tests, examples and
-# fuzz seeds whose position in `go test -list` is k modulo n, so the parts together run every test once and a new test
-# lands in some part without a list to update. Shards are filled heaviest unit first, each into the lightest shard
+# Every package with tests belongs to exactly one shard. A package whose weight (seconds, in scripts/test-weights.txt or
+# the file TEST_WEIGHTS names) is above PART_SECONDS (default 150) is cut into parts by test name: part k of n runs the
+# top-level tests, examples and fuzz seeds whose position in `go test -list` is k modulo n, so the parts together run
+# every test once and a new test lands in some part without a list to update. Shards are filled heaviest unit first, each into the lightest shard
 # (deterministic: same inputs, same plan). The flags must not include -run; -skip is fine.
 set -eu
 cd "$(dirname "$0")/.."
 PART_SECONDS=${PART_SECONDS:-150}
-weights=scripts/test-weights.txt
+weights=${TEST_WEIGHTS:-scripts/test-weights.txt}
 
-usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 
 if [ "${1:-}" = "--weights" ]; then
   [ "$#" -eq 2 ] || usage
   head -4 "$weights"
-  # "ok  <import path>  <seconds>s", optionally prefixed by an Actions timestamp.
+  # "ok  <import path>  <seconds>s", optionally prefixed by an Actions timestamp; the parts of a split package are summed.
   awk '{ for (i = 1; i <= NF; i++) if ($i == "ok" || $i == "FAIL") { p = $(i+1); t = $(i+2); break } }
        p ~ /^github.com\/anemos-labs\/sleipnir/ && t ~ /s$/ {
          sub(/^github.com\/anemos-labs\/sleipnir\/?/, "./", p); if (p == "./") p = "."
-         sub(/s$/, "", t); printf "%s %d\n", p, t + 0.999; p = "" }' "$2" | sort -k2,2nr -k1,1
+         sub(/s$/, "", t); w[p] += int(t + 0.999); p = "" }
+       END { for (p in w) print p, w[p] }' "$2" | sort -k2,2nr -k1,1
   exit 0
 fi
 
