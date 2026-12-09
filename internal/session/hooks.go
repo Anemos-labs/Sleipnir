@@ -302,7 +302,7 @@ func (s *Session) notice(agentID, msg string) {
 // per restart, every one of them shown by a page that replays the log. They were said once; the start skips them.
 func loggedStartNotices(dir string) map[string]bool {
 	seen := map[string]bool{}
-	_ = events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.Types("notice"), func(e events.Event) error {
 		if e.Type != "notice" || e.Agent != "" {
 			return nil
 		}

@@ -178,7 +178,9 @@ right that opens when it is wanted.
   lines before and after, each of its edits, a patch's lines, a write's content), with a link to the whole file. A call that
   returned pictures (an image an agent read, a browser screenshot) keeps its own row, out of the collapsed steps, with the pictures
   under it as the tool returned them, each opening at full size; they stay on the page after the model is given their description
-  in their place.
+  in their place. A conversation opens on its last 100 rows; scrolling up to its top (or `Show 100 earlier` there) draws the 100
+  before them, where they were, as long as the page holds them (the newest 4,000 events of a resumed session's history; Replay of
+  the recorded session has all of it). A conversation that follows its end keeps its last 220 rows.
 - **Under the conversation** come, when they apply: the goal plan (its steps weighed by their estimates, the step in hand drawn as an
   outline, with the judge's verdict) and the notices of the session's start, each one collapsed line; a question that waits for an
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first

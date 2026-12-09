@@ -216,3 +216,24 @@ test('a nested row keeps its own hover title: the parent spawn card does not rew
   assert.doesNotMatch(title, /2 hours ago/, 'the parent spawn card does not rewrite it with its own older time');
   assert.deepEqual(L.errors, []);
 });
+
+test('a long conversation opens on its last 100 rows, and the 100 before them are drawn above, in order, when asked', async () => {
+  const L = await boot();
+  for (let i = 0; i < 260; i++) await L.event('say', { who: i % 2 ? 'main' : 'you', text: 'line ' + i + '.', stream: false });
+  await L.step(5);
+  const lines = () => [...L.doc.querySelectorAll('#talk .msg.say, #talk .msg.you')].map(m => /line (\d+)\./.exec(txt(m))).filter(Boolean).map(x => +x[1]);
+  let got = lines();
+  assert.equal(got.length, 100, 'the last 100 rows are drawn');
+  assert.equal(got[got.length - 1], 259);
+  const b = L.doc.querySelector('#talk .foldmark [data-earlier]');
+  assert.ok(b, 'the line above them offers the earlier rows');
+  assert.match(txt(b), /^Show 100 earlier of 16\d$/, "how many come before them");
+  b.click(); await L.step(0.1);
+  got = lines();
+  assert.equal(got.length, 200);
+  assert.deepEqual(got, Array.from({ length: 200 }, (_, i) => 60 + i), 'drawn above the others, in the order they were said');
+  L.doc.querySelector('#talk .foldmark [data-earlier]').click(); await L.step(0.1);
+  assert.equal(lines().length, 260);
+  assert.equal(L.doc.querySelector('#talk .foldmark'), null, 'nothing is left to show: the line goes');
+  assert.deepEqual(L.errors, []);
+});

@@ -363,3 +363,25 @@ func TestRecordedCarriesTheProviderItRanOn(t *testing.T) {
 		t.Errorf("the listing row carries the pair: %+v", r)
 	}
 }
+
+// A torn last line (a crash in the middle of a write) is not an event: the summary takes neither its time nor its agent.
+func TestSummarizeIgnoresATornLastLine(t *testing.T) {
+	dir := t.TempDir()
+	t0 := time.Date(2026, 10, 15, 0, 37, 0, 0, time.UTC)
+	writeLog(t, dir, t0, t0,
+		[3]any{"session.start", "", map[string]any{"model": "m"}},
+		[3]any{"model.response", "mgr", map[string]any{"cost_usd": 0.25}},
+	)
+	path := filepath.Join(dir, "events.jsonl")
+	want := Summarize(path)
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"seq":99,"ts":"2026-10-15T09:00:00Z","session":"s","agent":"be-7","type":"tool.call","data":{"na`)
+	_ = f.Close()
+	got := Summarize(path)
+	if !got.Last.Equal(want.Last) || got.Agents != want.Agents {
+		t.Fatalf("after a torn line: last %v agents %d, want %v and %d", got.Last, got.Agents, want.Last, want.Agents)
+	}
+}

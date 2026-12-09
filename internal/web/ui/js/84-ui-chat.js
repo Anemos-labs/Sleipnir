@@ -4,7 +4,8 @@
  * agent only; a child agent's card is read-only.
  *
  * A row is drawn as soon as its event reaches the view (live, the frame after it arrived). A log that is scrolled to its end stays at
- * the end; one scrolled up counts what came below it. At most ROW_CAP rows exist per log; older rows fold into one marker. The entries
+ * the end; one scrolled up counts what came below it. A log is drawn from its last FIRST rows, and scrolling up to its top draws the
+ * MORE before them, as long as the model holds them; one that follows its end keeps at most ROW_CAP rows. The entries
  * live in the model (m.chan); this file renders them. A message the server is still streaming keeps growing: its row reads the entry's
  * current text every frame until the server ends it. SL.chat.makeLog is the same log over any channel: a child's card uses it for the
  * child's own transcript. */
@@ -13,7 +14,7 @@
   const U = SL.u, { $, $$, esc, mk, frag, tod, fmtK, fmtUsd, agCol, own, clip1 } = U, calc = SL.calc, ui = SL.ui = SL.ui || {};
   /** A number from an entry for markup: a finite number, else d (never the server's text). */
   const nm = (x, d) => typeof x === 'number' && isFinite(x) ? x : (d == null ? 0 : d);
-  const ROW_CAP = 220;
+  const ROW_CAP = 220, FIRST = 100, MORE = 100;
   const pasteChips = t => esc(t).replace(/\[pasted text #\d+ \+\d+ lines\]/g, m => '<span class="pastechip">' + m + '</span>');
   /** An image a person attached, as a message carries it ([[image:REF|name]], agent.ImageToken). */
   const IMG_TOK = /\[\[image:([0-9a-f]{64})(?:\|([^\]\n]{0,200}))?\]\]/g;
@@ -314,21 +315,24 @@
    * frame(vt), stick, newCount, toEdge()}.
    */
   function makeLog(el, opts) {
-    const L = { el, ch: opts.ch || 'main', cap: opts.cap || ROW_CAP, pos: 0, m: null, sid: null, mode: null, vb: null, rows: [], stream: [], think: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null };
+    const L = { el, into: el, ch: opts.ch || 'main', cap: opts.cap || ROW_CAP, first: opts.noScroll ? (opts.cap || ROW_CAP) : Math.min(opts.cap || ROW_CAP, FIRST), pos: 0, m: null, sid: null, mode: null, vb: null, rows: [], stream: [], think: [], stick: true, newCount: 0, foldEl: null, nfold: 0, programmatic: false, grp: null };
     const want = e => (opts.want ? opts.want(e) : true);
     const scroller = () => opts.scroller ? opts.scroller() : el;
     const atEdge = () => { const s = scroller(); return s.scrollHeight - s.scrollTop - s.clientHeight < 40; };
     L.toEdge = () => { if (opts.noScroll) return; const s = scroller(); L.programmatic = true; s.scrollTop = s.scrollHeight; requestAnimationFrame(() => { L.programmatic = false; }); };
     if (!opts.noScroll) {
-      scroller().addEventListener('scroll', () => { if (!L.programmatic) { L.stick = atEdge(); if (L.stick) { L.newCount = 0; if (opts.onAdd) opts.onAdd(0); } } });
+      scroller().addEventListener('scroll', () => {
+        if (!L.programmatic) { L.stick = atEdge(); if (L.stick) { L.newCount = 0; if (opts.onAdd) opts.onAdd(0); } }
+        if (scroller().scrollTop < 400) L.earlier();   /* near the top: the rows before the first one drawn */
+      });
       scroller().addEventListener('wheel', () => { L.programmatic = false; }, { passive: true });
     }
     /** The open group of steps that row e joins: the last one when nothing was said since, else a new one at the end. */
     function groupFor(e, S) {
-      if (L.grp && L.grp.el.parentNode === el) return L.grp;
+      if (L.grp && L.grp.el.parentNode === L.into) return L.grp;
       const gel = mk('div', { class: 'agrp one' }), g = { el: gel, n: 0, tools: {}, other: 0, about: [], refused: 0, first: e, last: e, head: null, body: null };
       gel.innerHTML = '<button type="button" class="agrp-h" data-agrp aria-expanded="false"></button><div class="agrp-b"></div>';
-      g.head = $('.agrp-h', gel); g.body = $('.agrp-b', gel); gel._g = g; el.appendChild(gel); L.grp = g; paintGroup(g, S);
+      g.head = $('.agrp-h', gel); g.body = $('.agrp-b', gel); gel._g = g; L.into.appendChild(gel); L.grp = g; paintGroup(g, S);
       return g;
     }
     /** Whether group g shows its steps: what the person chose for it, else open with /verbose on and closed otherwise. */
@@ -349,7 +353,7 @@
       const node = card || frag(rowHtml(e, S, m)); if (!node) return null; const rec = { e, el: node, card: !!card, seen: e.rev || 0 };
       rec.hov = hoverAt(S, e);   /* the words the row's title carries when drawn: the hover refresh only replaces those, never a title drawn without them */
       if (!card && isStep(e)) { const g = groupFor(e, S); g.body.appendChild(node); g.n++; g.last = e; stepKind(g, e); rec.g = g; paintGroup(g, S); }
-      else { el.appendChild(node); L.grp = null; }
+      else { L.into.appendChild(node); L.grp = null; }
       L.rows.push(rec);
       if (!card && e.k === 'stream' && e.think) { if (!e.done) L.think.push(rec); }
       else if (!card && (e.k === 'stream' || (e.k === 'say' && e.stream))) { const t = $('.st,.mt', node); if (t) { rec.t = t; L.stream.push(rec); } }
@@ -378,11 +382,51 @@
       if (keep) L.toEdge();
     }
     function foldOld() {
-      const over = L.rows.length - L.cap; if (over <= 0) return;
+      if (!L.stick) return;   /* a person reading earlier rows keeps them; the log is trimmed once it follows its end again */
+      let over = L.rows.length - L.cap; if (over <= 0) return;
+      while (over < L.rows.length && L.rows[over].g && L.rows[over].g === L.rows[over - 1].g) over++;   /* a group goes whole */
       const gone = L.rows.splice(0, over); gone.forEach(r => { const dv = r.el.nextElementSibling; if (dv && dv.classList.contains('tdiff')) dv.remove(); r.el.remove(); if (r.g && !r.g.body.firstChild) { r.g.el.remove(); if (L.grp === r.g) L.grp = null; } }); L.stream = L.stream.filter(r => L.rows.includes(r)); L.think = L.think.filter(r => L.rows.includes(r)); L.nfold += over;
-      if (!L.foldEl) { L.foldEl = mk('div', { class: 'msg foldmark' }); el.insertBefore(L.foldEl, el.firstChild); }
-      L.foldEl.textContent = L.nfold + ' earlier rows folded (the log keeps them)';
+      mark();
     }
+    /** The line above the first row drawn: how many rows come before it, which scrolling up (or the line itself) draws while the
+       model holds them; those the model let go are in Replay of the recorded session. */
+    function mark() {
+      const list = (L.m && L.m.chan[L.ch]) || [], first = L.rows.length ? list.indexOf(L.rows[0].e) : -1;
+      const held = first > 0 ? list.slice(0, first).filter(want).length : 0, gone = (L.m && L.m.folded[L.ch]) || 0;
+      L.nfold = held + gone;
+      if (!L.nfold) { if (L.foldEl) { L.foldEl.remove(); L.foldEl = null; } return; }
+      if (!L.foldEl) L.foldEl = mk('div', { class: 'msg foldmark' });
+      if (L.foldEl !== el.firstChild) el.insertBefore(L.foldEl, el.firstChild);
+      const h = held && !opts.noScroll ? '<button type="button" class="btn sm" data-earlier>Show ' + Math.min(held, MORE) + ' earlier of ' + held + '</button>' + (gone ? ' <span>' + gone + ' before them are in Replay</span>' : '')
+        : esc(L.nfold + ' earlier rows are not drawn here' + (gone ? '; Replay of the recorded session has them' : ''));
+      if (L.foldEl._h !== h) { L.foldEl._h = h; L.foldEl.innerHTML = h; }
+    }
+    /** The group of the first step drawn starts with it: a group is never split between two draws. i is an index of list. */
+    function groupStart(list, i) {
+      for (let n = 0; i > 0 && n < 400 && isStep(list[i]); n++) {
+        let j = i - 1; while (j > 0 && !want(list[j])) j--;   /* rows the log leaves out (the notices) do not end a group */
+        if (!want(list[j]) || !isStep(list[j])) break;
+        i = j;
+      }
+      return i;
+    }
+    /** Draw the MORE rows before the first one drawn, above it, where the person reads: the scroll position holds what was on screen. */
+    L.earlier = function () {
+      if (L.busy || opts.noScroll || !L.m || !L.S || !L.rows.length) return;
+      const list = L.m.chan[L.ch] || [], first = list.indexOf(L.rows[0].e); if (first <= 0) return;
+      let start = first; for (let n = 0; start > 0 && n < MORE;) { start--; if (want(list[start])) n++; }
+      start = groupStart(list, start);
+      L.busy = true;
+      const s = scroller(), below = s.scrollHeight - s.scrollTop, box = document.createElement('div'), keepGrp = L.grp, rows = L.rows;
+      L.into = box; L.grp = null; L.rows = [];
+      for (let i = start; i < first; i++) if (want(list[i])) addRow(list[i], L.S, L.m);
+      const fresh = L.rows; L.rows = fresh.concat(rows); L.into = el; L.grp = keepGrp;
+      const anchor = L.foldEl && L.foldEl.parentNode === el ? L.foldEl.nextSibling : el.firstChild;
+      while (box.firstChild) el.insertBefore(box.firstChild, anchor);
+      mark();
+      L.programmatic = true; s.scrollTop = s.scrollHeight - below; L.busy = false; requestAnimationFrame(() => { L.programmatic = false; });
+    };
+    el.addEventListener('click', ev => { const b = ev.target && ev.target.closest && ev.target.closest('[data-earlier]'); if (b && el.contains(b)) { ev.preventDefault(); L.earlier(); } });
     /** Bring the log in line with the model: append new entries; rebuild after a session, model or cache-detail change. */
     L.sync = function (S, m, force) {
       L.S = S;
@@ -391,10 +435,10 @@
         L.vb = S.ui.verbose; el.innerHTML = ''; L.rows = []; L.stream = []; L.think = []; L.grp = null; L.foldEl = null; L.nfold = 0; L.pos = 0; L.m = m; L.sid = S.id; L.mode = mode; L.newCount = 0;
         if (opts.reset) opts.reset();
         el.classList.toggle('verbose', S.ui.verbose === true);
-        let start = list.length; for (let n = 0, i = list.length - 1; i >= 0 && n < L.cap; i--) { start = i; if (want(list[i])) n++; }
-        L.nfold = list.slice(0, start).filter(want).length + (m.folded[L.ch] || 0); L.pos = start;
-        if (L.nfold) { L.foldEl = mk('div', { class: 'msg foldmark' }, L.nfold + ' earlier rows folded (the log keeps them)'); el.appendChild(L.foldEl); }
+        let start = list.length; for (let n = 0, i = list.length - 1; i >= 0 && n < L.first; i--) { start = i; if (want(list[i])) n++; }
+        start = groupStart(list, start); L.pos = start;
         while (L.pos < list.length) { const e = list[L.pos++]; if (want(e)) addRow(e, S, m); }
+        mark();
         if (!L.rows.length && opts.empty) el.appendChild(frag(opts.empty(S)));
         L.stick = true; L.toEdge(); if (opts.onAdd) opts.onAdd(0); return;
       }

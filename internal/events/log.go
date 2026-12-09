@@ -10,12 +10,14 @@ package events
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -664,7 +666,71 @@ func (e *CorruptError) Is(target error) bool { return target == ErrCorruptLog }
 // *CorruptError (matching ErrCorruptLog) if it skipped anything, so a caller that
 // cares can tell and one that does not can carry on with what it got. Memory use
 // is bounded by MaxEventBytes.
-func Scan(path string, fn func(Event) error) error {
+func Scan(path string, fn func(Event) error) error { return scan(path, nil, fn) }
+
+// ScanFilter is Scan for a reader that wants only some events: keep is called with the envelope of each line (its type, agent and
+// time, read before the rest of the line), and only a line it keeps is decoded and given to fn. A log is mostly turns and model
+// requests; a reader that wants its permission states or its goal no longer decodes them. A line whose envelope cannot be read that
+// way (its data first, an escape in a field), and a last line without its newline (a torn write), is decoded first and then given
+// to keep. A damaged line that keep turns away by its envelope is not counted in the *CorruptError.
+func ScanFilter(path string, keep func(Head) bool, fn func(Event) error) error {
+	return scan(path, keep, fn)
+}
+
+// Head is the envelope of an event line as ScanFilter reads it: TS is the time as written (RFC 3339), parsed only by a reader
+// that needs it.
+type Head struct {
+	Type, Agent, TS string
+}
+
+// Types is a keep for ScanFilter: the events of the given types.
+func Types(types ...string) func(Head) bool {
+	return func(h Head) bool { return slices.Contains(types, h.Type) }
+}
+
+// AgentTypes is a keep for ScanFilter: the events of one agent of the given types.
+func AgentTypes(agent string, types ...string) func(Head) bool {
+	return func(h Head) bool { return h.Agent == agent && slices.Contains(types, h.Type) }
+}
+
+var (
+	headData  = []byte(`"data":`)
+	headType  = []byte(`"type":"`)
+	headAgent = []byte(`"agent":"`)
+	headTS    = []byte(`"ts":"`)
+)
+
+// peekHead reads the envelope of an event line from the part before its data (Event's field order puts seq, ts, session, agent
+// and type there). A JSON string cannot hold an unescaped quote, so a key found there is the envelope's own. ok is false when the
+// line does not have that shape (no type there, an escape in a field); the line is then decoded in full.
+func peekHead(line []byte) (h Head, ok bool) {
+	head := line
+	if i := bytes.Index(line, headData); i >= 0 {
+		head = line[:i]
+	}
+	str := func(key []byte) (string, bool, bool) {
+		i := bytes.Index(head, key)
+		if i < 0 {
+			return "", false, true
+		}
+		rest := head[i+len(key):]
+		j := bytes.IndexByte(rest, '"')
+		if j < 0 || bytes.IndexByte(rest[:j], '\\') >= 0 {
+			return "", true, false
+		}
+		return string(rest[:j]), true, true
+	}
+	typ, found, ok1 := str(headType)
+	agent, _, ok2 := str(headAgent)
+	ts, _, ok3 := str(headTS)
+	if !found || !ok1 || !ok2 || !ok3 {
+		return Head{}, false
+	}
+	return Head{Type: typ, Agent: agent, TS: ts}, true
+}
+
+// scan is Scan with an optional keep (ScanFilter).
+func scan(path string, keep func(Head) bool, fn func(Event) error) error {
 	f, err := os.OpenFile(path, openScanFlags, 0)
 	if err != nil {
 		return err
@@ -686,6 +752,16 @@ func Scan(path string, fn func(Event) error) error {
 		if err != nil {
 			return err
 		}
+		peeked := false
+		// a last line without its newline may be torn: it is decoded before keep sees it, so nothing is read from half a line
+		if keep != nil && !tooLong && complete {
+			if h, ok := peekHead(line); ok {
+				if !keep(h) {
+					continue
+				}
+				peeked = true
+			}
+		}
 		var e Event
 		ok := false
 		if !tooLong {
@@ -698,6 +774,9 @@ func Scan(path string, fn func(Event) error) error {
 					first = lineNo
 				}
 			}
+			continue
+		}
+		if keep != nil && !peeked && !keep(Head{Type: e.Type, Agent: e.Agent, TS: e.TS.Format(time.RFC3339Nano)}) {
 			continue
 		}
 		if err := fn(e); err != nil {

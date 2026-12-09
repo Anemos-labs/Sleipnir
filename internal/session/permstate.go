@@ -49,7 +49,7 @@ func (s *Session) restorePermissions() {
 	}
 	var last state
 	found := false
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types(events.TypePermState), func(e events.Event) error {
 		if e.Type == events.TypePermState {
 			// a state that does not decode is skipped: the last one that does stands, not a half-read mix of the two
 			var st state
