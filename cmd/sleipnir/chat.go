@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -302,6 +303,7 @@ const chatHelp = `conversation
 /clear             the same as /new
 /resume [id]       pick an earlier session from a menu, and continue it
 /sessions          the newest sessions
+/rename [NAME]     name this session (the name /resume and the web show)
 /compact [focus]   fold the older thread now; focus says what to keep in view
 /rewind [N what]   go back to before message N: both | conversation | code
 /diff [id]         what changed in the newest checkpoint, or in <id>
@@ -344,6 +346,41 @@ what the model knows
 /skills            the skills the model can load
 /mcp               tool servers: state and tools (/mcp reconnect NAME)
 /help              this text, and your custom commands and skills`
+
+// maxSessionName is the most characters a session's name holds, in the terminal's /rename and the web's rename alike.
+const maxSessionName = 60
+
+// sessionNameProblem says what is wrong with a session name, "" when nothing is: a name is 1 to 60 characters of valid UTF-8,
+// without control characters. It is the rule the web interface's rename applies.
+func sessionNameProblem(name string) string {
+	if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > maxSessionName || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return "a name is 1 to 60 characters, without control characters"
+	}
+	return ""
+}
+
+// renameSlash is /rename [NAME]: alone, it says the session's name; with a name, it checks it as the web interface's rename does
+// and writes it to the session's sidecar (session.Meta), where /resume, `sleipnir sessions` and the web's Sessions page read it.
+// It returns the line to show.
+func renameSlash(s *session.Session, name string) string {
+	if name == "" {
+		m, err := session.LoadMeta(s.Dir)
+		switch {
+		case err != nil:
+			return "rename: " + err.Error()
+		case strings.TrimSpace(m.Name) == "":
+			return "this session has no name (give it one: /rename NAME)"
+		}
+		return "name: " + tools.SanitizeForTerminal(m.Name)
+	}
+	if p := sessionNameProblem(name); p != "" {
+		return "rename: " + p
+	}
+	if err := session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name }); err != nil {
+		return "rename: " + err.Error()
+	}
+	return "name: " + tools.SanitizeForTerminal(name)
+}
 
 // slash handles a slash command. It reports whether to quit, and the prompt to
 // send when the command starts a task or expands a custom command or skill.
@@ -528,6 +565,8 @@ func slashTo(ctx context.Context, s *session.Session, line string, stdout, stder
 		if err := printSessions(stdout, stderr, "", 10); err != nil {
 			fmt.Fprintln(stderr, "sessions:", err)
 		}
+	case "/rename":
+		fmt.Fprintln(stderr, renameSlash(s, strings.TrimSpace(strings.TrimPrefix(line, f[0]))))
 	case "/mode":
 		if len(f) < 2 {
 			fmt.Fprintln(stderr, "mode:", s.Perm.Mode(), "(change it: /mode default | accept-edits | plan | bypass | yolo)")

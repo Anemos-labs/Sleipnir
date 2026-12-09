@@ -173,12 +173,21 @@ func (m *chatModel) thoughtEnds(agent string) {
 		return
 	}
 	line, exp := m.k.thoughtLine(agent, b.String(), m.cols, !m.isMain(agent))
-	m.expand = append(m.expand, exp)
-	if len(m.expand) > 16 {
-		m.expand = m.expand[1:]
-	}
+	m.expandThought = pushExpandable(m.expandThought, exp) // its own stack: a thought printed after a tool call does not hide that call's output from ctrl+o
 	m.syncStream()
 	m.block(bkChild, []cell.Line{line})
+}
+
+// maxExpandable is how many collapsed items each ctrl+o stack keeps; the oldest is dropped past it.
+const maxExpandable = 16
+
+// pushExpandable appends e to a ctrl+o stack, dropping the oldest item past maxExpandable.
+func pushExpandable(stack []*expandable, e *expandable) []*expandable {
+	stack = append(stack, e)
+	if len(stack) > maxExpandable {
+		stack = stack[1:]
+	}
+	return stack
 }
 
 // ---- what a child agent says ----
@@ -213,10 +222,7 @@ func (m *chatModel) childSaid(agent string) {
 	}
 	lines, exp := m.k.childLines(agent, b.String(), m.cols)
 	if exp != nil {
-		m.expand = append(m.expand, exp)
-		if len(m.expand) > 16 {
-			m.expand = m.expand[1:]
-		}
+		m.expand = pushExpandable(m.expand, exp)
 	}
 	m.syncStream()
 	m.block(bkChild, lines)
@@ -256,10 +262,7 @@ func (m *chatModel) printTool(t doneTool) {
 	m.syncStream()
 	lines, exp := m.k.toolLines(t, m.cols)
 	if exp != nil {
-		m.expand = append(m.expand, exp)
-		if len(m.expand) > 16 {
-			m.expand = m.expand[1:]
-		}
+		m.expand = pushExpandable(m.expand, exp)
 	}
 	kind := bkTool
 	if len(lines) > 1 {

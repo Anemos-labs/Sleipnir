@@ -56,6 +56,25 @@ func TestTheQuestionOfAChildShowsPathsInItsCopyOfTheProject(t *testing.T) {
 	}
 }
 
+// A reason that itself contains " [" is shown whole and the summary keeps none of it: the reason is the request's Why, not a guess
+// at where the last " [" of the summary starts.
+func TestTheQuestionKeepsAReasonWithABracketWhole(t *testing.T) {
+	why := "rule [network] asks before fetching"
+	req := perm.Request{Agent: "main", Tool: "web_fetch", Summary: "fetch example.org [" + why + "]", Why: why}
+	what, got := requestWhy(req)
+	if what != "fetch example.org" || got != why {
+		t.Errorf("requestWhy = %q, %q; want %q, %q", what, got, "fetch example.org", why)
+	}
+	long := strings.Repeat("x", 310) + " [y]"
+	req = perm.Request{Summary: "do it [" + long[:297] + "...]", Why: long}
+	if what, got := requestWhy(req); what != "do it" || got != long {
+		t.Errorf("a clipped reason: requestWhy = %q, %q", what, got)
+	}
+	if what, got := requestWhy(perm.Request{Summary: "old [reason]"}); what != "old" || got != "reason" {
+		t.Errorf("without Why the suffix is split: %q, %q", what, got)
+	}
+}
+
 // A command is shown as it runs: an escape string in it is written out, not removed with what it holds.
 func TestTheQuestionForACommandHidesNothingOfIt(t *testing.T) {
 	k := goldenLook(true)

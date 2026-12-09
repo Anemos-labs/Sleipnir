@@ -19,7 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
@@ -43,7 +42,7 @@ import (
 
 // Limits of the person's input: the length of a name, a rule, a goal and a steering message, and the lines of input history a tab keeps.
 const (
-	maxNameLen = 60
+	maxNameLen = maxSessionName
 	maxRuleLen = 500
 	maxGoalLen = 32000
 	// goalBodyMax is the body cap of the routes that carry a goal: the longest goal at twelve bytes a character (the widest a character
@@ -1202,6 +1201,20 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 	case "/queue":
 		res.Output = t.queueLine(line)
 		return res, nil
+	case "/rename":
+		// as the terminal's /rename: alone it says the name; with one it renames the tab (its sidecar, its pin, the tab frame)
+		if strings.TrimSpace(arg) == "" {
+			t.mu.Lock()
+			name := t.name
+			t.mu.Unlock()
+			res.Output = "this session is named " + name + "; /rename NAME renames it"
+			return res, nil
+		}
+		if err := t.Rename(ctx, arg); err != nil {
+			return failed(err, "")
+		}
+		res.Output = "renamed: " + strings.TrimSpace(arg)
+		return res, nil
 	case "/rewind":
 		if len(f) > 1 {
 			// A restore puts files back as they were, so it needs the confirmation the Workspace's restore route asks for. That names
@@ -1452,9 +1465,8 @@ func (t *webTab) whenIdle(ctx context.Context, text string, op func(ctx context.
 
 // validName checks a tab name: 1 to 60 characters, no control characters.
 func validName(name string) error {
-	n := utf8.RuneCountInString(name)
-	if strings.TrimSpace(name) == "" || n > maxNameLen || !utf8.ValidString(name) || strings.IndexFunc(name, unicode.IsControl) >= 0 {
-		return werr(http.StatusBadRequest, "bad_name", "a name is 1 to 60 characters, without control characters")
+	if why := sessionNameProblem(name); why != "" {
+		return werr(http.StatusBadRequest, "bad_name", why)
 	}
 	return nil
 }

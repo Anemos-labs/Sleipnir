@@ -238,16 +238,17 @@ type chatModel struct {
 	// woken says that a child agent's report waits for the main agent (mWake): a turn on it starts once nothing runs or waits.
 	woken bool
 
-	last    blockKind
-	stream  answerStream
-	said    map[string]*strings.Builder // what each child agent has said of the message in progress (chat_feed.go)
-	thought map[string]*strings.Builder // the reasoning of each agent since its last words or tool call (chat_feed.go)
-	tools   map[string]*toolRun
-	toolSeq []string
-	calls   int // the tool calls every agent has started, as the sink told them: a turn's record counts its own
-	dialogs []*dialog
-	folds   []*foldAnim
-	expand  []*expandable
+	last          blockKind
+	stream        answerStream
+	said          map[string]*strings.Builder // what each child agent has said of the message in progress (chat_feed.go)
+	thought       map[string]*strings.Builder // the reasoning of each agent since its last words or tool call (chat_feed.go)
+	tools         map[string]*toolRun
+	toolSeq       []string
+	calls         int // the tool calls every agent has started, as the sink told them: a turn's record counts its own
+	dialogs       []*dialog
+	folds         []*foldAnim
+	expand        []*expandable // collapsed tool output and child messages, newest last: what ctrl+o opens first
+	expandThought []*expandable // collapsed reasoning, newest last: ctrl+o reaches it once expand is empty
 
 	breaks      state.BreakNotices // which cache breaks the scrollback says (the endpoint's own are counted)
 	compactSeen uint64
@@ -596,11 +597,7 @@ func (m *chatModel) menuIsExact() bool {
 	if !strings.HasSuffix(cand, " ") { // a directory keeps the menu open on what is inside it
 		return false
 	}
-	rs, cur := []rune(m.ed.Text()), m.ed.Cursor()
-	if ms.From < 0 || ms.From > cur || cur > len(rs) {
-		return false
-	}
-	typed := string(rs[ms.From:cur])
+	typed := m.ed.MenuTyped() // buffer indices: Text expands paste chips, and its runes would not line up with From
 	return typed != "" && typed == strings.TrimRight(cand, " ")
 }
 
@@ -1055,7 +1052,7 @@ func (m *chatModel) commandEnded(e runEnd) {
 		m.quit(ChatQuit)
 		return
 	}
-	if e.cmd.Send != "" {
+	if e.cmd.Send != "" && m.exiting == "" { // a chat on its way out starts nothing: runEnded ends it next
 		m.startTurn(e.cmd.Send) // a custom command or a skill, expanded into a prompt
 	}
 }

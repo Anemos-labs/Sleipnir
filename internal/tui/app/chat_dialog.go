@@ -137,7 +137,7 @@ func (d *dialog) choose(k input.Key) (idx int, chosen bool) {
 //
 // at says where the question's paths are: the project's directory and, for a child that works in a worktree of its own, that worktree.
 func (k *chatLook) requestBody(r perm.Request, call *toolRun, inner int, at place, current string) (title string, body []cell.Line) {
-	what, why := splitWhy(r.Summary)
+	what, why := requestWhy(r)
 	what, why = at.text(what, r.Paths), at.text(why, r.Paths)
 	tool := strings.ToLower(r.Tool)
 	switch {
@@ -274,6 +274,28 @@ func plainBody(s string) []cell.Line {
 	return out
 }
 
+// requestWhy separates a question's summary from the reason the engine asks. With r.Why set, the reason is that field and exactly
+// the suffix the engine appended for it is cut from the summary, so a reason or a summary that itself contains " [" is kept whole;
+// a request without Why falls back to splitWhy.
+func requestWhy(r perm.Request) (what, why string) {
+	why = strings.TrimSpace(r.Why)
+	if why == "" {
+		return splitWhy(r.Summary)
+	}
+	shown := why
+	if len(shown) > 300 { // the engine clips the reason it appends to the summary the same way (perm.withWhy)
+		shown = shown[:297] + "..."
+	}
+	s := strings.TrimSpace(r.Summary)
+	switch {
+	case s == shown:
+		return "", why
+	case strings.HasSuffix(s, " ["+shown+"]"):
+		return strings.TrimSpace(strings.TrimSuffix(s, " ["+shown+"]")), why
+	}
+	return s, why
+}
+
 // splitWhy cuts the reason off a question's summary: the engine appends " [why it asks]" to the line the tool wrote.
 func splitWhy(summary string) (what, why string) {
 	s := strings.TrimSpace(summary)
@@ -305,7 +327,7 @@ func (k *chatLook) changeBody(tool string, r perm.Request, call *toolRun, inner 
 		body = append(body, head)
 	}
 	if call == nil {
-		what, _ := splitWhy(r.Summary)
+		what, _ := requestWhy(r)
 		return append(body, plainBody(at.text(what, r.Paths))...)
 	}
 	switch tool {

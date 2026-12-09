@@ -658,3 +658,23 @@ func TestChoicesThenOpensTheSecondMenu(t *testing.T) {
 		t.Errorf("the line is %q", r.state())
 	}
 }
+
+// MenuTyped counts in the buffer's runes, as the menu's From does: a paste chip on an earlier line does not shift it (slicing the
+// expanded Text at From read the pasted text instead of the command).
+func TestMenuTypedIgnoresAnEarlierPasteChip(t *testing.T) {
+	r := menuRig(t)
+	if r.ed.MenuTyped() != "" {
+		t.Errorf("no menu, nothing typed: %q", r.ed.MenuTyped())
+	}
+	r.ed.Handle(PasteKey(strings.Repeat("pasted line\n", 40)))
+	if r.ed.Len() != 1 {
+		t.Fatalf("the paste is one chip: %d runes", r.ed.Len())
+	}
+	r.send(kAltEnter, "/help")
+	if !r.ed.Completion().Open {
+		t.Fatal("the menu opens on the second line")
+	}
+	if got := r.ed.MenuTyped(); got != "/help" {
+		t.Errorf("MenuTyped = %q, want /help", got)
+	}
+}

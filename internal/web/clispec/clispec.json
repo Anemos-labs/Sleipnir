@@ -970,6 +970,7 @@
 {"cmd":"/clear","args":"","desc":"the same as /new","group":"conversation","paletteDesc":"the same as /new"},
 {"cmd":"/resume","args":"[id]","desc":"pick an earlier session from a menu, and continue it","group":"conversation","paletteArgs":"[id]","paletteDesc":"continue an earlier session: the newest of this project, or one of the earlier ones listed as you type"},
 {"cmd":"/sessions","args":"","desc":"the newest sessions","group":"conversation","paletteDesc":"the newest sessions; resume one with sleipnir --resume <id>"},
+{"cmd":"/rename","args":"[NAME]","desc":"name this session (the name /resume and the web show)","group":"conversation","paletteArgs":"[NAME]","paletteDesc":"name this session, or say its name: /resume, sleipnir sessions and the web show it (1 to 60 characters)"},
 {"cmd":"/compact","args":"[focus]","desc":"fold the older thread now; focus says what to keep in view","group":"conversation","paletteArgs":"[focus]","paletteDesc":"fold the older thread now"},
 {"cmd":"/rewind","args":"[N what]","desc":"go back to before message N: both | conversation | code","group":"conversation","paletteArgs":"[N both|conversation|code]","paletteDesc":"go back to before one of your messages: the code, the conversation or both; a checkpoint id restores files only; undo takes it back"},
 {"cmd":"/diff","args":"[id]","desc":"what changed in the newest checkpoint, or in <id>","group":"conversation","paletteArgs":"[id]","paletteDesc":"show what changed in the newest checkpoint that changed a file, or in checkpoint <id>"},

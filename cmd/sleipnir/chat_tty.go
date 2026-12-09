@@ -196,7 +196,7 @@ func roleChoices(s *session.Session) func() []input.Choice {
 }
 
 // resumeChoices is what `/resume ` completes to: the earlier sessions of this project that can be continued, newest first, each with when it
-// was, what it cost and what was asked first. They are read in the background (a log can be large); a menu that is opened before they are read
+// was, what it cost, its name (/rename) and what was asked first. They are read in the background (a log can be large); a menu that is opened before they are read
 // waits for them for up to a second, because it would otherwise open empty and stay so until the next key (a slow machine did that in CI).
 func resumeChoices(s *session.Session) func() []input.Choice {
 	var mu sync.Mutex
@@ -210,6 +210,9 @@ func resumeChoices(s *session.Session) func() []input.Choice {
 			var usd float64
 			var plan bool
 			summarize(filepath.Join(d, "events.jsonl"), &model, &prompt, &usd, &plan)
+			if m, err := session.LoadMeta(d); err == nil && strings.TrimSpace(m.Name) != "" {
+				prompt = oneLineCLI(m.Name, 60) + " · " + prompt // the name /rename or the web gave it, as `sleipnir sessions` shows it
+			}
 			detail := fmt.Sprintf("%s  %s", spentText(usd, 0, plan), prompt)
 			if fi, err := os.Stat(d); err == nil {
 				detail = ago(time.Since(fi.ModTime())) + "  " + detail
@@ -633,6 +636,7 @@ var chatCommands = []chatCommand{
 	{"resume", "[id]", "continue an earlier session: the newest of this project, or one of the earlier ones listed as you type"},
 	{"restart", "[flags]", "start the chat again with other flags: --no-mcp, --agents-max N, --cwd DIR, ... (the conversation comes along when it can)"},
 	{"sessions", "", "the newest sessions; resume one with sleipnir --resume <id>"},
+	{"rename", "[NAME]", "name this session, or say its name: /resume, sleipnir sessions and the web show it (1 to 60 characters)"},
 	{"jobs", "[stop ID | log ID]", "the background jobs the agents started (dev servers, watchers) with the local addresses they serve, and the processes their finished commands left running; stop one, or read a job's output"},
 	{"browser", "[shot|open URL|back|forward|reload|tab ID|point X Y [W H] NOTE]", "the session's browser: its tabs, which agent drives each, and the newest screenshot saved to a file; open a page, or point the agent at a spot of it"},
 	{"cwd", "", "the directory this session works in"},

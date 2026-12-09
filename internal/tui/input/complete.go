@@ -63,6 +63,22 @@ func (e *Editor) Completion() MenuState {
 	return MenuState{Open: true, From: e.menu.from, Candidates: append([]Candidate(nil), e.menu.cands...), Selected: e.menu.sel}
 }
 
+// MenuTyped is the text an accepted candidate would replace: the buffer from the open menu's From to the cursor, a paste chip
+// as U+FFFC. It is "" when no menu is open. Unlike slicing Text, whose chips are expanded, its indices are the menu's own.
+func (e *Editor) MenuTyped() string {
+	if e.menu == nil || e.menu.from < 0 || e.menu.from > e.cur || e.cur > len(e.buf) {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range e.buf[e.menu.from:e.cur] {
+		if isChip(r) {
+			r = '\U0000fffc'
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // completionCtx is the cursor's line as a Completer sees it, the cursor's byte offset in it, and the buffer index of its start.
 func (e *Editor) completionCtx() (line string, cursor, ls int) {
 	ls = lineStart(e.buf, e.cur)

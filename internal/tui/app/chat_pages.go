@@ -173,14 +173,19 @@ func (m *chatModel) drawStats() bool {
 	return true
 }
 
-// expandLast is ctrl+o: the whole of the newest output that was collapsed, written into the scrollback.
+// expandLast is ctrl+o: the whole of the newest tool output or child message that was collapsed, written into the scrollback.
+// Collapsed reasoning is reached only when no such output is left, newest first too.
 func (m *chatModel) expandLast() {
-	if len(m.expand) == 0 {
+	var e *expandable
+	switch {
+	case len(m.expand) > 0:
+		e, m.expand = m.expand[len(m.expand)-1], m.expand[:len(m.expand)-1]
+	case len(m.expandThought) > 0:
+		e, m.expandThought = m.expandThought[len(m.expandThought)-1], m.expandThought[:len(m.expandThought)-1]
+	default:
 		m.setHint("nothing is collapsed")
 		return
 	}
-	e := m.expand[len(m.expand)-1]
-	m.expand = m.expand[:len(m.expand)-1]
 	out := []cell.Line{cell.Styled(m.k.st.dim, "  "+m.k.g.result+" "+clean(e.title)+" (whole output)")}
 	for _, l := range e.lines {
 		if e.wrap {

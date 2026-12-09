@@ -68,7 +68,7 @@
     {
       "side": "web_only",
       "items": ["f2"],
-      "reason": "renames the focused session tab; the terminal has no tabs, and its session is renamed with a command"
+      "reason": "renames the focused session tab; the terminal has no tabs, and renames its session with /rename NAME, which checks and stores the name as the page does"
     },
     {
       "side": "terminal_only",
