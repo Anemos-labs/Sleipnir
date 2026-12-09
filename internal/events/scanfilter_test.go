@@ -70,3 +70,26 @@ func u64s(v []uint64) []string {
 	}
 	return out
 }
+
+// TestScanFilterSkipsDamageItDoesNotKeep checks that a damaged line keep turns away by its envelope is not counted, while Scan counts
+// it, and that a torn last line is decoded before keep sees it, so keep never reads half a line.
+func TestScanFilterSkipsDamageItDoesNotKeep(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	body := `{"seq":1,"ts":"2026-01-02T03:04:05Z","session":"s","agent":"main","type":"perm.state","data":{"mode":"plan"}}` + "\n" +
+		`{"seq":2,"ts":"2026-01-02T03:04:06Z","session":"s","agent":"main","type":"tool.call","data":{"name":` + "\n" +
+		`{"seq":3,"ts":"2026-01-02T03:04:07Z","session":"s","agent":"web-9","type":"tool.call","data":{"na`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Scan(path, func(Event) error { return nil }); !errors.Is(err, ErrCorruptLog) {
+		t.Fatalf("Scan: %v, want the damaged line counted", err)
+	}
+	var agents []string
+	err := ScanFilter(path, func(h Head) bool { agents = append(agents, h.Agent); return h.Type == TypePermState }, func(Event) error { return nil })
+	if err != nil {
+		t.Fatalf("ScanFilter: %v, want nil: the only damaged complete line is one it does not keep", err)
+	}
+	if strings.Join(agents, ",") != "main,main" {
+		t.Fatalf("keep saw agents %v; the torn last line must not reach it", agents)
+	}
+}

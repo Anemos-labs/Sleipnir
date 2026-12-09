@@ -671,8 +671,8 @@ func Scan(path string, fn func(Event) error) error { return scan(path, nil, fn) 
 // ScanFilter is Scan for a reader that wants only some events: keep is called with the envelope of each line (its type, agent and
 // time, read before the rest of the line), and only a line it keeps is decoded and given to fn. A log is mostly turns and model
 // requests; a reader that wants its permission states or its goal no longer decodes them. A line whose envelope cannot be read that
-// way (its data first, an escape in a field) is decoded first and then given to keep. A damaged line that keep turns away by its
-// envelope is not counted in the *CorruptError.
+// way (its data first, an escape in a field), and a last line without its newline (a torn write), is decoded first and then given
+// to keep. A damaged line that keep turns away by its envelope is not counted in the *CorruptError.
 func ScanFilter(path string, keep func(Head) bool, fn func(Event) error) error {
 	return scan(path, keep, fn)
 }
@@ -753,7 +753,8 @@ func scan(path string, keep func(Head) bool, fn func(Event) error) error {
 			return err
 		}
 		peeked := false
-		if keep != nil && !tooLong {
+		// a last line without its newline may be torn: it is decoded before keep sees it, so nothing is read from half a line
+		if keep != nil && !tooLong && complete {
 			if h, ok := peekHead(line); ok {
 				if !keep(h) {
 					continue

@@ -128,10 +128,9 @@ func Summarize(path string) Summary {
 		open responseSpend
 	)
 	// the time and agent of every line come from its envelope; only the kinds of event read below are decoded
-	var last string
 	keep := func(h events.Head) bool {
-		if h.TS != "" && !strings.HasPrefix(h.TS, "0001-") {
-			last = h.TS
+		if t, err := time.Parse(time.RFC3339Nano, h.TS); err == nil && !t.IsZero() {
+			s.Last = t
 		}
 		if h.Agent != "" && !harnessWriter(h.Agent) && len(agents) < maxAgents {
 			agents[h.Agent] = true
@@ -199,9 +198,6 @@ func Summarize(path string) Summary {
 		}
 		return nil
 	})
-	if t, err := time.Parse(time.RFC3339Nano, last); err == nil {
-		s.Last = t
-	}
 	for id := range agents {
 		if !services[id] {
 			s.Agents++
