@@ -533,8 +533,9 @@ func (s *Session) GoalResume(ctx context.Context, g *goal.State) (note, next str
 // GoalSettle asks the judge about a goal that a turn nobody judged left paused (you interrupted it, the chat was restarted, the turn
 // failed) when what the judge said last already looks met: every milestone met, or, without milestones, every step of the goal
 // plan done. A goal the judge now finds met ends as met; one it does not stays paused, its reason the judge's word, and no turn is
-// sent either way. What the judge found is a notice of the session (note, which every interface shows from the log). Anything else
-// is left as it is and asks no judge (note "", j zero). g is changed.
+// sent either way. What the judge found is a notice of the session (note, which every interface shows from the log); a judge that
+// cannot be asked is one too (j.Err, note ""), and the goal stays as it was. Anything else is left as it is and asks no judge
+// (note "", j zero). g is changed.
 func (s *Session) GoalSettle(ctx context.Context, g *goal.State) (note string, j GoalJudgment) {
 	if g == nil || g.Done || g.Paused == "" || !g.Unjudged || !s.goalLooksMet(g) {
 		return "", j
@@ -542,6 +543,7 @@ func (s *Session) GoalSettle(ctx context.Context, g *goal.State) (note string, j
 	v, _, err := s.JudgeGoal(ctx, g)
 	if err != nil {
 		j.Err = err
+		s.noticeInfo("", "the goal's work looks finished, but the judge could not be asked whether it is met ("+short(tools.SanitizeForTerminal(err.Error()), 100)+"): it stays paused. /goal resume asks the judge first")
 		return "", j
 	}
 	j.Judged, j.Verdict = true, v

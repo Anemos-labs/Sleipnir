@@ -33,8 +33,9 @@ func judgeTurn(ctx context.Context, s *session.Session, gp **goal.State, turnErr
 		// stopped (or failed) with the work looking finished: the judge says whether it is, so a finished goal is not left
 		// paused; the turn's own context may be the one the interruption cancelled
 		jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
-		if n, sj := s.GoalSettle(jctx, g); n != "" { // the judge's word is a notice of the session as well
-			j = sj
+		if n, sj := s.GoalSettle(jctx, g); n != "" {
+			// the judge's word is a notice of the session: the pause note above no longer holds
+			note, j = "", sj
 		}
 		cancel()
 	}
@@ -45,8 +46,12 @@ func judgeTurn(ctx context.Context, s *session.Session, gp **goal.State, turnErr
 	return note, next, j
 }
 
-// settleTimeout bounds the judge GoalSettle asks after a turn that was stopped or when a session reopens.
-const settleTimeout = 3 * time.Minute
+// settleTimeout bounds the judge GoalSettle asks after a turn that was stopped; loadSettleTimeout, the one asked while a session
+// reopens, which its start waits for.
+const (
+	settleTimeout     = 3 * time.Minute
+	loadSettleTimeout = 45 * time.Second
+)
 
 // loadGoal is the goal a session's log last recorded (session.LoadGoal), settled: one a restart left paused with its work looking
 // finished is judged, and dropped when it is met (session.GoalSettle, whose finding is a notice of the session). note says what
@@ -56,7 +61,7 @@ func loadGoal(ctx context.Context, s *session.Session) (g *goal.State, note stri
 	if g == nil {
 		return nil, ""
 	}
-	jctx, cancel := context.WithTimeout(ctx, settleTimeout)
+	jctx, cancel := context.WithTimeout(ctx, loadSettleTimeout)
 	defer cancel()
 	if note, _ = s.GoalSettle(jctx, g); note != "" {
 		if g.Done {
