@@ -288,7 +288,7 @@ func (t *webTab) afterStart(s *session.Session, spec startSpec) {
 	}
 	t.adoptName(name, before, strings.TrimSpace(spec.name) != "")
 	t.notePinned(s)
-	t.goals.Load(s)
+	t.goals.Load(t.ctx, s) // what a judge asked here found is a notice of the session
 	if g := t.goals.State(); g != nil {
 		t.emit(goalWire(g))
 	}

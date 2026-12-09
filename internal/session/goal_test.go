@@ -830,3 +830,102 @@ func TestAJudgeModelsDoneIsConfirmedOnTheSessionsModel(t *testing.T) {
 func pushedBack(c *mock.Call) bool {
 	return strings.Contains(c.LastUser(), "Your verdict came before any evidence request")
 }
+
+// A goal stopped with its work looking finished (every milestone met, or without milestones every plan step done) is not left
+// paused: the judge is asked once, and the goal ends as met when it agrees, or stays paused with the judge's word when it does not.
+// One with a milestone or a step still open is left paused and asks no judge; a judge that cannot be asked leaves it as it was and
+// says so in a notice.
+func TestAGoalStoppedWithItsWorkFinishedIsJudgedNotLeftPaused(t *testing.T) {
+	const met = `{"verdict":"done","reason":"the migration applied","left":[],"milestones":[{"id":"M1","met":true,"evidence":"record 3"}]}`
+	for _, tc := range []struct {
+		name, verdict string
+		milestone     string // "met", "open" or "" (none)
+		plan          string // the status of the one plan step, "" for no plan
+		judgeFails    bool
+		done, judged  bool
+	}{
+		{name: "milestones met, the judge agrees", verdict: met, milestone: "met", done: true, judged: true},
+		{name: "milestones met, the judge does not", verdict: `{"verdict":"continue","reason":"the docs are not updated","left":["update the docs"]}`, milestone: "met", judged: true},
+		{name: "a milestone open", verdict: met, milestone: "open"},
+		{name: "no milestones, the plan done", verdict: `{"verdict":"done","reason":"the README is written","left":[]}`, plan: "done", done: true, judged: true},
+		{name: "no milestones, a step open", verdict: met, plan: "in_progress"},
+		{name: "no milestones, no plan", verdict: met},
+		{name: "the judge cannot be asked", milestone: "met", judgeFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var mu sync.Mutex
+			calls, agentCalls := 0, 0
+			client, model := startMock(t, func(c *mock.Call) mock.Reply {
+				mu.Lock()
+				defer mu.Unlock()
+				if !strings.Contains(c.System, "You judge whether a coding agent") {
+					if agentCalls++; agentCalls == 1 && tc.plan != "" {
+						return mock.Reply{ToolCalls: []mock.ToolCall{call("p1", "plan", map[string]any{"items": []map[string]any{{"step": "write the README", "status": tc.plan}}})}}
+					}
+					return mock.Reply{Text: "Completed the objective"}
+				}
+				calls++
+				if tc.judgeFails {
+					return mock.Reply{Fault: &mock.Fault{Status: 400, Message: "bad request"}}
+				}
+				return mock.Reply{Text: tc.verdict}
+			})
+			s, err := session.New(context.Background(), opts(t, newRepo(t), client, model))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			g := goal.New("apply the migration")
+			s.SaveGoal(g)
+			if _, err := s.Run(context.Background(), goal.Start(g)); err != nil {
+				t.Fatal(err)
+			}
+			s.GoalTurn(context.Background(), g, context.Canceled)
+			if tc.milestone != "" {
+				g.Milestones = []goal.Milestone{{ID: "M1", Text: "the migration applies", Met: tc.milestone == "met", Evidence: "record 3"}}
+			}
+			note, j := s.GoalSettle(context.Background(), g)
+			mu.Lock()
+			asked := calls
+			mu.Unlock()
+			asks := tc.judged || tc.judgeFails
+			if (asked > 0) != asks || g.Done != tc.done || j.Judged != tc.judged {
+				t.Fatalf("judge calls %d (want any: %v), done %v (want %v), judged %v; note %q", asked, asks, g.Done, tc.done, j.Judged, note)
+			}
+			switch {
+			case tc.done:
+				if !strings.HasPrefix(note, "goal met") {
+					t.Errorf("met: note %q", note)
+				}
+			case tc.judged:
+				if g.Paused == "" || g.Unjudged || g.Reason != "the docs are not updated" || !strings.Contains(note, "still paused") {
+					t.Errorf("not met: paused %q unjudged %v reason %q note %q", g.Paused, g.Unjudged, g.Reason, note)
+				}
+			default:
+				if note != "" || g.Paused != "you interrupted it" || !g.Unjudged {
+					t.Errorf("left as it was: note %q paused %q unjudged %v", note, g.Paused, g.Unjudged)
+				}
+			}
+			if tc.judgeFails && (j.Err == nil || !logHas(t, s, "the judge could not be asked whether it is met")) {
+				t.Errorf("a judge that cannot be asked: err %v, and the session says so in a notice", j.Err)
+			}
+			if !tc.judgeFails && tc.judged != logHas(t, s, "goal ") {
+				t.Errorf("the judge's finding is a notice of the session: %v", logHas(t, s, "goal "))
+			}
+		})
+	}
+}
+
+// logHas reports whether a notice of the session's log says text.
+func logHas(t *testing.T, s *session.Session, text string) bool {
+	t.Helper()
+	_ = s.Log.Flush()
+	found := false
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types("notice"), func(e events.Event) error {
+		if strings.Contains(string(e.Data), text) {
+			found = true
+		}
+		return nil
+	})
+	return found
+}

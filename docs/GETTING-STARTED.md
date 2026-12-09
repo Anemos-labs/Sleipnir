@@ -103,6 +103,14 @@ Use `/goal` to inspect progress, Escape or `/goal pause` to interrupt and pause,
 and `/goal resume` to continue. The goal can also stop for missing user input,
 lack of progress, errors, or its continuation limit.
 
+A goal stopped by a turn the judge did not rule on (an interruption, a failed
+turn, a restart of the chat) stays paused, unless its work already looks
+finished: every milestone met, or, without milestones, every step of its plan
+done. The judge is then asked once. The goal ends as met when it agrees, and
+otherwise stays paused with the judge's reason; no further turn runs either way.
+A judge that cannot be asked leaves the goal paused and says so. The session list
+says why a goal is paused.
+
 A large goal can keep its brief in a file and list milestones that the judge
 rules on one by one. Name the file on a line of its own, or at the end of a
 one-line goal, with `Spec: PATH` (relative to the working directory, inside the
