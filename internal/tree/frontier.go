@@ -1,10 +1,12 @@
 package tree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -279,8 +281,9 @@ func (t *Tree) frontierLocked(model string) (ModelRule, error) {
 }
 
 // consult starts rule's agent, asks it question and returns its answer. dir is the directory it may read ("": it gets an empty
-// folder of its own, no file access, and every tool request refused). sending is called once, just before the question is sent:
-// an error returned without that call means the question never left this machine.
+// folder of its own, no file access, and every tool request refused). sending is called once, when the frame carrying the question
+// has been written to the agent: an error returned without that call means the question never left this machine (a connection
+// that closed before the prompt was written among them), while an answer that fails after the write keeps the question spent.
 func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string, sending func()) (string, error) {
 	if rule.Command == "" {
 		return "", noCommand(rule)
@@ -334,7 +337,8 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if read {
 		hooks.FsRoot = dir
 	}
-	c := acp.NewClient(p.Reader(), p.Writer(), hooks)
+	w := &promptWrites{w: p.Writer()}
+	c := acp.NewClient(p.Reader(), w, hooks)
 	go func() { _ = c.Serve(ctx) }()
 	if err := c.Initialize(ctx, acp.Implementation{Name: "sleipnir", Version: "1"}); err != nil {
 		return "", fmt.Errorf("%s did not start a conversation: %w%s", rule.Ref, err, stderrTail(p))
@@ -347,12 +351,47 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if read {
 		pre = askPreamble + askReadFiles
 	}
-	sending()
+	w.arm(sending)
 	_, perr := c.Prompt(ctx, sid, pre+question)
 	if perr != nil && strings.TrimSpace(got()) == "" {
 		return "", fmt.Errorf("%s gave no answer: %w%s", rule.Ref, perr, stderrTail(p))
 	}
 	return answerText(got(), perr, rule.Ref)
+}
+
+// promptWrites passes a client's frames to the agent and reports the first session/prompt request it wrote whole: the moment a
+// question leaves this machine. A request the connection refused before writing it (closed, or a failed write) is not reported.
+// The ACP connection writes each frame with one Write, and a JSON string escapes its quotes, so the method marker is matched
+// only where it names the request's method.
+type promptWrites struct {
+	w       io.Writer
+	mu      sync.Mutex
+	sending func()
+}
+
+// promptMarker is how the method of a session/prompt request appears in its encoded frame.
+var promptMarker = []byte(`"method":"` + acp.MethodSessionPrompt + `"`)
+
+// arm makes the next whole write of a session/prompt request call sending, once.
+func (p *promptWrites) arm(sending func()) {
+	p.mu.Lock()
+	p.sending = sending
+	p.mu.Unlock()
+}
+
+// Write writes b and, when it was a session/prompt request written in full while armed, calls the armed function.
+func (p *promptWrites) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	if err == nil && n == len(b) && bytes.Contains(b, promptMarker) {
+		p.mu.Lock()
+		sending := p.sending
+		p.sending = nil
+		p.mu.Unlock()
+		if sending != nil {
+			sending()
+		}
+	}
+	return n, err
 }
 
 // answerText is the answer kept for the asking agent: at most maxAnswer characters, cut between characters, and marked as unfinished

@@ -705,16 +705,18 @@
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
       /* the switches are sticky: they keep their state across sends (checked means "apply it to the messages I send", until they are
          turned off), so a send carries them as they are and does not clear them. A send that names the switches changes the session's
-         state only when the message runs (it may queue behind a turn), so the local guard stays on until then: a meta frame of the
-         old state must not move the checkboxes under a queued choice; the guard lifts once a meta frame reports the chosen state. */
-      if (!off) { S.ui.delivery = delivery; S.ui.deliveryLocal = true; }
+         state only when the message runs (it may queue behind a turn), so the choice waits in S.ui.deliverySent, in send order, until a
+         meta frame reports it applied (the meta handler below): a meta frame of an older state must not move the checkboxes under it. */
+      const sentChoice = off ? null : Object.assign({}, delivery);
+      if (sentChoice) { S.ui.delivery = delivery; (S.ui.deliverySent = S.ui.deliverySent || []).push(sentChoice); S.ui.deliveryDirty = false; }
+      const unsend = () => { const q = S.ui.deliverySent || [], i = q.indexOf(sentChoice); if (i >= 0) q.splice(i, 1); };   /* a refused message applies nothing */
       const r = SL.act.send(full, undefined, { text: full, delivery });
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
-      if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
-      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { restore(S, v, pasted, imgs); ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
+      if (r && r.ok === false) { unsend(); restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
+      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { unsend(); restore(S, v, pasted, imgs); ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
       composerUpdate(S);
     }
-    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) { S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; S.ui.deliveryLocal = true; } }));
+    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) { S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; S.ui.deliveryDirty = true; } }));
     /* ---------- the GitHub switches: what they do, and why they are off when they cannot work ---------- */
     const DLV_ON = 'GitHub, for the messages you send from now on, until you turn it off: open a pull request, fix CI and reviews, merge when green.';
     const DLV_TIP = { autoFixCI: 'Sleipnir opens a pull request for the work of your messages, then fixes failing CI checks and review comments until they pass, until you turn it off (needs the gh command signed in to GitHub)', autoMergePR: 'Sleipnir merges that pull request on GitHub once its checks and the repository\'s rules pass, until you turn it off (needs the gh command signed in to GitHub)' };
@@ -809,10 +811,16 @@
     sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); keepDraft(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) { inp.value = S.ui.draft || ''; autosize(); } ui.approvals.render(S, S.wm); });
     /* the server's standing delivery state (/delivery, a send, a goal) arrives with the meta: the switches follow it, so a choice
        survives a refused command and a reload, and a message never carries a state the session does not hold. A local choice not yet
-       applied holds the switches until the server reports that state; from then on they follow the server again. */
+       applied holds the switches: the choices sent with queued messages (S.ui.deliverySent, applied in send order, so only the oldest
+       can be the one a frame reports) and a newer one toggled but not sent yet (S.ui.deliveryDirty). A frame that matches the oldest
+       sent choice acknowledges that one alone; the unsent one lifts once the server reports it with no sent choice waiting. From then
+       on the switches follow the server again. */
+    const sameDelivery = (a, b) => !!(a && a.autoFix) === !!(b && b.autoFix) && !!(a && a.autoMerge) === !!(b && b.autoMerge);
     sc.on('meta', S => {
       if (!S || S.meta.autoFix == null || deliveryBlock(S)) return;
-      if (S.ui.deliveryLocal) { const d = S.ui.delivery || {}; if (!!d.autoFix !== !!S.meta.autoFix || !!d.autoMerge !== !!S.meta.autoMerge) return; S.ui.deliveryLocal = false; }
+      const q = S.ui.deliverySent || [];
+      if (q.length) { if (!sameDelivery(q[0], S.meta)) return; q.shift(); if (q.length) return; }
+      if (S.ui.deliveryDirty) { if (!sameDelivery(S.ui.delivery, S.meta)) return; S.ui.deliveryDirty = false; }
       const cur = SL.sessions && SL.sessions.active; if (!cur || cur.id !== S.id) return;
       S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge;
     });

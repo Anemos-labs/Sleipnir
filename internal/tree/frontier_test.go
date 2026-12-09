@@ -1,10 +1,12 @@
 package tree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -453,5 +455,46 @@ func TestReadAccessJudgesEveryArgumentAsAPath(t *testing.T) {
 		if got := ask(in); got != "yes" {
 			t.Errorf("%s: %q, want yes", in, got)
 		}
+	}
+}
+
+// failWriter refuses every write, as a pipe to an agent that has exited does.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A question counts as sent when the frame carrying it is written, not when the prompt call starts: a connection that closed
+// before the write (the call never reaches the writer) or a write that fails spends nothing, other frames do not count, and a
+// written prompt is reported once.
+func TestAQuestionIsSentWhenItsFrameIsWritten(t *testing.T) {
+	prompt := []byte(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"say \"method\":\"session/prompt\""}]}}` + "\n")
+	other := []byte(`{"jsonrpc":"2.0","id":2,"result":{"text":"\"method\":\"session/prompt\""}}` + "\n")
+	sent := 0
+	armed := &promptWrites{w: io.Discard}
+	armed.arm(func() { sent++ })
+	if sent != 0 {
+		t.Fatal("arming the writer counted the question before anything was written")
+	}
+	failed := &promptWrites{w: failWriter{}}
+	failed.arm(func() { sent++ })
+	if _, err := failed.Write(prompt); err == nil || sent != 0 {
+		t.Fatalf("a prompt whose write failed was counted: %v sent=%d", err, sent)
+	}
+	var buf bytes.Buffer
+	w := &promptWrites{w: &buf}
+	if _, err := w.Write(prompt); err != nil || sent != 0 {
+		t.Fatalf("a prompt written before arming was counted: %v sent=%d", err, sent)
+	}
+	w.arm(func() { sent++ })
+	if _, err := w.Write(other); err != nil || sent != 0 {
+		t.Fatalf("a frame that is not a prompt request was counted: %v sent=%d", err, sent)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := w.Write(prompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sent != 1 {
+		t.Fatalf("a written prompt was counted %d times, want once", sent)
 	}
 }

@@ -14,6 +14,9 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tui/input"
+	"github.com/anemos-labs/sleipnir/internal/tui/render"
+	"github.com/anemos-labs/sleipnir/internal/tui/term"
+	"github.com/anemos-labs/sleipnir/internal/tui/vt"
 )
 
 // The tests of the chat program: a scripted session behind a real renderer, read through the emulator.
@@ -1079,6 +1082,44 @@ func TestChatACommandEndingWhileTheChatExitsStartsNoTurn(t *testing.T) {
 	case <-turned: // a turn started after the end would run in a goroutine nobody waits for
 		t.Errorf("the session was given %v while the chat was exiting", r.host.seen())
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// The select may take a command's end before the cancellation of the chat's context. The chat then ends there: neither the
+// command's expanded prompt nor a message typed while the command ran starts a turn on the cancelled context. While the context
+// is live, the same end starts the expanded prompt's turn.
+func TestChatACommandEndingAfterTheCancellationStartsNothingQueued(t *testing.T) {
+	model := func(ctx context.Context) (*chatModel, *fakeHost) {
+		caps := term.Caps{Color: term.ColorTrueColor, Unicode: true, Width: 80, Height: 24, BracketedPaste: true}
+		scr := &testScreen{Inline: render.NewInline(&vtBridge{t: t, v: vt.New(80, 24)}, caps, render.WithBracketedPaste(), render.WithBottomAnchor()),
+			frames: make(chan struct{}, 1<<16)}
+		h := &fakeHost{}
+		m := newChatModel(ctx, ChatConfig{Screen: scr, Look: defaultLook(), AnswerAfter: -1})
+		m.host, m.attached = h, true
+		m.queue = []queued{{text: "typed while the skill ran"}}
+		m.running = &run{kind: runCommand, cancel: func() {}, label: "skill"}
+		return m, h
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m, h := model(ctx)
+	m.runEnded(runEnd{run: m.running, cmd: CommandResult{Send: "the expanded prompt"}})
+	if m.running != nil || !m.over || m.end != ChatInterrupted {
+		t.Fatalf("the chat did not end on the cancellation: running=%v over=%v end=%q", m.running != nil, m.over, m.end)
+	}
+	time.Sleep(50 * time.Millisecond) // a turn started by mistake runs in a goroutine
+	if got := h.seen(); len(got) != 0 {
+		t.Fatalf("the session was given %v after the cancellation", got)
+	}
+
+	live, h := model(context.Background())
+	live.runEnded(runEnd{run: live.running, cmd: CommandResult{Send: "the expanded prompt"}})
+	if live.running == nil || live.over {
+		t.Fatalf("a live command's prompt did not start its turn: running=%v over=%v", live.running != nil, live.over)
+	}
+	<-live.runDone
+	if got := h.seen(); len(got) != 1 || got[0] != "the expanded prompt" {
+		t.Fatalf("the live command's turn was given %v", got)
 	}
 }
 

@@ -155,8 +155,10 @@
     ev(d) { const id = d.tab; if (L.pending[id]) { const p = L.pending[id]; if (p.frames.length >= BUFFER) p.overflow = true; else p.frames.push(d.ev); return; } const S = ss().get(id); if (S) applyEv(S, d.ev); },
     meta(d) {
       /* while a snapshot is on its way (the first load, a reset, a gap), a frame waits and is applied after it, by version: the
-         snapshot's meta is whole, a frame is a patch on top of it, so a frame applied first would make the newer snapshot's meta look old */
-      if (L.pending[d.tab] && !isWatch(d.tab)) { (L.pending[d.tab].metas = L.pending[d.tab].metas || []).push(d); return; }
+         snapshot's meta is whole, a frame is a patch on top of it, so a frame applied first would make the newer snapshot's meta look old.
+         A watch tab waits the same way while it has no session yet (loadWatch builds it from the tab summary, then applies these);
+         one that already has a session takes the frame at once */
+      if (L.pending[d.tab] && (!isWatch(d.tab) || !ss().get(d.tab))) { (L.pending[d.tab].metas = L.pending[d.tab].metas || []).push(d); return; }
       const S = ss().get(d.tab); if (!S) return; const p = d.patch || {}, V = verOf(d.tab);
       if (d.v) { if (+d.v <= V.meta) return; V.meta = +d.v; }   /* already in what this tab holds */
       if (Array.isArray(p.queued)) S.ui.queued = p.queued.map(q => ({ id: q.id, text: q.text, kind: q.kind || 'message' }));

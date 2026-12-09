@@ -1478,12 +1478,19 @@ func (t *webTab) Rename(ctx context.Context, name string) error {
 		return err
 	}
 	t.mu.Lock()
-	t.name = name
 	s := t.s
+	t.mu.Unlock()
+	if s != nil {
+		// the sidecar first: a name that could not be saved is not shown as the tab's, or /resume and the lists would disagree
+		if err := session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name }); err != nil {
+			return werr(http.StatusInternalServerError, "rename_failed", "the name was not saved: "+clip(err.Error(), 300))
+		}
+	}
+	t.mu.Lock()
+	t.name = name
 	sum := t.summaryLocked()
 	t.mu.Unlock()
 	if s != nil {
-		_ = session.UpdateMeta(s.Dir, func(m *session.Meta) { m.Name = name })
 		webAction(s, "rename", name)
 		t.renamePin(s)
 	}

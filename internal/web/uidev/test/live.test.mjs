@@ -151,6 +151,24 @@ test('resume latest picks the newest session of the active project, as the serve
   assert.deepEqual(plain(post[2]), { from: 'latest', cwd: '/p/a' }, 'the server is told which project');
 });
 
+test('resume latest follows the active tab\'s folder (meta.cwd) and matches recordings by project root, as the server does', async () => {
+  const { SL, state } = setup({});
+  await SL.live.start(); SL.sessions.init();
+  SL.data.map.projects({ projects: [{ dir: '/p/a', root: '/p/a', default: true }, { dir: '/p/b', root: '/p/b' }, { dir: '/repo/sub', root: '/repo' }, { dir: '/repo/inner', root: '/repo/inner' }] });
+  SL.sessions.reg.recorded = [{ id: 'r-inner', cwd: '/repo/inner', resumable: true, ageS: 5 }, { id: 'r-a', cwd: '/p/a', resumable: true, ageS: 8 }, { id: 'r-b-sub', cwd: '/p/b/sub', resumable: true, ageS: 10 }, { id: 'r-repo-sub', cwd: '/repo/sub/deeper', resumable: true, ageS: 20 }];
+  let shown = null; SL.ui.dialogs = { newSession: o => { shown = o; } };
+  const A = SL.sessions.get('a'); A.meta.cwd = '/p/b';
+  SL.act.resumeSession('latest', { settings: true });
+  assert.equal(shown.resume, 'r-b-sub', 'the active tab is in /p/b, not the default /p/a: a recording in a subfolder of its root counts');
+  let r = SL.act.resumeSession('latest'); await r.done;
+  assert.deepEqual(plain(state.posts.filter(p => p[1] === '/api/sessions/resume').pop()[2]), { from: 'latest', cwd: '/p/b' }, 'the server is told the active folder');
+  A.meta.cwd = '/repo/sub';
+  SL.act.resumeSession('latest', { settings: true });
+  assert.equal(shown.resume, 'r-repo-sub', 'a recording with cwd /repo/sub/deeper belongs to root /repo; /repo/inner is a project root of its own');
+  r = SL.act.resumeSession('latest'); await r.done;
+  assert.deepEqual(plain(state.posts.filter(p => p[1] === '/api/sessions/resume').pop()[2]), { from: 'latest', cwd: '/repo/sub' });
+});
+
 test('reset and gap refetch snapshots; a reset rebuilds the session in place, keeping its UI state', async () => {
   const { SL, es, state } = setup();
   await SL.live.start(); SL.sessions.init();
@@ -272,6 +290,23 @@ test('a watch tab (w-<sid>) is built from the recorded events, never from a snap
   SL.api.get = get;
   await SL.act.closeSession(S.id).done;
   assert.ok(state.posts.some(x => x[0] === 'DELETE' && x[1] === '/api/recorded/' + sid + '/watch'));
+});
+
+test('a mode patch that reaches a watch tab while its history loads, before it has a session, is applied once the session is built', async () => {
+  const { SL, es } = setup();
+  await SL.live.start(); SL.sessions.init();
+  const sid = '20261002-090000-0b8e66', id = 'w-' + sid;
+  let release; const held = new Promise(r => { release = r; });
+  const get = SL.api.get; SL.api.get = async (p, o) => { if (/\/api\/recorded\/[^/]+\/events/.test(p)) { await held; return { ok: true, status: 200, data: { events: [ev(1, 0, 'say', { who: 'you', text: 'one' })], next: '' } }; } return get(p, o); };
+  es().emit('tab', { op: 'add', tab: { id, sid, name: 'watching ' + sid, headless: true, order: 1000, mode: 'default' } }, 70); await tick(0);
+  assert.equal(SL.sessions.get(id), undefined, 'no session yet while the history loads');
+  es().emit('meta', { tab: id, patch: { mode: 'plan' } }, 71);
+  release(); await tick(10);
+  const S = SL.sessions.get(id);
+  assert.ok(S); assert.equal(S.meta.mode, 'plan', 'the patch waited for the session instead of being dropped');
+  es().emit('meta', { tab: id, patch: { mode: 'accept-edits' } }, 72);
+  assert.equal(S.meta.mode, 'accept-edits', 'a built watch tab takes a patch at once');
+  SL.api.get = get;
 });
 
 test('a reset while a failed snapshot waits to be fetched again drops the old generation\'s buffered frames', async () => {

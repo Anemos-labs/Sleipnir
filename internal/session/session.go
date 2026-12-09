@@ -233,6 +233,9 @@ type Session struct {
 	// deliveryChanged records that SetDelivery changed the standing state since the last objective: a choice made after a pause,
 	// which may start a new objective over a paused one (claimDelivery), unlike the standing state left as it was.
 	deliveryChanged bool
+	// deliveryCommand builds the executor delivery's git and gh commands run through; nil runs the real commands
+	// (delivery.Command). Tests replace it to answer those commands without a network.
+	deliveryCommand func(dir string) delivery.Exec
 	opts            Options
 	// newSolo builds the single agent again on the session's current Provider and Model (SwitchModel).
 	newSolo func() (*agent.Agent, error)

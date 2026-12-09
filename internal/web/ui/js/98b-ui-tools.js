@@ -271,7 +271,14 @@
         if (c && $('#sCron', root).value.trim() === v) hint.innerHTML = hintHtml(c);
         settle(!!(c && c.ok)); }, 150); });
     }
+    /* one Add or Save at a time: a second click while the first is still checking or sending does nothing (each request the server
+       takes is a job of its own) */
+    let submitting = false;
     async function submit() {
+      if (submitting) return; submitting = true;
+      try { await submitOnce(); } finally { submitting = false; }
+    }
+    async function submitOnce() {
       const f = { cron: $('#sCron', root).value, goal: $('#sGoal', root).value, dir: $('#sDir', root).value.trim(), model: $('#sModel', root).value, mode: $('#sMode', root).value, budget: $('#sBudget', root).value, check: $('#sCheck', root).value, git: $('#sGit', root).value, sandbox: $('#sBox', root).value, sandboxNet: $('#sBoxNet', root).checked };
       const ok = await nextHint(); f.cron = $('#sCron', root).value;   // the expression that was checked: the box may have changed meanwhile
       const bad = validateJob(f, ok); if (bad.length) { ui.toast(bad[0].text, bad[0].kind); const e = document.getElementById(bad[0].field); if (e) e.focus(); return; }

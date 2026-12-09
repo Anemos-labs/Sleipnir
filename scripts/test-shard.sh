@@ -29,9 +29,12 @@ if [ "${1:-}" = "--weights" ]; then
   exit 0
 fi
 
-# plan SHARDS: one line per unit, "shard package part parts", for every package that has test files.
+# plan SHARDS: one line per unit, "shard package part parts seconds", for every package that has test files. It fails when
+# the packages cannot be listed (a module that does not load): an empty plan would otherwise run nothing and pass.
 plan() {
-  go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./... | awk -v root="$(pwd)" '{
+  pkgs=$(go list -f '{{if or .TestGoFiles .XTestGoFiles}}{{.Dir}}{{end}}' ./...) || { echo "test-shard.sh: go list failed" >&2; return 1; }
+  [ -n "$pkgs" ] || { echo "test-shard.sh: go list found no package with tests" >&2; return 1; }
+  printf '%s\n' "$pkgs" | awk -v root="$(pwd)" '{
       d = $0; if (d == root) print "."; else { sub("^" root "/", "", d); print "./" d } }' |
     awk -v shards="$1" -v part="$PART_SECONDS" -v wfile="$weights" '
       BEGIN { while ((getline l < wfile) > 0) if (l !~ /^#/ && split(l, f, " ") == 2) w[f[1]] = f[2] + 0 }
@@ -49,14 +52,18 @@ plan() {
         for (s = 1; s <= shards; s++) load[s] = 0
         for (i = 1; i <= u; i++) {
           best = 1; for (s = 2; s <= shards; s++) if (load[s] < load[best]) best = s
-          load[best] += uw[i]; print best, up[i], uk[i], un[i]
+          load[best] += uw[i]; printf "%d %s %d %d %.1f\n", best, up[i], uk[i], un[i], uw[i]
         }
       }'
 }
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT INT TERM
+
 if [ "${1:-}" = "--plan" ]; then
   [ "$#" -eq 2 ] || usage
-  plan "$2" | sort -k1,1n -k2,2 -k3,3n
+  plan "$2" > "$tmp/plan"
+  sort -k1,1n -k2,2 -k3,3n "$tmp/plan"
   exit 0
 fi
 
@@ -67,48 +74,61 @@ case "$shard$shards" in *[!0-9]*) usage ;; esac
 [ "$shard" -ge 1 ] && [ "$shard" -le "$shards" ] || usage
 for a in "$@"; do case $a in -run|-run=*|--run|--run=*) echo "test-shard.sh: the flags must not include -run (it selects tests itself)" >&2; exit 2 ;; esac; done
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT INT TERM
-plan "$shards" | awk -v s="$shard" '$1 == s' > "$tmp/units"
+plan "$shards" > "$tmp/plan"
+awk -v s="$shard" '$1 == s' "$tmp/plan" > "$tmp/units"
 if [ ! -s "$tmp/units" ]; then echo "shard $shard of $shards has nothing to run"; exit 0; fi
 
 echo "shard $shard of $shards:"
 awk '{ if ($4 > 1) print "  " $2 " (part " $3 " of " $4 ")"; else print "  " $2 }' "$tmp/units"
 
-# Whole packages in one go test (it runs them in parallel), each part of a split package in a go test of its own, all at
-# once. Each writes to its own log, printed when it ends, so that the output of two processes never interleaves. The parts
-# take a core each, and the whole packages the rest (go test -p), so that no more test binaries run than there are cores: a
-# test that times itself (a linear-time guard, a retry deadline) would otherwise fail on a starved runner.
-awk '$4 > 1 { print $2, $3, $4 }' "$tmp/units" > "$tmp/parts"
+# Every unit (a package, or a part of a split one) is a go test of its own, and the units run in one lane per core: each lane
+# runs its units one after another, filled heaviest first into the lightest lane. So no more test binaries run at once than
+# there are cores, and a test that times itself (a linear-time guard, a retry deadline) is not starved. Each unit writes to its
+# own log, printed in order at the end, so that the output of two processes never interleaves.
 cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2)
-p=$((cores - $(wc -l < "$tmp/parts")))
-[ "$p" -ge 1 ] || p=1
-for a in "$@"; do case $a in -p|-p=*) p= ;; esac; done
-i=0
-whole=$(awk '$4 == 1 { print $2 }' "$tmp/units")
-if [ -n "$whole" ]; then
-  i=$((i + 1))
-  # shellcheck disable=SC2086 # package paths contain no spaces (go list prints import-path-shaped directories); $p is a number
-  ( go test ${p:+-p $p} "$@" $whole > "$tmp/log.$i" 2>&1; echo $? > "$tmp/rc.$i" ) &
-fi
-while read -r pkg k n; do
-  i=$((i + 1))
-  (
-    if ! go test "$@" -list . "$pkg" > "$tmp/list.$i" 2>&1; then
-      cat "$tmp/list.$i" > "$tmp/log.$i"; echo 1 > "$tmp/rc.$i"; exit 0
-    fi
-    names=$(awk -v k="$k" -v n="$n" '/^(Test|Example|Fuzz)/ { if (c++ % n == k - 1) printf "%s%s", (m++ ? "|" : ""), $1 }' "$tmp/list.$i")
-    if [ -z "$names" ]; then echo "ok  	$pkg (part $k of $n: no test)" > "$tmp/log.$i"; echo 0 > "$tmp/rc.$i"; exit 0; fi
-    go test "$@" -run "^($names)\$" "$pkg" > "$tmp/log.$i" 2>&1
+[ "$cores" -ge 1 ] 2>/dev/null || cores=2
+awk -v lanes="$cores" '{ u++; line[u] = $0; wt[u] = $5 }
+  END {
+    for (l = 1; l <= lanes; l++) load[l] = 0
+    for (i = 1; i <= u; i++) {
+      best = 1; for (l = 2; l <= lanes; l++) if (load[l] < load[best]) best = l
+      load[best] += wt[i]; print best, i, line[i]
+    }
+  }' "$tmp/units" > "$tmp/lanes"
+
+# run_unit I PKG K N [go test flags]: run one unit, its output in log.I and its exit status in rc.I
+run_unit() {
+  i=$1 pkg=$2 k=$3 n=$4
+  shift 4
+  if [ "$n" -le 1 ]; then
+    go test "$@" "$pkg" > "$tmp/log.$i" 2>&1
     echo $? > "$tmp/rc.$i"
-  ) &
-done < "$tmp/parts"
+    return
+  fi
+  if ! go test "$@" -list . "$pkg" > "$tmp/list.$i" 2>&1; then
+    cat "$tmp/list.$i" > "$tmp/log.$i"; echo 1 > "$tmp/rc.$i"; return
+  fi
+  names=$(awk -v k="$k" -v n="$n" '/^(Test|Example|Fuzz)/ { if (c++ % n == k - 1) printf "%s%s", (m++ ? "|" : ""), $1 }' "$tmp/list.$i")
+  if [ -z "$names" ]; then printf 'ok  \t%s (part %s of %s: no test)\n' "$pkg" "$k" "$n" > "$tmp/log.$i"; echo 0 > "$tmp/rc.$i"; return; fi
+  go test "$@" -run "^($names)\$" "$pkg" > "$tmp/log.$i" 2>&1
+  echo $? > "$tmp/rc.$i"
+}
+
+l=1
+while [ "$l" -le "$cores" ]; do
+  awk -v l="$l" '$1 == l { print $2, $4, $5, $6 }' "$tmp/lanes" > "$tmp/lane.$l"
+  if [ -s "$tmp/lane.$l" ]; then
+    ( while read -r i pkg k n; do run_unit "$i" "$pkg" "$k" "$n" "$@"; done < "$tmp/lane.$l" ) &
+  fi
+  l=$((l + 1))
+done
 wait
 
 status=0
+total=$(wc -l < "$tmp/units")
 j=1
-while [ "$j" -le "$i" ]; do
-  cat "$tmp/log.$j"
+while [ "$j" -le "$total" ]; do
+  cat "$tmp/log.$j" 2>/dev/null || echo "test-shard.sh: unit $j left no output"
   rc=$(cat "$tmp/rc.$j" 2>/dev/null || echo 1)
   [ "$rc" -eq 0 ] || status=1
   j=$((j + 1))

@@ -389,6 +389,12 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			// the turn, and its reasoning ends with the turn too
 			t.applyQueued()
 		}
+		if ended {
+			// its prose still waiting for a word's end ("Done", with nothing after it) is sent now: the turn has no more words
+			if m := t.d.msgs[uiID(st.ID)]; m != nil {
+				t.flushMsg(m, ts, true)
+			}
+		}
 		t.feedRows(e, ts, at)
 		if ended {
 			t.endThink(uiID(st.ID), ts) // a child's turn ended (done, failed, cancelled, closed): its reasoning ends with it

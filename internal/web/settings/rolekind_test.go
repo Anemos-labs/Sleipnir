@@ -9,8 +9,8 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/session"
 )
 
-// The embedder, reranker and vision roles refuse a model the catalogue lists as another kind; the other roles, and a model the
-// catalogue does not list, are not refused.
+// The embedder, reranker and vision roles refuse a model the catalogue shows to be another kind; the other roles, a model the
+// catalogue does not list, and one it lists without saying what it is, are not refused.
 func TestRoleRefusesAModelOfAnotherKind(t *testing.T) {
 	entry := func(ref, id, modality string) catalog.Entry {
 		return catalog.Entry{Ref: ref, Entry: gateway.Entry{Model: cost.Model{ID: id}, Modality: modality}}
@@ -20,6 +20,8 @@ func TestRoleRefusesAModelOfAnotherKind(t *testing.T) {
 		entry("p/eyes", "eyes", "text+image->text"),
 		entry("p/embed", "embed", "text->embeddings"),
 		entry("p/bge-reranker", "bge-reranker", ""),
+		entry("p/retrieval-v1", "retrieval-v1", ""), // an embedding endpoint whose catalogue says nothing of what it is
+		entry("p/text-only", "text-only", "text->text"),
 	}
 	for _, tc := range []struct {
 		role, ref string
@@ -33,6 +35,11 @@ func TestRoleRefusesAModelOfAnotherKind(t *testing.T) {
 		{session.VisionRole, "p/chat", true},
 		{session.VisionRole, "p/embed", true},
 		{session.EmbedderRole, "q/unlisted", false},
+		{session.EmbedderRole, "p/retrieval-v1", false}, // no modality and no telling id: nothing says it cannot embed
+		{session.RerankerRole, "p/retrieval-v1", false},
+		{session.EmbedderRole, "p/text-only", true},    // an explicit text->text model still cannot embed
+		{session.EmbedderRole, "p/bge-reranker", true}, // its id names another kind
+		{session.VisionRole, "p/bge-reranker", true},
 		{session.JudgeRole, "p/embed", false},
 		{session.CompactorRole, "p/chat", false},
 	} {

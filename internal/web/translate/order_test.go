@@ -15,30 +15,35 @@ func indexOf(evs []map[string]any, match func(map[string]any) bool) int {
 	return -1
 }
 
-// A child's text still queued when its terminal state arrives reaches the page before the rows that end the child's turn.
+// A child's text still queued when its terminal state arrives reaches the page before the rows that end the child's turn: a last
+// word with no white space after it too ("Done"), which a flush that waits for a word's end would hold back.
 func TestAChildsQueuedTextPrecedesTheRowsThatEndItsTurn(t *testing.T) {
-	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
-	b := newLog(t0)
-	b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
-	b.add(time.Second, "c1", "agent.spawn", spawn("c1", "main", "code", 1))
-	b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1})
-	h.feed(b.evs...)
-	h.drain()
-	before := len(h.decoded())
-	h.tr.NewSink("c1").Text("c1", "the child's last words ") // queued: no drain before the state
-	b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "report": "catalogue written"})
-	h.feed(b.evs[3:]...)
-	h.drain()
-	h.advance(time.Second)
-	evs := h.decoded()[before:]
-	text := indexOf(evs, func(e map[string]any) bool { return e["k"] == "stream" && e["id"] == "c1" })
-	if text < 0 {
-		t.Fatalf("the child's text was not sent: %v", evs)
-	}
-	for i, e := range evs[:text] {
-		if e["k"] == "sys" {
-			t.Errorf("row %d (%v) precedes the child's queued text", i, e)
-		}
+	for _, last := range []string{"the child's last words ", "Done"} {
+		t.Run(last, func(t *testing.T) {
+			h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+			b := newLog(t0)
+			b.add(time.Second, "", "session.start", map[string]any{"model": "m1", "root": "/work"})
+			b.add(time.Second, "c1", "agent.spawn", spawn("c1", "main", "code", 1))
+			b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "running", "turn": 1})
+			h.feed(b.evs...)
+			h.drain()
+			before := len(h.decoded())
+			h.tr.NewSink("c1").Text("c1", last) // queued: no drain before the state
+			b.add(time.Second, "c1", "agent.state", map[string]any{"id": "c1", "state": "idle", "turn": 1, "report": "catalogue written"})
+			h.feed(b.evs[3:]...)
+			h.drain()
+			h.advance(time.Second)
+			evs := h.decoded()[before:]
+			text := indexOf(evs, func(e map[string]any) bool { return e["k"] == "stream" && e["id"] == "c1" })
+			if text < 0 {
+				t.Fatalf("the child's text was not sent: %v", evs)
+			}
+			for i, e := range evs[:text] {
+				if e["k"] == "sys" {
+					t.Errorf("row %d (%v) precedes the child's queued text", i, e)
+				}
+			}
+		})
 	}
 }
 

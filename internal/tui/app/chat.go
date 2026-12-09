@@ -1053,8 +1053,13 @@ func (m *chatModel) commandEnded(e runEnd) {
 		return
 	}
 	// A chat on its way out starts nothing: runEnded ends it next. Its context may already be cancelled while the select took the
-	// command's end before the cancellation, so that counts as on its way out too.
-	if e.cmd.Send != "" && m.exiting == "" && m.ctx.Err() == nil {
+	// command's end before the cancellation: the chat is then ended here, so neither the command's prompt nor a queued message
+	// starts a turn on a cancelled context.
+	if m.exiting == "" && m.ctx != nil && m.ctx.Err() != nil {
+		m.quit(ChatInterrupted)
+		return
+	}
+	if e.cmd.Send != "" && m.exiting == "" {
 		m.startTurn(e.cmd.Send) // a custom command or a skill, expanded into a prompt
 	}
 }

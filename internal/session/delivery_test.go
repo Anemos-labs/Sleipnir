@@ -2,6 +2,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,5 +129,45 @@ func TestADeliveryChosenAfterThePauseStartsAFreshObjective(t *testing.T) {
 	c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true}, true)
 	if err != nil || c == nil || objective != "write the docs" || c.State.Objective != "write the docs" {
 		t.Fatalf("a state chosen after the pause did not start the new objective: %v %q %v", c, objective, err)
+	}
+}
+
+// A message whose delivery was chosen after the pause, but whose claim failed (the paused objective's merge request could not be
+// revoked), keeps that change: the retry with the same switches starts the new objective instead of keeping the paused one.
+func TestAFailedClaimKeepsTheChangeMadeAfterThePause(t *testing.T) {
+	dir := t.TempDir()
+	saved := `{"autoMerge":true,"objective":"ship the parser","repo":"owner/repo","pr":"7","phase":"paused","mergeEnabled":true}`
+	if err := os.WriteFile(filepath.Join(dir, "delivery.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := events.Open(dir, "failed-claim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	revoke := false
+	s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs(), deliveryIntent: delivery.Options{AutoMerge: true}}
+	s.deliveryCommand = func(string) delivery.Exec {
+		return func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if !revoke {
+				return nil, errors.New("gh: network unreachable")
+			}
+			if name == "gh" && len(args) > 1 && args[1] == "view" {
+				return []byte(`{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}`), nil
+			}
+			return nil, nil
+		}
+	}
+	s.SetDelivery(true, false)
+	if _, err := s.Run(context.Background(), "write the docs"); err == nil {
+		t.Fatal("the run went on although the merge request could not be revoked")
+	}
+	if !s.deliveryChanged {
+		t.Fatal("the failed claim spent the change made after the pause")
+	}
+	revoke = true
+	c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true}, s.deliveryChanged)
+	if err != nil || c == nil || objective != "write the docs" || c.State.Objective != "write the docs" {
+		t.Fatalf("the retry kept the paused objective: %v %q %v", c, objective, err)
 	}
 }

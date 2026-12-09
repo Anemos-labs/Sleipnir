@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,5 +124,31 @@ func TestRenameFromTheComposerRenamesTheTab(t *testing.T) {
 	r.json("POST", path, wire.CommandRequest{Line: "/rename " + strings.Repeat("x", maxSessionName+1)}, 200, &res)
 	if got := r.h.tab(tab.ID).Summary().Name; got != "release notes" || !strings.Contains(res.Output, "1 to 60") {
 		t.Errorf("a name past the limit: the tab is named %q and the answer is %q; want the old name kept and the rule said", got, res.Output)
+	}
+}
+
+// A rename whose name cannot be saved in the session's sidecar is refused and changes nothing: the tab keeps its name, so the tab,
+// /resume and the lists never disagree.
+func TestARenameThatCannotBeSavedChangesNothing(t *testing.T) {
+	project := webWorld(t)
+	_, base := newWebModel(t, sayScript("hi"))
+	r := newWebRig(t, soloDefaults(project), base)
+	tab := r.ready("")
+	before := r.h.tab(tab.ID).Summary().Name
+	dir := r.h.tab(tab.ID).session().Dir
+	// the sidecar's place taken by a directory: the write fails whatever the permissions
+	if err := os.Remove(filepath.Join(dir, "web.json")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "web.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var res wire.CommandResult
+	r.json("POST", "/api/sessions/"+tab.ID+"/command", wire.CommandRequest{Line: "/rename unsaved"}, 200, &res)
+	if got := r.h.tab(tab.ID).Summary().Name; got != before {
+		t.Errorf("the tab is named %q after a rename that was not saved, want %q kept", got, before)
+	}
+	if !strings.Contains(res.Output, "not saved") {
+		t.Errorf("the answer = %q, want it to say the name was not saved", res.Output)
 	}
 }

@@ -41,6 +41,12 @@ eq "-run is refused" "2" "$rc"
 rc=0; sh "$SHARD" 3 2 > "$tmp/out" 2>&1 || rc=$?
 eq "a shard past the count is refused" "2" "$rc"
 
+# packages that cannot be listed fail the plan and the run, never an empty plan that passes
+rc=0; GOFLAGS=-mod=bogus sh "$SHARD" --plan 2 > "$tmp/out" 2>&1 || rc=$?
+eq "a failing go list fails the plan" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+rc=0; GOFLAGS=-mod=bogus sh "$SHARD" 1 2 -count=1 > "$tmp/out" 2>&1 || rc=$?
+eq "a failing go list fails the run" "1" "$([ "$rc" -ne 0 ] && echo 1 || echo 0)"
+
 # the weights file a CI log yields
 printf '%s\n' '2026-01-01T00:00:00.0Z ok  	github.com/anemos-labs/sleipnir/internal/kv	12.3s' \
   'ok  	github.com/anemos-labs/sleipnir/cmd/sleipnir	99.0s' '?   	github.com/anemos-labs/sleipnir/internal/x	[no test files]' > "$tmp/log"

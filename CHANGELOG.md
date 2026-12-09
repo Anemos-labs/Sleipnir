@@ -11,11 +11,14 @@ they do not indicate whether a change has been released.
   and web_search and refuses every network request, so text another person wrote cannot have it send out what it read.
   Reviewer roles keep the web. No prompt bytes change.
 - A resumed session reloads the tool groups its agents loaded before the restart, before any agent is built, so the tools layer
-  is byte-identical to the one the earlier run sent and no cached prefix is lost undeclared. Each load is recorded as a
-  session-level `layer.commit` (scope `tools-group`); older logs are read from their `tools-sync` records. New sessions' prompt
-  bytes do not change.
-- A message sent while a GitHub delivery objective is paused and unfinished runs without delivery and says how to resume; the
-  saved objective is never replaced implicitly. `/delivery off` drops a paused objective once any merge request is revoked.
+  is byte-identical to the one the earlier run sent and no cached prefix is lost undeclared. A group that `tools.groups.off` now
+  holds back is not restored: the session says so in a notice, and its tools layer then differs from the earlier run's, so the
+  cached prefix from that layer on is written again. Each load is recorded as a session-level `layer.commit` (scope `tools-group`); older logs are read
+  from their `tools-sync` records. New sessions' prompt bytes do not change.
+- A message sent while a GitHub delivery objective is paused and unfinished runs without delivery and says how to resume, as long
+  as the delivery state is the one that stood at the pause; the saved objective is never replaced by that standing state. A state
+  chosen after the pause (`/delivery fix`, a switch turned on or off) starts a fresh objective in its place. `/delivery off` drops
+  a paused objective once any merge request is revoked.
 - A frontier agent's question is counted only when it is sent: one that never left (no command, a failed start) does not use up
   the session's limit. Read access checks every string of a frontier tool's input as a path.
 - `/rename [NAME]` names the session from the terminal and from the page's composer, with the rule the page's rename applies;

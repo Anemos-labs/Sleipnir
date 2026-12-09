@@ -133,6 +133,13 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	}
 	c, objective, err := s.claimDelivery(ctx, objective, o, fresh)
 	if err != nil {
+		if fresh {
+			// No objective was selected (revoking the paused one's merge request failed, say): the change made after the pause
+			// still stands, so a retry with the same switches starts the new objective instead of keeping the paused one.
+			s.mu.Lock()
+			s.deliveryChanged = true
+			s.mu.Unlock()
+		}
 		return nil, err
 	}
 	if c == nil {
@@ -264,7 +271,11 @@ func (s *Session) claimDelivery(ctx context.Context, objective string, o deliver
 // deliveryExec applies explicit session restrictions to objective-authorized GitHub
 // commands. Checkbox authority covers the default ask policy, never a deny rule.
 func (s *Session) deliveryExec(dir string) delivery.Exec {
-	run := delivery.Command(dir)
+	run := delivery.Command
+	if s.deliveryCommand != nil {
+		run = s.deliveryCommand
+	}
+	exec := run(dir)
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		words := []string{name}
 		for _, arg := range args {
@@ -283,7 +294,7 @@ func (s *Session) deliveryExec(dir string) delivery.Exec {
 				}
 			}
 		}
-		out, err := run(ctx, name, args...)
+		out, err := exec(ctx, name, args...)
 		ref, storeErr := s.Blobs.Put(out)
 		if storeErr != nil {
 			return out, errors.Join(err, fmt.Errorf("save delivery evidence: %w", storeErr))

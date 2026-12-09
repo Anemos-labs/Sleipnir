@@ -307,21 +307,32 @@
     const p = String((rec && rec.provider) || '').trim();
     return p && !id.includes('/') ? p + '/' + id : id;
   };
-  /** The project "latest" resumes in, as the server resolves it (the newest resumable session of one project): the active session's
-   *  folder when it is a listed project, else the server's default project; '' while the projects are not loaded (the server decides). */
+  /** The project "latest" resumes in, as the server resolves it (the newest resumable session of one project root, cmd/sleipnir
+   *  web_routes.go with session.ResolveResume): {cwd, root} for the active live session's folder when a listed project's root holds
+   *  it, else for the server's default project; null while the projects are not loaded (the server decides). A recording carries
+   *  only its working directory, so its root is the nearest listed project root that holds that directory (rootFor). */
   const trimSlash = d => String(d || '').replace(/\/+$/, '');
+  const projectsList = () => (SL.D && SL.D.extra && SL.D.extra.projects) || [];
+  function rootFor(dir) {
+    dir = trimSlash(dir); if (!dir) return '';
+    let best = '';
+    for (const p of projectsList()) { const r = trimSlash(p.root || p.dir); if (r && (dir === r || dir.startsWith(r + '/')) && r.length > best.length) best = r; }
+    return best;
+  }
   function latestProject() {
-    const projects = (SL.D && SL.D.extra && SL.D.extra.projects) || []; if (!projects.length) return '';
-    const A = SL.sessions.active, cwd = A && !A.placeholder && !A.recorded ? trimSlash(A.cwd) : '';
-    const own = cwd && projects.find(p => trimSlash(p.dir) === cwd), def = projects.find(p => p.default);
-    return trimSlash((own || def || {}).dir);
+    const projects = projectsList(); if (!projects.length) return null;
+    const A = SL.sessions.active, cwd = A && !A.placeholder && !A.recorded && A.meta ? trimSlash(A.meta.cwd) : '';
+    const own = cwd && rootFor(cwd);
+    if (own) return { cwd, root: own };
+    const def = projects.find(p => p.default); if (!def) return null;
+    const dir = trimSlash(def.dir); return { cwd: dir, root: trimSlash(def.root) || rootFor(dir) || dir };
   }
   act('resumeSession', (recId, opt) => {
-    const latest = recId === 'latest', proj = latest ? latestProject() : '';
-    /* "latest" is that project's newest resumable session, the one the server will resume, not the newest of every project */
-    const rec = latest ? SL.sessions.recorded.find(r => r.resumable && (!proj || trimSlash(r.cwd) === proj)) : SL.sessions.recorded.find(r => r.id === recId);
-    if (!rec) return { ok: false, why: latest ? 'no recorded session ' + (proj ? 'of ' + proj + ' ' : '') + 'to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
-    const body = Object.assign({ from: latest ? 'latest' : rec.id }, latest && proj ? { cwd: proj } : {}, opt && opt.name ? { name: opt.name } : {});
+    const latest = recId === 'latest', proj = latest ? latestProject() : null;
+    /* "latest" is that project root's newest resumable session, the one the server will resume, not the newest of every project */
+    const rec = latest ? SL.sessions.recorded.find(r => r.resumable && (!proj || rootFor(r.cwd) === proj.root)) : SL.sessions.recorded.find(r => r.id === recId);
+    if (!rec) return { ok: false, why: latest ? 'no recorded session ' + (proj ? 'of ' + proj.root + ' ' : '') + 'to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
+    const body = Object.assign({ from: latest ? 'latest' : rec.id }, latest && proj ? { cwd: proj.cwd } : {}, opt && opt.name ? { name: opt.name } : {});
     if (opt && opt.settings) { if (SL.ui && SL.ui.dialogs) SL.ui.dialogs.newSession({ resume: rec.id, model: recModelRef(rec), cwd: rec.cwd || undefined }); return { ok: true } }
     /* a resume asks for trust as a new session does (the same challenge): the same trust step */
     return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => {

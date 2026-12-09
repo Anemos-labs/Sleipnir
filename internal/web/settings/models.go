@@ -65,9 +65,9 @@ func KindedRole(role string) bool {
 }
 
 // RoleRefuses says why role cannot run on the model ref, "" when it can. The embedder, reranker and vision roles take only the models
-// the Models page lists for them (roleKind), so a model entries list as another kind is refused; every other role takes any model,
-// and a model entries do not list is not refused (nothing says what it is). refs are the spellings of the model to look for (the
-// reference as given and as the session resolves it).
+// the Models page lists for them (roleKind), so a model entries show to be another kind is refused (otherKind); every other role
+// takes any model, and a model entries do not list, or list without saying what it is, is not refused. refs are the spellings of
+// the model to look for (the reference as given and as the session resolves it).
 func RoleRefuses(role string, entries []catalog.Entry, refs ...string) string {
 	want, ok := kindedRoles[role]
 	if !ok {
@@ -82,13 +82,25 @@ func RoleRefuses(role string, entries []catalog.Entry, refs ...string) string {
 			if roleKind(e) == role {
 				return ""
 			}
-			other = ref
+			if otherKind(e) {
+				other = ref
+			}
 		}
 	}
 	if other == "" {
 		return ""
 	}
 	return "the " + role + " role runs on " + want + ", and the catalogue lists " + other + " as another kind"
+}
+
+// otherKind reports whether e shows what kind of model it is, so that a kinded role whose list it is not on may refuse it: its
+// modality says so, or, in a catalogue that does not say, its id names an embedding or reranking model. An entry with neither is
+// listed on the vision role's page only because unknown counts as yes there; that is no evidence that it cannot embed or rerank.
+func otherKind(e catalog.Entry) bool {
+	if e.Modality != "" {
+		return true
+	}
+	return e.IsEmbedding() || e.IsReranker()
 }
 
 // effortLevels are the reasoning efforts a session accepts, "default" first (provider.NormalizeEffort's levels).

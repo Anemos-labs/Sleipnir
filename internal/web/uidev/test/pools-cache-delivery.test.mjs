@@ -87,3 +87,22 @@ test('a standing goal carries the sticky automation choices without consuming th
  const next=L.posts.filter(p=>p.path.endsWith('/goal')).at(-1);
  assert.equal(next.body.autoFix,true, 'the next goal carries them as they are'); assert.equal(next.body.autoMerge,true);
 });
+
+test('a switch turned off after a message queued with it on is not undone by that message\'s metadata', async () => {
+  const L = await boot();
+  const merge = on => { L.$('#autoMergePR').checked = on; L.$('#autoMergePR').dispatchEvent(new FakeEvent('change', { bubbles: true })); };
+  await L.frame('meta', { tab: 'a', patch: { autoFix: false, autoMerge: false } });
+  merge(true);
+  await L.type('ship A'); L.press('enter'); await L.settle();
+  assert.equal(L.posts.filter(p => p.path.endsWith('/messages')).at(-1).body.autoMerge, true, 'A is sent with Auto-merge on');
+  merge(false);
+  await L.frame('meta', { tab: 'a', patch: { autoFix: false, autoMerge: false, running: true, queued: [{ id: 'q1', text: 'ship A' }] } });
+  assert.equal(L.$('#autoMergePR').checked, false, 'the queue update still holds the old standing state: the switch keeps the newer choice');
+  await L.frame('meta', { tab: 'a', patch: { autoFix: false, autoMerge: true, running: true, queued: [] } });
+  assert.equal(L.$('#autoMergePR').checked, false, 'A starting applies its own choice; the newer unsent one is kept');
+  await L.type('then B'); L.press('enter'); await L.settle();
+  assert.equal(L.posts.filter(p => p.path.endsWith('/messages')).at(-1).body.autoMerge, false, 'B carries the newer choice');
+  await L.frame('meta', { tab: 'a', patch: { autoFix: false, autoMerge: false, running: true, queued: [] } });
+  await L.frame('meta', { tab: 'a', patch: { autoFix: true, autoMerge: true } });
+  assert.equal(L.$('#autoFixCI').checked, true, 'with every choice applied the switches follow the server again'); assert.equal(L.$('#autoMergePR').checked, true);
+});

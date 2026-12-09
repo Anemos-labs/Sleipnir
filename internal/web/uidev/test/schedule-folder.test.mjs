@@ -63,3 +63,13 @@ test('a job is sent with the git mode and the sandbox the person chose, none by 
   M.$('#sGit').value = 'local'; M.$('#sBox').value = 'docker=node:22'; M.$('#sBoxNet').checked = true; await add(M);
   assert.equal(job(M).git, 'local'); assert.equal(job(M).sandbox, 'docker=node:22'); assert.equal(job(M).sandboxNetwork, true);
 });
+
+test('two quick clicks on Add while an unchecked cron expression is checked save one job', async () => {
+  const L = await open();
+  const c = L.$('#sCron'); c.value = '15 7 * * *'; c.dispatchEvent(new FakeEvent('input', { bubbles: true }));
+  L.$('#sGoal').value = 'tidy the notes';
+  L.$('#sAdd').click(); L.$('#sAdd').click(); await L.settle(); L.advance(500); await L.settle(); L.advance(500); await L.settle();
+  assert.equal(L.posts.filter(x => x.path === '/api/schedule/jobs').length, 1, 'one job is sent');
+  L.$('#sGoal').value = 'another'; await add(L);
+  assert.equal(L.posts.filter(x => x.path === '/api/schedule/jobs').length, 2, 'the guard is released after the first save');
+});
