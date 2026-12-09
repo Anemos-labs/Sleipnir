@@ -575,6 +575,7 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 			prompt = "[harness] Your tree was brought up to date with your parent's files.\n\n" + prompt
 		}
 	}
+	prompt = sendFrame(n, caller) + prompt
 	t.mu.Lock()
 	if n.restored && !n.told {
 		n.told = true
@@ -591,6 +592,17 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 	t.scheduleLocked()
 	t.mu.Unlock()
 	return n, nil
+}
+
+// sendFrame heads a later prompt to a child: it names the child and who writes to it. A forked child's conversation holds its
+// parent's turns, the person's messages among them, and a later prompt with no frame reads like one more message from the person:
+// the child would take its parent's place. The frame restates who the child is on every turn after its first.
+func sendFrame(n *Node, caller string) string {
+	from := "your parent " + caller
+	if caller != n.Parent {
+		from = caller + ", an agent above your parent in the tree"
+	}
+	return fmt.Sprintf("[harness] A message to you, child agent %s, from %s (not from the person):\n\n", n.ID, from)
 }
 
 // childLocked returns a child of caller (any descendant for the root).

@@ -299,7 +299,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 				return a, err
 			}
 			if parent != nil && !spec.Restore {
-				if ferr := a.ForkAt(parent.Snapshot(), spec.Call, "[harness] This call started child agent "+spec.ID+": that child is you. Your assignment follows."); ferr != nil {
+				if ferr := a.ForkAt(parent.Snapshot(), spec.Call, forkNote(spec)); ferr != nil {
 					s.notice(spec.ID, "the child could not be forked from its parent's context, so it starts with its assignment alone: "+ferr.Error())
 				}
 				return a, nil
@@ -624,13 +624,20 @@ func childAssignment(spec tree.ChildSpec, maxDepth int) string {
 		b.WriteString("Other agents may be doing other parts at the same time, and their work is not in your copy: what looks unfinished outside your part is theirs. Never do it, start it again or review it. ")
 	}
 	if spec.Fork {
-		b.WriteString("You were forked from your parent: the conversation above is its context up to the moment it started you, so you know what it knew. Its goal is not yours: act on your assignment alone, not on your parent's last step or plan. ")
+		fmt.Fprintf(&b, "You were forked from your parent: the conversation above is its context up to the moment it started you, so you know what it knew. Those turns are %s's, not yours: the user messages there were written to %s, and the assistant turns are %s's own. You are not %s and you do not answer the person; its goal is not yours: act on your assignment alone, not on your parent's last step or plan, and end with your report to %s. ",
+			spec.Parent, spec.Parent, spec.Parent, spec.Parent, spec.Parent)
 	}
 	if br := strings.TrimSpace(spec.Brief); br != "" {
 		b.WriteString("\n\nYour parent's brief for your role:\n")
 		b.WriteString(br)
 	}
 	return b.String()
+}
+
+// forkNote is the result a forked child sees of the call that started it: the line between its parent's conversation and its own.
+func forkNote(spec tree.ChildSpec) string {
+	return "[harness] This call started child agent " + spec.ID + ": that child is you. Everything above this line is the conversation of your parent, " +
+		spec.Parent + ", up to this call; from here on you are " + spec.ID + ". Your assignment follows."
 }
 
 // plural picks a word by count.
