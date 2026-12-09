@@ -129,7 +129,7 @@
   SL.bus.on('plugins-changed', () => { if (items.length) build(); });
   SL.bus.on('ws-changed', S => { const p = (S && S.id ? S.id : '') + '|'; Object.keys(done).forEach(x => { if (!S || x.indexOf(p) === 0) delete done[x]; }); });
 
-  /* ---------- the dialog (ctrl+k) ---------- */
+  /* ---------- the dialog (Search in the sidebar, Command palette in the menu) ---------- */
   function open(q) {
     ui.closeModal(true); build(); const st = { items: [], idx: 0 };
     ui.modal({ title: 'Command palette', cls: 'pal', color: 'var(--fe)', focus: '#palIn', body: '<input id="palIn" type="text" role="combobox" aria-expanded="true" aria-controls="palList" placeholder="Type a command or a view: model, mode, stats, runner, prune, doctor ..." aria-label="Filter commands" autocomplete="off" spellcheck="false"><div id="palList" role="listbox"></div><div class="pf"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>⏎</kbd> run</span><span><kbd>esc</kbd> close</span><span style="margin-left:auto"><span class="ok">●</span> acts in this page</span></div>',
