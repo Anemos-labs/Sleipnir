@@ -76,3 +76,32 @@ test('New session: opened before the saved settings arrive, frontier help is dra
   assert.match(L.$('#nsCli').textContent, /--frontier --frontier-access question --frontier-guidance architect/, 'the command line carries the session\'s choice');
   assert.deepEqual(L.errors, []);
 });
+
+test('"my own words" holds: the words in the box become the guidance, in Settings › Agents and in New session', async () => {
+  let saved = view({ enabled: true, guidance: 'architect' });
+  const L = await boot({ route: (m, p, init) => {
+    if (m === 'GET' && p === '/api/frontier') return saved;
+    if (m === 'GET' && p.startsWith('/api/agents')) return { saved: { models: [] }, defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['code'], file: '~/.sleipnir/config.json', sources: {} };
+    if (m === 'POST' && p === '/api/frontier') { saved = view(JSON.parse(init.body)); return { ok: true, view: saved }; }
+    return undefined;
+  } });
+  await L.step(1); L.SL.ui.settingsPage('agents'); L.advance(100); await L.settle(); await L.step(1); await L.settle();
+  const selected = id => [...L.$(id).querySelectorAll('option')].find(o => o.hasAttribute('selected')).getAttribute('value');
+  assert.equal(selected('#frPreset'), 'architect');
+  L.$('#frGuidance').value = 'Ask for the plan.';   // a browser's box holds the drawn words; the page harness reads them as text only
+  const sel = L.$('#frPreset'); sel.value = ''; sel.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  const post = L.posts.filter(p => p.path === '/api/frontier').at(-1);
+  assert.ok(post, 'the choice is saved'); assert.equal(post.body.guidance, 'Ask for the plan.', 'the words, not the preset id');
+  assert.equal(selected('#frPreset'), '', 'drawn again, the card still says my own words');
+
+  L.SL.ui.dialogs.newSession({ cwd: '/p/a' }); await L.settle(); L.advance(200); await L.settle();
+  saved = view({ guidance: 'architect' }); L.SL.data.load('frontier'); await L.settle();
+  const cb = L.$('#nsFrontier'); cb.checked = true; cb.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  const ns = L.$('#nsFrPreset'); ns.value = 'architect'; ns.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  L.$('#nsFrGuidance').value = 'Ask for the plan.';
+  const ns2 = L.$('#nsFrPreset'); ns2.value = ''; ns2.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  L.SL.data.load('frontier'); await L.settle();   // the saved settings arrive again: the box is drawn anew from the session's state
+  assert.equal(selected('#nsFrPreset'), '', 'New session keeps my own words selected when it draws the box again');
+  assert.equal(L.$('#nsFrGuidance').textContent, 'Ask for the plan.');
+  assert.deepEqual(L.errors, []);
+});

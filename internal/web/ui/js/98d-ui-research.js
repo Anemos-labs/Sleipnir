@@ -45,15 +45,19 @@
     const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'research', params, { ofSession: true, title: 'Research', purpose: 'Deep research runs: the agents plan the question from several points of view, research it on the web in parallel, keep only quotes found on their pages, write a wiki with every claim cited and, above quick depth, fact-check each page before it is published.', action: { label: '+ New research', title: 'ask a question for the agents to research' }, onAction: () => { const q = $('#rsQ', root); if (q) q.focus(); } });
     P.fill({ 'research.runs': '<section class="panel"><div class="ph"><h2>Runs</h2><div class="r"><span class="rs-count"></span></div></div><div class="rs-list"></div></section>',
       'research.new': '<section class="panel"><div class="ph"><h2>New research</h2><div class="r"><span class="mono dim">/research DEPTH QUESTION</span></div></div><form class="rs-new" autocomplete="off"><label class="lab" for="rsQ">Question</label><textarea id="rsQ" rows="3" maxlength="2000" placeholder="How do mature sync engines resolve conflicts offline?"></textarea><div class="rs-depths" role="radiogroup" aria-label="depth"></div><div class="row2"><button class="btn pri" type="submit" id="rsGo">Start research</button></div><p class="stubnote">The run is a goal: the main agent plans it and its child agents work it until every check passes. To research before building, pick <b>research first</b> beside the first goal of New session, or <b>Research first</b> in the Goal sheet, or type <span class="mono">/goal --research=standard GOAL</span>.</p></form></section>' });
-    const list = $('.rs-list', root), depths = $('.rs-depths', root), st = { runs: [], depths: [], on: true, depth: 'standard', out: {}, exp: {}, seq: 0, sig: '' };
+    const list = $('.rs-list', root), depths = $('.rs-depths', root), st = { runs: [], depths: [], on: true, depth: 'standard', out: {}, exp: {}, dir: {}, seq: 0, sig: '' };
     const S = () => SL.sessions.active;
     function paint() {
       const s = S(); if (!s) return;
       const sig = JSON.stringify([st.runs, st.on]); if (sig === st.sig) return; st.sig = sig;
       $('.rs-count', root).textContent = st.runs.length ? plural(st.runs.length, 'run') : '';
+      /* a poll redraws the list: the folder typed into an open export form, and the focus and caret in it, survive the redraw */
+      const ae = document.activeElement, focusId = ae && list.contains(ae) && ae.id ? ae.id : '', caret = focusId && typeof ae.selectionStart === 'number' ? [ae.selectionStart, ae.selectionEnd] : null;
       list.innerHTML = !st.on ? '<p class="stubnote" style="padding:10px 12px;margin:0">The research plugin is off for this session: turn on <b>Deep research</b> in Plugins, then start the session again.</p>'
         : st.runs.length ? st.runs.map(r => runHtml(s, r)).join('') : '<p class="stubnote" style="padding:10px 12px;margin:0">No research yet. Ask a question on the right: a quick run takes a few researchers and a handful of pages; a deep one ten researchers, three rounds and a wiki of twenty pages or more.</p>';
-      list.querySelectorAll('[data-slug]').forEach(el => { const k = el.dataset.slug, o = $('.rs-out', el); if (st.out[k] != null) { o.hidden = false; o.textContent = st.out[k]; } if (st.exp[k]) $('[data-rs-expf]', el).hidden = false; });
+      list.querySelectorAll('[data-slug]').forEach(el => { const k = el.dataset.slug, o = $('.rs-out', el); if (st.out[k] != null) { o.hidden = false; o.textContent = st.out[k]; } if (st.exp[k]) $('[data-rs-expf]', el).hidden = false; if (st.dir[k] != null) $('[data-rs-expf] input', el).value = st.dir[k]; });
+      const back = focusId && document.getElementById(focusId);
+      if (back && list.contains(back)) { back.focus(); if (caret) try { back.setSelectionRange(caret[0], caret[1]); } catch (e) { /* not a text field */ } }
     }
     function paintDepths() { depths.innerHTML = st.depths.map(d => depthHtml(d, st.depth)).join(''); }
     async function load() {
@@ -81,6 +85,7 @@
       if (t.closest('[data-rs-status]')) { status(run.dataset.slug, run); return; }
       if (t.closest('[data-rs-export]')) exportRun(run);
     });
+    sc.listen(root, 'input', e => { const xf = e.target.closest && e.target.closest('[data-rs-expf]'); if (xf) st.dir[xf.closest('[data-slug]').dataset.slug] = e.target.value; });
     sc.listen(root, 'change', e => { const t = e.target; if (t.name === 'rsDepth') { st.depth = t.value; paintDepths(); } });
     sc.listen(root, 'submit', async e => {
       const xf = e.target.closest('[data-rs-expf]'); if (xf) { e.preventDefault(); doExport(xf.closest('[data-slug]').dataset.slug, $('input', xf).value); return; }

@@ -106,7 +106,7 @@ test('a privileged command: the first request asks for the scope, the second car
   const r1 = await run.start(req);
   assert.deepEqual(JSON.parse(JSON.stringify(r1)), { state: 'confirm', scope: 'run:abc123', detail: { scope: 'run:abc123', cmdline: 'sleipnir sessions prune --yes' } });
   assert.equal(run.phase, 'confirming');
-  assert.equal(d.posts[0][1], undefined, 'the probe carries no confirmation');
+  assert.deepEqual(JSON.parse(JSON.stringify(d.posts[0][1])), { noAsk: true }, 'the probe carries no confirmation and asks nothing itself');
   const r2 = await run.confirmStart('run:abc123');
   assert.equal(r2.state, 'started');
   assert.deepEqual(d.posts[1][0], req);
@@ -178,6 +178,29 @@ test('the confirmation protocol through api.js: the probe is silent, the repeat 
   assert.deepEqual(paths, ['POST /api/runs', 'POST /api/confirm', 'POST /api/runs [cf_1]']);
   assert.deepEqual(fetch.calls[1].body, { scope: 'run:feedbeef' });
   t.SL.api.cfg.toast('after', 'err'); assert.equal(toasts.length, 1, 'a later 428 would be toasted again');
+});
+
+test('a privileged command is confirmed once: the probe does not open the shell\'s own question as well', async () => {
+  const t = setup(call => {
+    if (call.path === '/api/confirm') return { status: 200, body: { id: 'cf_1', scope: call.body.scope, expires_in: 60 } };
+    if (call.path === '/api/runs' && !call.headers['X-Confirm']) return { status: 428, headers: { 'X-Confirm-Scope': 'run:feedbeef' }, body: { error: 'confirm', code: 'confirm_required', detail: { scope: 'run:feedbeef' } } };
+    if (call.path === '/api/runs') return { status: 202, body: { id: 'r_ok', cmdline: 'x' } };
+    return { status: 404, body: { error: 'x', code: 'not_found' } };
+  });
+  const { SL } = t; let asked = 0;
+  SL.api.cfg.askConfirm = async () => { asked++; return true; };
+  const run = SL.runner.createRun({ post: (req, opts) => SL.toolkit.net.post('/api/runs', req, opts), cancel: id => SL.toolkit.cancelRun(id), onLine() {}, onResult() {} });
+  const r1 = await run.start({ path: ['trust', 'add'] });
+  assert.equal(r1.state, 'confirm', 'the view asks with its own dialog'); assert.equal(asked, 0, 'api.js asked nothing');
+  assert.equal((await run.confirmStart(r1.scope)).state, 'started'); assert.equal(asked, 0);
+});
+
+test('a confirmation api.js asked and the person declined starts nothing and frees the form', async () => {
+  const { SL } = setup(), d = deps([{ ok: false, status: 428, code: 'confirm_required', message: 'c', scope: 'run:z', detail: {} },
+    { ok: false, status: 428, code: 'confirm_required', message: 'c', scope: 'run:y', detail: {}, declined: true }]), run = SL.runner.createRun(d);
+  await run.start({ path: ['init'] });
+  assert.deepEqual(JSON.parse(JSON.stringify(await run.confirmStart('run:z'))), { state: 'declined' });
+  assert.equal(run.phase, 'idle');
 });
 
 test('the tracker keeps the frames of every run until its own id is known, and drops the other runs', () => {

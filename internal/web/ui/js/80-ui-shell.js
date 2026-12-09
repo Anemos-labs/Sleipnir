@@ -188,6 +188,8 @@
     sc.on('sessions-changed', () => { list._sig = ''; renderSide(); }); sc.on('needs-changed', () => { list._sig = ''; renderSide(); }); sc.on('activated', () => { list._sig = ''; renderSide(); });
     sc.on('recorded-changed', () => { list._sig = ''; renderSide(); });
     sc.interval(() => { if (!document.hidden) { list._sig = ''; renderSide(); } }, 60000);
+    /* a tab that did not load counts down to its next try: the banner is drawn again each second while it waits */
+    sc.interval(() => { const S = SL.sessions.active; if (S && S.loading && !document.hidden) SL.loop.dirty = true; }, 1000);
     if (SL.data && SL.data.load) SL.data.load('recorded');
     /** The Close confirm. */
     ui.closeSessionAsk = S => { if (S.placeholder) return;
@@ -223,8 +225,10 @@
         (c.saved > 0 ? row('saved by the cache', '≈ ' + esc(fmtUsd(c.saved, 3)) + ' <span class="dim">at list price, an estimate</span>') : '') +
         '</tbody></table><div class="row2" style="margin:8px 4px 2px"><button class="btn sm" type="button" data-costgo="budget">Budget and cost by agent</button><button class="btn sm" type="button" data-costgo="cache">The Cache page</button></div>');
       app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); const w = Math.min(400, ar.width - 16); p.style.top = (r.bottom - ar.top + 6) + 'px'; p.style.width = w + 'px'; p.style.left = Math.max(8, Math.min(r.right - ar.left - w, ar.width - w - 8)) + 'px';
-      const off = () => { p.remove(); btn.setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esck, true); };
-      const away = e => { if (!p.contains(e.target) && !e.target.closest('#costBtn')) off(); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); off(); btn.focus(); } };
+      /* the header is drawn again as the figure changes: Esc gives the focus to the button that is there now, not to the one that opened it */
+      const cur = () => $('#costBtn') || btn;
+      const off = () => { p.remove(); cur().setAttribute('aria-expanded', 'false'); document.removeEventListener('pointerdown', away, true); document.removeEventListener('keydown', esck, true); };
+      const away = e => { if (!p.contains(e.target) && !e.target.closest('#costBtn')) off(); }, esck = e => { if (e.key === 'Escape') { e.stopPropagation(); off(); cur().focus(); } };
       p.addEventListener('click', e => { const g = e.target.closest('[data-costgo]'); if (!g) return; off(); if (g.dataset.costgo === 'cache') SL.views.show('cache'); else ui.settingsPage('budget'); });
       document.addEventListener('pointerdown', away, true); document.addEventListener('keydown', esck, true); p._off = off; btn.setAttribute('aria-expanded', 'true'); }
     sc.listen($('#topMeta'), 'click', e => { const b = e.target.closest('#costBtn'); if (b) costPop(b); });
@@ -295,7 +299,7 @@
           const it = e.target.closest('[data-mode],[data-dangerous]'); if (!it) return;
           if (it.hasAttribute('data-dangerous')) { off(true); ui.sheets.mode(); return; }
           const id = it.dataset.mode; off(true);
-          if (id !== SL.sessions.active.meta.mode) { const r2 = SL.act.setMode(id); if (r2 && r2.ok === false) ui.toast(r2.why, 'err'); else ui.toast('mode: ' + id); }
+          if (id !== SL.sessions.active.meta.mode) { const r2 = SL.act.setMode(id); if (r2 && r2.ok === false) ui.toast(r2.why, 'err'); else if (r2 && r2.done) r2.done.then(x => { if (x && x.ok) ui.toast('mode: ' + id); }); }   /* said once the server took it; a refusal is toasted by the action */
         });
         const first = p.querySelector('[aria-checked="true"]') || items()[0]; first.focus();
       },

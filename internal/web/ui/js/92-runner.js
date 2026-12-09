@@ -68,6 +68,7 @@
    *   {state: 'started', id, cmdline}   the server runs it; lines and the result arrive as frames
    *   {state: 'confirm', scope, detail} a privileged command: ask the person, then confirmStart(scope)
    *   {state: 'refused', code, message} the server will not run it (a terminal-only command, bad flags, four runs already)
+   *   {state: 'declined'}               the person said no to a confirmation; nothing started
    *   {state: 'error', r}               the request did not go through
    */
   function createRun(deps) {
@@ -83,10 +84,12 @@
     async function quiet(fn) { const cfg = SL.api && SL.api.cfg; if (!cfg) return fn(); const t = cfg.toast; cfg.toast = () => {}; try { return await fn(); } finally { cfg.toast = t; } }
     async function send(req, opts) {
       const my = ++R.seq; R.phase = 'starting'; R.req = req; R.keep = !!req.keep; tk.arm();
-      const r = await (opts && opts.confirm ? deps.post(req, opts) : quiet(() => deps.post(req, opts)));
+      // the probe takes the 428 back without asking (noAsk): the view asks with its own dialog, so the person is asked once
+      const r = await (opts && opts.confirm ? deps.post(req, opts) : quiet(() => deps.post(req, Object.assign({}, opts, { noAsk: true }))));
       if (my !== R.seq || R.dead) { if (r.ok && r.data && r.data.id && !(req.keep && !R.dead)) deps.cancel(r.data.id); return { state: 'stale' }; }   // nobody is looking any more: a run that started is stopped
       if (r.ok && r.data && r.data.id) { R.id = r.data.id; R.cmdline = r.data.cmdline || ''; R.phase = 'running'; tk.begin(R.id); return { state: 'started', id: R.id, cmdline: R.cmdline }; }
       tk.abort();
+      if (r.declined) { R.phase = 'idle'; return { state: 'declined' }; }   // the person said no to a question api.js asked (a renewed scope)
       if (r.status === 428 && r.code === 'confirm_required') {
         const scope = r.scope || (r.detail && r.detail.scope) || '';
         if (scope) { R.phase = 'confirming'; return { state: 'confirm', scope, detail: r.detail || {} }; }
@@ -260,6 +263,7 @@
         return;
       }
       runBtn.disabled = false;
+      if (r.state === 'declined') { stat.innerHTML = ''; addLine({ k: 'dim', t: 'not run: the confirmation was declined' }); return; }
       if (r.state === 'refused') { addLine({ k: 'bad', t: r.message || 'refused' }); flush(); showResult({ exit: 2, ms: 0, card: { title: key(st.c), rows: [] } }); return; }
       if (r.state === 'error') { stat.innerHTML = ''; net.fail(r.r, 'the command could not be started'); return; }
       stat.innerHTML = '';

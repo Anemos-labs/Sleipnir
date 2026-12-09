@@ -279,6 +279,15 @@
   },
   {
    "group": "conversation",
+   "name": "/rename",
+   "kind": "slash",
+   "live": false,
+   "effects": [
+    "act:command"
+   ]
+  },
+  {
+   "group": "conversation",
    "name": "/compact",
    "kind": "slash",
    "live": true,
@@ -1876,6 +1885,7 @@
    "/plugins",
    "/queue",
    "/recon",
+   "/rename",
    "/research",
    "/restart",
    "/resume",

@@ -81,7 +81,11 @@
       }
       const S = fromSnapshot(r.data || {});
       delete L.pending[id]; if (S.loading) { S.loading = null; S.touch(); }
-      if (rec.overflow || rec.stale) return loadTab(id);   /* a reset or a gap came while it was in flight, or frames overflowed: what landed is old */
+      if (rec.overflow || rec.stale) {   /* a reset or a gap came while it was in flight, or frames overflowed: what landed is old */
+        const again = loadTab(id), nx = L.pending[id];
+        if (nx && nx !== rec) { nx.metas = (rec.metas || []).concat(nx.metas || []); nx.rosters = (rec.rosters || []).concat(nx.rosters || []); }   /* the versioned frames wait for the next one */
+        return again;
+      }
       (rec.metas || []).forEach(f => H.meta(f)); (rec.rosters || []).forEach(f => H.roster(f));
       rec.frames.forEach(f => applyEv(S, f));
       S.stepWorld(S.wt); SL.bus.emit('roster-changed', S); SL.bus.emit('sessions-changed'); SL.bus.emit('needs-changed', S);
@@ -150,7 +154,9 @@
   const H = {
     ev(d) { const id = d.tab; if (L.pending[id]) { const p = L.pending[id]; if (p.frames.length >= BUFFER) p.overflow = true; else p.frames.push(d.ev); return; } const S = ss().get(id); if (S) applyEv(S, d.ev); },
     meta(d) {
-      if (L.pending[d.tab] && !ss().get(d.tab)) { (L.pending[d.tab].metas = L.pending[d.tab].metas || []).push(d); return; }   /* applied after its snapshot, by version */
+      /* while a snapshot is on its way (the first load, a reset, a gap), a frame waits and is applied after it, by version: the
+         snapshot's meta is whole, a frame is a patch on top of it, so a frame applied first would make the newer snapshot's meta look old */
+      if (L.pending[d.tab] && !isWatch(d.tab)) { (L.pending[d.tab].metas = L.pending[d.tab].metas || []).push(d); return; }
       const S = ss().get(d.tab); if (!S) return; const p = d.patch || {}, V = verOf(d.tab);
       if (d.v) { if (+d.v <= V.meta) return; V.meta = +d.v; }   /* already in what this tab holds */
       if (Array.isArray(p.queued)) S.ui.queued = p.queued.map(q => ({ id: q.id, text: q.text, kind: q.kind || 'message' }));
@@ -158,7 +164,7 @@
       if (p.rules && SL.data && SL.data.loaded && Object.keys(SL.data.loaded).some(k => k.indexOf('permissions|') === 0)) SL.data.load('permissions', { tab: S.id });
     },
     roster(d) {
-      if (L.pending[d.tab] && !ss().get(d.tab)) { (L.pending[d.tab].rosters = L.pending[d.tab].rosters || []).push(d); return; }
+      if (L.pending[d.tab] && !isWatch(d.tab)) { (L.pending[d.tab].rosters = L.pending[d.tab].rosters || []).push(d); return; }   /* as meta: after the snapshot */
       const S = ss().get(d.tab); if (!S) return; const V = verOf(d.tab);
       if (d.v) { if (+d.v <= V.roster) return; V.roster = +d.v; }
       S.roster = roster(d.roster);

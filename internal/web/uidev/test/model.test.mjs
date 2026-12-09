@@ -254,6 +254,20 @@ test('a fork whose source was rewound still leaves out what it carried; one whos
   assert.ok(Math.abs(r.spent - 1.25) < 1e-9, 'spent ' + r.spent + ': the source still runs the log the fork copied');
 });
 
+test('a running call that ends refused, or saving a memory note, is counted like a call that arrived whole', () => {
+  const SL = setup(), m = SL.model.newModel(session([]));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', running: true }));
+  SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'memory', arg: 'save', tid: 'c2', running: true }));
+  assert.equal(m.refused, 0); assert.equal(m.mem, 0);
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'rm -rf /', tid: 'c1', ok: false, refused: true, reason: 'denied' }));
+  SL.model.reduce(m, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'memory', arg: 'save', tid: 'c2', out: 'saved', mem: true }));
+  assert.equal(m.refused, 1, 'the refusal is counted'); assert.equal(m.mem, 1, 'the memory note is counted');
+  const whole = SL.model.newModel(session([]));
+  SL.model.reduce(whole, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'Bash', arg: 'x', ok: false, refused: true }));
+  SL.model.reduce(whole, SL.model.clean({ t: 2, k: 'tool', id: 'main', name: 'memory', arg: 'save', mem: true }));
+  assert.equal(whole.refused, m.refused); assert.equal(whole.mem, m.mem);
+});
+
 test('the end of a running call bumps the entry revision each time: a second log holding the entry draws it too', () => {
   const SL = setup(), m = SL.model.newModel(session([]));
   SL.model.reduce(m, SL.model.clean({ t: 1, k: 'tool', id: 'main', name: 'Bash', arg: 'go test', tid: 'c1', running: true }));

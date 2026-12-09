@@ -247,3 +247,17 @@ test('a service role that needs a kind of model is offered only that kind, and i
   assert.match(judge, /<option value="heimdallm\/qwen\/q1" title="heimdallm\/qwen\/q1">qwen\/q1<\/option>/);
   assert.match(judge, /<option value="a\/cheap" title="a\/cheap">★ cheap<\/option>/, 'a favorite is starred');
 });
+
+test('the catalogue chosen for the embedder, reranker or vision role lists the models of that kind, not the chat models', () => {
+  const { SL } = page({ modules: WITH_SHEETS }), D = SL.D, S = session(), T = SL.toolkit.settings;
+  D.models = MODELS; D.serviceOrder = ['compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'];
+  D.embedders = ['e/embed-small']; D.rerankers = []; D.vision = ['a/big'];
+  const uses = role => { const ST = T.newState({ page: 'models' }); ST.models.role = role; return [...T.parts.models(S, ST).matchAll(/data-use="([^"]*)"/g)].map(m => m[1]); };
+  assert.deepEqual(uses('judge'), ['a/cheap', 'a/big', 'b/unknown', 'b/fav'], 'a chat role: the chat models');
+  assert.deepEqual(uses('embedder'), ['e/embed-small'], 'the embedder: the embedding models only');
+  assert.deepEqual(uses('vision'), ['a/big'], 'the vision role: the models that take images, with what the catalogue knows of them');
+  const ST = T.newState({ page: 'models' }); ST.models.role = 'reranker';
+  const html = T.parts.models(S, ST);
+  assert.deepEqual([...html.matchAll(/data-use="([^"]*)"/g)], [], 'no reranking model: no chat model is offered in its place');
+  assert.match(html, /no reranking model: no provider with a key offers one/);
+});

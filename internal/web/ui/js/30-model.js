@@ -165,7 +165,10 @@ case 'tool': {
         } else if (live) {
           // the finished call updates the row it started with, in place: m.chan and the log keep that entry by reference, so
           // replacing the object would leave the transcript showing the running row with no output.
-          const e = live.e;
+          const e = live.e, wasRefused = e.refused;
+          /* the end of the call is counted where the append path counts it: a refusal, a memory note (once, if the start had it already) */
+          if (ev.refused && !wasRefused) m.refused++;
+          if (ev.mem && !live.mem) m.mem++;
           e.name = ev.name; e.arg = ev.arg; e.out = ev.out; e.ok = ev.ok !== false; e.refused = !!ev.refused; e.reason = ev.reason;
           e.file = ev.file; e.add = ev.add; e.del = ev.del; e.t = ev.t; e.tid = ev.tid; e.spawn = spawnName(ev.name, ev.arg);
           delete e.running;
@@ -189,7 +192,7 @@ case 'tool': {
         if (ev.refused) { m.refused++; e.ok = false; }
         if (ev.mem) m.mem++;   // the memory tool saved or removed a note: the Memory page counts it until it is opened
         push(m, chOf(ev.id), e, ev);
-        if (ev.running && ev.tid) m.running.push({ ag: ev.id || MAIN, tid: ev.tid, e });
+        if (ev.running && ev.tid) m.running.push({ ag: ev.id || MAIN, tid: ev.tid, e, mem: !!ev.mem });
         break;
       }
       case 'state': {

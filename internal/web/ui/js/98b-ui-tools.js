@@ -250,7 +250,7 @@
       runId = r.data.id; const hd = mk('div', { class: 'tl hd' }); hd.innerHTML = '<span class="prompt">$</span> '; hd.appendChild(document.createTextNode(r.data.cmdline || id)); t.insertBefore(hd, t.firstChild); tracker.begin(runId);
     }
     /* the cron hint: the server parses it (debounced), the answer is kept per expression */
-    let hintT = 0;
+    let hintWait = [], hintT = 0;
     /** the line under the cron field: the next run, or what is wrong (the format is added when the server's error does not already say it) */
     function hintHtml(c) { const fmt = 'five fields (minute hour day month weekday) or @hourly @daily @weekly', e = c && c.error ? String(c.error) : '';
       return c && c.ok ? '<span class="ok">✓ next run ' + esc(hm(c.next)) + '</span>' : '<span class="err">✗ ' + (!e ? 'not a cron expression: ' + fmt : /five fields/i.test(e) ? esc(e) : esc(e) + ': ' + fmt) + '</span>'; }
@@ -258,16 +258,23 @@
     const MODE_HINT = { '': 'refuses edits, builds, tests and any command that needs a yes: nobody is there to give one',
       'accept-edits': 'edits inside the project, builds and tests; anything else that needs a yes is refused', plan: 'read-only: reports, changes nothing' };
     function modeHint() { const h = $('#sModeHint', root); if (h) h.textContent = (MODE_HINT[$('#sMode', root).value] || '') + ' · bypass and yolo cannot be scheduled from here'; }
+    /** Whether the cron expression in the box is valid, said under it (the server's next run, cached per expression). Every caller's
+     *  promise settles: one still waiting when the box changes takes the answer for what the box holds when it is checked. */
     function nextHint() {
       const v = $('#sCron', root).value.trim(), hint = $('#sNext', root), have = st.next.get(v);
-      if (have) { hint.innerHTML = hintHtml(have); return Promise.resolve(have.ok); }
-      if (!v) { hint.innerHTML = hintHtml({ ok: false }); return Promise.resolve(false); }
+      const settle = ok => { const w = hintWait; hintWait = []; w.forEach(f => f(ok)); return ok; };
+      if (have || !v) { clearTimeout(hintT); ++st.seq; const c = have || { ok: false }; hint.innerHTML = hintHtml(c); return Promise.resolve(settle(!!c.ok)); }
       clearTimeout(hintT); const mine = ++st.seq;
-      return new Promise(res => { hintT = sc.timeout(async () => { const r = await net.get('/api/schedule/next?cron=' + encodeURIComponent(v)); if (r.ok && r.data) { st.next.set(v, r.data); if (mine === st.seq && $('#sCron', root).value.trim() === v) hint.innerHTML = hintHtml(r.data); res(!!r.data.ok); } else { res(false); } }, 150); });
+      return new Promise(res => { hintWait.push(res); hintT = sc.timeout(async () => {
+        const r = await net.get('/api/schedule/next?cron=' + encodeURIComponent(v)), c = r.ok && r.data ? r.data : null; if (c) st.next.set(v, c);
+        if (mine !== st.seq) return;   // a newer check settles the waiting callers
+        if (c && $('#sCron', root).value.trim() === v) hint.innerHTML = hintHtml(c);
+        settle(!!(c && c.ok)); }, 150); });
     }
     async function submit() {
       const f = { cron: $('#sCron', root).value, goal: $('#sGoal', root).value, dir: $('#sDir', root).value.trim(), model: $('#sModel', root).value, mode: $('#sMode', root).value, budget: $('#sBudget', root).value, check: $('#sCheck', root).value, git: $('#sGit', root).value, sandbox: $('#sBox', root).value, sandboxNet: $('#sBoxNet', root).checked };
-      const ok = await nextHint(), bad = validateJob(f, ok); if (bad.length) { ui.toast(bad[0].text, bad[0].kind); const e = document.getElementById(bad[0].field); if (e) e.focus(); return; }
+      const ok = await nextHint(); f.cron = $('#sCron', root).value;   // the expression that was checked: the box may have changed meanwhile
+      const bad = validateJob(f, ok); if (bad.length) { ui.toast(bad[0].text, bad[0].kind); const e = document.getElementById(bad[0].field); if (e) e.focus(); return; }
       /* the folder is what the server says it is for the text in the box: a path that is no folder stops here, ~ is resolved */
       const where = await fm.ensure(), d = ui.folder.describe(where, { make: false });
       if (d.level === 'bad') { ui.toast(d.lead, 'err'); $('#sDir', root).focus(); return; }

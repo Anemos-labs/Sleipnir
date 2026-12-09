@@ -264,3 +264,13 @@ test('a running call of a child that finishes while both its card and its pane h
   assert.doesNotMatch(txt(paneLog), /◌/, 'the pane no longer shows it running');
   assert.deepEqual(L.errors, []);
 });
+
+test('a card\'s head opens a pane and claims no folding state; the agent tree is a group of rows, not a list without items', async () => {
+  const L = await page(), c = card(L, 'cat'), h = c.querySelector('.ac-h');
+  assert.equal(h.getAttribute('aria-expanded'), null, 'closed: no aria-expanded on a button that opens a pane');
+  L.SL.agents.toggle('cat'); await L.step(1);
+  assert.equal(h.getAttribute('aria-expanded'), null, 'unfolded by a script: still none, a click on the head does not fold it back');
+  const tree = L.SL.agents.treeHtml(L.SL.sessions.active, L.SL.sessions.active.m);
+  assert.doesNotMatch(tree, /role="list"/); assert.match(tree, /class="at-list" role="group"/);
+  assert.deepEqual(L.errors, []);
+});
