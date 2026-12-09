@@ -186,13 +186,14 @@ func (t *Translator) closeHeldThink(ts float64) {
 }
 
 // joinHeldThink appends a reasoning delta to the held stream when it is only leftover punctuation of the thought it left: short,
-// punctuation and white space only, within a short time of the boundary. It reports whether the delta joined.
+// punctuation and white space only, within a short time of the boundary, and from the agent whose thought it is. It reports whether
+// the delta joined.
 func (t *Translator) joinHeldThink(uid, delta string, ts float64) bool {
 	if len(t.d.heldThink) == 0 {
 		return false
 	}
 	h := t.d.heldThink[len(t.d.heldThink)-1]
-	if h.msg.capped || !isThinkFragment(delta) || ts-h.heldAt > thinkFragmentGap {
+	if h.msg.uid != uid || h.msg.capped || !isThinkFragment(delta) || ts-h.heldAt > thinkFragmentGap {
 		return false
 	}
 	h.msg.pending.WriteString(delta)

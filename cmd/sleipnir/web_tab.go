@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
+	"github.com/anemos-labs/sleipnir/internal/catalog"
 	"github.com/anemos-labs/sleipnir/internal/config"
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/goal"
@@ -36,6 +37,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
 	"github.com/anemos-labs/sleipnir/internal/web/seam"
+	"github.com/anemos-labs/sleipnir/internal/web/settings"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
@@ -822,8 +824,13 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 			t.publishMeta()
 			return wire.QueuedDrop{}, serr
 		}
-		// the turn ended meanwhile: the line runs next
-	} else if idle {
+		// the turn ended meanwhile: when nothing else runs or waits now, the line starts its own turn at once, as below
+		t.mu.Lock()
+		idle = t.idleLocked()
+		t.mu.Unlock()
+		running = false
+	}
+	if !running && idle {
 		// nothing runs and nothing waits: the line is the next thing to run, and "now" starts its turn at once. The line keeps its
 		// queue id so the queue controls still address it, and enqueue put it in the queue exactly once: when the tab took work
 		// between the idle check and here, it waits under that id (no second copy is inserted).
@@ -1709,8 +1716,12 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 	if role == "default" {
 		role = ""
 	}
-	if _, err := s.CheckModel(ref); err != nil {
+	resolved, err := s.CheckModel(ref)
+	if err != nil {
 		return false, werr(http.StatusUnprocessableEntity, "model", clip(err.Error(), 400))
+	}
+	if why := roleKindRefuses(ctx, s, role, ref, resolved); why != "" {
+		return false, werr(http.StatusUnprocessableEntity, "model", why)
 	}
 	switch {
 	case role == "":
@@ -1749,8 +1760,12 @@ func (t *webTab) setRoles(ctx context.Context, req wire.ModelRequest) (bool, err
 			return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
 		}
 		if s != nil {
-			if _, err := s.CheckModel(ref); err != nil {
+			resolved, err := s.CheckModel(ref)
+			if err != nil {
 				return false, werr(http.StatusUnprocessableEntity, "model", shown+": "+clip(err.Error(), 300))
+			}
+			if why := roleKindRefuses(ctx, s, role, ref, resolved); why != "" {
+				return false, werr(http.StatusUnprocessableEntity, "model", why)
 			}
 		}
 		if role == "default" {
@@ -1773,6 +1788,18 @@ func (t *webTab) setRoles(ctx context.Context, req wire.ModelRequest) (bool, err
 		return false, t.switchModel(ctx, mainRef)
 	}
 	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", Model: mainRef, RoleModels: roles})
+}
+
+// roleKindRefuses says why a service role cannot run on a model, "" when it can: the embedder, reranker and vision roles take only
+// the models the Models page lists for them (settings.RoleRefuses). The catalogue is read from the copies kept on disk, as the Models
+// page last fetched them: the check reaches no network, and a model no kept catalogue lists is not refused.
+func roleKindRefuses(ctx context.Context, s *session.Session, role string, refs ...string) string {
+	if !settings.KindedRole(role) {
+		return ""
+	}
+	info := s.SettingsInfo()
+	res := catalog.FetchResult(ctx, catalog.Options{Home: info.Home, Cwd: info.Cwd, Config: info.Config, Offline: true})
+	return settings.RoleRefuses(role, res.Entries, refs...)
 }
 
 // switchOp is the operation that moves the session to ref in place: the conversation carries over, the prompt cache starts over, and

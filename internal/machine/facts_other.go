@@ -6,4 +6,4 @@ package machine
 func platformFacts() (osName, cpu string, memory int64) { return "", "", 0 }
 
 // platformGPUs has nothing beyond nvidia-smi here.
-func platformGPUs() []string { return nil }
+func platformGPUs(bool) []string { return nil }
