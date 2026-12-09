@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/delivery"
+	"github.com/anemos-labs/sleipnir/internal/events"
 )
 
 // The opening bound counts discovery failures inside one run. A workflow that paused on the bound and is explicitly
@@ -48,5 +49,55 @@ func TestDeliveryResumeGivesAFreshOpeningBudget(t *testing.T) {
 	d, err := s.delivery.Step(context.Background())
 	if err != nil || d.Phase != "opening" || d.Prompt == "" {
 		t.Fatalf("the resumed run did not get a fresh opening round: %+v %v", d, err)
+	}
+}
+
+// A message sent while an objective's delivery is paused and unfinished runs without delivery and says so; the saved objective
+// is never replaced by the new message. /delivery off lets it go, and the next authorized message starts its own objective.
+func TestAPausedDeliveryIsNotReplacedByTheNextMessage(t *testing.T) {
+	for _, phase := range []string{"paused", "checking"} {
+		t.Run(phase, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "delivery.json")
+			saved := `{"autoFix":true,"objective":"ship the parser","repo":"owner/repo","pr":"https://github.com/owner/repo/pull/7","phase":"` + phase + `"}`
+			if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			log, err := events.Open(dir, "paused-delivery")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer log.Close()
+			s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs()}
+			c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true})
+			if err != nil || c != nil || objective != "write the docs" {
+				t.Fatalf("the message did not run without delivery: %v %q %v", c, objective, err)
+			}
+			back, err := delivery.Load(path, nil)
+			if err != nil || back.State.Objective != "ship the parser" || back.State.PR == "" || back.State.Phase != "paused" {
+				t.Fatalf("the saved objective was not kept paused: %+v %v", back.State, err)
+			}
+			if err := log.Flush(); err != nil {
+				t.Fatal(err)
+			}
+			var said strings.Builder
+			_ = events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+				if e.Type == "notice" {
+					said.Write(e.Data)
+				}
+				return nil
+			})
+			if !strings.Contains(said.String(), "/delivery resume") {
+				t.Fatalf("no notice said how to resume: %s", said.String())
+			}
+
+			if got := s.DeliveryCommand("off"); !strings.Contains(got, "off") {
+				t.Fatalf("/delivery off: %q", got)
+			}
+			c, objective, err = s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true})
+			if err != nil || c == nil || objective != "write the docs" || c.State.Objective != "write the docs" {
+				t.Fatalf("after /delivery off the next objective did not start: %v %q %v", c, objective, err)
+			}
+		})
 	}
 }

@@ -70,9 +70,11 @@ Progress is checkpointed in the session's `delivery.json`. Closing a browser tab
 does not stop the local server. Cancellation or a failed step pauses the workflow
 and attempts to revoke any native auto-merge request it enabled. If GitHub is
 unreachable, revocation cannot be guaranteed; the pending intent remains in the
-checkpoint and the UI reports the error. `/delivery off` retries revocation.
-A process restart does not silently resume publishing: `/delivery resume`, followed
-by a message, continues the saved objective with its saved choices.
+checkpoint and the UI reports the error. `/delivery off` retries revocation and,
+once it succeeds, drops the saved objective. A process restart does not silently
+resume publishing: `/delivery resume`, followed by a message, continues the saved
+objective with its saved choices. A message sent while an objective is paused and
+unfinished runs without delivery, keeps the saved objective, and says so.
 
 Explicit permission denials, session budgets and cancellation still apply. The
 feature does not start a detached terminal daemon, enable paid services, bypass
