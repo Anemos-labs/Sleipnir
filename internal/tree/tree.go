@@ -73,7 +73,11 @@ type ChildSpec struct {
 	// its parent knew without being told; it is otherwise fresh.
 	Fork bool
 	// Call is the id of the parent's tool call that started it ("" when not known).
-	Call string
+	// ForkFrom is the parent's conversation as it stood when it asked for the child (Deps.Snapshot), for a forked child: taken
+	// then, not when the child is built, so that it holds neither the parent's results of that response's calls nor anything the
+	// parent did while the child waited for a slot. Nil: the build takes the parent's conversation as it is.
+	ForkFrom *agent.Snapshot
+	Call     string
 }
 
 // Deps is what the tree needs from the session.
@@ -113,6 +117,8 @@ type Deps struct {
 	Now func() time.Time
 	// Definition looks up an agent definition by name (nil: none are loaded).
 	Definition func(name string) (Definition, bool)
+	// Snapshot gives the conversation of agent id as it stands, for a child forked from it (ChildSpec.ForkFrom). Nil: none.
+	Snapshot func(id string) *agent.Snapshot
 	// Assignment is the card of a child's first turn (its role, place in the tree and brief), which its notes keep through
 	// compaction. Nil gives none.
 	Assignment func(spec ChildSpec) string
@@ -181,6 +187,7 @@ type Node struct {
 	stopConnect    context.CancelFunc // ends a connection still being made: its worktree, its process, its handshake
 	closing        bool               // a close came: a connection that starts afterwards stops at once
 	call           string             // the parent's tool call that started it
+	forkFrom       *agent.Snapshot    // the parent's conversation when it asked for the child, until the child is built
 	nudged         int                // the turn in which it was told that it had changed nothing
 	waiting        int                // waits for its children that this agent's turn is in: its slot is free meanwhile
 	pending        []string           // prompts waiting for a slot
@@ -410,6 +417,24 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 	if t.broke() {
 		return nil, fmt.Errorf("the session's budget of $%.2f is spent: no new agents; finish with what you have", t.d.Budget())
 	}
+	fork := work != WorkReview
+	switch strings.ToLower(strings.TrimSpace(r.Context)) {
+	case ContextFork:
+		fork = true
+	case ContextFresh:
+		fork = false
+	case "":
+	default:
+		return nil, fmt.Errorf("unknown context %q: use fork or fresh", r.Context)
+	}
+	if rule.External() {
+		fork = false // an external agent has a conversation of its own
+	}
+	// The parent's conversation now, while this call is its newest step: the child starts there, at the call that started it.
+	var from *agent.Snapshot
+	if fork && t.d.Snapshot != nil {
+		from = t.d.Snapshot(caller)
+	}
 
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -443,21 +468,8 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 		t.d.Trees != nil && t.changed[caller] != nil {
 		iso = IsoWorktree // a copy of the changed work, to run and to try things in (Node.scratch)
 	}
-	fork := work != WorkReview
-	switch strings.ToLower(strings.TrimSpace(r.Context)) {
-	case ContextFork:
-		fork = true
-	case ContextFresh:
-		fork = false
-	case "":
-	default:
-		return nil, fmt.Errorf("unknown context %q: use fork or fresh", r.Context)
-	}
-	if rule.External() {
-		fork = false // an external agent has a conversation of its own
-	}
 	n := &Node{ID: t.newIDLocked(r.Name, work), Parent: caller, call: r.Call, Name: oneLine(r.Name, 60), Work: work, Model: rule.Ref, Depth: depth + 1,
-		Isolation: iso, Dir: parentDir, External: rule.External(), AutoMerge: !r.ManualMerge, Definition: def.Name, Fork: fork, rule: rule, state: StateQueued,
+		Isolation: iso, Dir: parentDir, External: rule.External(), AutoMerge: !r.ManualMerge, Definition: def.Name, Fork: fork, forkFrom: from, rule: rule, state: StateQueued,
 		ready: make(chan struct{}), created: t.d.Now()}
 	t.nodes[n.ID] = n
 	t.order = append(t.order, n.ID)

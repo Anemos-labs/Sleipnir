@@ -248,6 +248,7 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 		Notify:     s.notifyAgent,
 		Slots:      s.freeSlots,
 		Assignment: func(spec tree.ChildSpec) string { return childAssignment(spec, pol.WithDefaults().MaxDepth) },
+		Snapshot:   s.agentSnapshot,
 		Definition: s.definition, Definitions: s.definitionNames,
 		OnStart:   s.childStarted,
 		Attached:  s.childAttached,
@@ -299,7 +300,12 @@ func (s *Session) buildTree(ctx context.Context, mk func(id, role string, roleL 
 				return a, err
 			}
 			if parent != nil && !spec.Restore {
-				if ferr := a.ForkAt(parent.Snapshot(), spec.Call, forkNote(spec)); ferr != nil {
+				from := spec.ForkFrom
+				if from == nil {
+					snap := parent.Snapshot()
+					from = &snap
+				}
+				if ferr := a.ForkAt(*from, spec.Call, forkNote(spec)); ferr != nil {
 					s.notice(spec.ID, "the child could not be forked from its parent's context, so it starts with its assignment alone: "+ferr.Error())
 				}
 				return a, nil
@@ -632,6 +638,22 @@ func childAssignment(spec tree.ChildSpec, maxDepth int) string {
 		b.WriteString(br)
 	}
 	return b.String()
+}
+
+// agentSnapshot is the conversation of agent id as it stands (the main agent's for RootAgent), or nil when there is no such
+// agent: what a child forked from it starts from (tree.Deps.Snapshot).
+func (s *Session) agentSnapshot(id string) *agent.Snapshot {
+	var a *agent.Agent
+	if id == RootAgent {
+		a = s.Main()
+	} else if s.Tree != nil {
+		a = s.Tree.AgentOf(id)
+	}
+	if a == nil {
+		return nil
+	}
+	snap := a.Snapshot()
+	return &snap
 }
 
 // forkNote is the result a forked child sees of the call that started it: the line between its parent's conversation and its own.

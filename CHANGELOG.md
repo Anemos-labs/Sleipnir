@@ -7,6 +7,9 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- A forked child starts from its parent's conversation as it stood at the spawn call, not as it stands when the child is built:
+  it no longer sees its parent's own result of that call ("Started …; collect its report with action wait") or turns the parent
+  took while the child waited for a slot. Its first request still repeats the parent's prompt up to that call.
 - A forked child is told whose turns it inherited: the result of the call that started it marks where its parent's conversation
   ends, and its card says those turns, the person's messages among them, are its parent's and that it is not its parent. Every
   later prompt a parent sends a child opens with `[harness] A message to you, child agent ID, from your parent PARENT (not from
