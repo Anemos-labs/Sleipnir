@@ -219,7 +219,7 @@ func (s *Session) carrySpend() {
 // afterSnapshot reads what an agent's log holds past its newest snapshot: the messages it was given and how many tool calls it made.
 // A session that stopped unexpectedly (a crash, a kill, a power loss) did that work, but its restored conversation does not hold it.
 func afterSnapshot(dir, agentID string) (msgs []string, calls int) {
-	_ = events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.AgentTypes(agentID, events.TypeAgentSnapshot, events.TypeToolCall, events.TypeUserInput), func(e events.Event) error {
 		if e.Agent != agentID {
 			return nil
 		}

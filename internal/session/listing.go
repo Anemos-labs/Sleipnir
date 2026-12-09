@@ -1,7 +1,6 @@
 package session
 
 import (
-	"bufio"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -122,30 +121,29 @@ const maxAgents = 4096
 // a line longer than 16 MiB ends the reading where it is, as it does for every reader of logs that bounds its lines.
 func Summarize(path string) Summary {
 	var s Summary
-	f, err := os.Open(path)
-	if err != nil {
-		return s
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	agents, services := map[string]bool{}, map[string]bool{}
 	var (
 		started bool
 		// what the responses after the last session.end report: the spend of a run that has not ended
 		open responseSpend
 	)
-	for sc.Scan() {
-		var e events.Event
-		if json.Unmarshal(sc.Bytes(), &e) != nil {
-			continue
+	// the time and agent of every line come from its envelope; only the kinds of event read below are decoded
+	var last string
+	keep := func(h events.Head) bool {
+		if h.TS != "" && !strings.HasPrefix(h.TS, "0001-") {
+			last = h.TS
 		}
-		if !e.TS.IsZero() {
-			s.Last = e.TS
+		if h.Agent != "" && !harnessWriter(h.Agent) && len(agents) < maxAgents {
+			agents[h.Agent] = true
 		}
-		if e.Agent != "" && !harnessWriter(e.Agent) && len(agents) < maxAgents {
-			agents[e.Agent] = true
+		switch h.Type {
+		case events.TypeSessionStart, events.TypeModelSwitch, events.TypeAgentSpawn, events.TypeModelResponse, events.TypePermState,
+			events.TypeUserInput, events.TypeSessionEnd:
+			return true
 		}
+		return false
+	}
+	_ = events.ScanFilter(path, keep, func(e events.Event) error {
 		switch e.Type {
 		case events.TypeSessionStart:
 			var d struct{ Model, Provider, Cwd, Root string }
@@ -199,6 +197,10 @@ func Summarize(path string) Summary {
 			s.CostUSD, s.ListUSD, s.Plan, s.EndReason, s.Open = d.Cost, d.List, d.Plan, d.Reason, false
 			open = responseSpend{}
 		}
+		return nil
+	})
+	if t, err := time.Parse(time.RFC3339Nano, last); err == nil {
+		s.Last = t
 	}
 	for id := range agents {
 		if !services[id] {

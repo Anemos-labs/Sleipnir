@@ -354,7 +354,7 @@ func (s *Session) recordKeptTrees(ctx context.Context, kept []string) {
 // restoredAsks are the frontier agents of the questions the session's log records it spent (tree.EventAsk), in order.
 func (s *Session) restoredAsks() []string {
 	var out []string
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types(tree.EventAsk), func(e events.Event) error {
 		if e.Type != tree.EventAsk {
 			return nil
 		}
@@ -370,7 +370,7 @@ func (s *Session) restoredAsks() []string {
 func (s *Session) restoredChildren() []tree.Restored {
 	byID := map[string]*tree.Restored{}
 	var order []string
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types(tree.EventSpawn, tree.EventState), func(e events.Event) error {
 		switch e.Type {
 		case tree.EventSpawn:
 			var p struct {
@@ -426,13 +426,14 @@ func (s *Session) usedAgentIDs() []string {
 	}
 	seen := map[string]bool{}
 	var out []string
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
-		if e.Agent != "" && e.Agent != RootAgent && !seen[e.Agent] {
-			seen[e.Agent] = true
-			out = append(out, e.Agent)
+	// the agent of every line, read from its envelope: no event is decoded
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), func(h events.Head) bool {
+		if h.Agent != "" && h.Agent != RootAgent && !seen[h.Agent] {
+			seen[h.Agent] = true
+			out = append(out, h.Agent)
 		}
-		return nil
-	})
+		return false
+	}, func(events.Event) error { return nil })
 	return out
 }
 

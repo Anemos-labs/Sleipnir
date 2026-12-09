@@ -36,7 +36,7 @@ func (s *Session) Effort() (requested, applied string) {
 // restoreEffort restores the most recent saved preference. Endpoint corrections
 // are intentionally rediscovered because a provider's accepted levels can change.
 func (s *Session) restoreEffort() {
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types("session.effort"), func(e events.Event) error {
 		var state struct {
 			Effort *string `json:"effort"`
 		}

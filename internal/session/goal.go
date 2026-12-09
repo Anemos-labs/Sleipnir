@@ -681,7 +681,7 @@ func (s *Session) LoadGoal() *goal.State {
 	}
 	_ = s.Log.Flush()
 	var last *goal.State
-	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
+	_ = events.ScanFilter(filepath.Join(s.Dir, "events.jsonl"), events.Types(goalEvent), func(e events.Event) error {
 		if e.Type != goalEvent {
 			return nil
 		}
@@ -738,7 +738,7 @@ func restorePlans(log string, store *plan.Store) {
 		prev []plan.Item
 	}
 	last := map[string]applied{}
-	_ = events.Scan(log, func(e events.Event) error {
+	_ = events.ScanFilter(log, events.Types(events.TypeToolResult, "goal.start", events.TypeToolCall), func(e events.Event) error {
 		switch e.Type {
 		case events.TypeToolResult:
 			var r struct {

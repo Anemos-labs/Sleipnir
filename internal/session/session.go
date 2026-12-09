@@ -1533,7 +1533,7 @@ const (
 func loggedGroups(path string) []string {
 	var out []string
 	seen := map[string]bool{}
-	_ = events.Scan(path, func(e events.Event) error {
+	_ = events.ScanFilter(path, events.Types(events.TypeLayerCommit), func(e events.Event) error {
 		if e.Type != events.TypeLayerCommit {
 			return nil
 		}

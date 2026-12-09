@@ -379,7 +379,7 @@ func LatestSnapshot(dir, agentID string) (*Snapshot, error) {
 		CostUSD float64    `json:"cost_usd"`
 		ListUSD *float64   `json:"list_usd"` // present on a plan's response only
 	}{}
-	err = events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+	err = events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.AgentTypes(agentID, events.TypeTurnAppend, events.TypeModelRequest, events.TypeModelResponse, events.TypeAgentSnapshot), func(e events.Event) error {
 		if e.Agent != agentID {
 			return nil
 		}
@@ -495,7 +495,7 @@ func RebuildArchive(dir, agentID string, ar *kv.Archive) (int, error) {
 	for range maxForkDepth {
 		var parent string
 		var next core.TurnID
-		err := events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+		err := events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.AgentTypes(from, events.TypeTurnAppend, TypeFork), func(e events.Event) error {
 			if e.Agent != from {
 				return nil
 			}
@@ -539,7 +539,7 @@ const maxForkDepth = 16
 // ones the restored thread mentions resolve to the same blobs as before.
 func RebuildHandles(dir string, h *tools.Handles) (int, error) {
 	n := 0
-	err := events.Scan(filepath.Join(dir, "events.jsonl"), func(e events.Event) error {
+	err := events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.Types(events.TypeToolResult, "tool.spill"), func(e events.Event) error {
 		if e.Type != events.TypeToolResult && e.Type != "tool.spill" {
 			return nil
 		}
