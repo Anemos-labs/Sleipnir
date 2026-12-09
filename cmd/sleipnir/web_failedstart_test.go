@@ -83,6 +83,43 @@ func TestWebFailedStartTakesAModel(t *testing.T) {
 	r.waitEv("dead", "final", nil)
 }
 
+// A model the catalogue stages under the role "default" starts a tab whose start failed again on that model, whether it arrives in
+// the Roles map (the page's Apply) or as a single change naming the role; it is the main agent's model (--model), not a role's.
+func TestWebFailedStartTakesTheSessionsModel(t *testing.T) {
+	project := webWorld(t)
+	t.Setenv("GROQ_API_KEY", "")
+	_, base := newWebModel(t, sayScript("ok"))
+	d := soloDefaults(project)
+	d.Model = "groq/no-key" // the first tab fails as well, and is removed
+	r := newWebRig(t, d, base)
+	deadline := time.Now().Add(webGuard)
+	for len(r.h.Tabs()) > 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	r.json("POST", "/api/sessions", map[string]any{"cwd": project, "name": "dead", "model": "groq/no-key"}, 201, nil)
+	tab := r.h.tab("dead")
+	for !tab.startFailed() && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !tab.startFailed() {
+		t.Fatal("the start of a provider with no key did not fail")
+	}
+	var res struct{ Restarted bool }
+	r.json("POST", "/api/sessions/dead/model", wire.ModelRequest{Roles: map[string]string{"default": "mock/mock-1"}}, 200, &res)
+	if !res.Restarted {
+		t.Error("a session model in the Roles map did not start the tab again")
+	}
+	r.waitForSID("dead", 2)
+	tab.mu.Lock()
+	args := strings.Join(tab.args, " ")
+	tab.mu.Unlock()
+	if strings.Count(args, "--model") != 1 || !strings.Contains(args, "--model mock/mock-1") || strings.Contains(args, "--role-model") {
+		t.Errorf("the start again has the arguments %q, want the session's model as --model and no role", args)
+	}
+	r.json("POST", "/api/sessions/dead/messages", wire.MessageRequest{Text: "hello"}, 200, nil)
+	r.waitEv("dead", "final", nil)
+}
+
 // An error that a key would fix links to the providers' settings, whichever way the session words the missing key.
 func TestSettingsForAMissingKey(t *testing.T) {
 	for _, msg := range []string{

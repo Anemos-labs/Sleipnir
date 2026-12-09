@@ -1689,7 +1689,7 @@ func (t *webTab) SetModel(ctx context.Context, req wire.ModelRequest) error {
 
 // setModel is SetModel, reporting whether the session starts again.
 func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, error) {
-	// Roles (the page's Apply) carries several service roles' models in one restart; Ref/Role names one change or the main model.
+	// Roles (the page's Apply) carries several models at once (the session's own under "default"); Ref/Role names one change.
 	if len(req.Roles) > 0 {
 		return t.setRoles(ctx, req)
 	}
@@ -1699,7 +1699,11 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 	}
 	s := t.session()
 	if s == nil {
-		return t.restartFailed(ctx, map[string]string{req.Role: ref})
+		role := strings.TrimSpace(req.Role)
+		if role == "default" {
+			role = "" // restartFailed reads "" as the main agent's model (--model), not a service role's
+		}
+		return t.restartFailed(ctx, map[string]string{role: ref})
 	}
 	role := strings.TrimSpace(req.Role)
 	if role == "default" {
@@ -1762,7 +1766,11 @@ func (t *webTab) setRoles(ctx context.Context, req wire.ModelRequest) (bool, err
 		return t.restartFailed(ctx, roles)
 	}
 	if mainRef != "" && len(roles) == 0 {
-		return false, t.switchModel(ctx, mainRef) // the session's own model alone moves in place, as the catalogue's single change does
+		// The session's own model alone moves in place, as the catalogue's single change does; Now stops a running turn for it.
+		if req.Now && t.switchNow("/model "+mainRef, t.switchOp(mainRef)) {
+			return false, nil
+		}
+		return false, t.switchModel(ctx, mainRef)
 	}
 	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", Model: mainRef, RoleModels: roles})
 }
