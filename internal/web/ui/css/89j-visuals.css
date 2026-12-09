@@ -50,7 +50,7 @@
   .vz.anim .vz-area,.vz.anim .vz-dot{animation:vz-fade .5s ease .6s both}
   .vz.anim .vz-slice{animation:vz-pop .55s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--d,0s)}
   .vz.anim .vz-pic{animation:vz-fade .45s ease both}
-  .vz{animation:vz-in .35s ease both}
+  .vz.anim{animation:vz-in .35s ease both}   /* once, when the finished message draws it: never on a redraw while it streams */
 }
 @keyframes vz-grow{from{transform:scaleY(0)}}
 @keyframes vz-draw{to{stroke-dashoffset:0}}
