@@ -230,7 +230,10 @@ type Session struct {
 	// deliveryIntent is the person's standing delivery state (the composer's switches): SetDelivery keeps it, Run does not consume
 	// it, and DeliverySettings reports it, so the page can compare a message's switches with the state it shows.
 	deliveryIntent delivery.Options
-	opts           Options
+	// deliveryChanged records that SetDelivery changed the standing state since the last objective: a choice made after a pause,
+	// which may start a new objective over a paused one (claimDelivery), unlike the standing state left as it was.
+	deliveryChanged bool
+	opts            Options
 	// newSolo builds the single agent again on the session's current Provider and Model (SwitchModel).
 	newSolo func() (*agent.Agent, error)
 	plans   *plan.Store // each agent's plan, which a standing goal reads as its requirements (goal.go)

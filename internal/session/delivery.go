@@ -18,8 +18,12 @@ import (
 // with turns so queued messages cannot change the current objective's authority.
 func (s *Session) SetDelivery(fix, merge bool) {
 	s.mu.Lock()
-	s.deliveryOptions = delivery.Options{AutoFix: fix, AutoMerge: merge}
-	s.deliveryIntent = delivery.Options{AutoFix: fix, AutoMerge: merge}
+	o := delivery.Options{AutoFix: fix, AutoMerge: merge}
+	if o != s.deliveryIntent {
+		s.deliveryChanged = true
+	}
+	s.deliveryOptions = o
+	s.deliveryIntent = o
 	s.mu.Unlock()
 }
 
@@ -114,6 +118,8 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		s.deliveryIntent = o // a message carried its own state: it becomes the standing one
 	}
 	o = delivery.Options{AutoFix: s.deliveryIntent.AutoFix || o.AutoFix, AutoMerge: s.deliveryIntent.AutoMerge || o.AutoMerge}
+	fresh := s.deliveryChanged
+	s.deliveryChanged = false
 	s.mu.Unlock()
 	enabled := o.AutoFix || o.AutoMerge
 	if enabled && s.Perm != nil && s.Perm.GitMode() != perm.GitHub {
@@ -125,7 +131,7 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	if !enabled {
 		return s.runTurn(ctx, objective)
 	}
-	c, objective, err := s.claimDelivery(ctx, objective, o)
+	c, objective, err := s.claimDelivery(ctx, objective, o, fresh)
 	if err != nil {
 		return nil, err
 	}
@@ -220,9 +226,10 @@ const pausedDeliveryNotice = "delivery: a saved objective is paused and unfinish
 
 // claimDelivery picks the controller an authorized objective runs under and the objective text its first turn carries. A
 // workflow restored by /delivery resume continues its saved objective. Otherwise the checkpoint starts a new objective, unless
-// it holds an unfinished one: that objective is never replaced implicitly. Its outstanding merge request is revoked, the
-// person is told, and the controller returned is nil, so the message runs without delivery.
-func (s *Session) claimDelivery(ctx context.Context, objective string, o delivery.Options) (*delivery.Controller, string, error) {
+// it holds an unfinished one and the delivery state was not changed since (fresh false): that objective is never replaced by
+// the standing state left as it was. Its outstanding merge request is revoked, the person is told, and the controller
+// returned is nil, so the message runs without delivery. A state chosen after the pause (fresh) starts the new objective.
+func (s *Session) claimDelivery(ctx context.Context, objective string, o delivery.Options, fresh bool) (*delivery.Controller, string, error) {
 	dir := s.opts.Cwd
 	if c := s.delivery; c != nil {
 		c.Exec = s.deliveryExec(dir)
@@ -238,7 +245,7 @@ func (s *Session) claimDelivery(ctx context.Context, objective string, o deliver
 			return nil, objective, err
 		}
 	}
-	if unfinishedDelivery(c.State) {
+	if unfinishedDelivery(c.State) && !fresh {
 		if c.State.Phase != "paused" {
 			// a run that ended without pausing (the process stopped mid-objective) is checkpointed as what it is now
 			if err := c.Pause(ctx); err != nil {

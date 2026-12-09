@@ -69,7 +69,7 @@ func TestAPausedDeliveryIsNotReplacedByTheNextMessage(t *testing.T) {
 			}
 			defer log.Close()
 			s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs()}
-			c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true})
+			c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true}, false)
 			if err != nil || c != nil || objective != "write the docs" {
 				t.Fatalf("the message did not run without delivery: %v %q %v", c, objective, err)
 			}
@@ -94,10 +94,39 @@ func TestAPausedDeliveryIsNotReplacedByTheNextMessage(t *testing.T) {
 			if got := s.DeliveryCommand("off"); !strings.Contains(got, "off") {
 				t.Fatalf("/delivery off: %q", got)
 			}
-			c, objective, err = s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true})
+			c, objective, err = s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true}, false)
 			if err != nil || c == nil || objective != "write the docs" || c.State.Objective != "write the docs" {
 				t.Fatalf("after /delivery off the next objective did not start: %v %q %v", c, objective, err)
 			}
 		})
+	}
+}
+
+// A delivery state chosen after the pause (/delivery fix, a switch flipped) starts the next objective over the paused one; the
+// state left as it was does not, and setting it again to what it already is changes nothing.
+func TestADeliveryChosenAfterThePauseStartsAFreshObjective(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "delivery.json")
+	saved := `{"autoMerge":true,"objective":"ship the parser","repo":"owner/repo","phase":"paused"}`
+	if err := os.WriteFile(path, []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := events.Open(dir, "fresh-delivery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	s := &Session{Dir: dir, Log: log, Blobs: events.NewMemBlobs(), deliveryIntent: delivery.Options{AutoMerge: true}}
+	s.SetDelivery(false, true) // the standing state, set again as it is
+	if s.deliveryChanged {
+		t.Fatal("setting the standing state to what it is counted as a change")
+	}
+	s.SetDelivery(true, false)
+	if !s.deliveryChanged {
+		t.Fatal("a new delivery state was not recorded as a change")
+	}
+	c, objective, err := s.claimDelivery(context.Background(), "write the docs", delivery.Options{AutoFix: true}, true)
+	if err != nil || c == nil || objective != "write the docs" || c.State.Objective != "write the docs" {
+		t.Fatalf("a state chosen after the pause did not start the new objective: %v %q %v", c, objective, err)
 	}
 }

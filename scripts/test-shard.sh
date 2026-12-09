@@ -76,15 +76,21 @@ echo "shard $shard of $shards:"
 awk '{ if ($4 > 1) print "  " $2 " (part " $3 " of " $4 ")"; else print "  " $2 }' "$tmp/units"
 
 # Whole packages in one go test (it runs them in parallel), each part of a split package in a go test of its own, all at
-# once. Each writes to its own log, printed when it ends, so that the output of two processes never interleaves.
+# once. Each writes to its own log, printed when it ends, so that the output of two processes never interleaves. The parts
+# take a core each, and the whole packages the rest (go test -p), so that no more test binaries run than there are cores: a
+# test that times itself (a linear-time guard, a retry deadline) would otherwise fail on a starved runner.
+awk '$4 > 1 { print $2, $3, $4 }' "$tmp/units" > "$tmp/parts"
+cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2)
+p=$((cores - $(wc -l < "$tmp/parts")))
+[ "$p" -ge 1 ] || p=1
+for a in "$@"; do case $a in -p|-p=*) p= ;; esac; done
 i=0
 whole=$(awk '$4 == 1 { print $2 }' "$tmp/units")
 if [ -n "$whole" ]; then
   i=$((i + 1))
-  # shellcheck disable=SC2086 # package paths contain no spaces (go list prints import-path-shaped directories)
-  ( go test "$@" $whole > "$tmp/log.$i" 2>&1; echo $? > "$tmp/rc.$i" ) &
+  # shellcheck disable=SC2086 # package paths contain no spaces (go list prints import-path-shaped directories); $p is a number
+  ( go test ${p:+-p $p} "$@" $whole > "$tmp/log.$i" 2>&1; echo $? > "$tmp/rc.$i" ) &
 fi
-awk '$4 > 1 { print $2, $3, $4 }' "$tmp/units" > "$tmp/parts"
 while read -r pkg k n; do
   i=$((i + 1))
   (
