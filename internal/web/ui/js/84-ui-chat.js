@@ -436,7 +436,7 @@
           /* prose is drawn as Markdown while it streams, so its headings, lists and code do not jump into shape at the end: again at a
              line's end and at most every 120 ms between (each draw reads the whole text), the caret after it */
           const line = s.endsWith('\n') && s.length !== t._mdLen;
-          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; t.innerHTML = withCaret(prose(s)); if (L.stick) L.toEdge(); }
+          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; t.innerHTML = withCaret(SL.media && SL.media.md ? SL.media.md(s, { live: true }) : esc(s)); if (L.stick) L.toEdge(); }
         } else if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
         if (done) {
           if (t.classList.contains('md')) {

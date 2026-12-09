@@ -7,6 +7,10 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The role text every agent shares tells it what the web interface draws in an answer: tables, mermaid diagrams, `chart` blocks
+  (JSON), `svg` pictures in the page's colours, `widget` blocks (a self-contained HTML view run in a sandboxed frame) and callouts.
+  This changes the bytes of the role layer: a session's first request after the update writes that layer and the layers after it
+  to the provider's cache again, once.
 - A forked child starts from its parent's conversation as it stood at the spawn call, not as it stands when the child is built:
   it no longer sees its parent's own result of that call ("Started …; collect its report with action wait") or turns the parent
   took while the child waited for a slot. Its first request still repeats the parent's prompt up to that call.
