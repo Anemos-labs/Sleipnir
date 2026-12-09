@@ -530,6 +530,59 @@ func (s *Session) GoalResume(ctx context.Context, g *goal.State) (note, next str
 	return "", s.GoalContinuation(g, goal.Verdict{Kind: goal.Continue, Reason: g.Reason}), j
 }
 
+// GoalSettle asks the judge about a goal that a turn nobody judged left paused (you interrupted it, the chat was restarted, the turn
+// failed) when what the judge said last already looks met: every milestone met, or, without milestones, every step of the goal
+// plan done. A goal the judge now finds met ends as met; one it does not stays paused, its reason the judge's word, and no turn is
+// sent either way. What the judge found is a notice of the session (note, which every interface shows from the log). Anything else
+// is left as it is and asks no judge (note "", j zero). g is changed.
+func (s *Session) GoalSettle(ctx context.Context, g *goal.State) (note string, j GoalJudgment) {
+	if g == nil || g.Done || g.Paused == "" || !g.Unjudged || !s.goalLooksMet(g) {
+		return "", j
+	}
+	v, _, err := s.JudgeGoal(ctx, g)
+	if err != nil {
+		j.Err = err
+		return "", j
+	}
+	j.Judged, j.Verdict = true, v
+	g.Unjudged = false
+	g.NoteVerdict(v)
+	reason := tools.SanitizeForTerminal(v.Reason)
+	if v.Kind == goal.Done {
+		action := g.Apply(v, true)
+		if won, outcome, ok := goalOutcome(g, action); ok {
+			s.goalEnded(ctx, g, won, outcome)
+		}
+		note = "goal met: " + reason
+	} else {
+		g.Reason = v.Reason
+		if reason == "" {
+			reason = "the judge's answer could not be read"
+		}
+		note = "goal still paused: the judge does not find it met: " + reason + ". /goal resume goes on, /goal clear drops it"
+	}
+	s.noticeInfo("", note)
+	return note, j
+}
+
+// goalLooksMet reports whether the judge's last rulings and the plan say the goal is met: its milestones all met, or, for a goal
+// without milestones, a goal plan whose steps are all done.
+func (s *Session) goalLooksMet(g *goal.State) bool {
+	if len(g.Milestones) > 0 {
+		return g.MetCount() == len(g.Milestones)
+	}
+	steps := s.GoalPlan()
+	if len(steps) == 0 {
+		return false
+	}
+	for _, st := range steps {
+		if st.Status != plan.Done {
+			return false
+		}
+	}
+	return true
+}
+
 // GoalContinuation is the message that sends the agent on after verdict v (goal.Continuation).
 func (s *Session) GoalContinuation(g *goal.State, v goal.Verdict) string {
 	return goal.Continuation(g, s.GoalPlan(), v)

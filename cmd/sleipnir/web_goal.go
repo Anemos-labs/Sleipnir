@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/agent"
 	"github.com/anemos-labs/sleipnir/internal/goal"
@@ -28,11 +29,42 @@ func judgeTurn(ctx context.Context, s *session.Session, gp **goal.State, turnErr
 		return "", "", j
 	}
 	note, next, j = s.GoalJudged(ctx, *gp, turnErr)
+	if g := *gp; g.Paused != "" && g.Unjudged && j.Err == nil {
+		// stopped (or failed) with the work looking finished: the judge says whether it is, so a finished goal is not left
+		// paused; the turn's own context may be the one the interruption cancelled
+		jctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settleTimeout)
+		if n, sj := s.GoalSettle(jctx, g); n != "" { // the judge's word is a notice of the session as well
+			j = sj
+		}
+		cancel()
+	}
 	if (*gp).Done {
 		*gp = nil
 	}
 	s.SaveGoal(*gp)
 	return note, next, j
+}
+
+// settleTimeout bounds the judge GoalSettle asks after a turn that was stopped or when a session reopens.
+const settleTimeout = 3 * time.Minute
+
+// loadGoal is the goal a session's log last recorded (session.LoadGoal), settled: one a restart left paused with its work looking
+// finished is judged, and dropped when it is met (session.GoalSettle, whose finding is a notice of the session). note says what
+// the judge found ("" when none was asked).
+func loadGoal(ctx context.Context, s *session.Session) (g *goal.State, note string) {
+	g = s.LoadGoal()
+	if g == nil {
+		return nil, ""
+	}
+	jctx, cancel := context.WithTimeout(ctx, settleTimeout)
+	defer cancel()
+	if note, _ = s.GoalSettle(jctx, g); note != "" {
+		if g.Done {
+			g = nil
+		}
+		s.SaveGoal(g)
+	}
+	return g, note
 }
 
 // goalCommandTo is /goal ARG: with text it sets the goal and returns the message that starts on it; alone it writes where the goal
@@ -214,11 +246,14 @@ func (g *goalLoop) set(s *session.Session, st *goal.State) {
 	g.mu.Unlock()
 }
 
-// Load takes the goal the session's log last recorded (a resumed session's, paused), or none.
-func (g *goalLoop) Load(s *session.Session) {
+// Load takes the goal the session's log last recorded (a resumed session's, paused, unless the judge now finds it met: loadGoal),
+// or none, and returns what the judge said ("" when it was not asked).
+func (g *goalLoop) Load(ctx context.Context, s *session.Session) (note string) {
+	st, note := loadGoal(ctx, s)
 	g.mu.Lock()
-	g.goal = s.LoadGoal()
+	g.goal = st
 	g.mu.Unlock()
+	return note
 }
 
 // Set starts a goal prepared by goal.Prepare and returns the message of its first turn; its plan starts empty.

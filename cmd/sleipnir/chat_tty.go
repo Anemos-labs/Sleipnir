@@ -82,7 +82,7 @@ func chatOnTerminal(ctx context.Context, f chatTTY) error {
 		}
 		host.s = s
 		if err == nil {
-			host.goal = s.LoadGoal()
+			host.goal, _ = loadGoal(startCtx, s)           // what a judge asked here found is a notice of the session
 			s.SetHost(ttyHarnessHost{h: host, link: link}) // the sleipnir tool's lines wait in the program's queue
 		}
 		startDone <- made{s, err}

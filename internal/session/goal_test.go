@@ -830,3 +830,54 @@ func TestAJudgeModelsDoneIsConfirmedOnTheSessionsModel(t *testing.T) {
 func pushedBack(c *mock.Call) bool {
 	return strings.Contains(c.LastUser(), "Your verdict came before any evidence request")
 }
+
+// A goal stopped with its work looking finished (every milestone met) is not left paused: the judge is asked once, and the goal
+// ends as met when it agrees, or stays paused with the judge's word when it does not. One with a milestone still open is left
+// paused and asks no judge.
+func TestAGoalStoppedWithEveryMilestoneMetIsJudgedNotLeftPaused(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict string
+		open          bool
+		done          bool
+		calls         int
+	}{
+		{"met", `{"verdict":"done","reason":"the migration applied","left":[],"milestones":[{"id":"M1","met":true,"evidence":"record 3"}]}`, false, true, 1},
+		{"not met", `{"verdict":"continue","reason":"the docs are not updated","left":["update the docs"]}`, false, false, -1}, // a "continue" that leaves a milestone unruled is asked for again
+		{"a milestone open", `{"verdict":"done","reason":"x","left":[]}`, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			client, model := startMock(t, func(c *mock.Call) mock.Reply {
+				if !strings.Contains(c.System, "You judge whether a coding agent") {
+					return mock.Reply{Text: "Completed the objective"}
+				}
+				calls++
+				return mock.Reply{Text: tc.verdict}
+			})
+			s, err := session.New(context.Background(), opts(t, newRepo(t), client, model))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			g := goal.New("apply the migration")
+			s.SaveGoal(g)
+			if _, err := s.Run(context.Background(), goal.Start(g)); err != nil {
+				t.Fatal(err)
+			}
+			s.GoalTurn(context.Background(), g, context.Canceled)
+			g.Milestones = []goal.Milestone{{ID: "M1", Text: "the migration applies", Met: !tc.open, Evidence: "record 3"}}
+			note, j := s.GoalSettle(context.Background(), g)
+			if (tc.calls >= 0 && calls != tc.calls) || (tc.calls < 0 && calls == 0) || g.Done != tc.done {
+				t.Fatalf("judge calls %d (want %d), done %v (want %v); note %q", calls, tc.calls, g.Done, tc.done, note)
+			}
+			switch {
+			case tc.done && (!j.Judged || !strings.HasPrefix(note, "goal met")):
+				t.Errorf("met: note %q judged %v", note, j.Judged)
+			case !tc.done && !tc.open && (g.Paused == "" || g.Unjudged || g.Reason != "the docs are not updated" || !strings.Contains(note, "still paused")):
+				t.Errorf("not met: paused %q unjudged %v reason %q note %q", g.Paused, g.Unjudged, g.Reason, note)
+			case tc.open && (note != "" || g.Paused != "you interrupted it" || !g.Unjudged):
+				t.Errorf("open: note %q paused %q unjudged %v", note, g.Paused, g.Unjudged)
+			}
+		})
+	}
+}
