@@ -1689,7 +1689,7 @@ func (t *webTab) SetModel(ctx context.Context, req wire.ModelRequest) error {
 
 // setModel is SetModel, reporting whether the session starts again.
 func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, error) {
-	// Roles (the page's Apply) carries several service roles' models in one restart; Ref/Role names one change or the main model.
+	// Roles (the page's Apply) carries several models at once (the session's own under "default"); Ref/Role names one change.
 	if len(req.Roles) > 0 {
 		return t.setRoles(ctx, req)
 	}
@@ -1699,7 +1699,11 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 	}
 	s := t.session()
 	if s == nil {
-		return t.restartFailed(ctx, map[string]string{req.Role: ref})
+		role := strings.TrimSpace(req.Role)
+		if role == "default" {
+			role = "" // restartFailed reads "" as the main agent's model (--model), not a service role's
+		}
+		return t.restartFailed(ctx, map[string]string{role: ref})
 	}
 	role := strings.TrimSpace(req.Role)
 	if role == "default" {
@@ -1710,39 +1714,10 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 	}
 	switch {
 	case role == "":
-		switched := func(ctx context.Context, s *session.Session) {
-			t.sessMu.Lock()
-			got, err := s.SwitchModel(ctx, ref)
-			unpriced, plan := false, false
-			if err == nil {
-				shown := s.Model.Price // a subscription plan's model is shown at the API list price of the same model
-				if s.Model.Plan {
-					shown, plan = s.Model.ListPrice, true
-				}
-				unpriced = shown.InputPerM == 0 && shown.OutputPerM == 0
-				t.refreshView(s)
-			}
-			t.sessMu.Unlock()
-			if err != nil {
-				t.sys("⚠", "model: "+err.Error())
-				return
-			}
-			webAction(s, "model", got)
-			text := "model: " + got + " (the conversation carries over; the prompt cache starts over)"
-			switch {
-			case unpriced:
-				text += " (price unknown)"
-			case plan:
-				text += " (plan: costs are shown " + state.PlanHelp + ")"
-			}
-			t.sys("◇", text)
-			t.publishMeta()
-			t.publishRoster()
-		}
-		if req.Now && t.switchNow("/model "+ref, switched) {
+		if req.Now && t.switchNow("/model "+ref, t.switchOp(ref)) {
 			return false, nil
 		}
-		_, err := t.whenIdle(ctx, "/model "+ref, switched)
+		_, err := t.whenIdle(ctx, "/model "+ref, t.switchOp(ref))
 		return false, err
 	case !session.ServiceRole(role):
 		return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
@@ -1750,33 +1725,94 @@ func (t *webTab) setModel(ctx context.Context, req wire.ModelRequest) (bool, err
 	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", RoleModels: map[string]string{role: ref}})
 }
 
-// setRoles applies the Roles map of a ModelRequest: several service roles' models in one restart. It refuses a role that is not a
-// service role or a model the session cannot use, so the page's Apply never reports success for a change that did not happen.
+// setRoles applies the Roles map of a ModelRequest: several models at once. The page's Apply sends every pending change in one
+// request, so the map may carry the main agent's model (the role "default", which the catalogue's "choose for" stages) beside the
+// service roles'. The session restarts once carrying all of them. It refuses a role that is not a service role or a model the session
+// cannot use, so the page's Apply never reports success for a change that did not happen.
 func (t *webTab) setRoles(ctx context.Context, req wire.ModelRequest) (bool, error) {
 	s := t.session()
 	roles := make(map[string]string, len(req.Roles))
+	mainRef := ""
 	for role, ref := range req.Roles {
 		role, ref = strings.TrimSpace(role), strings.TrimSpace(ref)
-		if role == "" || role == "default" {
-			return false, werr(http.StatusUnprocessableEntity, "model", "the main agent's model is chosen on the catalogue, not with the roles")
+		shown := role
+		if role == "default" {
+			shown = "the session"
 		}
-		if !session.ServiceRole(role) {
-			return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
+		if role == "" {
+			return false, werr(http.StatusUnprocessableEntity, "model", "the main agent's model is named \"default\" or by a service role: "+strings.Join(serviceRoles, ", "))
 		}
 		if ref == "" || len(ref) > 300 {
-			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+role+": provider/model")
+			return false, werr(http.StatusUnprocessableEntity, "model", "name a model for "+shown+": provider/model")
+		}
+		if role != "default" && !session.ServiceRole(role) {
+			return false, werr(http.StatusUnprocessableEntity, "model", clip(role, 40)+" is not a service role: the service roles are "+strings.Join(serviceRoles, ", ")+"; the models child agents may use are the delegation policy's (Settings › Agents)")
 		}
 		if s != nil {
 			if _, err := s.CheckModel(ref); err != nil {
-				return false, werr(http.StatusUnprocessableEntity, "model", role+": "+clip(err.Error(), 300))
+				return false, werr(http.StatusUnprocessableEntity, "model", shown+": "+clip(err.Error(), 300))
 			}
+		}
+		if role == "default" {
+			mainRef = ref
+			continue
 		}
 		roles[role] = ref
 	}
 	if s == nil {
+		if mainRef != "" {
+			roles[""] = mainRef // restartFailed reads "" as the main agent's model
+		}
 		return t.restartFailed(ctx, roles)
 	}
-	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", RoleModels: roles})
+	if mainRef != "" && len(roles) == 0 {
+		// The session's own model alone moves in place, as the catalogue's single change does; Now stops a running turn for it.
+		if req.Now && t.switchNow("/model "+mainRef, t.switchOp(mainRef)) {
+			return false, nil
+		}
+		return false, t.switchModel(ctx, mainRef)
+	}
+	return true, t.Restart(ctx, wire.RestartRequest{Kind: "roles", Model: mainRef, RoleModels: roles})
+}
+
+// switchOp is the operation that moves the session to ref in place: the conversation carries over, the prompt cache starts over, and
+// the change is shown in the chat and the roster.
+func (t *webTab) switchOp(ref string) func(context.Context, *session.Session) {
+	return func(ctx context.Context, s *session.Session) {
+		t.sessMu.Lock()
+		got, err := s.SwitchModel(ctx, ref)
+		unpriced, plan := false, false
+		if err == nil {
+			shown := s.Model.Price // a subscription plan's model is shown at the API list price of the same model
+			if s.Model.Plan {
+				shown, plan = s.Model.ListPrice, true
+			}
+			unpriced = shown.InputPerM == 0 && shown.OutputPerM == 0
+			t.refreshView(s)
+		}
+		t.sessMu.Unlock()
+		if err != nil {
+			t.sys("⚠", "model: "+err.Error())
+			return
+		}
+		webAction(s, "model", got)
+		text := "model: " + got + " (the conversation carries over; the prompt cache starts over)"
+		switch {
+		case unpriced:
+			text += " (price unknown)"
+		case plan:
+			text += " (plan: costs are shown " + state.PlanHelp + ")"
+		}
+		t.sys("◇", text)
+		t.publishMeta()
+		t.publishRoster()
+	}
+}
+
+// switchModel moves the session to ref in place, when nothing runs (queued behind the turn otherwise): the conversation carries over.
+func (t *webTab) switchModel(ctx context.Context, ref string) error {
+	_, err := t.whenIdle(ctx, "/model "+ref, t.switchOp(ref))
+	return err
 }
 
 // goOnPrompt is what the agent is told when its turn was stopped to move it to another model.
