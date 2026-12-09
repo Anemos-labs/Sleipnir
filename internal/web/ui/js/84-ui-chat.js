@@ -232,6 +232,30 @@
    *  to show whole. */
   const longLines = t => { const n = String(t == null ? '' : t).split('\n').length; return n > 12 ? n : 0; };
   /** Markup with the typing caret at the end of its last block (before the closing tags it ends with), not on a line of its own. */
+  /** The blocks of streaming Markdown: split at blank lines outside a fenced block, so each paragraph, list, table or visual is one. */
+  function mdBlocks(s) {
+    const out = []; let cur = [], fence = null;
+    for (const line of s.split('\n')) {
+      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
+      if (f) { if (!fence) fence = f[1][0]; else if (f[1][0] === fence) fence = null; }
+      if (!fence && !f && line.trim() === '' && cur.length) { out.push(cur.join('\n')); cur = []; continue; }
+      cur.push(line);
+    }
+    if (cur.length || !out.length) out.push(cur.join('\n'));
+    return out;
+  }
+  /** Draw streaming Markdown s into t a block at a time: a block that is finished and unchanged keeps its elements (a diagram, a
+     chart, a table is not rebuilt, so nothing flashes); only the block being written, with the caret, is drawn again. */
+  function liveMd(t, s) {
+    const parts = mdBlocks(s), B = t._blocks || (t._blocks = []);
+    if (!B.length) t.textContent = '';
+    let i = 0; while (i < B.length && i < parts.length - 1 && !B[i].caret && B[i].src === parts[i]) i++;
+    while (B.length > i) B.pop().el.remove();
+    for (; i < parts.length; i++) {
+      const last = i === parts.length - 1, el = document.createElement('div'), h = SL.media && SL.media.md ? SL.media.md(parts[i], { live: true }) : esc(parts[i]);
+      el.className = 'md-b'; el.innerHTML = last ? withCaret(h) : h; t.appendChild(el); B.push({ src: parts[i], el, caret: last });
+    }
+  }
   const withCaret = h => { const c = '<span class="caret" aria-hidden="true">▍</span>', m = /(?:<\/[a-z0-9]+>\s*)+$/i.exec(h); return m ? h.slice(0, m.index) + c + h.slice(m.index) : h + c; };
   /** Words of a model's reasoning, as its folded row counts them. */
   const words = t => (String(t || '').match(/\S+/g) || []).length;
@@ -480,11 +504,11 @@
           /* prose is drawn as Markdown while it streams, so its headings, lists and code do not jump into shape at the end: again at a
              line's end and at most every 120 ms between (each draw reads the whole text), the caret after it */
           const line = s.endsWith('\n') && s.length !== t._mdLen;
-          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; t.innerHTML = withCaret(SL.media && SL.media.md ? SL.media.md(s, { live: true }) : esc(s)); if (L.stick) L.toEdge(); }
+          if (line || t._mdAt == null || vt - t._mdAt >= 0.12) { t._mdAt = vt; t._mdLen = s.length; t._t = shown; liveMd(t, s); if (L.stick) L.toEdge(); }
         } else if (t._t !== shown) { t._t = shown; t.textContent = shown; if (L.stick) L.toEdge(); }
         if (done) {
           if (t.classList.contains('md')) {
-            t.innerHTML = prose(full); t._t = null;
+            t.innerHTML = prose(full); t._t = null; t._blocks = null;
             /* a finished message gets its Copy button, as one drawn whole has it */
             const row = t.parentNode; if (row && row.classList.contains('say') && !row.querySelector('[data-copymsg]')) row.insertAdjacentHTML('beforeend', copyBar(full));
             if (L.stick) L.toEdge();

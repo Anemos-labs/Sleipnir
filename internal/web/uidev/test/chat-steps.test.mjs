@@ -237,3 +237,22 @@ test('a long conversation opens on its last 100 rows, and the 100 before them ar
   assert.equal(L.doc.querySelector('#talk .foldmark'), null, 'nothing is left to show: the line goes');
   assert.deepEqual(L.errors, []);
 });
+
+test('a message that streams keeps its finished blocks: only the one being written is drawn again', async () => {
+  const L = await boot();
+  await L.event('say', { who: 'main', text: 'A first paragraph.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAnd now', stream: true, rate: 100000, mid: 'm1' });
+  await L.step(1);
+  const row = () => [...L.doc.querySelectorAll('#talk .msg.say')].pop();
+  const table = row().querySelector('table'), first = row().querySelector('p');
+  assert.ok(table && first, 'drawn while it streams');
+  for (const more of [' the', ' rest of', ' the sentence', '.\n\nAnother', ' one.']) {
+    await L.event('more', { mid: 'm1', text: more }); await L.step(0.5);
+    assert.equal(row().querySelector('table'), table, 'the table is the same element: it is not rebuilt');
+    assert.equal(row().querySelector('p'), first, 'nor is the first paragraph');
+  }
+  assert.match(row().textContent, /Another one\./);
+  await L.event('more', { mid: 'm1', end: true }); await L.step(2);
+  assert.match(row().textContent, /And now the rest of the sentence\./);
+  assert.equal(row().querySelectorAll('.md-b').length, 0, 'the finished message is drawn whole');
+  assert.deepEqual(L.errors, []);
+});

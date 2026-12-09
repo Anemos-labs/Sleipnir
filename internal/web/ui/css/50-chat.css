@@ -36,6 +36,8 @@
 .msg.say{margin:10px 0 12px}
 .msg.say .who,.msg.stream .who{display:none}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+/* a streaming message is drawn a block at a time (84-ui-chat.js liveMd): the blocks lay out as the elements they hold */
+.md-b{display:contents}.md>.md-b:first-child>:first-child{margin-top:0}.md>.md-b:last-child>:last-child{margin-bottom:0}
 .md p{margin:0 0 .75em}
 .md ul,.md ol{margin:.2em 0 .75em;padding-left:1.4em}
 .md li{margin:.15em 0}
