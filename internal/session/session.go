@@ -230,7 +230,13 @@ type Session struct {
 	// deliveryIntent is the person's standing delivery state (the composer's switches): SetDelivery keeps it, Run does not consume
 	// it, and DeliverySettings reports it, so the page can compare a message's switches with the state it shows.
 	deliveryIntent delivery.Options
-	opts           Options
+	// deliveryChanged records that SetDelivery changed the standing state since the last objective: a choice made after a pause,
+	// which may start a new objective over a paused one (claimDelivery), unlike the standing state left as it was.
+	deliveryChanged bool
+	// deliveryCommand builds the executor delivery's git and gh commands run through; nil runs the real commands
+	// (delivery.Command). Tests replace it to answer those commands without a network.
+	deliveryCommand func(dir string) delivery.Exec
+	opts            Options
 	// newSolo builds the single agent again on the session's current Provider and Model (SwitchModel).
 	newSolo func() (*agent.Agent, error)
 	plans   *plan.Store // each agent's plan, which a standing goal reads as its requirements (goal.go)
@@ -1195,6 +1201,23 @@ func (s *Session) build(ctx context.Context) error {
 			}
 		}
 	}
+	// A resumed session gets back the groups its earlier runs loaded, before any agent is built: the tools layer is the same
+	// bytes as before the restart, so the restored conversation keeps its cached prefix and the tools it was calling.
+	if s.opts.Resume != "" {
+		for _, name := range loggedGroups(filepath.Join(s.Dir, "events.jsonl")) {
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if _, ok := held[name]; !ok {
+				s.notice("", fmt.Sprintf("resume: the tool group %s an earlier run loaded is not offered now (tools.groups.off, or its tools are unavailable), so the tool list differs from before", name))
+				continue
+			}
+			if _, err := s.Load(name); err != nil {
+				return err
+			}
+		}
+	}
 	s.budget = o.BudgetUSD
 	images, err := s.imagePolicy(ctx, o)
 	if err != nil {
@@ -1490,8 +1513,55 @@ func (s *Session) registerGroup(name string, members []tools.Tool, loading chan 
 	s.mu.Unlock()
 
 	names = namesOf(members)
-	s.syncToolsAll(specs, gen, "loaded tool group "+name)
+	if s.Log != nil {
+		// the session's own record of the load, written whether or not an agent exists yet: what a resume reads back (loggedGroups)
+		s.Log.Emit("", events.TypeLayerCommit, map[string]any{"scope": groupLoadScope, "reason": groupLoadReason + name, "group": name})
+	}
+	s.syncToolsAll(specs, gen, groupLoadReason+name)
 	return names, nil
+}
+
+// groupLoadScope is the scope of the session's layer.commit for a loaded tool group; groupLoadReason heads the reason of that
+// event and of the tools-sync commit each agent writes for the same load.
+const (
+	groupLoadScope  = "tools-group"
+	groupLoadReason = "loaded tool group "
+)
+
+// loggedGroups lists the tool groups the session in a log loaded, in the order they first loaded, each once. It reads the
+// session's tools-group commits and, for logs written before those existed, the agents' tools-sync commits of a group load.
+func loggedGroups(path string) []string {
+	var out []string
+	seen := map[string]bool{}
+	_ = events.Scan(path, func(e events.Event) error {
+		if e.Type != events.TypeLayerCommit {
+			return nil
+		}
+		var p struct {
+			Scope  string `json:"scope"`
+			Reason string `json:"reason"`
+			Group  string `json:"group"`
+		}
+		if json.Unmarshal(e.Data, &p) != nil {
+			return nil
+		}
+		name := ""
+		switch p.Scope {
+		case groupLoadScope:
+			name = p.Group
+		case "tools-sync":
+			if rest, ok := strings.CutPrefix(p.Reason, groupLoadReason); ok {
+				name = rest
+			}
+		}
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "" && !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+		return nil
+	})
+	return out
 }
 
 // syncToolsAll tells every agent of the session the current tool list at its next

@@ -222,14 +222,14 @@
        (opt.delivery), so a send without them leaves the session's delivery as it is */
     if (opt && opt.delivery) { body.autoFix = !!opt.delivery.autoFix; body.autoMerge = !!opt.delivery.autoMerge; }
     if (full !== display) body.display = display;
-    return send(whenStarted(() => api().post(tab(S) + '/messages', body)), res => { if (res && res.stopped) toast(String(res.stopped), 'warm'); /* the message asked the agents to stop: the harness stopped it */ if (local && !(res && res.queued)) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } },
+    return send(whenStarted(() => api().post(tab(S) + '/messages', body)), res => { if (res && res.steered) toast('sent to the running turn: the agent reads it with its next step', 'quiet'); /* wire.SendResult: steered into the goal's own turn, nothing waits */ if (local && !(res && res.queued)) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } },
       () => { if (local) { const i = S.ui.queued.indexOf(local); if (i >= 0) { S.ui.queued.splice(i, 1); S.touch(); } } return false; });
   });
   /** A slash line the page has no handler for (custom commands, skills, MCP prompts, /mcp reconnect): the server runs it. */
   act('command', (line, sid) => { const S = ses(sid); if (!S) return { ok: false }; if (why(S)) return refuse(S); return send(whenStarted(() => api().post(tab(S) + '/command', { line: String(line) })), null, () => true); });   /* each caller says what went wrong itself: a toast here would say it twice */
 
   /* sessions */
-  act('switchSession', id => { const S = SL.sessions.activate(id); if (S && SL.data) SL.data.onSwitch(); return S; });
+  act('switchSession', id => SL.sessions.activate(id));   /* the 'activated' event refreshes the new tab's caches (SL.data.onSwitch) */
   const want = { id: null };
   /** Activate the tab the person just created as soon as the server answers: with its summary (tab) the page makes it a tab at once
    *  (SL.live.placeTab: its snapshot fills it when it lands); without one, once the page has it (the tab frame and the response can
@@ -307,10 +307,32 @@
     const p = String((rec && rec.provider) || '').trim();
     return p && !id.includes('/') ? p + '/' + id : id;
   };
+  /** The project "latest" resumes in, as the server resolves it (the newest resumable session of one project root, cmd/sleipnir
+   *  web_routes.go with session.ResolveResume): {cwd, root} for the active live session's folder when a listed project's root holds
+   *  it, else for the server's default project; null while the projects are not loaded (the server decides). A recording carries
+   *  only its working directory, so its root is the nearest listed project root that holds that directory (rootFor). */
+  const trimSlash = d => String(d || '').replace(/\/+$/, '');
+  const projectsList = () => (SL.D && SL.D.extra && SL.D.extra.projects) || [];
+  function rootFor(dir) {
+    dir = trimSlash(dir); if (!dir) return '';
+    let best = '';
+    for (const p of projectsList()) { const r = trimSlash(p.root || p.dir); if (r && (dir === r || dir.startsWith(r + '/')) && r.length > best.length) best = r; }
+    return best;
+  }
+  function latestProject() {
+    const projects = projectsList(); if (!projects.length) return null;
+    const A = SL.sessions.active, cwd = A && !A.placeholder && !A.recorded && A.meta ? trimSlash(A.meta.cwd) : '';
+    const own = cwd && rootFor(cwd);
+    if (own) return { cwd, root: own };
+    const def = projects.find(p => p.default); if (!def) return null;
+    const dir = trimSlash(def.dir); return { cwd: dir, root: trimSlash(def.root) || rootFor(dir) || dir };
+  }
   act('resumeSession', (recId, opt) => {
-    const rec = recId === 'latest' ? SL.sessions.recorded.find(r => r.resumable) : SL.sessions.recorded.find(r => r.id === recId);
-    if (!rec) return { ok: false, why: recId === 'latest' ? 'no recorded session to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
-    const body = Object.assign({ from: recId === 'latest' ? 'latest' : rec.id }, opt && opt.name ? { name: opt.name } : {});
+    const latest = recId === 'latest', proj = latest ? latestProject() : null;
+    /* "latest" is that project root's newest resumable session, the one the server will resume, not the newest of every project */
+    const rec = latest ? SL.sessions.recorded.find(r => r.resumable && (!proj || rootFor(r.cwd) === proj.root)) : SL.sessions.recorded.find(r => r.id === recId);
+    if (!rec) return { ok: false, why: latest ? 'no recorded session ' + (proj ? 'of ' + proj.root + ' ' : '') + 'to resume' : 'no session "' + recId + '" among the recorded sessions: /sessions lists them' }; if (!rec.resumable) return { ok: false, why: rec.id + ' cannot be resumed (older than the checkpoint window)' };
+    const body = Object.assign({ from: latest ? 'latest' : rec.id }, latest && proj ? { cwd: proj.cwd } : {}, opt && opt.name ? { name: opt.name } : {});
     if (opt && opt.settings) { if (SL.ui && SL.ui.dialogs) SL.ui.dialogs.newSession({ resume: rec.id, model: recModelRef(rec), cwd: rec.cwd || undefined }); return { ok: true } }
     /* a resume asks for trust as a new session does (the same challenge): the same trust step */
     return send(trusting(id => api().post('/api/sessions/resume', body, id ? { confirmId: id } : undefined)), d => activateWhenReady(d && d.tab && d.tab.id, d && d.tab, rec.id), r => {

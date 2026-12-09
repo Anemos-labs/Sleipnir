@@ -216,13 +216,22 @@
     tools: ['cli', 'schedule', 'doctor', 'runs'], runner: ['cli', 'runs'], doctor: ['doctor', 'models'], schedule: ['schedule', 'projects', 'models'], sessions: ['recorded'],
   };
   function forPage(page, opts) { return Promise.all((PAGES[page] || []).map(n => load(n, opts))); }
-  /** Per-tab caches after a tab switch (only those already loaded once, so that a page that was never opened costs nothing). */
+  /** Per-tab caches after the active tab changed (only those already loaded once, so that a page that was never opened costs nothing).
+   *  It runs on every 'activated' event, whatever changed the tab (a click, a closed or dropped tab, a resume). With no live tab active
+   *  (a recorded session, the placeholder) the per-tab caches read as their empty shapes rather than the previous tab's. */
   function onSwitch() {
-    const tab = activeId(); if (!tab) return;
+    if (!SL.api) return;
+    const tab = activeId();
+    if (!tab) {
+      PER_TAB.forEach(n => { if (Object.keys(loaded).some(k => k.indexOf(n + '|') === 0)) { try { map[n]({}); bump(n); } catch (e) { console.error('data ' + n, e); } } });
+      return;
+    }
     loadSlash(tab);
     PER_TAB.forEach(n => { if (Object.keys(loaded).some(k => k.indexOf(n + '|') === 0)) load(n, { tab }); });
     if (Object.keys(loaded).some(k => k.indexOf('models|') === 0)) load('models', { force: true });   // the tab's images, saved models and effort levels are its own
   }
+
+  if (SL.bus) SL.bus.on('activated', onSwitch);
 
   SL.D = D;
   SL.data = { load, forPage, onSwitch, forget, PAGES, map, X, LAYERS, MODES, loaded };

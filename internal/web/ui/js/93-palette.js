@@ -33,8 +33,8 @@
     '/cost': () => { const S = S_(), c = calc.totals(S.wm); local('/cost', rowsT([['input, uncached', fmtK(c.un)], ['input, read from the cache', fmtK(c.read)], ['cache write', fmtK(c.wr)], ['output', fmtK(c.out)], ['cache hit ratio', c.pct + '%']].concat(c.plan ? [['cost', U.fmtSpend(c, 4) + U.planTag(c)], ['billed', fmtUsd(c.cost, 4) + ' of ' + (S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'no budget')]] : [['cost', fmtUsd(c.cost, 4) + ' of ' + (S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'no budget')]]).concat(SL.settings.cache === 'full' ? [['saved, est. at list price', fmtUsd(c.saved, 3)]] : []))); },
     '/stats': () => SL.views.show('cache'), '/context': () => ui.sheets.context(),
     '/status': () => { const S = S_(), c = calc.totals(S.wm); local('/status', rowsT([['model', esc(S.meta.model)], ['mode', esc(S.meta.mode)], ['session', esc(S.sid)]].concat(S.meta.sessionDir ? [['session directory', esc(S.meta.sessionDir)]] : []).concat([['budget', S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'off'], ['cost', U.fmtSpend(c, 4) + U.planTag(c)], ['agents', S.roster.length > 1 ? 'the main agent + ' + (S.roster.length - 1) + ' child agent' + (S.roster.length === 2 ? '' : 's') + ' · ' + calc.active(S.wm) + ' at work' : 'the main agent'], ['version', esc(srvBuild())]]))); },
-    '/mode': a => { if (a) { if (a === 'bypass' || a === 'yolo') ui.sheets.mode(a); else { const r = SL.act.setMode(a); if (r && r.ok === false) ui.toast(r.why, 'err'); else ui.toast('mode: ' + a); } } else ui.settingsPage('permissions'); },
-    '/plan': a => { const r = SL.act.setMode('plan'); if (r && r.ok === false) return ui.toast(r.why, 'warm'); ui.toast('plan mode: read-only'); if (a) r.done.then(x => { if (x.ok) SL.act.send(a); }); },
+    '/mode': a => { if (a) { if (a === 'bypass' || a === 'yolo') ui.sheets.mode(a); else { const r = SL.act.setMode(a); if (r && r.ok === false) ui.toast(r.why, 'err'); else onOk(r, () => ui.toast('mode: ' + a)); } } else ui.settingsPage('permissions'); },
+    '/plan': a => { const r = SL.act.setMode('plan'); if (r && r.ok === false) return ui.toast(r.why, 'warm'); onOk(r, () => { ui.toast('plan mode: read-only'); if (a) SL.act.send(a); }); },
     '/allow': a => { if (!a) return ui.toast('/allow needs a rule, e.g. tests or Bash(go test:*)', 'warm'); onOk(SL.act.allowRule(a, '/allow'), () => ui.toast('allowed this session: ' + a, 'ok')); },
     '/permissions': () => ui.settingsPage('permissions'), '/trust': () => ui.settingsPage('trust'),
     '/roles': a => { const m = /^(\w+)=(\S+)$/.exec(a || ''); if (m) onOk(SL.act.setRoleModel(m[1], m[2]), () => ui.toast(m[1] + ' runs on ' + m[2], 'ok')); else if (a) ui.toast('usage: /roles role=provider/model (compactor, judge, fallback, embedder, reranker or vision)', 'warm'); else ui.settingsPage('models'); },
@@ -129,7 +129,7 @@
   SL.bus.on('plugins-changed', () => { if (items.length) build(); });
   SL.bus.on('ws-changed', S => { const p = (S && S.id ? S.id : '') + '|'; Object.keys(done).forEach(x => { if (!S || x.indexOf(p) === 0) delete done[x]; }); });
 
-  /* ---------- the dialog (ctrl+k) ---------- */
+  /* ---------- the dialog (Search in the sidebar, Command palette in the menu) ---------- */
   function open(q) {
     ui.closeModal(true); build(); const st = { items: [], idx: 0 };
     ui.modal({ title: 'Command palette', cls: 'pal', color: 'var(--fe)', focus: '#palIn', body: '<input id="palIn" type="text" role="combobox" aria-expanded="true" aria-controls="palList" placeholder="Type a command or a view: model, mode, stats, runner, prune, doctor ..." aria-label="Filter commands" autocomplete="off" spellcheck="false"><div id="palList" role="listbox"></div><div class="pf"><span><kbd>↑</kbd> <kbd>↓</kbd> choose</span><span><kbd>⏎</kbd> run</span><span><kbd>esc</kbd> close</span><span style="margin-left:auto"><span class="ok">●</span> acts in this page</span></div>',

@@ -72,20 +72,30 @@ func TestDefaultToolListIsSmallAndGroupsLoadOnDemand(t *testing.T) {
 	if _, err := s.Load("nope"); err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Errorf("unknown group: %v", err)
 	}
-	// The load is a declared event: a layer.commit of scope tools-sync naming the group.
-	var found bool
+	// The load is a declared event: a layer.commit of scope tools-sync naming the group, and the session's own tools-group
+	// commit, which a resume reads back. The log commits in groups: flush it before reading the file.
+	if err := s.Log.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	var found, recorded bool
 	_ = events.Scan(filepath.Join(s.Dir, "events.jsonl"), func(e events.Event) error {
 		if e.Type != events.TypeLayerCommit {
 			return nil
 		}
-		var d struct{ Scope, Reason string }
+		var d struct{ Scope, Reason, Group string }
 		if json.Unmarshal(e.Data, &d) == nil && d.Scope == "tools-sync" && strings.Contains(d.Reason, "deep") {
 			found = true
+		}
+		if d.Scope == "tools-group" && d.Group == "deep" {
+			recorded = true
 		}
 		return nil
 	})
 	if !found {
 		t.Error("the load left no tools-sync layer.commit in the log")
+	}
+	if !recorded {
+		t.Error("the load left no tools-group layer.commit in the log")
 	}
 }
 
@@ -203,5 +213,64 @@ func TestToolsToolLoadsAGroupThroughTheSession(t *testing.T) {
 	// Listing shows it loaded.
 	if res := run(map[string]any{"action": "list"}); !strings.Contains(res.Text, "harness (sleipnir)") || !strings.Contains(res.Text, "(loaded)") {
 		t.Errorf("list: %s", res.Text)
+	}
+}
+
+// A resumed session gets back the tool groups its earlier run loaded, before its agent is built: the tools of its first request
+// are the same bytes as those of the last request before the restart, so the cached prefix and the tools the conversation was
+// calling survive. A second resume finds them too, since the restoring load is recorded like any other.
+func TestResumeRestoresTheLoadedToolGroups(t *testing.T) {
+	repo := newRepo(t)
+	dir := filepath.Join(t.TempDir(), "sessions", "20260101-000000-abcdef")
+	var sent []string
+	client, model := startMock(t, func(c *mock.Call) mock.Reply {
+		sent = append(sent, string(c.Raw["tools"]))
+		return mock.Reply{Text: "ok"}
+	})
+	open := func(resume bool) *session.Session {
+		o := opts(t, repo, client, model)
+		cfg := config.Defaults()
+		cfg.Tools.Groups.Load = nil
+		cfg.Tools.Groups.Off = nil
+		o.Config = cfg
+		if resume {
+			o.Resume = dir
+		} else {
+			o.Dir = dir
+		}
+		s, err := session.New(context.Background(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	s1 := open(false)
+	if _, err := s1.Load("harness"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Run(context.Background(), "first"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	before := sent[len(sent)-1]
+	if !strings.Contains(before, `"sleipnir"`) {
+		t.Fatalf("the loaded group's tool was not sent before the restart: %s", before)
+	}
+	for round := 1; round <= 2; round++ {
+		s := open(true)
+		if !slices.Contains(s.Loaded(), "harness") {
+			t.Fatalf("resume %d: Loaded() = %v, want harness", round, s.Loaded())
+		}
+		if _, err := s.Run(context.Background(), "again"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if got := sent[len(sent)-1]; got != before {
+			t.Fatalf("resume %d: the tools sent differ from before the restart:\n%s\n%s", round, before, got)
+		}
 	}
 }

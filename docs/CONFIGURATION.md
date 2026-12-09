@@ -743,8 +743,9 @@ the file, or keep the work local.
 GitHub automation, which needs the `github` mode, is selected independently for each objective: `--auto-fix` repairs
 CI and review findings, and `--auto-merge` requests a protected merge after checks and
 reviews settle. The browser composer has the same two checkboxes. `/delivery fix`,
-`merge`, `both` or `off` selects the next objective; `/delivery resume` restores a
-paused checkpoint for the next message. See [GitHub delivery](GITHUB-DELIVERY.md).
+`merge`, `both` or `off` selects the next objective (`off` also drops a paused one once any merge request is revoked);
+`/delivery resume` restores a paused checkpoint for the next message. Another message sent while one is paused runs without
+delivery when the delivery state is the one that stood at the pause; a state chosen after the pause starts a fresh objective. See [GitHub delivery](GITHUB-DELIVERY.md).
 
 The engine decides every tool call before it runs. A request is settled by the first of these that applies:
 

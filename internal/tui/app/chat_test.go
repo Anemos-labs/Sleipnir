@@ -14,6 +14,9 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tui/input"
+	"github.com/anemos-labs/sleipnir/internal/tui/render"
+	"github.com/anemos-labs/sleipnir/internal/tui/term"
+	"github.com/anemos-labs/sleipnir/internal/tui/vt"
 )
 
 // The tests of the chat program: a scripted session behind a real renderer, read through the emulator.
@@ -180,6 +183,38 @@ func TestChatLongOutputIsCollapsedAndCtrlOBringsItBack(t *testing.T) {
 	if strings.Count(s, "line 30") != 2 {
 		t.Errorf("ctrl+o writes the whole output into the scrollback:\n%s", s)
 	}
+	r.ctrl('o')
+	if !strings.Contains(r.screen(), "nothing is collapsed") {
+		t.Errorf("there is nothing more to expand:\n%s", r.screen())
+	}
+}
+
+// A thought printed after a collapsed tool output does not take ctrl+o from it: ctrl+o opens the newest tool output first and
+// reaches the reasoning only when no output is left.
+func TestChatCtrlOOpensToolOutputBeforeAThought(t *testing.T) {
+	r := startChat(t, rigOpts{rows: 60, mainAgent: "main"})
+	var lines []string
+	for i := 1; i <= 30; i++ {
+		lines = append(lines, fmt.Sprintf("line %d", i))
+	}
+	call := toolCall("c1", "bash", map[string]any{"command": "seq 30"})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		r.sink.ToolStart("main", call)
+		r.sink.ToolEnd("main", call, okResult(strings.Join(lines, "\n")+"\n[exit code 0]", map[string]any{"exit_code": 0}), time.Second)
+		r.sink.Thinking("main", "THOUGHTAFTERTOOL the output is fine.")
+		r.sink.Text("main", "Done.")
+		r.sink.Response("main", nil, 0)
+		return TurnResult{Steps: 1}
+	}
+	r.submit("seq")
+	r.shows("ctrl+o to expand", "thought, ", "Done.")
+	r.ctrl('o')
+	s := r.shows("whole output", "line 15")
+	if strings.Contains(s, "THOUGHTAFTERTOOL") {
+		t.Errorf("the first ctrl+o opens the tool output, not the newer thought:\n%s", s)
+	}
+	r.ctrl('o')
+	r.shows("main thought", "THOUGHTAFTERTOOL")
 	r.ctrl('o')
 	if !strings.Contains(r.screen(), "nothing is collapsed") {
 		t.Errorf("there is nothing more to expand:\n%s", r.screen())
@@ -1023,6 +1058,71 @@ func TestChatACommandThatOnlyLooksAnswersWhileATurnRuns(t *testing.T) {
 	r.shows("answered /mode plan", "answered /compact")
 }
 
+// A command that expands into a prompt and comes back after the chat was told to end does not start that prompt's turn: the chat
+// ends, and the session is given no goal.
+func TestChatACommandEndingWhileTheChatExitsStartsNoTurn(t *testing.T) {
+	r := startChat(t, rigOpts{})
+	started, turned := make(chan struct{}), make(chan struct{}, 1)
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		turned <- struct{}{}
+		return TurnResult{Steps: 1}
+	}
+	r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
+		close(started)
+		<-ctx.Done() // cancelled by the chat's quit, so the chat is exiting when this returns
+		return CommandResult{Send: "the expanded prompt"}
+	}
+	r.submit("/skill")
+	<-started
+	r.cancel()
+	if e := r.wait(); e.end != ChatInterrupted {
+		t.Errorf("the chat ended %+v, want interrupted", e)
+	}
+	select {
+	case <-turned: // a turn started after the end would run in a goroutine nobody waits for
+		t.Errorf("the session was given %v while the chat was exiting", r.host.seen())
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// The select may take a command's end before the cancellation of the chat's context. The chat then ends there: neither the
+// command's expanded prompt nor a message typed while the command ran starts a turn on the cancelled context. While the context
+// is live, the same end starts the expanded prompt's turn.
+func TestChatACommandEndingAfterTheCancellationStartsNothingQueued(t *testing.T) {
+	model := func(ctx context.Context) (*chatModel, *fakeHost) {
+		caps := term.Caps{Color: term.ColorTrueColor, Unicode: true, Width: 80, Height: 24, BracketedPaste: true}
+		scr := &testScreen{Inline: render.NewInline(&vtBridge{t: t, v: vt.New(80, 24)}, caps, render.WithBracketedPaste(), render.WithBottomAnchor()),
+			frames: make(chan struct{}, 1<<16)}
+		h := &fakeHost{}
+		m := newChatModel(ctx, ChatConfig{Screen: scr, Look: defaultLook(), AnswerAfter: -1})
+		m.host, m.attached = h, true
+		m.queue = []queued{{text: "typed while the skill ran"}}
+		m.running = &run{kind: runCommand, cancel: func() {}, label: "skill"}
+		return m, h
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	m, h := model(ctx)
+	m.runEnded(runEnd{run: m.running, cmd: CommandResult{Send: "the expanded prompt"}})
+	if m.running != nil || !m.over || m.end != ChatInterrupted {
+		t.Fatalf("the chat did not end on the cancellation: running=%v over=%v end=%q", m.running != nil, m.over, m.end)
+	}
+	time.Sleep(50 * time.Millisecond) // a turn started by mistake runs in a goroutine
+	if got := h.seen(); len(got) != 0 {
+		t.Fatalf("the session was given %v after the cancellation", got)
+	}
+
+	live, h := model(context.Background())
+	live.runEnded(runEnd{run: live.running, cmd: CommandResult{Send: "the expanded prompt"}})
+	if live.running == nil || live.over {
+		t.Fatalf("a live command's prompt did not start its turn: running=%v over=%v", live.running != nil, live.over)
+	}
+	<-live.runDone
+	if got := h.seen(); len(got) != 1 || got[0] != "the expanded prompt" {
+		t.Fatalf("the live command's turn was given %v", got)
+	}
+}
+
 // ---- the prompt ----
 
 func TestChatAPasteOfManyLinesIsAChipAndIsSentWhole(t *testing.T) {
@@ -1133,7 +1233,11 @@ func TestChatASlashCommandCanQuitOrSendAPrompt(t *testing.T) {
 
 func TestChatACommandIsCancelledByCtrlC(t *testing.T) {
 	r := startChat(t, rigOpts{})
-	started := make(chan struct{})
+	started, turned := make(chan struct{}), make(chan struct{}, 1)
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		turned <- struct{}{}
+		return TurnResult{Steps: 1}
+	}
 	r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
 		close(started)
 		<-ctx.Done()

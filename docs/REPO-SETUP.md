@@ -6,7 +6,17 @@
 documentation, prompt-change declarations, tests, builds, and security tooling.
 The required checks are `ci-gate`, `conventional title` and `coderabbit-gate`,
 all reported by GitHub Actions. Windows session ownership, file permissions, and command execution tests are required; the broader Windows
-suite is informational. See [platform limitations](SECURITY.md).
+suite is informational and runs on `main` only. See [platform limitations](SECURITY.md).
+
+The test suite is split into shards by `scripts/test-shard.sh`: four race-detector
+shards on Linux amd64, two shards on Linux arm64 and four on macOS (both without
+the race detector), and one leg for the allocation gates. Every package with tests
+is in exactly one shard; a package heavier than `PART_SECONDS` (150 seconds by
+default) is cut into parts by test name. `scripts/test-weights.txt` holds the
+per-package durations that balance the shards (`scripts/test-weights-macos.txt` for macOS); refresh them from a CI log with
+`sh scripts/test-shard.sh --weights LOG` when the shards drift apart. Each leg
+restores its own Go build cache, saved by runs on `main`. macOS under the race
+detector and the newest stable Go run nightly.
 
 [codeql.yml](../.github/workflows/codeql.yml) scans Go and workflows.
 [pr.yml](../.github/workflows/pr.yml) validates conventional pull request titles.

@@ -242,12 +242,21 @@
   media.mdHtml = (text, o) => '<div class="pv"><article class="pv-md">' + media.md(text, o) + '</article></div>';
 
   /* ================================================================ mermaid ============================================================ */
-  const SRC = new Map(), DONE = new Map(), MAX_DONE = 60;   // source of each placeholder key; drawn diagrams by source (most recent last)
-  let frame = null, ready = false, seq = 0; const waiting = new Map(), asked = new Set(), queue = [];   // asked: the sources sent or queued
+  /* a diagram is drawn in the page's colours: DONE and the requests are kept per theme and source, so that a diagram drawn dark is not
+     shown on a light page; a change of theme draws the diagrams on the page again (from DONE when that theme's picture is there) */
+  const SRC = new Map(), DONE = new Map(), MAX_DONE = 60;   // source of each placeholder key; drawn diagrams by theme and source (most recent last)
+  let frame = null, ready = false, seq = 0; const waiting = new Map(), asked = new Set(), queue = [];   // asked: the theme+source pairs sent or queued
   const keyOf = src => { let x = 2166136261; for (let i = 0; i < src.length; i++) x = Math.imul(x ^ src.charCodeAt(i), 16777619); return 'm' + (x >>> 0).toString(36) + src.length.toString(36); };
-  /** The place of a diagram: drawn at once when this source was drawn before, else when the frame answers. */
+  /** light or dark: the theme the person chose, else what the system prefers (dark when it cannot be told). */
+  const themeNow = () => {
+    const t = SL.settings && SL.settings.theme; if (t === 'light' || t === 'dark') return t;
+    try { return typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'; } catch (e) { return 'dark'; }
+  };
+  const dk = (src, theme) => theme + '\n' + src;
+  media.mermaidTheme = themeNow;
+  /** The place of a diagram: drawn at once when this source was drawn before in this theme, else when the frame answers. */
   media.mermaidHtml = function (src) {
-    src = String(src || ''); const k = keyOf(src); SRC.set(k, src); const d = DONE.get(src);
+    src = String(src || ''); const k = keyOf(src); SRC.set(k, src); const d = DONE.get(dk(src, themeNow()));
     return '<div class="pv-mmd' + (d ? ' done' : '') + '" data-mmd="' + k + '">' + (d ? drawn(d) : '<span class="dim">Drawing the diagram…</span>') + '</div>';
   };
   const drawn = d => d.error ? '<div class="pv-merr"><b class="err">The diagram could not be drawn.</b> <span class="dim">' + esc(vis(d.error)) + '</span></div><pre class="pv-code"><code>' + esc(vis(d.src)) + '</code></pre>'
@@ -259,26 +268,32 @@
     frame.src = '/api/preview/mermaid';
     document.body.appendChild(frame);
   }
-  function send(src) { const id = ++seq; waiting.set(id, src); frame.contentWindow.postMessage({ sl: 'mermaid', id, src, theme: 'dark' }, '*'); }
+  function send(it) { const id = ++seq; waiting.set(id, it); frame.contentWindow.postMessage({ sl: 'mermaid', id, src: it.src, theme: it.theme }, '*'); }
   if (typeof addEventListener === 'function') addEventListener('message', ev => {
     const d = ev.data; if (!frame || ev.source !== frame.contentWindow || !d || d.sl !== 'mermaid') return;
     if (d.ready) { ready = true; queue.splice(0).forEach(send); return; }
-    const src = waiting.get(d.id); if (src == null) return; waiting.delete(d.id); asked.delete(src);
-    const r = typeof d.svg === 'string' ? { svg: d.svg, w: +d.w || 600, h: +d.h || 400 } : { error: String(d.error || 'unknown error'), src };
-    DONE.set(src, r); if (DONE.size > MAX_DONE) DONE.delete(DONE.keys().next().value);
+    const it = waiting.get(d.id); if (it == null) return; waiting.delete(d.id); const key = dk(it.src, it.theme); asked.delete(key);
+    const r = typeof d.svg === 'string' ? { svg: d.svg, w: +d.w || 600, h: +d.h || 400 } : { error: String(d.error || 'unknown error'), src: it.src };
+    DONE.set(key, r); if (DONE.size > MAX_DONE) DONE.delete(DONE.keys().next().value);
+    if (it.theme !== themeNow()) return;   // drawn for a theme the page has left: kept for when it comes back
     // only the places of this source: a page of many diagrams is not searched again for each one drawn
-    document.querySelectorAll('.pv-mmd[data-mmd="' + keyOf(src) + '"]:not(.done)').forEach(el => { el.classList.add('done'); el.innerHTML = drawn(r); });
+    document.querySelectorAll('.pv-mmd[data-mmd="' + keyOf(it.src) + '"]:not(.done)').forEach(el => { el.classList.add('done'); el.innerHTML = drawn(r); });
   });
-  /** Draw every diagram place in the page that is not drawn yet. */
+  /** Draw every diagram place in the page that is not drawn yet, in the page's theme. */
   function fill() {
+    const theme = themeNow();
     document.querySelectorAll('.pv-mmd:not(.done)').forEach(el => {
-      const src = SRC.get(el.dataset.mmd); if (src == null) return; const d = DONE.get(src);
+      const src = SRC.get(el.dataset.mmd); if (src == null) return; const key = dk(src, theme), d = DONE.get(key);
       if (d) { el.classList.add('done'); el.innerHTML = drawn(d); return; }
-      if (el._asked) return; el._asked = true;
-      if (asked.has(src)) return;
-      asked.add(src); boot(); if (ready) send(src); else queue.push(src);
+      if (el._asked === theme) return; el._asked = theme;
+      if (asked.has(key)) return;
+      asked.add(key); boot(); if (ready) send({ src, theme }); else queue.push({ src, theme });
     });
   }
+  /** The theme changed: every diagram on the page is drawn again in the new one. */
+  function retheme() { document.querySelectorAll('.pv-mmd.done').forEach(el => { el.classList.remove('done'); el._asked = ''; }); fill(); }
+  media.retheme = retheme;
+  if (SL.bus && typeof document !== 'undefined') SL.bus.on('theme', retheme);
   media.fill = fill;
 
   /* ================================================================ the page ============================================================ */
@@ -290,6 +305,7 @@
     new MutationObserver(() => { if (!pending) pending = requestAnimationFrame(() => { pending = 0; if (document.querySelector('.pv-mmd:not(.done)')) fill(); }); }).observe(document.body, { childList: true, subtree: true });
   };
   if (document.body) watch(); else document.addEventListener('DOMContentLoaded', watch);
+  try { const mq = typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)'); if (mq && mq.addEventListener) mq.addEventListener('change', () => { if (!(SL.settings && (SL.settings.theme === 'light' || SL.settings.theme === 'dark'))) retheme(); }); } catch (e) { /* no media queries here */ }
   // a picture's natural size under it; one that cannot be drawn says so instead of a broken icon
   document.addEventListener('load', e => {
     const t = e.target; if (!isTag(t, 'IMG', 'VIDEO') || !t.classList.contains('pv-m')) return;

@@ -85,6 +85,35 @@ jobs:
       # variable) shows up as the second run failing. -shuffle=on finds the tests that depend on another one's order.
       - run: go test -race -count=3 -shuffle=on -timeout 100m ./...
 
+  # What every push no longer runs: macOS under the race detector (pushes run it without, for speed) and the newest stable
+  # Go (pushes use the one go.mod names).
+  platforms:
+    name: the suite on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: macos under -race, os: macos-latest, go: mod}
+          - {name: the newest stable Go, os: ubuntu-latest, go: stable}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Go from go.mod
+        if: matrix.go == 'mod'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: the newest stable Go
+        if: matrix.go == 'stable'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: stable
+      - run: go test -race -count=1 -timeout 50m ./...
+
   chaos:
     name: the agent against endpoint faults, and through twenty thousand steps
     runs-on: ubuntu-latest

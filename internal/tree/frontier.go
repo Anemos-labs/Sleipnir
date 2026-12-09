@@ -1,10 +1,12 @@
 package tree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -173,6 +175,11 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		t.mu.Unlock()
 		return "", err
 	}
+	if rule.Command == "" {
+		// no agent can start: the question is refused before the person is asked to let it leave the machine
+		t.mu.Unlock()
+		return "", noCommand(rule)
+	}
 	dir, role := "", "" // the main agent has the session's own permissions; a child those of its role as well
 	n := t.nodes[caller]
 	if n != nil {
@@ -194,14 +201,34 @@ func (t *Tree) Ask(ctx context.Context, caller, model, question string) (string,
 		t.mu.Unlock()
 		return "", fmt.Errorf("this session has asked its %d questions; the person allows more in the session's settings. Work it out with the models you have", f.calls())
 	}
+	// The question is reserved now, so concurrent askers cannot pass the limit together, and spent (recorded in the log, where
+	// the session's limit holds across a resume) only once it is sent. A frontier agent that could not start or begin a
+	// conversation never received it: the reservation is given back.
 	t.asked++
 	if t.askedBy == nil {
 		t.askedBy = map[string]int{}
 	}
 	t.askedBy[rule.Ref]++
-	t.emitLocked(EventAsk, caller, map[string]any{"frontier": rule.Ref}) // the session's limit holds across a resume
 	t.mu.Unlock()
-	return t.consult(ctx, rule, question, dir)
+	sent := false
+	answer, err := t.consult(ctx, rule, question, dir, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		sent = true
+		t.emitLocked(EventAsk, caller, map[string]any{"frontier": rule.Ref})
+	})
+	if !sent {
+		t.mu.Lock()
+		t.asked--
+		t.askedBy[rule.Ref]--
+		t.mu.Unlock()
+	}
+	return answer, err
+}
+
+// noCommand is the refusal of a question to a frontier agent the ACP registry could not resolve to a command.
+func noCommand(rule ModelRule) error {
+	return fmt.Errorf("%s has no command: the ACP registry could not resolve it; install it or give its command in agents.frontier", rule.Ref)
 }
 
 // askAllowed puts a question to the session's permissions before the frontier agent starts: network access of tool AskTool, with
@@ -254,10 +281,12 @@ func (t *Tree) frontierLocked(model string) (ModelRule, error) {
 }
 
 // consult starts rule's agent, asks it question and returns its answer. dir is the directory it may read ("": it gets an empty
-// folder of its own, no file access, and every tool request refused).
-func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string) (string, error) {
+// folder of its own, no file access, and every tool request refused). sending is called once, when the frame carrying the question
+// has been written to the agent: an error returned without that call means the question never left this machine (a connection
+// that closed before the prompt was written among them), while an answer that fails after the write keeps the question spent.
+func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string, sending func()) (string, error) {
 	if rule.Command == "" {
-		return "", fmt.Errorf("%s has no command: the ACP registry could not resolve it; install it or give its command in agents.frontier", rule.Ref)
+		return "", noCommand(rule)
 	}
 	read := dir != ""
 	if !read {
@@ -308,7 +337,8 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if read {
 		hooks.FsRoot = dir
 	}
-	c := acp.NewClient(p.Reader(), p.Writer(), hooks)
+	w := &promptWrites{w: p.Writer()}
+	c := acp.NewClient(p.Reader(), w, hooks)
 	go func() { _ = c.Serve(ctx) }()
 	if err := c.Initialize(ctx, acp.Implementation{Name: "sleipnir", Version: "1"}); err != nil {
 		return "", fmt.Errorf("%s did not start a conversation: %w%s", rule.Ref, err, stderrTail(p))
@@ -321,11 +351,47 @@ func (t *Tree) consult(ctx context.Context, rule ModelRule, question, dir string
 	if read {
 		pre = askPreamble + askReadFiles
 	}
+	w.arm(sending)
 	_, perr := c.Prompt(ctx, sid, pre+question)
 	if perr != nil && strings.TrimSpace(got()) == "" {
 		return "", fmt.Errorf("%s gave no answer: %w%s", rule.Ref, perr, stderrTail(p))
 	}
 	return answerText(got(), perr, rule.Ref)
+}
+
+// promptWrites passes a client's frames to the agent and reports the first session/prompt request it wrote whole: the moment a
+// question leaves this machine. A request the connection refused before writing it (closed, or a failed write) is not reported.
+// The ACP connection writes each frame with one Write, and a JSON string escapes its quotes, so the method marker is matched
+// only where it names the request's method.
+type promptWrites struct {
+	w       io.Writer
+	mu      sync.Mutex
+	sending func()
+}
+
+// promptMarker is how the method of a session/prompt request appears in its encoded frame.
+var promptMarker = []byte(`"method":"` + acp.MethodSessionPrompt + `"`)
+
+// arm makes the next whole write of a session/prompt request call sending, once.
+func (p *promptWrites) arm(sending func()) {
+	p.mu.Lock()
+	p.sending = sending
+	p.mu.Unlock()
+}
+
+// Write writes b and, when it was a session/prompt request written in full while armed, calls the armed function.
+func (p *promptWrites) Write(b []byte) (int, error) {
+	n, err := p.w.Write(b)
+	if err == nil && n == len(b) && bytes.Contains(b, promptMarker) {
+		p.mu.Lock()
+		sending := p.sending
+		p.sending = nil
+		p.mu.Unlock()
+		if sending != nil {
+			sending()
+		}
+	}
+	return n, err
 }
 
 // answerText is the answer kept for the asking agent: at most maxAnswer characters, cut between characters, and marked as unfinished
@@ -390,31 +456,35 @@ func (t *Tree) RestoreAsked(frontiers []string) {
 	}
 }
 
-// pathArgs are the input arguments of a tool call that name a file or folder.
-var pathArgs = []string{"path", "paths", "file_path", "filePath", "file", "files", "abs_path", "absolute_path", "directory", "dir", "cwd", "target", "uri"}
-
-// toolPaths are the paths a tool call names: its locations and the path arguments of its input (a string or a list of strings).
+// toolPaths are the paths a tool call may name: its locations and every string of its input, at any depth. A frontier agent's
+// tools name their paths under arguments of their own choosing (path, root, folder, include, a glob pattern), so no list of
+// argument names can be complete: every string is judged as a path, and one that would leave the directory refuses the call. A
+// string that is no path (a search term) resolves inside the directory and costs nothing.
 func toolPaths(tc acp.ToolCallRef) []string {
 	var out []string
 	for _, l := range tc.Locations {
 		out = append(out, l.Path)
 	}
-	var in map[string]any
+	var in any
 	if json.Unmarshal(tc.RawInput, &in) != nil {
 		return out
 	}
-	for _, k := range pathArgs {
-		switch v := in[k].(type) {
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
 		case string:
 			out = append(out, v)
 		case []any:
 			for _, x := range v {
-				if s, ok := x.(string); ok {
-					out = append(out, s)
-				}
+				walk(x)
+			}
+		case map[string]any:
+			for _, x := range v {
+				walk(x)
 			}
 		}
 	}
+	walk(in)
 	return out
 }
 
@@ -431,7 +501,8 @@ func withinDir(dir string, paths []string) bool {
 		}
 		// a path with blanks at its ends, or with a .. in it, is refused rather than interpreted: trimmed or cleaned it could name
 		// another file than the one opened (a sibling "dir ", a link followed by ..)
-		if strings.TrimSpace(p) != p || slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
+		// a path that starts with ~ is the home folder to a tool that expands it, whatever it means as a relative path
+		if strings.HasPrefix(p, "~") || strings.TrimSpace(p) != p || slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == filepath.Separator }), "..") {
 			return false
 		}
 		if !filepath.IsAbs(p) {

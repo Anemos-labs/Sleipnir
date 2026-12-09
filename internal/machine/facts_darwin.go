@@ -23,7 +23,7 @@ func platformFacts() (osName, cpu string, memory int64) {
 }
 
 // platformGPUs names the GPU of Apple silicon, which shares the machine's memory; an Intel Mac's is not looked up.
-func platformGPUs() []string {
+func platformGPUs(bool) []string {
 	if runtime.GOARCH == "arm64" {
 		return []string{"Apple silicon GPU (shares the machine's memory)"}
 	}

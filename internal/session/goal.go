@@ -614,7 +614,15 @@ func (s *Session) SaveGoal(g *goal.State) {
 	if g != nil && g.StartSeq == 0 {
 		g.StartSeq, _ = s.Log.Emit("", "goal.start", map[string]any{"objective": g.Objective})
 	}
-	if _, err := s.Log.Emit("", goalEvent, map[string]any{"goal": g}); err == nil {
+	// The record is taken under mu: goalChanged marks the same goal from the plan tool, on the running turn's goroutine, while a
+	// host may save it (a pause that acts at once, beside the turn).
+	s.mu.Lock()
+	data, err := json.Marshal(map[string]any{"goal": g})
+	s.mu.Unlock()
+	if err != nil {
+		return
+	}
+	if _, err := s.Log.Emit("", goalEvent, json.RawMessage(data)); err == nil {
 		s.noteObjective(g)
 	}
 }
@@ -627,9 +635,11 @@ func (s *Session) goalChanged(agent string, _ []plan.Item) {
 	if a == nil || a.ID() != agent {
 		return // only the main agent's plan is the goal's requirement list
 	}
+	// The mark is set under mu, which SaveGoal holds while it records the goal: the plan tool runs on the turn's goroutine, and a
+	// host may save the goal beside the turn (a pause that acts at once).
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	g := s.goal
-	s.mu.Unlock()
 	if g == nil || g.Done || g.Unjudged || (g.Reason == "" && len(g.Verdicts) == 0) {
 		return // no goal, or its last verdict already says it predates something
 	}

@@ -90,42 +90,84 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # The suite is spread over shards (scripts/test-shard.sh: every package with tests in exactly one shard, the heaviest
+  # cut by test name, balanced by scripts/test-weights.txt, or test-weights-macos.txt for macOS, whose profile differs).
+  # Linux on amd64 runs it under the race detector; arm64 and macOS run it without, which is two to five times faster and
+  # still catches what is platform-specific (nightly.yml runs macOS under -race, and the newest stable Go). Each leg keeps
+  # its own build cache, saved from main and restored by pull requests, so that a shard does not recompile the standard
+  # library and every package each time.
   test:
-    name: test (${{ matrix.os }}, go ${{ matrix.go }})
+    name: test (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-latest, go: mod}
-          - {os: ubuntu-latest, go: stable}
-          - {os: ubuntu-24.04-arm, go: mod}
-          - {os: macos-latest, go: mod}
+          - {name: linux race 1/4, key: linux-race-1, os: ubuntu-latest, race: true, shard: 1, shards: 4}
+          - {name: linux race 2/4, key: linux-race-2, os: ubuntu-latest, race: true, shard: 2, shards: 4}
+          - {name: linux race 3/4, key: linux-race-3, os: ubuntu-latest, race: true, shard: 3, shards: 4}
+          - {name: linux race 4/4, key: linux-race-4, os: ubuntu-latest, race: true, shard: 4, shards: 4}
+          - {name: linux arm64 1/2, key: arm64-1, os: ubuntu-24.04-arm, race: false, shard: 1, shards: 2}
+          - {name: linux arm64 2/2, key: arm64-2, os: ubuntu-24.04-arm, race: false, shard: 2, shards: 2}
+          - {name: macos 1/4, key: macos-1, os: macos-latest, race: false, shard: 1, shards: 4, weights: scripts/test-weights-macos.txt}
+          - {name: macos 2/4, key: macos-2, os: macos-latest, race: false, shard: 2, shards: 4, weights: scripts/test-weights-macos.txt}
+          - {name: macos 3/4, key: macos-3, os: macos-latest, race: false, shard: 3, shards: 4, weights: scripts/test-weights-macos.txt}
+          - {name: macos 4/4, key: macos-4, os: macos-latest, race: false, shard: 4, shards: 4, weights: scripts/test-weights-macos.txt}
+          - {name: allocation gates, key: linux-allocs, os: ubuntu-latest, allocs: true}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Go from go.mod
-        if: matrix.go == 'mod'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: the newest stable Go
-        if: matrix.go == 'stable'
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+          cache: false
+      - name: where Go keeps its caches
+        id: dirs
+        shell: bash
+        run: |
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+      - name: restore the build cache of this leg
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          go-version: stable
-      - run: go version
-      - run: go build ./...
-      - name: test (race)
-        run: go test -race -count=1 -timeout 25m ./...
-      # The allocation gates (allocs_gate_test.go) are built only without the race detector, which changes allocation counts, and
-      # every run above has it on: this step is the only one that runs them. One leg is enough, the one with the Go their limits
-      # were measured with. internal/repocheck fails when a test of that kind is not matched by the pattern.
+          path: |
+            ${{ steps.dirs.outputs.build }}
+            ${{ steps.dirs.outputs.mod }}
+          key: go-test-${{ matrix.key }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-test-${{ matrix.key }}-${{ hashFiles('go.sum') }}-
+            go-test-${{ matrix.key }}-
+      - name: test shard ${{ matrix.shard }} of ${{ matrix.shards }}
+        if: matrix.shards
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ matrix.shards }}
+          RACE: ${{ matrix.race }}
+          TEST_WEIGHTS: ${{ matrix.weights }}
+        # Without -race the allocation gates would run here too, against limits measured on linux/amd64: the leg below runs them.
+        run: |
+          if [ "$RACE" = true ]; then
+            sh scripts/test-shard.sh "$SHARD" "$SHARDS" -race -count=1 -timeout 20m
+          else
+            sh scripts/test-shard.sh "$SHARD" "$SHARDS" -count=1 -timeout 20m -skip Allocations
+          fi
+      # The allocation gates (allocs_gate_test.go) are built only without the race detector, which changes allocation counts:
+      # this step is the only one that runs them, with the Go their limits were measured with. internal/repocheck fails when a
+      # test of that kind is not matched by the pattern.
       - name: tests that are not built under -race
-        if: matrix.os == 'ubuntu-latest' && matrix.go == 'mod'
+        if: matrix.allocs
         run: go test -count=1 -timeout 10m -run 'Allocations' ./...
+      - name: save the build cache of this leg
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.dirs.outputs.build }}
+            ${{ steps.dirs.outputs.mod }}
+          key: go-test-${{ matrix.key }}-${{ hashFiles('go.sum') }}-${{ github.sha }}
 
   # Session ownership, file permissions, and command execution are required on Windows even though the broader suite below
   # still excludes packages with POSIX-only fixtures.
@@ -158,6 +200,8 @@ jobs:
   # that was portable and is not, or a new one that never was; taking a package off that list is how it is ported.
   windows:
     name: windows (informational)
+    # Main only: a pull request would hold a runner for seven minutes for a result that never blocks it.
+    if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 45
     continue-on-error: true
@@ -176,15 +220,16 @@ jobs:
           go test -count=1 -timeout 25m "${pkgs[@]}"
 
   # Every target that .goreleaser.yaml ships (internal/repocheck compares the two lists), built and vetted, tests included,
-  # so that a file for another platform (proc_darwin.go, a _windows_test.go) cannot rot unseen on a Linux-only CI.
+  # so that a file for another platform (proc_darwin.go, a _windows_test.go) cannot rot unseen. Three runners, each one
+  # family of targets, which share a standard library build.
   cross:
-    name: cross (${{ matrix.target }})
+    name: cross (${{ matrix.targets }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        target: [linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64]
+        targets: [linux/amd64 linux/arm64, darwin/amd64 darwin/arm64, windows/amd64]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -192,17 +237,15 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - name: build the binary, as the release does
+      - name: build the binary as the release does, and build and vet every package and test, for each target
         env:
-          TARGET: ${{ matrix.target }}
-        run: GOOS=${TARGET%/*} GOARCH=${TARGET#*/} CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/sleipnir
-      - name: build and vet every package and test for the target
-        env:
-          TARGET: ${{ matrix.target }}
+          TARGETS: ${{ matrix.targets }}
         run: |
-          export GOOS=${TARGET%/*} GOARCH=${TARGET#*/} CGO_ENABLED=0
-          go build ./...
-          go vet ./...
+          for t in $TARGETS; do
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go build -trimpath -o /dev/null ./cmd/sleipnir
+            GOOS=${t%/*} GOARCH=${t#*/} CGO_ENABLED=0 go vet ./...
+            echo "ok $t"
+          done
 
   sim:
     name: cache-policy guards

@@ -7,6 +7,22 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- A read-only turn (the assessment of an outside review when auto-fix is off) reaches no network: its posture drops web_fetch
+  and web_search and refuses every network request, so text another person wrote cannot have it send out what it read.
+  Reviewer roles keep the web. No prompt bytes change.
+- A resumed session reloads the tool groups its agents loaded before the restart, before any agent is built, so the tools layer
+  is byte-identical to the one the earlier run sent and no cached prefix is lost undeclared. A group that `tools.groups.off` now
+  holds back is not restored: the session says so in a notice, and its tools layer then differs from the earlier run's, so the
+  cached prefix from that layer on is written again. Each load is recorded as a session-level `layer.commit` (scope `tools-group`); older logs are read
+  from their `tools-sync` records. New sessions' prompt bytes do not change.
+- A message sent while a GitHub delivery objective is paused and unfinished runs without delivery and says how to resume, as long
+  as the delivery state is the one that stood at the pause; the saved objective is never replaced by that standing state. A state
+  chosen after the pause (`/delivery fix`, a switch turned on or off) starts a fresh objective in its place. `/delivery off` drops
+  a paused objective once any merge request is revoked.
+- A frontier agent's question is counted only when it is sent: one that never left (no command, a failed start) does not use up
+  the session's limit. Read access checks every string of a frontier tool's input as a path.
+- `/rename [NAME]` names the session from the terminal and from the page's composer, with the rule the page's rename applies;
+  the terminal's `/resume` picker shows session names. No prompt bytes change.
 - The image-retention knobs (`cache.attached_images`, `cache.describe_images`) are settable from the page: Settings › Models ›
   Images chooses how many of the newest images stay as pictures and whether a retired image is described or replaced by a
   placeholder, saved in the user's configuration for the sessions started after it (`POST /api/sessions/{id}/image-settings`; a

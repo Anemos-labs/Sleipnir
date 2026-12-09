@@ -364,6 +364,9 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 			t.flushPendOf(uiID(hid), ts)
 		}
 		if !nonAgent(hid) {
+			if !t.d.history {
+				t.applyQueued() // the reasoning and text the run sent before it ended, still queued, first: they end with it
+			}
 			t.endThink(uiID(hid), ts) // a run that ended or was cancelled mid-reasoning: its reasoning ends with it
 		}
 	case events.TypeAgentState:
@@ -376,15 +379,24 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 				t.flushPendOf(uiID(p.ID), ts)
 			}
 		}
-		t.feedRows(e, ts, at)
 		var st struct {
 			ID    string `json:"id"`
 			State string `json:"state"`
 		}
-		if json.Unmarshal(e.Data, &st) == nil && st.ID != "" && !nonAgent(st.ID) && st.State != "" && st.State != "queued" && st.State != "running" {
-			if !t.d.history {
-				t.applyQueued() // the reasoning the child sent before its turn ended, still queued, first: it ends with the turn too
+		ended := json.Unmarshal(e.Data, &st) == nil && st.ID != "" && !nonAgent(st.ID) && st.State != "" && st.State != "queued" && st.State != "running"
+		if ended && !t.d.history {
+			// what the child sent before its turn ended, still queued, first: its reasoning and text precede the rows that end
+			// the turn, and its reasoning ends with the turn too
+			t.applyQueued()
+		}
+		if ended {
+			// its prose still waiting for a word's end ("Done", with nothing after it) is sent now: the turn has no more words
+			if m := t.d.msgs[uiID(st.ID)]; m != nil {
+				t.flushMsg(m, ts, true)
 			}
+		}
+		t.feedRows(e, ts, at)
+		if ended {
 			t.endThink(uiID(st.ID), ts) // a child's turn ended (done, failed, cancelled, closed): its reasoning ends with it
 		}
 		var c struct {

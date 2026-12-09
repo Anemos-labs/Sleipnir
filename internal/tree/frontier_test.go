@@ -1,10 +1,12 @@
 package tree
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -395,5 +397,104 @@ func TestReadAccessRefusesPaddedPaths(t *testing.T) {
 	in, _ := json.Marshal(map[string]string{"path": filepath.Join(dir, "a.go")})
 	if got := askPermission(acp.RequestPermissionRequest{ToolCall: acp.ToolCallRef{Kind: "read", RawInput: in}, Options: opts}, true, dir); got != "yes" {
 		t.Errorf("the plain path: %q", got)
+	}
+}
+
+// A question is spent only once it is sent. A frontier agent the registry could not resolve to a command is refused before the
+// permissions are asked, and one whose command fails to start gives its question back: neither counts against the session's limit
+// nor is recorded, so the next question can still be asked.
+func TestAQuestionThatNeverLeftIsNotSpent(t *testing.T) {
+	refuse := &refuseAll{}
+	unresolved := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Frontier, d.Perm = Frontier{Agents: []ModelRule{{Ref: "acp:fake"}}, MaxCalls: 1}, refuse
+	})
+	if _, err := unresolved.tree.Ask(context.Background(), "main", "", "why?"); err == nil || !strings.Contains(err.Error(), "has no command") {
+		t.Fatalf("a question to an unresolved agent: %v", err)
+	}
+	if len(refuse.asked) != 0 {
+		t.Errorf("the permissions were asked about an agent that cannot start: %+v", refuse.asked)
+	}
+
+	r := newRig(t, Policy{}, 0, func(d *Deps) {
+		d.Frontier = Frontier{Agents: []ModelRule{{Ref: "acp:fake", Command: "/nonexistent/frontier"}}, MaxCalls: 1}
+		d.Perm = perm.AllowAll{}
+	})
+	for i := 0; i < 2; i++ {
+		_, err := r.tree.Ask(context.Background(), "main", "", "why?")
+		if err == nil || strings.Contains(err.Error(), "asked its") {
+			t.Fatalf("question %d: %v, want the start failure", i+1, err)
+		}
+	}
+	if r.tree.asked != 0 || r.tree.askedBy["acp:fake"] != 0 || len(r.log.OfType(EventAsk)) != 0 {
+		t.Errorf("questions that never left were spent: asked=%d by=%v recorded=%d", r.tree.asked, r.tree.askedBy, len(r.log.OfType(EventAsk)))
+	}
+}
+
+// A read or search names its path under an argument of the tool's own choosing: whatever the argument is called, and however deep
+// in the input it sits, a path outside the directory refuses the call, while a search term and a path inside it do not.
+func TestReadAccessJudgesEveryArgumentAsAPath(t *testing.T) {
+	dir := t.TempDir()
+	outside := t.TempDir()
+	opts := []acp.PermissionOption{{OptionID: "yes", Kind: acp.AllowOnce}, {OptionID: "no", Kind: acp.RejectOnce}}
+	ask := func(input string) string {
+		return askPermission(acp.RequestPermissionRequest{ToolCall: acp.ToolCallRef{Kind: "search", RawInput: json.RawMessage(input)}, Options: opts}, true, dir)
+	}
+	quote := func(s string) string { b, _ := json.Marshal(s); return string(b) }
+	for _, in := range []string{
+		`{"root":` + quote(outside) + `}`,
+		`{"pattern":` + quote(filepath.Join(outside, "*")) + `}`,
+		`{"query":"TODO","options":{"search_path":` + quote(outside) + `}}`,
+		`{"include":["src",` + quote(outside) + `]}`,
+		`{"folder":"~/.ssh"}`,
+	} {
+		if got := ask(in); got != "no" {
+			t.Errorf("%s: %q, want no", in, got)
+		}
+	}
+	for _, in := range []string{`{"query":"func main","root":` + quote(dir) + `}`, `{"pattern":"**/*.go","options":{"case":"smart"}}`} {
+		if got := ask(in); got != "yes" {
+			t.Errorf("%s: %q, want yes", in, got)
+		}
+	}
+}
+
+// failWriter refuses every write, as a pipe to an agent that has exited does.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
+// A question counts as sent when the frame carrying it is written, not when the prompt call starts: a connection that closed
+// before the write (the call never reaches the writer) or a write that fails spends nothing, other frames do not count, and a
+// written prompt is reported once.
+func TestAQuestionIsSentWhenItsFrameIsWritten(t *testing.T) {
+	prompt := []byte(`{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"type":"text","text":"say \"method\":\"session/prompt\""}]}}` + "\n")
+	other := []byte(`{"jsonrpc":"2.0","id":2,"result":{"text":"\"method\":\"session/prompt\""}}` + "\n")
+	sent := 0
+	armed := &promptWrites{w: io.Discard}
+	armed.arm(func() { sent++ })
+	if sent != 0 {
+		t.Fatal("arming the writer counted the question before anything was written")
+	}
+	failed := &promptWrites{w: failWriter{}}
+	failed.arm(func() { sent++ })
+	if _, err := failed.Write(prompt); err == nil || sent != 0 {
+		t.Fatalf("a prompt whose write failed was counted: %v sent=%d", err, sent)
+	}
+	var buf bytes.Buffer
+	w := &promptWrites{w: &buf}
+	if _, err := w.Write(prompt); err != nil || sent != 0 {
+		t.Fatalf("a prompt written before arming was counted: %v sent=%d", err, sent)
+	}
+	w.arm(func() { sent++ })
+	if _, err := w.Write(other); err != nil || sent != 0 {
+		t.Fatalf("a frame that is not a prompt request was counted: %v sent=%d", err, sent)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := w.Write(prompt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sent != 1 {
+		t.Fatalf("a written prompt was counted %d times, want once", sent)
 	}
 }

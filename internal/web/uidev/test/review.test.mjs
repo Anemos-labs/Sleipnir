@@ -156,7 +156,7 @@ test('meta and roster frames carry a version: a snapshot older than a frame alre
   assert.deepEqual(plain(SL.sessions.get('b').roster.map(r => r.id)), ['main', 'be-1', 'fe-1'], 'the frame (v2) is newer than the snapshot (rosterV 1)');
   const A = SL.sessions.get('a'); assert.equal(A.meta.mode, 'default');
   SL.live.loadTab('a'); await until(() => gates.length === 1);              /* a's refetch in flight */
-  es().emit('meta', { tab: 'a', patch: { mode: 'yolo' }, v: 5 }, 10); assert.equal(A.meta.mode, 'yolo');
+  es().emit('meta', { tab: 'a', patch: { mode: 'yolo' }, v: 5 }, 10); assert.equal(A.meta.mode, 'default', 'the frame waits for the snapshot in flight');
   gates.shift()(); await until(() => !SL.live.pending.a);                   /* it lands with metaV 4 and the old mode */
   assert.equal(SL.sessions.get('a').meta.mode, 'yolo', 'a snapshot older than the frame does not take the frame back');
   es().emit('meta', { tab: 'a', patch: { mode: 'plan' }, v: 3 }, 11); assert.equal(A.meta.mode, 'yolo', 'an older frame is dropped');

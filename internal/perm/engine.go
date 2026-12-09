@@ -726,7 +726,8 @@ func withTests(allow, tests []*crule) []*crule {
 // readOnlyKey marks a context made by ReadOnly.
 type readOnlyKey struct{}
 
-// ReadOnly is a context under which Engine.Check allows a request only when plan mode with nothing but ReadOnlyAllow allows it too
+// ReadOnly is a context under which Engine.Check allows a request only when plan mode with nothing but ReadOnlyAllow, less the web
+// (readOnlyTurnAllow), allows it too
 // (PlanOnly): whatever the session's mode and the rules the person added (Edit(src/**), Bash(make:*)), what may change the workspace
 // is refused, and the session's own judgment still applies on top. It holds one turn to reading, such as the assessment of an
 // outside review when auto-fix is off, without touching the session's mode, which the person may change while the turn runs.
@@ -748,12 +749,24 @@ func (e *Engine) refusedReadOnly(ctx context.Context, r Request) (string, bool) 
 	if on, _ := ctx.Value(readOnlyKey{}).(bool); !on && e.readOnlyHolds.Load() == 0 {
 		return "", false
 	}
-	e.readOnlyOnce.Do(func() { e.readOnly = e.PlanOnly(ReadOnlyAllow...) })
+	e.readOnlyOnce.Do(func() { e.readOnly = e.PlanOnly(readOnlyTurnAllow()...) })
 	if e.readOnly == nil {
 		return "the permission rules could not be built again", true
 	}
 	d := e.readOnly.Check(context.WithValue(ctx, readOnlyKey{}, false), r)
 	return d.Reason, !d.Allow
+}
+
+// readOnlyTurnAllow is ReadOnlyAllow without the web: a read-only turn is steered by text someone else wrote (an outside
+// review), and a fetch or a search would be a way out for what it read. A reviewer role keeps the web; this turn does not.
+func readOnlyTurnAllow() []string {
+	out := make([]string, 0, len(ReadOnlyAllow))
+	for _, r := range ReadOnlyAllow {
+		if r != "WebFetch" && r != "WebSearch" {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // refusalsOnlyKey marks a context made by RefusalsOnly.

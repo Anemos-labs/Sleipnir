@@ -240,6 +240,8 @@
      *  that takes images; every other role a chat model of the catalogue. null is the catalogue's chat models. */
     const ROLE_KIND = { embedder: ['embedders', 'no embedding model: no provider with a key offers one'], reranker: ['rerankers', 'no reranking model: no provider with a key offers one'], vision: ['vision', 'no model that takes images: no provider with a key offers one'] };
     const roleRefs = r => ROLE_KIND[r] ? (D[ROLE_KIND[r][0]] || []) : null;
+    /** whether a model may run a role: an embedder, reranker or vision role takes only a model of its kind (a toast says why not) */
+    const kindFits = (r, ref) => { const refs = roleRefs(r); if (!refs || refs.includes(ref)) return true; ui.toast(ref + ' is not ' + (r === 'embedder' ? 'an embedding model' : r === 'reranker' ? 'a reranking model' : 'a model that takes images') + ': ' + roleName(r) + ' runs only on one', 'warm'); return false; };
     /** what a service role does with no model of its own: the first option of its list */
     const ROLE_UNSET = { compactor: 'each agent’s own model', judge: 'the session’s model', fallback: 'none', embedder: 'none: search by keyword', reranker: 'none', vision: 'none: each agent’s own model' };
     /** a role's first choice: what it does with no model of its own; the memory roles' depends on memory.semantic (provider: the
@@ -250,7 +252,9 @@
       if (r === 'reranker' && sem === 'provider') return 'the provider’s reranking model, if it lists one; else none';
       return ROLE_UNSET[r] || 'the session’s model'; };
     B.models = (S, ST) => {
-      const st = ST.models, favs = G.favs || new Set(), all = st.view ? st.view.models : D.models, tgs = targetsOf(); if (!tgs.some(t => t[0] === st.role)) st.role = 'default';
+      const st = ST.models, favs = G.favs || new Set(), tgs = targetsOf(); if (!tgs.some(t => t[0] === st.role)) st.role = 'default';
+      /* an embedder, reranker or vision role lists the models of its kind, not the chat models */
+      const kind = roleRefs(st.role), chat = st.view ? st.view.models : D.models, all = kind ? kind.map(ref => arr(chat).find(mm => mm.ref === ref) || D.model(ref) || { ref, ctx: 0, in: null, out: null }) : chat;
       const tm = targetModel(S, st.role), cur = tm.cur, shown = tm.shown, rows = modelRows(all, st, favs), tgName = roleName(st.role);
       /* who runs on a model now: the session (the main agent and the children the policy leaves on it) and each service role */
       const users = ref => ALL_ROLES().filter(r => refOf(curModel(S, r), all) === ref).map(roleName);
@@ -262,7 +266,7 @@
         '<div class="setfilter">' + sel('mxp', 'maxp', 'Max input $/M', [['', 'any'], ['0.5', '0.5'], ['1', '1'], ['3', '3'], ['5', '5']]) + sel('mxo', 'maxo', 'Max output $/M', [['', 'any'], ['2', '2'], ['5', '5'], ['10', '10'], ['25', '25']], '--max-price: the price of the output') + sel('mnc', 'minc', 'Min context', [['', 'any'], ['64000', '64k'], ['128000', '128k'], ['400000', '400k']]) +
         '<label class="setsel" for="mrl"><span>Choose for</span><select id="mrl" data-sel="role">' + tgs.map(t => '<option value="' + esc(t[0]) + '"' + (st.role === t[0] ? ' selected' : '') + '>' + esc(t[1]) + '</option>').join('') + '</select></label></div>' +
         savedLine(st.role, tgName) + (D.modelsNote ? '<p class="stubnote warm">' + esc(D.modelsNote) + '</p>' : '') + (errs.length ? '<p class="stubnote warm">' + errs.length + ' source' + (errs.length === 1 ? '' : 's') + ' of the catalogue could not be read: ' + esc(errs.join(' · ')) + '</p>' : '') +
-        '<div class="settable"><table class="tbl modtbl"><thead><tr><th></th><th>model</th><th class="r">context</th><th class="r">in $/M</th><th class="r">out $/M</th><th>tags</th><th>runs</th><th></th></tr></thead><tbody>' + rows.map(mm => '<tr class="' + (mm.ref === shown ? 'sel' : '') + (mm.ref === shown && shown !== cur ? ' pend' : '') + '"><td><button type="button" class="star' + (favs.has(mm.ref) ? ' on' : '') + '" data-fav="' + esc(mm.ref) + '" aria-pressed="' + favs.has(mm.ref) + '" aria-label="' + (favs.has(mm.ref) ? 'unstar ' : 'star ') + esc(mm.ref) + '">' + (favs.has(mm.ref) ? '★' : '☆') + '</button></td><td class="bright">' + esc(mm.ref) + '</td><td class="r"><span class="mlab">context </span>' + fmtK(mm.ctx) + '</td><td class="r">' + (mm.in == null ? '<span class="dim">price unknown</span>' : '<span class="mlab">in $/M </span>' + mm.in.toFixed(2)) + '</td><td class="r">' + (mm.out == null ? '' : '<span class="mlab">out $/M </span>' + mm.out.toFixed(2)) + '</td><td>' + (mm.plan ? tag('plan', 'ok', 'a ChatGPT plan covers its use: the prices are the API list prices of the same model, which the plan does not bill') : '') + (mm.tools ? tag('tools') : '') + (mm.reasoning ? tag('reasoning') : '') + '</td><td>' + users(mm.ref).map(r => '<span class="rrc">' + esc(r) + '</span>').join(' ') + '</td><td class="r nowrap"><button type="button" class="btn sm' + (mm.ref === shown ? '' : ' pri') + '" data-use="' + esc(mm.ref) + '"' + (mm.ref === shown ? ' disabled' : '') + '>' + (mm.ref === shown ? (shown === cur ? 'current' : 'chosen') : (mm.ref === cur ? 'Keep for ' : 'Use for ') + esc(tgName)) + '</button>' + (savedFor(st.role).s.ref === mm.ref ? ' <button type="button" class="btn sm" disabled title="every start runs ' + esc(tgName) + ' on it">default ✓</button>' : ' <button type="button" class="btn sm" data-def="' + esc(mm.ref) + '" title="keep it as the default of ' + esc(tgName) + ' in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ': every start reads it">Default</button>') + '</td></tr>').join('') + (rows.length ? '' : '<tr><td colspan="8" class="dim">' + (arr(all).length ? 'No model matches these filters: clear the filter words or a chip.' : 'The catalogue is empty: the models of every provider you are signed in to appear here. Refresh the catalogue asks them again.') + '</td></tr>') + '</tbody></table></div>' +
+        '<div class="settable"><table class="tbl modtbl"><thead><tr><th></th><th>model</th><th class="r">context</th><th class="r">in $/M</th><th class="r">out $/M</th><th>tags</th><th>runs</th><th></th></tr></thead><tbody>' + rows.map(mm => '<tr class="' + (mm.ref === shown ? 'sel' : '') + (mm.ref === shown && shown !== cur ? ' pend' : '') + '"><td><button type="button" class="star' + (favs.has(mm.ref) ? ' on' : '') + '" data-fav="' + esc(mm.ref) + '" aria-pressed="' + favs.has(mm.ref) + '" aria-label="' + (favs.has(mm.ref) ? 'unstar ' : 'star ') + esc(mm.ref) + '">' + (favs.has(mm.ref) ? '★' : '☆') + '</button></td><td class="bright">' + esc(mm.ref) + '</td><td class="r"><span class="mlab">context </span>' + fmtK(mm.ctx) + '</td><td class="r">' + (mm.in == null ? '<span class="dim">price unknown</span>' : '<span class="mlab">in $/M </span>' + mm.in.toFixed(2)) + '</td><td class="r">' + (mm.out == null ? '' : '<span class="mlab">out $/M </span>' + mm.out.toFixed(2)) + '</td><td>' + (mm.plan ? tag('plan', 'ok', 'a ChatGPT plan covers its use: the prices are the API list prices of the same model, which the plan does not bill') : '') + (mm.tools ? tag('tools') : '') + (mm.reasoning ? tag('reasoning') : '') + '</td><td>' + users(mm.ref).map(r => '<span class="rrc">' + esc(r) + '</span>').join(' ') + '</td><td class="r nowrap"><button type="button" class="btn sm' + (mm.ref === shown ? '' : ' pri') + '" data-use="' + esc(mm.ref) + '"' + (mm.ref === shown ? ' disabled' : '') + '>' + (mm.ref === shown ? (shown === cur ? 'current' : 'chosen') : (mm.ref === cur ? 'Keep for ' : 'Use for ') + esc(tgName)) + '</button>' + (savedFor(st.role).s.ref === mm.ref ? ' <button type="button" class="btn sm" disabled title="every start runs ' + esc(tgName) + ' on it">default ✓</button>' : ' <button type="button" class="btn sm" data-def="' + esc(mm.ref) + '" title="keep it as the default of ' + esc(tgName) + ' in ' + esc(D.saveFile || '~/.sleipnir/config.json') + ': every start reads it">Default</button>') + '</td></tr>').join('') + (rows.length ? '' : '<tr><td colspan="8" class="dim">' + (arr(all).length ? 'No model matches these filters: clear the filter words or a chip.' : kind ? esc(ROLE_KIND[st.role][1]) + '.' : 'The catalogue is empty: the models of every provider you are signed in to appear here. Refresh the catalogue asks them again.') + '</td></tr>') + '</tbody></table></div>' +
         '<p class="stubnote">' + rows.length + ' of ' + arr(all).length + ' models, prices in dollars per million tokens. A model you choose waits with the other changes until you apply them; the session then starts again once and keeps its conversation. The models child agents run on are the Agents page’s. <b>plan</b>: covered by your ChatGPT plan, shown at the API list price. ' + cli('models', cl.label, ' data-cli-models') + '</p>');
     };
     B.roles = (S, ST) => {
@@ -559,19 +563,19 @@
         if (k === 'mcmem' || k === 'mcprio') { saveMachine(k === 'mcmem' ? { memoryLimit: v } : { priority: v }); return; }
         if (k === 'fraccess') { saveFrontier({ access: v }); return; }
         if (k === 'rvlevel') { saveReview({ level: v }); return; }
-        if (k === 'defmode') { net.post('/api/permissions/mode', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('the default mode was not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.modeSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().mode = d.saved || v; toast(d.over ? String(d.over) : 'new sessions start in ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
-        if (k === 'gitmode') { net.post('/api/permissions/git', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('GitHub access not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.gitSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().git = d.saved || v;
+        if (k === 'defmode') { net.post('/api/permissions/mode', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('the default mode was not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.modeSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().mode = d.saved || v; toast(d.over ? String(d.over) : 'new sessions start in ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
+        if (k === 'gitmode') { net.post('/api/permissions/git', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('GitHub access not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; if (X.permissions) X.permissions.gitSaved = d.saved || v; if (SL.live && SL.live.defaults && SL.live.defaults()) SL.live.defaults().git = d.saved || v;
             toast(d.over ? String(d.over) : 'new sessions take GitHub access ' + gitDefs().gitName(v) + ', saved in ' + (d.file || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true); }); return; }
         if (k === 'sessgit') { acted(A.setGit(v), () => { toast(S.name + (v === S.meta.git ? ' keeps' : ' takes') + ' GitHub access ' + gitDefs().gitName(v) + ' when it starts again', 'ok'); paint(true); }); return; }
-        if (k === 'semmem') { net.post('/api/memory/semantic', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { toast('memory search not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; D.memorySemantic = d.saved || v;
+        if (k === 'semmem') { net.post('/api/memory/semantic', { mode: v }).then(res => { if (!sc.alive) return; if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('memory search not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); return; } const d = res.data || {}; D.memorySemantic = d.saved || v;
             toast(d.over ? String(d.over) : 'memory search: ' + v + ', saved in ' + (d.file || '~/.sleipnir/config.json') + '; sessions started from now on take it', d.over ? 'warm' : 'ok'); paint(true); }); return; }
         if (k === 'agreview') { ST.ag.msg = ''; ST.ag.form.review = v; paint(true); return; }
         if (k === 'effort') { acted(A.setEffort(v), d => { ST.eff[S.id] = d || {}; toast('effort: ' + v + (d && d.applied && d.applied !== v ? ' (this model: ' + d.applied + ')' : ''), 'ok'); paint(true); }); }
         else if (k === 'motion') { A.setMotion(v); ui.applyMotion(); } else if (k === 'density') A.setDensity(v); else if (k === 'cache') A.setCache(v); else if (k === 'title') A.setTitleBadge(v); else if (k === 'notify') { ui.approvals.setNotify(v === 'on').then(() => paint(true)); } paint(true); return; }
       const fl = t.closest('[data-flt]'); if (fl) { const k = fl.dataset.flt; ST.models[k] = !ST.models[k]; if (k === 'all') loadModels({ all: ST.models.all, refresh: false }); paint(true); return; }
       const fv = t.closest('[data-fav]'); if (fv) { acted(A.favModel(fv.dataset.fav), d => { if (d && d.note) toast(String(d.note), 'warm'); }); paint(true); return; }
-      const df = t.closest('[data-def]'); if (df) { const { role } = savedFor(ST.models.role); acted(A.saveDefaultModel(df.dataset.def, role), d => { toast(d && d.over ? String(d.over) : df.dataset.def + ' is the default of ' + roleName(role) + ', saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); if (d && d.note) toast(String(d.note), 'warm'); paint(true); }); return; }
-      const us = t.closest('[data-use]'); if (us) { stageTarget(S, ST.models.role, us.dataset.use); paint(true); return; }
+      const df = t.closest('[data-def]'); if (df) { if (!kindFits(ST.models.role, df.dataset.def)) return; const { role } = savedFor(ST.models.role); acted(A.saveDefaultModel(df.dataset.def, role), d => { toast(d && d.over ? String(d.over) : df.dataset.def + ' is the default of ' + roleName(role) + ', saved in ' + ((d && d.file) || D.saveFile || '~/.sleipnir/config.json'), d && d.over ? 'warm' : 'ok'); if (d && d.note) toast(String(d.note), 'warm'); paint(true); }); return; }
+      const us = t.closest('[data-use]'); if (us) { if (!kindFits(ST.models.role, us.dataset.use)) return; stageTarget(S, ST.models.role, us.dataset.use); paint(true); return; }
       const md = t.closest('[data-mode]'); if (md) { acted(A.setMode(md.dataset.mode), () => toast('mode: ' + md.dataset.mode)); return; }
       const dg = t.closest('[data-danger]'); if (dg) { ST.perm.danger = dg.dataset.danger; paint(true); const i = $('#cfIn', page); if (i) i.focus(); return; }
       const rm = t.closest('[data-rm]'); if (rm) { acted(A.removeRule(rm.dataset.rm), () => toast('rule removed: ' + rm.dataset.rm)); return; }
@@ -588,7 +592,7 @@
     function saveMachine(body) {
       net.post('/api/machine', body).then(res => {
         if (!sc.alive) return;
-        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); paint(true); return; }
+        if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); paint(true); return; }
         const d = res.data || {}; if (d.view && SL.data) { SL.data.map.machine(d.view); }
         toast(d.over ? String(d.over) : 'saved for new sessions in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), d.over ? 'warm' : 'ok'); paint(true);
       });
@@ -612,7 +616,7 @@
       const R = D.review; if (!R) return null;
       const body = Object.assign({}, R.saved || {}, change);
       return net.post('/api/review', body).then(res => {
-        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
+        if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
         const d = res.data || {}; if (d.view && SL.data) SL.data.map.review(d.view);
         toast('command review ' + ((d.view && d.view.saved.level) || body.level) + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
       });
@@ -623,7 +627,7 @@
       const F = D.frontier; if (!F) return null;
       const body = Object.assign({}, F.saved || {}, change);
       return net.post('/api/frontier', body).then(res => {
-        if (!res || !res.ok) { toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
+        if (!res || !res.ok) { if (res && res.declined) { if (sc.alive) paint(true); return; } toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err'); if (sc.alive) paint(true); return; }
         const d = res.data || {}; if (d.view && SL.data) SL.data.map.frontier(d.view);
         toast((body.enabled ? 'frontier help on' : 'frontier help off') + ' for new sessions, saved in ' + ((d.view && d.view.file) || '~/.sleipnir/config.json'), 'ok'); if (sc.alive) paint(true);
       });
@@ -635,8 +639,8 @@
       return net.post('/api/sessions/' + encodeURIComponent(sid) + '/image-settings', change).then(res => {
         if (!res || !res.ok) {
           /* the refusal is reported wherever the person is now: the edit did not happen, and silence would hide it. The controls
-             of the other session are not touched. */
-          toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err');
+             of the other session are not touched. A confirmation the person declined is no refusal: nothing is said. */
+          if (!res || !res.declined) toast('not saved: ' + ((res && res.message) || 'the server refused it'), 'err');
           const cur = SL.sessions && SL.sessions.active;
           if (cur && cur.id === sid) {
             /* the refused edit is not the stored one: put the controls back to what is stored, or a cleared switch stays cleared
@@ -668,7 +672,8 @@
       if (e.target.id === 'rvReason') { saveReview({ reasoning: !!e.target.checked }); return; }
       if (e.target.id === 'rvThr') { saveReview({ threshold: Math.round(Number(e.target.value) * 100) / 100 }); return; }
       if (e.target.id === 'frCalls') { const n = Math.floor(Number(e.target.value || 0)); if (!isFinite(n) || n < 0) { toast('a whole number, or empty for 5', 'warm'); return; } saveFrontier({ maxCalls: n }); return; }
-      if (e.target.id === 'frPreset') { if (e.target.value) saveFrontier({ guidance: e.target.value }); return; }
+      /* "my own words": the words in the box become the guidance (no longer a preset's id), so the choice holds when the card is drawn again */
+      if (e.target.id === 'frPreset') { if (e.target.value) saveFrontier({ guidance: e.target.value }); else { const ta = $('#frGuidance', page), w = ta ? ta.value.trim() : ''; if (w) saveFrontier({ guidance: w }); if (ta) ta.focus(); } return; }
       if (e.target.id === 'frGuidance') { const t = e.target.value.trim(), p = (D.frontier.presets || []).find(x => x.text === t); saveFrontier({ guidance: p ? p.id : t }); return; }
       if (e.target.dataset && e.target.dataset.fragent) { const ids = $$('[data-fragent]', page).filter(x => x.checked).map(x => x.dataset.fragent); saveFrontier({ agents: ids }); return; }
       const mc = { mcCpus: 'cpus', mcSlots: 'heavySlots', mcReserve: 'memoryReserveMB' }[e.target.id];

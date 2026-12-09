@@ -74,7 +74,9 @@
       if (ev.k === 'final') SL.bus.emit('session-done', this);
       if (ev.k === 'goal' && ev.s === 'met') SL.bus.emit('goal-met', this);
     }
-    advanceWorld(dt) { this.wt += dt; this.stepWorld(this.wt); }
+    /** Wall time passes for the world. A finished recording (recorded, not followed) has no world past its last event: its clock
+     *  stays at the end, so that a replay reaches the end and stops. */
+    advanceWorld(dt) { if (!(this.recorded && !this.follow)) this.wt += dt; this.stepWorld(this.wt); }
     /** The server's clock: the world clock never runs behind an event or a ping. */
     catchUp(t) { if (t > this.wt) this.wt = t; }
 

@@ -309,3 +309,59 @@ func TestSteerTellsTheRunningAgentWithoutStoppingIt(t *testing.T) {
 	close(release)
 	<-done
 }
+
+// /rename checks a name as the web interface's rename does, keeps it in the session's sidecar, and says it back; alone, it says the
+// name. The /resume menu of a later session of the project shows it beside what was asked first.
+func TestRenameNamesTheSessionAndResumeShowsIt(t *testing.T) {
+	repo, home := t.TempDir(), t.TempDir()
+	t.Setenv("SLEIPNIR_HOME", filepath.Join(home, ".sleipnir"))
+	at := func(id string) func(*session.Options) {
+		return func(o *session.Options) {
+			o.Cwd, o.Root, o.Home, o.Dir = repo, repo, home, filepath.Join(home, ".sleipnir", "sessions", id)
+		}
+	}
+	first := chatSessionWith(t, false, nil, at("20260101-000000-aaaaaa"), nil)
+	if _, err := first.Run(context.Background(), "refactor the auth package"); err != nil {
+		t.Fatal(err)
+	}
+	slash := func(s *session.Session, line string) string {
+		var out strings.Builder
+		slashTo(context.Background(), s, line, &out, &out)
+		return out.String()
+	}
+	if got := slash(first, "/rename"); !strings.Contains(got, "no name") {
+		t.Errorf("/rename alone on a session without a name: %q", got)
+	}
+	for _, bad := range []string{"/rename " + strings.Repeat("x", 61), "/rename a\x1bb"} {
+		if got := slash(first, bad); !strings.Contains(got, "1 to 60 characters") {
+			t.Errorf("%q: %q", bad, got)
+		}
+	}
+	if m, _ := session.LoadMeta(first.Dir); m.Name != "" {
+		t.Fatalf("a refused name was kept: %q", m.Name)
+	}
+	if got := slash(first, "/rename   auth refactor  "); got != "name: auth refactor\n" {
+		t.Errorf("/rename NAME said %q", got)
+	}
+	if m, err := session.LoadMeta(first.Dir); err != nil || m.Name != "auth refactor" {
+		t.Fatalf("the sidecar holds %q (%v)", m.Name, err)
+	}
+	if got := slash(first, "/rename"); got != "name: auth refactor\n" {
+		t.Errorf("/rename alone said %q", got)
+	}
+	first.Close()
+
+	second := chatSessionWith(t, false, nil, at("20260102-000000-bbbbbb"), nil)
+	choices := resumeChoices(second)()
+	if len(choices) != 1 || choices[0].Text != "20260101-000000-aaaaaa" || !strings.Contains(choices[0].Detail, "auth refactor · refactor the auth package") {
+		t.Errorf("the /resume menu offers %+v", choices)
+	}
+}
+
+func TestSessionNameProblem(t *testing.T) {
+	for name, ok := range map[string]bool{"auth": true, strings.Repeat("é", 60): true, "": false, "   ": false, strings.Repeat("x", 61): false, "a\nb": false, "a\x00": false, "\xff": false} {
+		if got := sessionNameProblem(name) == ""; got != ok {
+			t.Errorf("sessionNameProblem(%q) accepts: %v, want %v", name, got, ok)
+		}
+	}
+}

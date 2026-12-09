@@ -37,7 +37,7 @@ type memoryStatusEx struct {
 var globalMemoryStatusEx = windows.NewLazySystemDLL("kernel32.dll").NewProc("GlobalMemoryStatusEx")
 
 // platformGPUs has nothing beyond nvidia-smi on Windows.
-func platformGPUs() []string { return nil }
+func platformGPUs(bool) []string { return nil }
 
 // diskFree is the space free to this user on the volume that holds dir.
 func diskFree(dir string) (int64, bool) {

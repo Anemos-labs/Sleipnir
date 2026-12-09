@@ -31,17 +31,25 @@ func platformFacts() (osName, cpu string, memory int64) {
 	return osName, cpu, memory
 }
 
-// platformGPUs names the GPUs the kernel's display drivers list that nvidia-smi did not: AMD's with their memory, Intel's.
-func platformGPUs() []string {
+// platformGPUs names the GPUs the kernel's display drivers list: AMD's with their memory, Intel's, and NVIDIA's when nvidia-smi
+// listed none (haveNVIDIA false: the tool is missing or the card runs another driver), so that a card is never listed twice.
+func platformGPUs(haveNVIDIA bool) []string { return drmGPUs("/sys/class/drm", haveNVIDIA) }
+
+// drmGPUs is platformGPUs over the DRM class directory root. A device several connectors share is listed once.
+func drmGPUs(root string, haveNVIDIA bool) []string {
 	var l []string
-	cards, _ := filepath.Glob("/sys/class/drm/card[0-9]*/device/vendor")
+	cards, _ := filepath.Glob(filepath.Join(root, "card[0-9]*", "device", "vendor"))
 	seen := map[string]bool{}
 	for _, v := range cards {
 		dev := filepath.Dir(v)
-		if seen[dev] {
+		key := dev
+		if r, err := filepath.EvalSymlinks(dev); err == nil {
+			key = r
+		}
+		if seen[key] {
 			continue
 		}
-		seen[dev] = true
+		seen[key] = true
 		b, err := os.ReadFile(v)
 		if err != nil {
 			continue
@@ -52,6 +60,11 @@ func platformGPUs() []string {
 			name = "AMD GPU"
 		case "0x8086":
 			name = "Intel GPU"
+		case "0x10de":
+			if haveNVIDIA {
+				continue
+			}
+			name = "NVIDIA GPU"
 		default:
 			continue
 		}

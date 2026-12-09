@@ -193,11 +193,12 @@
   /** Answer. A key (byKey) answers only once the keyboard has been quiet (arm); a tap or a click always answers. choice 3 asks for the
    *  instruction first (in the strip or the inbox row). */
   function answer(S, q, choice, boxEl, byKey) {
-    /* a question is live even while the view replays the past: answering it takes the view back to the live edge first */
-    if (S === SL.sessions.active && S.replay) { S.goLive(); S.touch(); ui.toast('back to live: the replay stopped so the answer reaches the run', 'ok'); }
+    /* a key that cannot answer yet (the keyboard is not quiet) changes nothing, the replay included */
     if (byKey && !arm(q.id).armed) { ui.toast('keys answer once you have stopped typing for a moment; a tap or a click answers at once', 'warm'); return false; }
     if (S.readOnly) { ui.toast(roTitle(S), 'warm'); return false; }
     if (choice === 2 && !offersTwo(q)) return false;   /* nothing would be remembered: the question takes no answer 2 */
+    /* a question is live even while the view replays the past: answering it takes the view back to the live edge first */
+    if (S === SL.sessions.active && S.replay) { S.goLive(); S.touch(); ui.toast('back to live: the replay stopped so the answer reaches the run', 'ok'); }
     if (choice === 3 && boxEl) { tellInstead(S, q, boxEl); return true; }
     const r = SL.act.answerQuestion(q.id, choice, undefined, S.id); if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); return false; } delete shown[q.id];
     ui.toast(choice === 3 ? 'told ' + q.agent + ' what to do instead' : 'answered ' + keyOf(q, choice) + ': ' + q.agent + (q.kind && q.kind !== 'command' ? ' goes ahead' : ' runs the command'), 'ok'); return true;

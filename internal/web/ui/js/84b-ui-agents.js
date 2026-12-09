@@ -70,7 +70,7 @@
   /** A new card for child id of S (the conversation or a parent's card puts it in place). */
   function card(S, id) {
     const el = mk('div', { class: 'acard', 'data-agent': id, 'data-ag': id, style: '--ac:' + agCol(id) });
-    el.innerHTML = '<button type="button" class="ac-h" aria-expanded="false"></button><div class="ac-l"></div><div class="ac-b" hidden></div>';
+    el.innerHTML = '<button type="button" class="ac-h"></button><div class="ac-l"></div><div class="ac-b" hidden></div>';
     const rec = { id, el, head: $('.ac-h', el), line: $('.ac-l', el), body: $('.ac-b', el), log: null, sig: '', bsig: '', placed: new Set() };
     el._card = rec; CARDS.set(el, rec); paint(S, S.m, rec);
     return el;
@@ -85,7 +85,7 @@
     const life = M().lifeOf(A, m), open = isOpen(S, rec.id), kids = M().children(m, rec.id).length, cost = spend(m, rec.id), line = lastLine(m, A, life);
     const name = label(m, A.id), sig = life + '|' + open + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model;
     if (rec.sig !== sig) {
-      rec.sig = sig; rec.el.dataset.life = life; rec.el.classList.toggle('open', open); rec.head.setAttribute('aria-expanded', String(open));
+      rec.sig = sig; rec.el.dataset.life = life; rec.el.classList.toggle('open', open);   // the head opens a pane, it does not fold the card: it carries no aria-expanded
       rec.head.innerHTML = headHtml(A, life, name, kids, cost) + '<span class="ac-chev" aria-hidden="true">›</span>';
       rec.head.setAttribute('aria-label', name + ', ' + (A.work ? A.work + ' agent, ' : '') + ui.lifeWord(life) + '. Open it in a pane of its own');
     }
@@ -165,6 +165,8 @@
   }
   /** Streaming text of the open cards' transcripts. */
   function frame(vt) { CARDS.forEach(rec => { if (rec.log && rec.el.isConnected) rec.log.frame(vt); }); if (PANE.rec && PANE.rec.log) PANE.rec.log.frame(vt); }
+  /** Fold or unfold child id's card in the conversation (S.ui.open). No control of the page calls it: a click on a head opens the
+   *  child's pane, and reveal unfolds the ancestors of a card; it is the scripted way in (SL.agents.toggle). */
   function toggle(id, S) {
     S = S || SL.sessions.active; if (!S) return; S.ui.open = S.ui.open || {}; S.ui.open[id] = !S.ui.open[id];
     CARDS.forEach(rec => { if (rec.id === id) { rec.sig = ''; paint(S, S.m, rec); } });
@@ -277,7 +279,7 @@
     const row = (id, A, life, depth) => '<button type="button" class="at-row' + ((S.ui.focus || 'main') === id ? ' cur' : '') + '" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + ((S.ui.focus || 'main') === id ? ' aria-current="true"' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it; shows the conversation' : 'open it in a pane of its own') + '">' +
       '<span class="ac-st">' + ui.lifeMark(life) + '</span><span class="at-t"><span class="at-1"><span class="ac-n">' + esc(id === 'main' ? 'Main agent' : label(m, id)) + '</span>' + (A.work ? '<span class="ac-w">' + esc(A.work) + '</span>' : '') + '<span class="sp"></span><span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(spend(m, id) || '') + '</span></span>' +
       '<span class="at-2"><span class="ac-m">' + esc(modelName(A.model)) + '</span><span class="at-l">' + esc(clip1(id === 'main' ? (mainA.doing || '') : lastLine(m, A, life), 160)) + '</span></span></span></button>';
-    let h = '<div class="at-head"><b>' + kids.length + ' child agent' + (kids.length === 1 ? '' : 's') + '</b>' + (sum ? '<span class="dim">' + esc(sum) + '</span>' : '') + '</div><div class="at-list" role="list">' + row('main', mainA, mainLife, 0);
+    let h = '<div class="at-head"><b>' + kids.length + ' child agent' + (kids.length === 1 ? '' : 's') + '</b>' + (sum ? '<span class="dim">' + esc(sum) + '</span>' : '') + '</div><div class="at-list" role="group" aria-label="the agent tree">' + row('main', mainA, mainLife, 0);
     const calm = quietOnes(m), order = recentFirst(m, kids), hush = order.filter(id => calm.has(id)), fold = hush.length >= FOLD, open = fold && !!S.ui.treeFold, gone = new Set(fold && !open ? hush : []);
     if (fold) h += '<button type="button" class="at-row at-fold" data-treefold data-life="running" style="--d:1" aria-expanded="' + open + '">' + foldHtml(m, hush, open) + '</button>';
     order.forEach(id => { if (gone.has(id)) return; const A = m.ag[id]; h += row(id, A, M().lifeOf(A, m), Math.max(1, A.depth || 1)); });

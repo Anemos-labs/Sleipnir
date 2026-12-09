@@ -36,6 +36,73 @@ func serviceRoleOrder() []string {
 	return out
 }
 
+// roleKind is the service role whose list on the Models page a catalogue entry belongs to: an embedding model the embedder's, a
+// reranking model the reranker's, a chat model that takes images the vision role's (a plan's model too: its list says nothing of
+// images, its text->text is a stand-in, and unknown counts as yes); "" for any other model.
+func roleKind(e catalog.Entry) string {
+	switch {
+	case e.IsEmbedding():
+		return session.EmbedderRole
+	case e.IsReranker():
+		return session.RerankerRole
+	case e.IsChat() && (e.TakesImages() || e.Model.Plan):
+		return session.VisionRole
+	}
+	return ""
+}
+
+// kindedRoles are the service roles that take only the models of their own kind (roleKind), with what each takes.
+var kindedRoles = map[string]string{
+	session.EmbedderRole: "an embedding model",
+	session.RerankerRole: "a reranking model",
+	session.VisionRole:   "a chat model that takes images",
+}
+
+// KindedRole reports whether role takes only the models of its own kind: the embedder, the reranker and the vision role.
+func KindedRole(role string) bool {
+	_, ok := kindedRoles[role]
+	return ok
+}
+
+// RoleRefuses says why role cannot run on the model ref, "" when it can. The embedder, reranker and vision roles take only the models
+// the Models page lists for them (roleKind), so a model entries show to be another kind is refused (otherKind); every other role
+// takes any model, and a model entries do not list, or list without saying what it is, is not refused. refs are the spellings of
+// the model to look for (the reference as given and as the session resolves it).
+func RoleRefuses(role string, entries []catalog.Entry, refs ...string) string {
+	want, ok := kindedRoles[role]
+	if !ok {
+		return ""
+	}
+	other := ""
+	for _, e := range entries {
+		for _, ref := range refs {
+			if ref == "" || e.Ref != ref {
+				continue
+			}
+			if roleKind(e) == role {
+				return ""
+			}
+			if otherKind(e) {
+				other = ref
+			}
+		}
+	}
+	if other == "" {
+		return ""
+	}
+	return "the " + role + " role runs on " + want + ", and the catalogue lists " + other + " as another kind"
+}
+
+// otherKind reports whether e shows what kind of model it is, so that a kinded role whose list it is not on may refuse it: its
+// modality says so, or, in a catalogue that does not say, its id names an embedding or reranking model. An entry with neither is
+// listed on the vision role's page only because unknown counts as yes there; that is no evidence that it cannot embed or rerank.
+func otherKind(e catalog.Entry) bool {
+	if e.Modality != "" {
+		return true
+	}
+	return e.IsEmbedding() || e.IsReranker()
+}
+
 // effortLevels are the reasoning efforts a session accepts, "default" first (provider.NormalizeEffort's levels).
 var effortLevels = []string{"default", "none", "minimal", "low", "medium", "high", "xhigh", "max"}
 
@@ -289,13 +356,12 @@ func (s *service) modelsView(res catalog.Result, f catalog.Filter, cfg *config.C
 		if s.needsKey(cfg, row.Provider, keyless) {
 			continue
 		}
-		switch {
-		case e.IsEmbedding():
+		switch roleKind(e) {
+		case session.EmbedderRole:
 			v.Embedders = append(v.Embedders, row.Ref)
-		case e.IsReranker():
+		case session.RerankerRole:
 			v.Rerankers = append(v.Rerankers, row.Ref)
-		case e.IsChat() && (e.TakesImages() || e.Model.Plan):
-			// a plan's model list says nothing of images: its text->text is a stand-in, and unknown counts as yes
+		case session.VisionRole:
 			v.Vision = append(v.Vision, row.Ref)
 		}
 		if !f.Keep(e, fav) {

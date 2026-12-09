@@ -136,3 +136,35 @@ test('invisible and reordering characters are marked in every part of Markdown, 
     assert.ok(!h.includes(rlo), 'an unmarked U+202E in ' + JSON.stringify(src) + ': ' + h);
   }
 });
+
+test('a diagram is drawn in the page\'s theme, and drawn again when the theme changes', () => {
+  const posted = [], els = [], handlers = [];
+  const cls = () => { const s = new Set(); return { add: c => s.add(c), remove: c => s.delete(c), contains: c => s.has(c) }; };
+  const frame = { setAttribute() {}, contentWindow: { postMessage: m => posted.push(m) } };
+  const document = {
+    body: { appendChild() {} }, createElement: () => frame,
+    querySelectorAll(sel) {
+      const m = /data-mmd="([^"]+)"/.exec(sel);
+      return els.filter(e => (!m || e.dataset.mmd === m[1]) && (/:not\(\.done\)/.test(sel) ? !e.classList.contains('done') : /\.done/.test(sel) ? e.classList.contains('done') : true));
+    },
+  };
+  const ctx = load(context({ document, addEventListener: (t, f) => { if (t === 'message') handlers.push(f); } }), ['00-namespace.js', '00-util.js', 'api.js', '96b-ws-data.js', '96c-media.js']);
+  const SL = ctx.SL; SL.settings = { theme: 'light' };
+  const html = SL.media.mermaidHtml('graph TD; A-->B'), key = /data-mmd="([^"]+)"/.exec(html)[1];
+  const el = { dataset: { mmd: key }, classList: cls(), innerHTML: '' }; els.push(el);
+  SL.media.fill();
+  const answer = d => handlers.forEach(f => f({ source: frame.contentWindow, data: Object.assign({ sl: 'mermaid' }, d) }));
+  answer({ ready: true });
+  assert.equal(posted.length, 1); assert.equal(posted[0].theme, 'light', 'a light page asks for a light diagram');
+  answer({ id: posted[0].id, svg: '<svg>light</svg>', w: 10, h: 10 });
+  assert.ok(el.classList.contains('done')); assert.match(el.innerHTML, /light/);
+  SL.settings.theme = 'dark'; SL.bus.emit('theme');
+  assert.equal(posted.length, 2); assert.equal(posted[1].theme, 'dark', 'the change of theme draws it again, dark');
+  assert.equal(el.classList.contains('done'), false);
+  answer({ id: posted[1].id, svg: '<svg>dark</svg>', w: 10, h: 10 });
+  assert.match(el.innerHTML, /dark/);
+  SL.settings.theme = 'light'; SL.bus.emit('theme');
+  assert.equal(posted.length, 2, 'the light picture is drawn again from what was kept');
+  assert.match(el.innerHTML, /light/);
+  assert.match(SL.media.mermaidHtml('graph TD; A-->B'), /class="pv-mmd done"/);
+});

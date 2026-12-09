@@ -112,10 +112,11 @@ func about(n int64) string {
 	return strconv.FormatInt(g/step*step, 10) + " GiB"
 }
 
-// gpus lists the machine's GPUs: NVIDIA's from nvidia-smi with their memory, else what the platform says (platformGPUs).
+// gpus lists the machine's GPUs: NVIDIA's from nvidia-smi with their memory, then what the platform lists beside them
+// (platformGPUs), so that a machine with an NVIDIA card and another vendor's lists both.
 func gpus() []string {
+	var l []string
 	if out, err := run(3*time.Second, "nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"); err == nil {
-		var l []string
 		sc := bufio.NewScanner(bytes.NewReader(out))
 		for sc.Scan() {
 			name, mib, _ := strings.Cut(sc.Text(), ",")
@@ -128,11 +129,8 @@ func gpus() []string {
 			}
 			l = append(l, name)
 		}
-		if len(l) > 0 {
-			return l
-		}
 	}
-	return platformGPUs()
+	return append(l, platformGPUs(len(l) > 0)...)
 }
 
 // run runs a program for at most d and returns what it printed.

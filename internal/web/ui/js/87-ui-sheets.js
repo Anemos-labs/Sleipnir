@@ -158,7 +158,7 @@
       const r = await SL.api.post(SL.api.tab(tabId) + '/' + kind, body);
       if (r.ok) { ui.toast(kind === 'research' ? 'research started: the agents plan it now' : kind === 'scan' ? 'the scan started: the agents map the shards now' : 'the test started: the agents map the target now', 'ok'); return true; }
       if (r.declined) {
-        ui.toast('the ' + kind + ' did not start: you did not confirm that you may test the target', 'warn');
+        ui.toast('the ' + kind + ' did not start: you did not confirm that you may test the target', 'warm');
         /* the test is on its page, filled in, so that confirming it later is one click (New test), not a new session */
         const S = SL.sessions && SL.sessions.active; if (kind === 'pentest' && S && S.id === tabId) SL.views.show('pentest', { target: body.target, goal: body.goal, depth: body.depth });
         return false;
@@ -373,7 +373,7 @@
     ui.modal({ title: 'New session', kicker: '+ chat flags', desc: 'one tab = one sleipnir session: its own conversation, agents, log, folder and budget', wide: true, color: 'var(--accent)', focus: '#nsName', sticky: true,
       onClose: () => { nsDraft = started ? null : cloneState(st); }, body:
       (st.error ? '<p class="nserr err" role="alert">' + esc(st.error) + '</p>' : '') + (st.resume ? '<p class="stubnote mono" style="margin:0 0 8px">resume ' + esc(st.resume) + '</p>' : '') +
-      '<div class="g2 ns"><div>' + field('what it is', '<div class="seg" role="group" aria-label="What the session is">' + SESSION_KINDS.map(k => '<button type="button" data-seg="kind" data-v="' + k[0] + '" aria-pressed="' + (st.kind === k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div><div class="nsd warm" id="nsKindOff" role="status" hidden></div>', '', help('kind', 'what it is')) + '<h3 class="lab nsh">Project</h3>' + field('name', inp('nsName', st.name, 'placeholder="shop-2" aria-label="Session name"'), '', help('name', 'the name')) +
+      '<div class="g2 ns"><div>' + field('what it is', '<div class="seg" role="group" aria-label="What the session is">' + SESSION_KINDS.map(k => '<button type="button" data-seg="kind" data-v="' + k[0] + '" aria-pressed="' + (st.kind === k[0]) + '">' + esc(k[1]) + '</button>').join('') + '</div><div class="nsd warm" id="nsKindOff" role="status" hidden></div>', '', help('kind', 'what it is')) + '<h3 class="lab nsh">Project</h3>' + field('name', inp('nsName', st.name, 'aria-label="Session name"'), '', help('name', 'the name')) +
       field('folder (--cwd)', folder.html(st.cwd), '', help('folder', 'the folder')) + '<div class="nsgit" id="nsGitRow" hidden><label class="chk"><input type="checkbox" id="nsGit" data-k="gitInit"' + (st.gitInit ? ' checked' : '') + '> git init</label>' + help('git', 'git init') + '</div>' +
       field('model (--model)', '<select id="nsModel" aria-label="Model">' + U.modelOptions(models(), st.model) + '</select><div class="nsd" id="nsModelHint" role="status">' + noModelHint() + '</div>', '', help('model', 'the model')) +
       '<section id="nsAgents" aria-label="Agents"><h3 class="lab nsh">Agents</h3>' + field('child agents (--agents-max, --agents-depth, --agent-model, --no-agents)', agentsHtml, '', help('agents', 'child agents')) + field('frontier help (--frontier, --frontier-access, --frontier-calls, --frontier-guidance)', '<div id="nsFrWrap">' + frontierHtml() + '</div>', '', help('frontier', 'frontier help')) + '</section>' +
@@ -429,8 +429,11 @@
       o.textContent = held ? 'Off by ' + SL.plugins.LAYER[held.layer] + ': ' + held.title + '. Your settings do not change that: see the Plugins page.' : off.length ? 'Off in your settings: ' + names + '. Starting turns ' + (off.length > 1 ? 'them' : 'it') + ' on for every session you start from now on; sessions already open are not changed. The Plugins page turns ' + (off.length > 1 ? 'them' : 'it') + ' off again.' : '';
       $('#nsStart', b).textContent = k[0] === 'chat' ? 'Start the session' : (off.length ? 'Turn on and start the ' : 'Start the ') + k[1].toLowerCase();
     };
+    /* an empty name is the folder's name on the server: the placeholder shows the one the session would get */
+    const folderName = () => { const s = fstate(), p = String((s && s.path) || st.cwd || '').replace(/[\\/]+$/, ''); return p.split(/[\\/]/).pop() || ''; };
     const paint = () => {
       paintKind();
+      const nm = $('#nsName', b); if (nm) nm.placeholder = folderName() || "the folder's name";
           $('#nsCli', b).innerHTML = esc(cli()).replace(/--mode (bypass|yolo)/, '<span class="cli-danger">--mode $1</span>'); paintMode(b, st.mode);
           $('#nsRules', b).innerHTML = st.rules.map((r, i) => '<span class="tag">' + esc(r) + ' <button type="button" data-rr="' + i + '" aria-label="remove ' + esc(r) + '">×</button></span>').join('');
           $('#nsGitRow', b).hidden = folder.describe(fstate()).git !== 'offer';
@@ -466,7 +469,7 @@
           else if (t.id === 'nsFrCalls') st.frontierCalls = t.value; else if (t.id === 'nsFrGuidance') { const g = t.value.trim(), p = frPresets().find(x => x.text === g); st.frontierGuidance = p ? p.id : g; }
           paint();
         });
-        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsFrPreset') { if (t.value) { st.frontierGuidance = t.value; const ta = $('#nsFrGuidance', b), p = frPresets().find(x => x.id === t.value); if (ta && p) ta.value = p.text; } paint(); return; } if (t.id === 'nsFrontier') { const box = $('#nsFrBox', b); if (box) box.hidden = !t.checked && !dialogs.frontierShown(st).inherited; } if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.id === 'nsReranker') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.reranker = t.value; else delete st.roleModels.reranker; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
+        sc.listen(b, 'change', e => { const t = e.target; if (t.id === 'nsFrPreset') { const ta = $('#nsFrGuidance', b); if (t.value) { st.frontierGuidance = t.value; const p = frPresets().find(x => x.id === t.value); if (ta && p) ta.value = p.text; } else if (ta && ta.value.trim()) st.frontierGuidance = ta.value.trim(); paint(); if (!t.value) { const x = $('#nsFrGuidance', b); if (x) x.focus(); } return; } if (t.id === 'nsFrontier') { const box = $('#nsFrBox', b); if (box) box.hidden = !t.checked && !dialogs.frontierShown(st).inherited; } if (t.id === 'nsModel') st.model = t.value; else if (t.id === 'nsEmbedder') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.embedder = t.value; else delete st.roleModels.embedder; } else if (t.id === 'nsReranker') { st.roleModels = Object.assign({}, st.roleModels); if (t.value) st.roleModels.reranker = t.value; else delete st.roleModels.reranker; } else if (t.dataset.agk) dialogs.agentRowsEdit(st.agents.models, t); else if (t.dataset.k) st[t.dataset.k] = t.checked; paint(); });
         sc.on('models-changed', () => {
           adopt();
           $('#nsModel', b).innerHTML = U.modelOptions(models(), st.model);

@@ -18,8 +18,12 @@ import (
 // with turns so queued messages cannot change the current objective's authority.
 func (s *Session) SetDelivery(fix, merge bool) {
 	s.mu.Lock()
-	s.deliveryOptions = delivery.Options{AutoFix: fix, AutoMerge: merge}
-	s.deliveryIntent = delivery.Options{AutoFix: fix, AutoMerge: merge}
+	o := delivery.Options{AutoFix: fix, AutoMerge: merge}
+	if o != s.deliveryIntent {
+		s.deliveryChanged = true
+	}
+	s.deliveryOptions = o
+	s.deliveryIntent = o
 	s.mu.Unlock()
 }
 
@@ -66,6 +70,12 @@ func (s *Session) DeliveryCommand(arg string) string {
 			if err := c.Pause(ctx); err != nil {
 				return err.Error()
 			}
+			// No merge request is pending any more: the saved objective is let go, so the next authorized objective starts fresh
+			// instead of waiting behind it.
+			c.State = delivery.State{}
+			if err := c.Save(); err != nil {
+				return err.Error()
+			}
 		}
 		s.delivery = nil
 	case "resume":
@@ -108,6 +118,8 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		s.deliveryIntent = o // a message carried its own state: it becomes the standing one
 	}
 	o = delivery.Options{AutoFix: s.deliveryIntent.AutoFix || o.AutoFix, AutoMerge: s.deliveryIntent.AutoMerge || o.AutoMerge}
+	fresh := s.deliveryChanged
+	s.deliveryChanged = false
 	s.mu.Unlock()
 	enabled := o.AutoFix || o.AutoMerge
 	if enabled && s.Perm != nil && s.Perm.GitMode() != perm.GitHub {
@@ -119,26 +131,19 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	if !enabled {
 		return s.runTurn(ctx, objective)
 	}
-	dir := s.opts.Cwd
-	c := s.delivery
+	c, objective, err := s.claimDelivery(ctx, objective, o, fresh)
+	if err != nil {
+		if fresh {
+			// No objective was selected (revoking the paused one's merge request failed, say): the change made after the pause
+			// still stands, so a retry with the same switches starts the new objective instead of keeping the paused one.
+			s.mu.Lock()
+			s.deliveryChanged = true
+			s.mu.Unlock()
+		}
+		return nil, err
+	}
 	if c == nil {
-		var err error
-		c, err = delivery.Load(filepath.Join(s.Dir, "delivery.json"), s.deliveryExec(dir))
-		if err != nil {
-			return nil, err
-		}
-		if c.State.MergeEnabled {
-			if err := c.Pause(ctx); err != nil {
-				return nil, err
-			}
-		}
-		if err := c.Start(objective, o); err != nil {
-			return nil, err
-		}
-	} else {
-		c.Exec = s.deliveryExec(dir)
-		c.State.Options = o
-		objective = c.State.Objective
+		return s.runTurn(ctx, objective)
 	}
 	s.delivery = c
 	completed := false
@@ -216,10 +221,61 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	}
 }
 
+// unfinishedDelivery reports whether a checkpoint holds an objective whose delivery neither merged nor settled: one that
+// /delivery resume can continue.
+func unfinishedDelivery(st delivery.State) bool {
+	return st.Objective != "" && st.Phase != "merged" && st.Phase != "ready"
+}
+
+// pausedDeliveryNotice tells the person that a message ran without delivery because a saved objective waits, and how to
+// continue it or let it go.
+const pausedDeliveryNotice = "delivery: a saved objective is paused and unfinished, so this message runs without GitHub delivery and the saved objective is kept; /delivery resume, then a message, continues it; /delivery off drops it"
+
+// claimDelivery picks the controller an authorized objective runs under and the objective text its first turn carries. A
+// workflow restored by /delivery resume continues its saved objective. Otherwise the checkpoint starts a new objective, unless
+// it holds an unfinished one and the delivery state was not changed since (fresh false): that objective is never replaced by
+// the standing state left as it was. Its outstanding merge request is revoked, the person is told, and the controller
+// returned is nil, so the message runs without delivery. A state chosen after the pause (fresh) starts the new objective.
+func (s *Session) claimDelivery(ctx context.Context, objective string, o delivery.Options, fresh bool) (*delivery.Controller, string, error) {
+	dir := s.opts.Cwd
+	if c := s.delivery; c != nil {
+		c.Exec = s.deliveryExec(dir)
+		c.State.Options = o
+		return c, c.State.Objective, nil
+	}
+	c, err := delivery.Load(filepath.Join(s.Dir, "delivery.json"), s.deliveryExec(dir))
+	if err != nil {
+		return nil, objective, err
+	}
+	if c.State.MergeEnabled {
+		if err := c.Pause(ctx); err != nil {
+			return nil, objective, err
+		}
+	}
+	if unfinishedDelivery(c.State) && !fresh {
+		if c.State.Phase != "paused" {
+			// a run that ended without pausing (the process stopped mid-objective) is checkpointed as what it is now
+			if err := c.Pause(ctx); err != nil {
+				return nil, objective, err
+			}
+		}
+		s.notice("", pausedDeliveryNotice)
+		return nil, objective, nil
+	}
+	if err := c.Start(objective, o); err != nil {
+		return nil, objective, err
+	}
+	return c, objective, nil
+}
+
 // deliveryExec applies explicit session restrictions to objective-authorized GitHub
 // commands. Checkbox authority covers the default ask policy, never a deny rule.
 func (s *Session) deliveryExec(dir string) delivery.Exec {
-	run := delivery.Command(dir)
+	run := delivery.Command
+	if s.deliveryCommand != nil {
+		run = s.deliveryCommand
+	}
+	exec := run(dir)
 	return func(ctx context.Context, name string, args ...string) ([]byte, error) {
 		words := []string{name}
 		for _, arg := range args {
@@ -238,7 +294,7 @@ func (s *Session) deliveryExec(dir string) delivery.Exec {
 				}
 			}
 		}
-		out, err := run(ctx, name, args...)
+		out, err := exec(ctx, name, args...)
 		ref, storeErr := s.Blobs.Put(out)
 		if storeErr != nil {
 			return out, errors.Join(err, fmt.Errorf("save delivery evidence: %w", storeErr))

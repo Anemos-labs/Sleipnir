@@ -167,14 +167,13 @@
   const todAt = (S, e) => e && e.at ? hms(e.at) : tod(S.meta.t0, e ? e.t : 0);
   U.todAt = todAt; ui.todAt = todAt;
   /** When an entry happened, in words for a hover: “3 minutes ago”. The entry's own time when it carries one (history), else the
-   *  session's clock; the session's start when neither is known. */
+   *  session's start (meta.startedAt, epoch milliseconds) plus its session time; '' when neither is known. */
   function agoAt(S, e) {
     if (!e) return '';
     const now = Date.now();
     let when = 0;
     if (e.at) when = e.at;
-    else if (S && S.meta && S.meta.t0) when = S.meta.t0 + e.t * 1000;
-    else if (S && S.startedAt) when = S.startedAt + e.t * 1000;
+    else if (S && S.meta && S.meta.startedAt) when = S.meta.startedAt + (e.t || 0) * 1000;   // epoch ms; meta.t0 is a time of day
     if (!when) return '';
     const sec = Math.max(0, Math.round((now - when) / 1000));
     if (sec < 45) return 'just now';
@@ -647,15 +646,18 @@
       if (b.dataset.qa === 'edit') { editQueued(S, q); return; }
       const r = b.dataset.qa === 'now' ? SL.act.sendQueuedNow(q.id) : SL.act.dropQueued(q.id); if (r && r.ok === false && r.why) ui.toast(r.why, 'warm');
     });
+    /** The line with each [pasted text #N +L lines] chip replaced by the text it stands for: the agent, a command and the history get
+     *  the text, the composer alone shows the chip (a chip whose paste is gone stays as it is). */
+    const expandPasted = (v, pasted) => v.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
     /** Ctrl+Enter while a turn runs: what the composer holds goes to the running turn as a steer (/steer), not into the queue. */
     function steerNow() {
       const S = SL.sessions.active, v = inp.value.trim(); if (!S || (!v && !RS.imgs.length)) return;
       if (!turnBusy(S) || S.readOnly) { submit(); return; }
       if (v.charAt(0) === '/') { ui.toast('a command cannot steer: Enter queues it', 'warm'); return; }
       if (imagesPending()) { ui.toast('an image is still being stored: send again in a moment', 'warm'); return; }
-      const pasted = RS.pasted.slice(), full = withImages(v, RS.imgs).replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
+      const pasted = RS.pasted.slice(), full = expandPasted(withImages(v, RS.imgs), pasted), hv = expandPasted(v, pasted);
       const r = SL.act.steer('main', full); if (!r || r.ok === false) { if (r && r.why) ui.toast(r.why, 'warm'); return; }
-      inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; RS.imgs = []; paintStrip(); RS.hi = -1; if (S.hist[S.hist.length - 1] !== v) S.hist.push(v);
+      inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; RS.imgs = []; paintStrip(); RS.hi = -1; if (S.hist[S.hist.length - 1] !== hv) S.hist.push(hv);
       r.done.then(res => { if (res && res.ok === false) restore(S, v, pasted); });
     }
     /* while a turn runs the hint says what Enter and Ctrl+Enter do: short in the bar, the whole sentence in its title */
@@ -694,25 +696,27 @@
       if (v.charAt(0) !== '/' && S.replay) { ui.toast('go live to talk: a replay never changes the session (the line is kept)', 'warm'); return; }
       if (v.charAt(0) !== '/' && imagesPending()) { ui.toast('an image is still being stored: send again in a moment', 'warm'); return; }
       const imgs = RS.imgs.slice(), vs = v.charAt(0) !== '/' ? withImages(v, imgs).trim() : v;
-      const pasted = RS.pasted.slice(); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (v && S.hist[S.hist.length - 1] !== v) S.hist.push(v);
+      const pasted = RS.pasted.slice(), hv = expandPasted(v, pasted); inp.value = ''; S.ui.draft = ''; keepDraft(S); autosize(); closeSlash(); RS.pasted = []; if (v.charAt(0) !== '/') { RS.imgs = []; paintStrip(); } RS.hi = -1; if (hv && S.hist[S.hist.length - 1] !== hv) S.hist.push(hv);
       /* a slash line that is an action of the session (/goal TEXT) comes back into the composer when it is refused, as a message does */
-      if (v.charAt(0) === '/') { const r = SL.palette.runLine(v); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
+      if (v.charAt(0) === '/') { const r = SL.palette.runLine(hv); if (r && r.ok === false) restore(S, v, pasted, imgs); else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted' && !restore(S, v, pasted, imgs)) ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); }); return; }
       /* the agent and the transcript get the pasted text: the composer alone shows a chip in its place (a long message folds in the
          conversation instead, ufold) */
-      const full = vs.replace(/\[pasted text #(\d+) \+\d+ lines\]/g, (m0, n) => pasted[+n - 1] != null ? pasted[+n - 1] : m0);
+      const full = expandPasted(vs, pasted);
       const off = !!deliveryBlock(S), delivery = { autoFix: !off && !!$('#autoFixCI').checked, autoMerge: !off && !!$('#autoMergePR').checked };
       /* the switches are sticky: they keep their state across sends (checked means "apply it to the messages I send", until they are
          turned off), so a send carries them as they are and does not clear them. A send that names the switches changes the session's
-         state only when the message runs (it may queue behind a turn), so the local guard stays on until then: a meta frame of the
-         old state must not move the checkboxes under a queued choice. */
-      S.ui.deliveryLocal = delivery.autoFix || delivery.autoMerge;
+         state only when the message runs (it may queue behind a turn), so the choice waits in S.ui.deliverySent, in send order, until a
+         meta frame reports it applied (the meta handler below): a meta frame of an older state must not move the checkboxes under it. */
+      const sentChoice = off ? null : Object.assign({}, delivery);
+      if (sentChoice) { S.ui.delivery = delivery; (S.ui.deliverySent = S.ui.deliverySent || []).push(sentChoice); S.ui.deliveryDirty = false; }
+      const unsend = () => { const q = S.ui.deliverySent || [], i = q.indexOf(sentChoice); if (i >= 0) q.splice(i, 1); };   /* a refused message applies nothing */
       const r = SL.act.send(full, undefined, { text: full, delivery });
       /* until the server took it, the line is not gone: refused, it comes back into the composer */
-      if (r && r.ok === false) { restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
-      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { restore(S, v, pasted, imgs); ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
+      if (r && r.ok === false) { unsend(); restore(S, v, pasted, imgs); if (r.why) ui.toast(r.why, 'warm'); }
+      else if (r && r.done) r.done.then(res => { if (res && res.ok === false && res.code !== 'aborted') { unsend(); restore(S, v, pasted, imgs); ui.toast('not sent: ' + clip1(v, 60) + ' (↑ brings it back)', 'warm'); } });
       composerUpdate(S);
     }
-    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) { S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; S.ui.deliveryLocal = true; } }));
+    ['autoFixCI','autoMergePR'].forEach(id => sc.listen($('#'+id), 'change', () => { const S = SL.sessions.active; if (S) { S.ui.delivery = { autoFix: !!$('#autoFixCI').checked, autoMerge: !!$('#autoMergePR').checked }; S.ui.deliveryDirty = true; } }));
     /* ---------- the GitHub switches: what they do, and why they are off when they cannot work ---------- */
     const DLV_ON = 'GitHub, for the messages you send from now on, until you turn it off: open a pull request, fix CI and reviews, merge when green.';
     const DLV_TIP = { autoFixCI: 'Sleipnir opens a pull request for the work of your messages, then fixes failing CI checks and review comments until they pass, until you turn it off (needs the gh command signed in to GitHub)', autoMergePR: 'Sleipnir merges that pull request on GitHub once its checks and the repository\'s rules pass, until you turn it off (needs the gh command signed in to GitHub)' };
@@ -805,10 +809,21 @@
       try { if (u.draft) localStorage.setItem(DRAFT + S.sid, u.draft); else localStorage.removeItem(DRAFT + S.sid); } catch (e) { /* no storage */ }
     }
     sc.update((S, m) => { if (!S || !m) return; sync(false); renderPlan(S, m); composerUpdate(S); keepDraft(S); if (inp.value !== S.ui.draft && document.activeElement !== inp) { inp.value = S.ui.draft || ''; autosize(); } ui.approvals.render(S, S.wm); });
-    sc.on('delivery-choice', e => { const S = SL.sessions.active; if (S && S.id === e.sid) { const d = S.ui.delivery || {}; $('#autoFixCI').checked = !!d.autoFix; $('#autoMergePR').checked = !!d.autoMerge; } });
     /* the server's standing delivery state (/delivery, a send, a goal) arrives with the meta: the switches follow it, so a choice
-       survives a refused command and a reload, and a message never carries a state the session does not hold */
-    sc.on('meta', S => { if (!S || S.meta.autoFix == null || S.ui.deliveryLocal || deliveryBlock(S)) return; const cur = SL.sessions && SL.sessions.active; if (!cur || cur.id !== S.id) return; S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge; });
+       survives a refused command and a reload, and a message never carries a state the session does not hold. A local choice not yet
+       applied holds the switches: the choices sent with queued messages (S.ui.deliverySent, applied in send order, so only the oldest
+       can be the one a frame reports) and a newer one toggled but not sent yet (S.ui.deliveryDirty). A frame that matches the oldest
+       sent choice acknowledges that one alone; the unsent one lifts once the server reports it with no sent choice waiting. From then
+       on the switches follow the server again. */
+    const sameDelivery = (a, b) => !!(a && a.autoFix) === !!(b && b.autoFix) && !!(a && a.autoMerge) === !!(b && b.autoMerge);
+    sc.on('meta', S => {
+      if (!S || S.meta.autoFix == null || deliveryBlock(S)) return;
+      const q = S.ui.deliverySent || [];
+      if (q.length) { if (!sameDelivery(q[0], S.meta)) return; q.shift(); if (q.length) return; }
+      if (S.ui.deliveryDirty) { if (!sameDelivery(S.ui.delivery, S.meta)) return; S.ui.deliveryDirty = false; }
+      const cur = SL.sessions && SL.sessions.active; if (!cur || cur.id !== S.id) return;
+      S.ui.delivery = { autoFix: !!S.meta.autoFix, autoMerge: !!S.meta.autoMerge }; const fx = $('#autoFixCI'), mg = $('#autoMergePR'); if (fx) fx.checked = !!S.meta.autoFix; if (mg) mg.checked = !!S.meta.autoMerge;
+    });
     /* what is pasted and attached belongs to the session it was pasted in: kept with it while another is shown, never sent to another */
     RS.owner = SL.sessions.active;
     const switchComposer = S => {
