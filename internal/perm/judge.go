@@ -567,7 +567,11 @@ func (ev *evaluator) decideTool(u *unit) verdict {
 		case ModePlan:
 			// reading the public web changes nothing, and a plan is better for what it finds; the browser can click and submit,
 			// and this machine, the local network and a metadata service are never a plan's to reach
-			if normTool(r.Tool) != "browser" && publicWebRead(r) == "" {
+			// A read-only turn (ReadOnly, HoldReadOnly: the posture PlanOnly builds) reaches no network at all: it is steered by text
+			// someone else wrote, such as an outside review, and a fetch is a way out for what it read.
+			if ev.e.cfg.runOnly {
+				res = deny(planReason(what + " is not allowed in a read-only turn"))
+			} else if normTool(r.Tool) != "browser" && publicWebRead(r) == "" {
 				res = allow(ev.modeReason("reading a public website"))
 			} else {
 				res = deny(planReason(what + " is not allowed: plan mode reads public websites with web_search and web_fetch only"))
