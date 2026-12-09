@@ -28,10 +28,18 @@
     var doc = new DOMParser().parseFromString(String(html), 'text/html');
     // the view's own head styles, then its body; scripts are made again so that they run, in the order written
     Array.prototype.forEach.call(doc.head.querySelectorAll('style'), function (x) { document.head.appendChild(document.importNode(x, true)); });
-    var scripts = [];
-    Array.prototype.forEach.call(doc.querySelectorAll('script'), function (x) { scripts.push(x.textContent); x.remove(); });
+    // a script of a type a browser does not run (a JSON or template block a script reads) stays where it is, with its attributes;
+    // one that runs is taken out and made again after the content, in the order written, keeping its attributes (type, id, data-),
+    // since a script brought in from another document does not run
+    var JS = /^(|text\/javascript|application\/javascript|module|text\/ecmascript|application\/ecmascript)$/i, run = [];
+    Array.prototype.forEach.call(doc.querySelectorAll('script'), function (x) { if (JS.test((x.getAttribute('type') || '').trim())) { run.push(x); x.remove(); } });
+    Array.prototype.forEach.call(doc.head.querySelectorAll('script'), function (x) { document.head.appendChild(document.importNode(x, true)); });
     Array.prototype.forEach.call(doc.body.childNodes, function (n) { document.body.appendChild(document.importNode(n, true)); });
-    scripts.forEach(function (code) { var e = document.createElement('script'); e.textContent = code; document.body.appendChild(e); });
+    run.forEach(function (x) {
+      var e = document.createElement('script');
+      Array.prototype.forEach.call(x.attributes, function (a) { if (a.name !== 'src') e.setAttribute(a.name, a.value); });
+      e.textContent = x.textContent; document.body.appendChild(e);
+    });
     size();
   }
   var last = 0;

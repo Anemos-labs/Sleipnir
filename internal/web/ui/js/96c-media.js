@@ -190,7 +190,7 @@
         const open = i >= lines.length; i++;
         // a chart, a picture, a widget or a diagram is drawn (96d-visuals.js); one whose fence is still open says what is coming
         const V = SL.visuals, vk = V && V.kind(lang);
-        if (vk && !o.code) { h += V.html(vk, body.join('\n'), { open, live: o.live }); continue; }
+        if (vk && !o.code) { h += V.html(vk, body.join('\n'), { open: open && !!o.live, live: o.live }); continue; }
         h += lang === 'mermaid' ? media.mermaidHtml(body.join('\n')) : '<div class="pv-cw"><button type="button" class="pv-copy" data-copycode title="Copy the code" aria-label="Copy the code">Copy</button><pre class="pv-code"' + (lang ? ' data-lang="' + attr(lang) + '"' : '') + (F && body.some(x => x.length > ((SL.ws && SL.ws.cfg && SL.ws.cfg.maxLine) || 2000)) ? ' data-code="' + attr(body.join('\n')) + '"' : '') + '><code>' + body.map(x => F ? F.hl(x) : esc(x)).join('\n') + '</code></pre></div>';
         continue;
       }

@@ -99,3 +99,23 @@ test('callouts, and tables with their copy button', () => {
   assert.match(h, /<div class="vz-tbar"><span>1 row<\/span><button type="button" class="vz-b" data-vz-tbl/);
   assert.match(h, /<td class="r">2<\/td>/);
 });
+
+test('a picture nested past the depth limit is refused at once, however its tags close', () => {
+  const src = '<svg viewBox="0 0 1 1">' + '<x>'.repeat(40000) + '</y>'.repeat(40000) + '</svg>';
+  const t0 = Date.now(), h = md(fence('svg', src));
+  assert.ok(Date.now() - t0 < 1500, 'it took ' + (Date.now() - t0) + ' ms');
+  assert.match(h, /nested more than 200 deep/);
+});
+
+test('a pie of several series says it draws one; bars below zero stand on zero', () => {
+  assert.match(md(fence('chart', '{"type":"pie","series":[{"data":[1]},{"data":[2]}]}')), /a pie chart draws one series \(its slices\); this one has 2/);
+  const h = md(fence('chart', '{"type":"bar","series":[{"data":[-5,-1]}]}'));
+  const base = +/class="vz-base" x1="[\d.]+" x2="[\d.]+" y1="([\d.]+)"/.exec(h)[1];
+  for (const m of h.matchAll(/class="vz-col" x="[\d.]+" y="([\d.]+)" width="[\d.]+" height="([\d.]+)"/g)) assert.ok(Math.abs(+m[1] - base) < 0.2, 'a bar hangs from the zero line');
+});
+
+test('a message that ended with a visual fence still open shows it as written, not as coming', () => {
+  const h = md('Done.\n\n```mermaid\ngraph TD; A-->B');
+  assert.doesNotMatch(h, /wait/); assert.match(h, /vz-mermaid/);
+  assert.match(md('```chart\n{"type":"bar"', {}), /could not be drawn/);
+});

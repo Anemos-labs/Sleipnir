@@ -25,7 +25,13 @@
   /** Whether a fence language is drawn as a visual. */
   vz.kind = lang => (Object.prototype.hasOwnProperty.call(KINDS, lang) ? lang : '');
   const SRC = new Map(), MAX_SRC = 400;   // the source of each drawn visual by key: Source, Copy, Download and the widget frame read it
-  const keep = (k, src, lang) => { SRC.set(k, { src, lang }); if (SRC.size > MAX_SRC) SRC.delete(SRC.keys().next().value); };
+  /* past MAX_SRC the sources of cards no longer on the page are let go, oldest first; a card on the page (its widget frame waiting
+     to start among them) keeps its source however many there are */
+  const keep = (k, src, lang) => {
+    SRC.delete(k); SRC.set(k, { src, lang });
+    if (SRC.size <= MAX_SRC || typeof document === 'undefined' || !document.querySelector) return;
+    for (const key of Array.from(SRC.keys())) { if (SRC.size <= MAX_SRC) break; if (key !== k && !document.querySelector('[data-vz="' + key + '"]')) SRC.delete(key); }
+  };
   const PLAYED = new Set();   // visuals drawn once already: their entrance is not played again when the message is drawn again
 
   /** A visual's card: title bar (kind, title, actions) and body. acts: the action buttons it offers. */
@@ -98,6 +104,7 @@
     let series = Array.isArray(c.series) ? c.series : (Array.isArray(c.data) ? [{ name: c.name || '', data: c.data }] : null);
     if (!series || !series.length) throw new Error('it has no series (series: [{"name": …, "data": […]}])');
     if (series.length > MAX_SERIES) throw new Error('it has ' + series.length + ' series; a chart draws at most ' + MAX_SERIES);
+    if ((type === 'pie' || type === 'donut') && series.length > 1) throw new Error('a ' + type + ' chart draws one series (its slices); this one has ' + series.length);
     series = series.map((s, i) => ({ name: String((s && s.name) || (series.length > 1 ? 'series ' + (i + 1) : '')).slice(0, 60), data: Array.isArray(s && s.data) ? s.data.slice(0, MAX_POINTS) : [] }));
     const x = Array.isArray(c.x) ? c.x.slice(0, MAX_POINTS).map(v => String(v == null ? '' : v).slice(0, 40)) : null;
     const y = c.y && typeof c.y === 'object' ? c.y : {};
@@ -142,7 +149,8 @@
       else vals.forEach(v => { if (v[i] != null) { hi = Math.max(hi, v[i]); lo = Math.min(lo, v[i]); } });
     });
     if (!isFinite(lo)) throw new Error('its series have no numbers');
-    if (c.type !== 'line' || lo > 0) lo = Math.min(0, lo);
+    // bars and areas stand on zero, so their domain holds it at both ends; a line's holds it only when its values are all above it
+    if (c.type !== 'line') { lo = Math.min(0, lo); hi = Math.max(0, hi); } else if (lo > 0) lo = 0;
     if (c.ymin != null) lo = c.ymin; if (c.ymax != null) hi = c.ymax;
     const tk = ticks(lo, hi, 5); lo = Math.min(lo, tk[0]); hi = Math.max(hi, tk[tk.length - 1]);
     const L = c.ylabel ? 62 : 48, R = W - 12, T = 14, B = H - (c.xlabel ? 46 : 32), sy = v => T + (B - T) * (1 - (v - lo) / (hi - lo || 1));
@@ -231,7 +239,7 @@
   /* An SVG is read by a tokenizer of its own and written again from what the allow-lists keep: an element not listed is dropped with its
      content (a script, a foreignObject, a style sheet), an attribute not listed is dropped, a value that names anything outside the
      picture (url( other than url(#id), a href other than #id, javascript:, expression, @import, a backslash escape) drops the attribute. */
-  const MAX_SVG = 300 * 1024, MAX_NODES = 6000, MAX_WIDGET = 400 * 1024;
+  const MAX_SVG = 300 * 1024, MAX_NODES = 6000, MAX_DEPTH = 200, MAX_WIDGET = 400 * 1024;
   const EL = new Set(('svg g defs symbol use title desc path rect circle ellipse line polyline polygon text tspan marker linearGradient radialGradient stop ' +
     'clipPath mask pattern switch').split(' '));
   const ATTR = new Set(('viewBox width height x y x1 y1 x2 y2 cx cy r rx ry fx fy d points transform fill stroke stroke-width stroke-dasharray stroke-dashoffset ' +
@@ -285,6 +293,8 @@
         continue;
       }
       if (!root && name !== 'svg') continue;   // what wraps the picture (a paragraph, a page) is not drawn; the picture inside it is
+      // every open element, kept or dropped, counts against the depth: a closing tag looks for its opening one in at most MAX_DEPTH
+      if (!self && stack.length >= MAX_DEPTH) throw new Error('its elements are nested more than ' + MAX_DEPTH + ' deep');
       if (drop || !EL.has(name)) { if (!self) { stack.push(name); drop++; } continue; }
       if (++nodes > MAX_NODES) throw new Error('it has more than ' + MAX_NODES + ' elements');
       root = true;
@@ -340,7 +350,9 @@
     const tipEl = plot.querySelector('.vz-tip'); if (!tipEl) return;
     tipEl.textContent = t.getAttribute('data-tip'); tipEl.hidden = false;
     const pr = plot.getBoundingClientRect(), r = t.getBoundingClientRect();
-    tipEl.style.left = Math.min(pr.width - 8, Math.max(8, r.left + r.width / 2 - pr.left)) + 'px'; tipEl.style.top = Math.max(0, r.top - pr.top) + 'px';
+    // the whole tip inside the plot: its centre is kept half its width from either side
+    const half = Math.min(tipEl.offsetWidth, pr.width) / 2;
+    tipEl.style.left = Math.min(pr.width - half, Math.max(half, r.left + r.width / 2 - pr.left)) + 'px'; tipEl.style.top = Math.max(0, r.top - pr.top) + 'px';
     plot.querySelectorAll('.hot').forEach(x => x.classList.remove('hot')); t.classList.add('hot');
   });
   document.addEventListener('pointerout', e => {
@@ -364,14 +376,22 @@
     dlg.innerHTML = '<div class="vz-max-in"><div class="vz-max-bar"><span>' + esc(((cardEl.querySelector('.vz-t') || {}).textContent) || '') + '</span><button type="button" class="vz-b" data-vz-close>Close</button></div></div>';
     dlg.firstChild.appendChild(body); document.body.appendChild(dlg);
     const shut = () => { dlg.remove(); removeEventListener('keydown', key, true); cardEl.querySelector('[data-vz-act="max"]')?.focus(); };
-    const key = e => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); shut(); } };
+    // Escape closes it; Tab and Shift+Tab go round the dialog's own controls, never to the page behind it
+    const key = e => {
+      if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); shut(); return; }
+      if (e.key !== 'Tab') return;
+      const f = Array.from(dlg.querySelectorAll('button:not([disabled]),[href],input,select,textarea,[tabindex]:not([tabindex="-1"])')).filter(x => x.offsetParent !== null || x === document.activeElement);
+      if (!f.length) { e.preventDefault(); return; }
+      const i = f.indexOf(document.activeElement), next = e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i < 0 || i === f.length - 1 ? 0 : i + 1);
+      e.preventDefault(); f[next].focus();
+    };
     addEventListener('keydown', key, true);
     dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-vz-close]')) shut(); });
     dlg.querySelector('[data-vz-close]').focus();
   }
   document.addEventListener('click', e => {
     const li = e.target.closest && e.target.closest('.vz-li[data-vz-s]');
-    if (li) { const cardEl = li.closest('.vz'), s = li.dataset.vzS, off = li.classList.toggle('off'); cardEl.querySelectorAll('.vz-s[data-vz-s="' + s + '"]').forEach(g => g.classList.toggle('off', off)); li.setAttribute('aria-pressed', off ? 'false' : 'true'); return; }
+    if (li) { const cardEl = li.closest('.vz, .vz-max'), s = li.dataset.vzS, off = li.classList.toggle('off'); if (!cardEl) return; cardEl.querySelectorAll('.vz-s[data-vz-s="' + s + '"]').forEach(g => g.classList.toggle('off', off)); li.setAttribute('aria-pressed', off ? 'false' : 'true'); return; }
     const th = e.target.closest && e.target.closest('.md table th, .pv-md table th');
     if (th) { sortBy(th); return; }
     const tb = e.target.closest && e.target.closest('[data-vz-tbl]');
