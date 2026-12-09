@@ -198,6 +198,24 @@ The theme follows the system's light or dark setting unless Settings › Appeara
 
 ![The conversation, dark theme](media/web/chat-dark.png)
 
+### Visuals in an answer
+
+An agent's answer is Markdown, and the page draws more than its text. A fenced block of one of these languages is drawn in a card
+instead of shown as code, in the conversation, the agent drawer and the Workspace's Markdown preview:
+
+| Block | Drawn as |
+|---|---|
+| `chart` | A chart from JSON: `{"type": "bar" \| "line" \| "area" \| "pie" \| "donut" \| "scatter", "title", "x": [labels], "series": [{"name", "data"}], "unit", "stacked", "y": {"min", "max", "label"}, "x_label"}`; scatter data are `[x, y]` pairs. Drawn in the page's colours, with the value under the pointer, a legend that hides a series, the data to copy as CSV, and a download as SVG. At most 8 series of 1000 points. |
+| `svg` | A picture. It is rebuilt from an allow-list of drawing elements and attributes: scripts, event attributes, style sheets, links and references outside the picture are dropped, and its ids are made its own. Colours may name the page's (`var(--fg)`, `var(--accent)`, `var(--v1)` to `var(--v8)`), so the picture follows the theme. At most 300 KB. |
+| `widget` | An interactive view: one HTML page with inline style and script, run in the widget frame (`GET /api/preview/widget`), a sandboxed document of an opaque origin that loads nothing and connects nowhere. It gets the page's colours as CSS variables and a base style for its controls, and grows to its content's height. `sleipnir.ask(text)` puts text in the message box without sending it. A view starts once its message is complete, and starts afresh when the conversation is drawn again. At most 400 KB. |
+| `mermaid` | A diagram, drawn by the diagram frame. |
+
+Each card has Source (what the agent wrote), Copy or Download, and Expand. A block whose fence is still open while the message
+streams shows what is coming instead of half its source, and a chart or picture drawn for the first time plays a short entrance
+(none when the system asks for reduced motion). A Markdown table sorts by a column when its heading is clicked and copies as
+tab-separated text. A quote whose first line is `[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]` or `[!CAUTION]` is a callout. The
+terminal shows these blocks as their source.
+
 ### Agents
 
 The person talks to the main agent. Any agent can start child agents with its agent tool, within the session's delegation policy;

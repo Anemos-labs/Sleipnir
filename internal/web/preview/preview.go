@@ -1,5 +1,6 @@
-// Package preview serves the diagram frame of `sleipnir web`: a document that draws mermaid diagrams for the page's previews of
-// files (a .mmd file, a mermaid block of a Markdown file).
+// Package preview serves the frames of `sleipnir web` that run what the page itself must not: the diagram frame, a document that
+// draws mermaid diagrams for the page's previews and for the diagrams agents write, and the widget frame, a document that runs an
+// interactive view an agent wrote (a widget block of its answer).
 //
 // Mermaid is a large third-party renderer, so it never runs in the page. The frame (GET /api/preview/mermaid) is served with a
 // policy that makes it a sandboxed document of an opaque origin: its scripts run, but it cannot read the page, the cookie or the
@@ -31,9 +32,25 @@ var mermaidGz []byte
 //go:embed frame.js
 var driver string
 
+//go:embed widget.js
+var widgetDriver string
+
+// widgetPolicy is the policy of the widget frame. A view an agent wrote has scripts of its own, inline and not known in advance, so the
+// frame allows inline scripts; everything else is closed: it loads nothing (no script, style sheet, font or picture from any address,
+// only data: and blob: pictures it makes), connects nowhere, submits no form, is framed by this origin only, and is sandboxed with
+// scripts allowed and no origin, so it cannot read the page, its cookie or the API. The page's own policy (frame-src 'self') keeps the
+// frame from being navigated to another site, the one channel the sandbox leaves.
+const widgetPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; " +
+	"frame-ancestors 'self'; form-action 'none'; base-uri 'none'; sandbox allow-scripts"
+
+// widgetHTML is the widget frame's document: an empty page and its driver.
+var widgetHTML = []byte("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>interactive view</title></head><body><script>" +
+	widgetDriver + "</script></body></html>")
+
 // Register adds GET /api/preview/mermaid, the diagram frame, to srv.
 func Register(srv *web.Server) {
 	srv.HandleFunc("GET /api/preview/mermaid", handleFrame, web.RouteOpts{})
+	srv.HandleFunc("GET /api/preview/widget", handleWidget, web.RouteOpts{})
 }
 
 // frame is the document, built once: its bytes, the same gzip-compressed, and its policy.
@@ -104,6 +121,16 @@ func handleFrame(w http.ResponseWriter, r *http.Request) {
 		body = built.gz
 	}
 	_, _ = w.Write(body)
+}
+
+// handleWidget serves the widget frame.
+func handleWidget(w http.ResponseWriter, _ *http.Request) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", widgetPolicy)
+	h.Set("X-Frame-Options", "SAMEORIGIN")
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Cache-Control", "private, max-age=3600")
+	_, _ = w.Write(widgetHTML)
 }
 
 // acceptsGzip reports whether an Accept-Encoding value lists gzip without refusing it (q=0).

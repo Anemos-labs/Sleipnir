@@ -187,7 +187,10 @@
       if (m) {
         flush(); const fence = m[1], lang = m[2].toLowerCase(), body = []; i++;
         while (i < lines.length && !(lines[i].trim().startsWith(fence) && /^\s*[`~]+\s*$/.test(lines[i]))) body.push(lines[i++]);
-        i++;
+        const open = i >= lines.length; i++;
+        // a chart, a picture, a widget or a diagram is drawn (96d-visuals.js); one whose fence is still open says what is coming
+        const V = SL.visuals, vk = V && V.kind(lang);
+        if (vk && !o.code) { h += V.html(vk, body.join('\n'), { open, live: o.live }); continue; }
         h += lang === 'mermaid' ? media.mermaidHtml(body.join('\n')) : '<div class="pv-cw"><button type="button" class="pv-copy" data-copycode title="Copy the code" aria-label="Copy the code">Copy</button><pre class="pv-code"' + (lang ? ' data-lang="' + attr(lang) + '"' : '') + (F && body.some(x => x.length > ((SL.ws && SL.ws.cfg && SL.ws.cfg.maxLine) || 2000)) ? ' data-code="' + attr(body.join('\n')) + '"' : '') + '><code>' + body.map(x => F ? F.hl(x) : esc(x)).join('\n') + '</code></pre></div>';
         continue;
       }
@@ -196,6 +199,9 @@
       if (HR.test(l)) { flush(); h += '<hr>'; i++; continue; }
       if (QUOTE.test(l)) {
         flush(); const q = []; while (i < lines.length && lines[i].trim() && (QUOTE.test(lines[i]) || q.length)) { q.push(lines[i].replace(QUOTE, '')); i++; if (i < lines.length && !QUOTE.test(lines[i])) break; }
+        // GitHub's callouts: a quote whose first line is [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION]
+        const cm = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(q[0] || '');
+        if (cm) { const kd = cm[1].toLowerCase(); h += '<div class="callout ' + kd + '" role="note"><div class="callout-t">' + kd.charAt(0).toUpperCase() + kd.slice(1) + '</div>' + (depth < 8 ? blocks(q.slice(1), o, depth + 1) : esc(q.slice(1).join('\n'))) + '</div>'; continue; }
         h += '<blockquote>' + (depth < 8 ? blocks(q, o, depth + 1) : esc(q.join('\n'))) + '</blockquote>'; continue;
       }
       // the cheap tests first: the row expression is only tried on a line with a pipe, and the separator is read by tableSep
@@ -206,7 +212,8 @@
         let cut = 0; const drawn = (o.cells || 0) + head.length <= MAX_CELLS; if (drawn) o.cells = (o.cells || 0) + head.length;
         while (i < lines.length && lines[i].trim() && lines[i].indexOf('|') >= 0) { if (!drawn || o.cells + head.length > MAX_CELLS) { cut++; i++; continue; } o.cells += head.length; rows.push(cellsOf(lines[i++])); }
         const td = (c, j, tag) => '<' + tag + (al[j] ? ' class="' + al[j] + '"' : '') + '>' + inline(c || '', o) + '</' + tag + '>';
-        if (drawn) h += '<div class="pv-scroll"><table class="tbl"><thead><tr>' + head.map((c, j) => td(c, j, 'th')).join('') + '</tr></thead><tbody>' + rows.map(r => '<tr>' + head.map((x, j) => td(r[j], j, 'td')).join('') + '</tr>').join('') + '</tbody></table></div>';
+        if (drawn) h += '<div class="vz-tw"><div class="pv-scroll"><table class="tbl"><thead><tr>' + head.map((c, j) => td(c, j, 'th')).join('') + '</tr></thead><tbody>' + rows.map(r => '<tr>' + head.map((x, j) => td(r[j], j, 'td')).join('') + '</tr>').join('') + '</tbody></table></div>' +
+          '<div class="vz-tbar"><span>' + rows.length + ' row' + (rows.length === 1 ? '' : 's') + (rows.length > 1 ? ' · click a heading to sort' : '') + '</span><button type="button" class="vz-b" data-vz-tbl title="Copy the table as tab-separated text">Copy</button></div></div>';
         h += (!drawn ? '<p class="dim">A table not shown: the preview draws at most ' + MAX_CELLS + ' table cells</p>' : cut ? '<p class="dim">' + cut + ' more row' + (cut === 1 ? '' : 's') + ' not shown: the preview draws at most ' + MAX_CELLS + ' table cells</p>' : '');
         if (drawn && hidCols > 0) h += '<p class="dim">' + hidCols + ' more column' + (hidCols === 1 ? '' : 's') + ' not shown: the preview draws a table at most ' + MAX_COLS + ' columns wide</p>';
         continue;

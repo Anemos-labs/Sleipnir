@@ -514,6 +514,7 @@ reached; `version` is the page's format (2: cards on every page).
 | Method | Path | Does | Confirmation |
 |---|---|---|---|
 | `GET` | `/api/preview/mermaid` | The diagram frame of the file previews: a document that draws mermaid diagrams (the vendored `@mermaid-js/tiny` build, `internal/web/preview`). It is served sandboxed with scripts and no origin, its two inline scripts named by their hashes, framed by this server's page only, gzip-compressed when accepted. The page posts it `{sl: "mermaid", id, src, theme}` and gets `{sl: "mermaid", id, svg, w, h}` or `{..., error}` back, and shows the SVG as an image | - |
+| `GET` | `/api/preview/widget` | The widget frame: runs an interactive view an agent wrote (a `widget` block of its answer). It is served sandboxed with scripts and no origin, with a policy that allows inline scripts and loads and connects to nothing (`default-src 'none'`, `form-action 'none'`), framed by this server's page only. The page posts it `{sl: "widget", html, theme}`; it answers `{sl: "widget", ready}`, `{..., h}` with its height, `{..., error}`, and `{..., ask}` when the view calls `sleipnir.ask(text)`, which puts the text in the message box without sending it | - |
 
 ### Recorded sessions
 

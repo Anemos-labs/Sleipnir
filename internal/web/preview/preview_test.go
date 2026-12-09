@@ -86,3 +86,30 @@ func TestMermaidIsTheNamedRelease(t *testing.T) {
 		t.Errorf("mermaid.tiny.js.gz does not name release %s", MermaidVersion)
 	}
 }
+
+// The widget frame runs a view's inline scripts and nothing else: it loads nothing from any address, connects nowhere, submits no
+// form, has no origin, and only this server's page may frame it.
+func TestTheWidgetFrameIsSandboxedAndLoadsNothing(t *testing.T) {
+	w := httptest.NewRecorder()
+	handleWidget(w, httptest.NewRequest(http.MethodGet, "/api/preview/widget", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	csp := w.Header().Get("Content-Security-Policy")
+	for _, want := range []string{"default-src 'none'", "script-src 'unsafe-inline'", "form-action 'none'", "frame-ancestors 'self'", "sandbox allow-scripts", "base-uri 'none'"} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("policy %q lacks %q", csp, want)
+		}
+	}
+	for _, bad := range []string{"allow-same-origin", "allow-popups", "allow-forms", "allow-top-navigation", "unsafe-eval", "connect-src", "http:", "https:", "'self' "} {
+		if strings.Contains(csp, bad) {
+			t.Errorf("policy %q opens %q", csp, bad)
+		}
+	}
+	if w.Header().Get("X-Frame-Options") != "SAMEORIGIN" {
+		t.Errorf("X-Frame-Options %q", w.Header().Get("X-Frame-Options"))
+	}
+	if body := w.Body.String(); !strings.Contains(body, widgetDriver) || strings.Count(body, "<script") != 1 {
+		t.Error("the frame does not carry only its driver")
+	}
+}
