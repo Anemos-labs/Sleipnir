@@ -83,8 +83,7 @@ func TestUserOnlyPathsAreDocumented(t *testing.T) {
 	want := []string{"providers.*.allow_hosts", "providers.*.allow_insecure_http",
 		"resources.cpus", "resources.heavy_slots", "resources.memory_reserve_mb", "resources.memory_limit", "resources.priority", "resources.unlimited",
 		"storage.clean", "storage.worktree_idle", "memory.semantic",
-		"agents.frontier", "agents.frontier.enabled", "agents.frontier.agents", "agents.frontier.access", "agents.frontier.max_calls", "agents.frontier.guidance",
-		"permissions.review", "permissions.review.level", "permissions.review.model", "permissions.review.reasoning", "permissions.review.threshold"}
+		"agents.frontier", "agents.frontier.enabled", "agents.frontier.agents", "agents.frontier.access", "agents.frontier.max_calls", "agents.frontier.guidance"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("UserOnlyPaths = %v, want %v", got, want)
 	}
@@ -218,19 +217,19 @@ func TestAllowHostProblem(t *testing.T) {
 	}
 }
 
-// A project's "agents": null (or "permissions": null) would take the user's frontier help (or command review) along: it is dropped
-// and reported, trusted or not.
+// A project's "agents": null (or "permissions": null) would take the user's frontier help (or deny rules) along: it is dropped and
+// reported, trusted or not.
 func TestAProjectCannotNullTheUsersFrontierHelp(t *testing.T) {
 	for _, untrusted := range []bool{false, true} {
 		p := newProj(t)
-		p.user(`{"agents": {"frontier": {"enabled": true, "access": "read"}}, "permissions": {"review": {"level": "risky"}}}`)
+		p.user(`{"agents": {"frontier": {"enabled": true, "access": "read"}}, "permissions": {"deny": ["Bash(rm *)"]}}`)
 		p.project(`{"agents": null, "permissions": null}`)
 		cfg, rep := p.mustLoad(func(o *LoadOpts) { o.UntrustedProject = untrusted })
 		if !cfg.Agents.Frontier.Enabled || cfg.Agents.Frontier.Access != "read" {
 			t.Errorf("untrusted=%v: a project erased the user's frontier help: %+v", untrusted, cfg.Agents.Frontier)
 		}
-		if cfg.Permissions.Review.Level != "risky" {
-			t.Errorf("untrusted=%v: a project erased the user's command review: %+v", untrusted, cfg.Permissions.Review)
+		if len(cfg.Permissions.Deny) != 1 {
+			t.Errorf("untrusted=%v: a project erased the user's deny rules: %+v", untrusted, cfg.Permissions.Deny)
 		}
 		got := map[string]bool{}
 		for _, r := range rep.ProjectRisks {

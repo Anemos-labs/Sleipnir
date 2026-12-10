@@ -585,9 +585,8 @@ func (e *Engine) Check(ctx context.Context, r Request) Decision {
 		e.audit(Audit{Kind: "decide", Request: r, Reason: v.reason, Decision: d, By: "policy"})
 		return d
 	}
-	if e.Mode() == ModeBypass && !v.reviewed {
-		// bypass asks nothing: what would have been a question is refused, with what flagged it, so the agent finds a safer way. The
-		// command reviewer's question is the exception: it is put to the person (refused where nobody can answer)
+	if e.Mode() == ModeBypass {
+		// bypass asks nothing: what would have been a question is refused, with what flagged it, so the agent finds a safer way
 		d := Decision{Reason: bypassRefusal(v.reason)}
 		e.audit(Audit{Kind: "decide", Request: r, Reason: d.Reason, Decision: d, By: "policy"})
 		return d

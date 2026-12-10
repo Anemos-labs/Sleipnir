@@ -47,7 +47,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/provider"
 	"github.com/anemos-labs/sleipnir/internal/provider/gateway"
 	"github.com/anemos-labs/sleipnir/internal/research"
-	"github.com/anemos-labs/sleipnir/internal/review"
 	"github.com/anemos-labs/sleipnir/internal/sandbox"
 	"github.com/anemos-labs/sleipnir/internal/skills"
 	"github.com/anemos-labs/sleipnir/internal/toolgroups"
@@ -243,12 +242,6 @@ type Session struct {
 	// judgeUSD is the session's spend that is no agent's, under mu: a standing goal's judge (goal.go), the lessons and the memory's
 	// embeddings and reranks, and on a resume what earlier runs spent that the restored agents do not carry (carrySpend).
 	judgeUSD float64
-	// the command reviewer (review.go): its judge, its level, what it has cost, and what it reads besides the command
-	reviewer    *review.Judge
-	reviewLevel string
-	reviewUSD   float64
-	reviewPrice cost.Price // the reviewer model's price, for a response that states no cost of its own
-	recent      recentTurns
 	// judgeListUSD is the API list-price value of the judge's usage when its model is on a subscription plan, and judgePlan says the
 	// judge used one, under mu.
 	judgeListUSD float64
@@ -614,10 +607,6 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		s.Log.Close()
 		return nil, err
 	}
-	if err := s.buildReviewer(ctx); err != nil {
-		s.Log.Close()
-		return nil, err
-	}
 	if err := s.buildLessons(ctx); err != nil {
 		s.Log.Close()
 		return nil, err
@@ -678,7 +667,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		s.Log.Close()
 		return nil, err
 	}
-	shOpts := shell.Options{BaseEnv: o.ShellEnv, Wrap: o.ShellWrap, Tmp: s.tmp, Machine: s.machine, ExtraEnv: s.git.env, Review: s.reviewCommand,
+	shOpts := shell.Options{BaseEnv: o.ShellEnv, Wrap: o.ShellWrap, Tmp: s.tmp, Machine: s.machine, ExtraEnv: s.git.env,
 		Children: s.childrenWorking}
 	if s.git.bin != "" {
 		shOpts.Path = []string{s.git.bin}
@@ -1219,12 +1208,6 @@ func (s *Session) build(ctx context.Context) error {
 	// build makes one agent of the session: the main one, or a child the tree asks for (its own model, directory, role
 	// text and sink; a child in a worktree of its own keeps no checkpoints, since the worktree is its undo).
 	build := func(id, roleName string, roleL *kv.Layer, prov provider.Provider, model cost.Model, dir, root string, sink agent.Sink, isTree bool) (*agent.Agent, error) {
-		if s.reviewer != nil {
-			if sink == nil {
-				sink = agent.NopSink{} // as agent.New would make it: the wrapper below is never nil, and it passes everything on
-			}
-			sink = recentSink{next: sink, r: &s.recent} // what the command reviewer reads of the agent's last turns
-		}
 		comp, compModel, err := s.buildCompactor(ctx, o)
 		if err != nil {
 			return nil, err
@@ -1773,9 +1756,6 @@ func (s *Session) runTurn(ctx context.Context, goal string) (*Result, error) {
 // that the agent reads as mail, or ("" mail) what already waits in its inbox. The prompt hooks see the person's words only, so a turn
 // on mail runs none.
 func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail bool) (*Result, error) {
-	if strings.TrimSpace(goal) != "" {
-		s.recent.setTask(goal) // what the command reviewer reads as the task
-	}
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -1907,7 +1887,7 @@ func (s *Session) result(res *agent.Result, err error) (*Result, error) {
 		out.Text, out.Steps, out.Usage, out.CostUSD, out.Stop, out.Compactions = res.Text, res.Steps, res.Usage, res.CostUSD, res.Stop, res.Compactions
 	}
 	s.mu.Lock()
-	service := s.judgeUSD + s.reviewUSD // the memory's embeddings and reranks, lessons, a goal's judge and the command reviewer: the session's spend, and no agent's
+	service := s.judgeUSD // the memory's embeddings and reranks, lessons and a goal's judge: the session's spend, and no agent's
 	s.mu.Unlock()
 	out.CostUSD += s.treeCost() + service
 	out.Unfinished = s.unfinished()
@@ -2128,7 +2108,7 @@ func (s *Session) Close() error {
 // cost returns the agents' spending plus the separately tracked goal-judge cost.
 func (s *Session) cost() float64 {
 	s.mu.Lock()
-	judge := s.judgeUSD + s.reviewUSD // what a standing goal's judge and the command reviewer have cost: the session's, not any agent's
+	judge := s.judgeUSD // what a standing goal's judge has cost (goal.go): it is the session's spend, and not any agent's
 	s.mu.Unlock()
 	if s.Agent != nil {
 		_, c := s.Agent.Usage()

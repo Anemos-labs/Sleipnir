@@ -406,63 +406,8 @@ func TestHugeCommandsAreBounded(t *testing.T) {
 	}
 }
 
-// A request the tool marked high risk with a reason (the command reviewer's) is put to the person with that reason, in bypass mode
-// too; an explicit allow rule of the person's still lets it through, and yolo asks nothing.
-func TestAHighRiskRequestIsAskedWithItsReason(t *testing.T) {
-	f := newFixture(t)
-	for _, mode := range []Mode{ModeBypass, ModeDefault} {
-		e := f.engine(t, Config{})
-		e.SetMode(mode)
-		r := f.request(bash("echo hi"))
-		r.Risk, r.RiskWhy = RiskHigh, "the command reviewer finds it likely to do more than intended (91%): BUILD_DIR is unset"
-		c := e.Classify(r)
-		if c.Verdict != Ask && !c.NoOneToAsk || c.Bypass || !strings.Contains(c.Why, "BUILD_DIR is unset") {
-			t.Errorf("%s: %+v", mode, c)
-		}
-	}
-	// through Check: bypass puts the reviewer's question to the person, and their answer decides
-	for _, yes := range []bool{true, false} {
-		asked := 0
-		e := f.engine(t, Config{Prompter: func(_ context.Context, q Request) Decision {
-			asked++
-			if q.RiskWhy != "flagged by the reviewer" {
-				t.Errorf("the question lacks the reviewer's reason: %+v", q)
-			}
-			return Decision{Allow: yes}
-		}})
-		e.SetMode(ModeBypass)
-		r := f.request(bash("echo hi"))
-		r.Risk, r.RiskWhy = RiskHigh, "flagged by the reviewer"
-		if d := e.Check(context.Background(), r); asked != 1 || d.Allow != yes {
-			t.Errorf("bypass, answer %v: asked %d times, decision %+v", yes, asked, d)
-		}
-	}
-	// a rule's question with the reviewer's stays refused in bypass, unasked
-	asked := 0
-	e := f.engine(t, Config{Ask: []string{"Bash(echo hi)"}, Prompter: func(context.Context, Request) Decision { asked++; return Decision{Allow: true} }})
-	e.SetMode(ModeBypass)
-	r := f.request(bash("echo hi"))
-	r.Risk, r.RiskWhy = RiskHigh, "flagged by the reviewer"
-	if d := e.Check(context.Background(), r); asked != 0 || d.Allow {
-		t.Errorf("an ask rule in bypass: asked %d, %+v", asked, d)
-	}
-	e = f.engine(t, Config{Allow: []string{"Bash(echo hi)"}})
-	e.SetMode(ModeBypass)
-	r = f.request(bash("echo hi"))
-	r.Risk, r.RiskWhy = RiskHigh, "flagged"
-	if c := e.Classify(r); c.Verdict != Allow {
-		t.Errorf("an explicit allow rule: %+v", c)
-	}
-	y := f.engine(t, Config{})
-	y.SetMode(ModeYolo)
-	if c := y.Classify(r); c.Verdict != Allow {
-		t.Errorf("yolo: %+v", c)
-	}
-}
-
-// A waiter that shares a question another caller leads is answered by that yes only while its own policy still asks: here a
-// worker role, stricter once the session switches to bypass, waits on the main agent's question about the same command, and the
-// switch while they wait makes the worker's request one bypass refuses.
+// A switch to bypass while a question is open wins over the person's yes, for the caller that asked and for a waiter that shares
+// the question: here a worker role waits on the main agent's question about the same command, and bypass refuses both requests.
 func TestASharedYesIsRecheckedForEachWaiter(t *testing.T) {
 	f := newFixture(t)
 	release := make(chan struct{})
@@ -471,7 +416,7 @@ func TestASharedYesIsRecheckedForEachWaiter(t *testing.T) {
 		Prompter: func(context.Context, Request) Decision { asked <- struct{}{}; <-release; return Decision{Allow: true} }})
 	req := func(role string) Request {
 		r := f.request(bash("make"))
-		r.Role, r.Risk, r.RiskWhy = role, RiskHigh, "flagged by the reviewer"
+		r.Role, r.Risk = role, RiskHigh
 		return r
 	}
 	lead := make(chan Decision, 1)
@@ -479,7 +424,7 @@ func TestASharedYesIsRecheckedForEachWaiter(t *testing.T) {
 	select { // the main agent's question is open
 	case <-asked:
 	case <-time.After(10 * time.Second):
-		t.Fatal("the main agent's reviewed question was never asked")
+		t.Fatal("the main agent's question was never asked")
 	}
 	wait := make(chan Decision, 1)
 	go func() { wait <- e.Check(context.Background(), req("worker")) }()
@@ -500,8 +445,8 @@ func TestASharedYesIsRecheckedForEachWaiter(t *testing.T) {
 	for name, ch := range map[string]chan Decision{"main": lead, "worker": wait} {
 		select {
 		case d := <-ch:
-			if d.Allow != (name == "main") {
-				t.Errorf("%s: %+v (the main agent's reviewed question is answered yes; the worker's, unreviewed in bypass, is refused)", name, d)
+			if d.Allow || !strings.Contains(d.Reason, "bypass mode asks nothing") {
+				t.Errorf("%s: %+v (a switch to bypass while the question was open refuses it)", name, d)
 			}
 		case <-time.After(10 * time.Second):
 			t.Fatalf("%s never got its answer", name)

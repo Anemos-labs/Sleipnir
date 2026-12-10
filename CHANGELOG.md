@@ -7,6 +7,9 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The command reviewer is gone: `permissions.review`, its Settings › Permissions & trust card and `GET`/`POST /api/review`. The
+  permission rules alone decide, as they did before it, and bypass refuses every question again. A configuration that still sets
+  `permissions.review` loads with a warning that the key is ignored; remove it to silence the warning.
 - Data written by releases before 1.0.0 is no longer converted or read specially. Session logs of the fixed team (board, mail,
   leases, governor, swarm supervision, merge queue and `agent.narrate` events) still open, but those events count as unknown and
   show nothing. The project notes an earlier version kept in the repository (`.sleipnir/MEMORY.local.md`) are neither read nor

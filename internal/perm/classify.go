@@ -73,7 +73,7 @@ func (e *Engine) Classify(r Request) Classification {
 		c.Verdict = Deny
 	default:
 		c.Verdict = Ask
-		if e.Mode() == ModeBypass && !v.reviewed {
+		if e.Mode() == ModeBypass {
 			c.Verdict, c.Why, c.Bypass = Deny, bypassRefusal(v.reason), true
 		} else if e.cfg.Prompter == nil {
 			c.Verdict, c.NoOneToAsk = Deny, true

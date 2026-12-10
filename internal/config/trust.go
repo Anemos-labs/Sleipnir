@@ -89,16 +89,11 @@ var userOnlyPaths = [][]string{
 	{"agents", "frontier", "access"},
 	{"agents", "frontier", "max_calls"},
 	{"agents", "frontier", "guidance"},
-	{"permissions", "review"},
-	{"permissions", "review", "level"},
-	{"permissions", "review", "model"},
-	{"permissions", "review", "reasoning"},
-	{"permissions", "review", "threshold"},
 }
 
-// userOnlySections are the sections that hold user-only settings: a project file cannot replace one with null or anything that is
-// not an object, which would take the user's own choices in it along ("agents": null and the user's frontier help); an object
-// merges as usual. (A provider entry is not one: a trusted project may remove a provider, and its allow_hosts goes with it.)
+// userOnlySections are the sections that hold user-only settings, and permissions: a project file cannot replace one with null or
+// anything that is not an object, which would take the user's own choices in it along ("agents": null and the user's frontier help,
+// "permissions": null and the user's deny rules); an object merges as usual. (A provider entry is not one: a trusted project may remove a provider, and its allow_hosts goes with it.)
 var userOnlySections = [][]string{{"resources"}, {"storage"}, {"memory"}, {"agents"}, {"permissions"}}
 
 // matchPath reports whether segs is exactly one of the patterns ("*" matches any

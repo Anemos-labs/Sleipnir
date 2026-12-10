@@ -62,7 +62,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/anemos-labs/sleipnir/internal/harden"
 	"github.com/anemos-labs/sleipnir/internal/perm"
@@ -198,22 +197,6 @@ type Permissions struct {
 	Deny  []string `json:"deny,omitempty"`
 	// Roles overrides the above per permission role (an agent definition's role, or "readonly" for read-only child agents).
 	Roles map[string]RolePermissions `json:"roles,omitempty"`
-	// Review is the command reviewer: a small model that reads a shell command the rules let through, with the task and the agent's
-	// last turns, and puts it to the person when it is likely to destroy or expose more than intended. Off by default; only the
-	// user's own file sets it, as it sends commands to a model.
-	Review CommandReview `json:"review,omitzero"`
-}
-
-// CommandReview is the command reviewer's settings.
-type CommandReview struct {
-	// Level is "off" (the default), "risky" (the commands that can destroy, overwrite, reset, publish or deploy) or "all".
-	Level string `json:"level,omitempty"`
-	// Model is the reviewer's model, provider/model (empty: the judge role's, else the session's).
-	Model string `json:"model,omitempty"`
-	// Reasoning lets the reviewer reason before it answers: seconds slower per command, sometimes more accurate (default off).
-	Reasoning bool `json:"reasoning,omitempty"`
-	// Threshold is the probability of danger from which a command is put to the person, above 0 and at most 1 (0: 0.5).
-	Threshold float64 `json:"threshold,omitempty"`
 }
 
 // RolePermissions is the per-role permission override.
@@ -496,15 +479,6 @@ func SplitModelRef(ref string) (provider, model string, ok bool) {
 		return "", "", false
 	}
 	return provider, model, true
-}
-
-// ValidModelRef reports whether ref names a model a setting may hold: provider/model with neither part empty (the model part may hold
-// more slashes), and no white space, control or invisible character anywhere, which no model id holds and a resolved model refuses.
-func ValidModelRef(ref string) bool {
-	if _, _, ok := SplitModelRef(ref); !ok {
-		return false
-	}
-	return strings.IndexFunc(ref, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) < 0
 }
 
 // ModelFor returns the "provider/model" reference for a role: its entry in
