@@ -813,38 +813,6 @@ func (m *Workspaces) removeCheckout(co *checkout) {
 	}
 }
 
-// PruneStale removes rollout workspaces, verification checkouts and abandoned
-// snapshot builds older than maxAge: leftovers of crashed runs. Cached
-// snapshots and mirrors are kept. It must not be used while rollouts are
-// running with a maxAge shorter than the longest of them.
-func (m *Workspaces) PruneStale(maxAge time.Duration) (removed int, err error) {
-	cutoff := time.Now().Add(-maxAge)
-	for _, area := range []struct{ dir, prefix string }{{"ws", ""}, {"verify", ""}, {"snaps", ".tmp-"}, {"tmp", ""}} {
-		ents, rerr := os.ReadDir(filepath.Join(m.root, area.dir))
-		if rerr != nil {
-			continue
-		}
-		for _, e := range ents {
-			if area.prefix != "" && !strings.HasPrefix(e.Name(), area.prefix) {
-				continue
-			}
-			fi, ierr := e.Info()
-			if ierr != nil || fi.ModTime().After(cutoff) {
-				continue
-			}
-			if area.dir == "ws" && keepResumable(filepath.Join(m.root, area.dir, e.Name()), time.Now()) {
-				continue // a rollout that can still be resumed (MarkResumable)
-			}
-			if rerr := removeAllNoFollow(filepath.Join(m.root, area.dir, e.Name())); rerr != nil {
-				err = errors.Join(err, rerr)
-				continue
-			}
-			removed++
-		}
-	}
-	return removed, err
-}
-
 // ---- diffs ----
 
 // Diff is an agent's change relative to the starting state.

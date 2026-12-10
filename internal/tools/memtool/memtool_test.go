@@ -131,12 +131,12 @@ func TestTheToolOfASessionWithoutMemoryTouchesNothing(t *testing.T) {
 	}
 }
 
-// Project notes live in the project, are git-ignored beside it, say so when asked, and are listed apart from the user's.
-func TestProjectNotesAreKeptApartAndIgnoredByGit(t *testing.T) {
+// Project notes live in their own file, say so when asked, and are listed apart from the user's.
+func TestProjectNotesAreKeptApart(t *testing.T) {
 	dir := t.TempDir()
 	user := filepath.Join(dir, "home", "MEMORY.md")
-	proj := filepath.Join(dir, "repo", ".sleipnir", "MEMORY.local.md")
-	tool := NewScoped(user, proj)
+	proj := filepath.Join(dir, "state", "projects", "repo-1", "MEMORY.md")
+	tool := NewFiles(Files{User: user, Project: proj})
 	allow := &recording{allow: true}
 	if r := run(t, tool, allow, map[string]any{"action": "add", "text": "Prefers short answers."}); r.IsError {
 		t.Fatal(r.Text)
@@ -158,14 +158,7 @@ func TestProjectNotesAreKeptApartAndIgnoredByGit(t *testing.T) {
 	if b, _ := os.ReadFile(user); strings.Contains(string(b), "make gen") {
 		t.Error("a project note reached the user's file")
 	}
-	gi, _ := os.ReadFile(filepath.Join(dir, "repo", ".sleipnir", ".gitignore"))
-	if string(gi) != ".gitignore\nMEMORY.local.md\n" {
-		t.Errorf(".gitignore = %q", gi)
-	}
 	run(t, tool, allow, map[string]any{"action": "add", "scope": "project", "text": "Second fact."})
-	if gi2, _ := os.ReadFile(filepath.Join(dir, "repo", ".sleipnir", ".gitignore")); string(gi2) != string(gi) {
-		t.Errorf("the .gitignore line was repeated: %q", gi2)
-	}
 	all := run(t, tool, allow, map[string]any{"action": "list"}).Text
 	if !strings.Contains(all, "user notes (every project):\n1. Prefers short answers.") || !strings.Contains(all, "project notes (this project):\n1. make gen") {
 		t.Errorf("list:\n%s", all)
@@ -178,18 +171,6 @@ func TestProjectNotesAreKeptApartAndIgnoredByGit(t *testing.T) {
 	}
 	if r := run(t, tool, allow, map[string]any{"action": "add", "scope": "team", "text": "x"}); !r.IsError {
 		t.Errorf("unknown scope accepted: %+v", r)
-	}
-}
-
-func TestIgnoreBesideKeepsAnExistingGitignore(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("config.local.json"), 0o644)
-	if err := ignoreBeside(filepath.Join(dir, "MEMORY.local.md")); err != nil {
-		t.Fatal(err)
-	}
-	b, _ := os.ReadFile(filepath.Join(dir, ".gitignore"))
-	if string(b) != "config.local.json\nMEMORY.local.md\n" {
-		t.Errorf(".gitignore = %q", b)
 	}
 }
 
@@ -257,91 +238,19 @@ func TestWriteNotesKeepsTheLinesWrittenByHand(t *testing.T) {
 	}
 }
 
-// A project's notes are saved without a question, so they are written only where they appear to be: a .sleipnir directory, a notes
-// file or a .gitignore that is a link is refused, and nothing is written through it.
-func TestProjectNotesAreNotWrittenThroughALink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symbolic links need privileges on Windows")
-	}
-	for _, link := range []string{".sleipnir", ".sleipnir/MEMORY.local.md", ".sleipnir/.gitignore"} {
-		t.Run(link, func(t *testing.T) {
-			dir := t.TempDir()
-			repo, elsewhere := filepath.Join(dir, "repo"), filepath.Join(dir, "elsewhere")
-			if err := os.MkdirAll(filepath.Join(repo, ".sleipnir"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.MkdirAll(elsewhere, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			target := filepath.Join(elsewhere, filepath.Base(link))
-			if link == ".sleipnir" {
-				os.Remove(filepath.Join(repo, ".sleipnir"))
-				target = elsewhere
-			}
-			if err := os.Symlink(target, filepath.Join(repo, link)); err != nil {
-				t.Fatal(err)
-			}
-			tool := NewScoped(filepath.Join(dir, "home", "MEMORY.md"), filepath.Join(repo, ".sleipnir", "MEMORY.local.md"))
-			r := run(t, tool, &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "a note"})
-			if !r.IsError || !strings.Contains(r.Text, "is a link") {
-				t.Errorf("%+v", r)
-			}
-			if ents, _ := os.ReadDir(elsewhere); len(ents) != 0 {
-				t.Errorf("written through the link: %v", ents)
-			}
-		})
-	}
-}
-
-// Reading and removing project notes are held to the same rule: nothing is read or replaced through a linked .sleipnir.
-func TestProjectNotesAreNotReadOrRemovedThroughALink(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symbolic links need privileges on Windows")
-	}
-	dir := t.TempDir()
-	repo, elsewhere := filepath.Join(dir, "repo"), filepath.Join(dir, "elsewhere")
-	if err := os.MkdirAll(repo, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(elsewhere, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	other := filepath.Join(elsewhere, "MEMORY.local.md")
-	if err := os.WriteFile(other, []byte("- another project's secret note\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(elsewhere, filepath.Join(repo, ".sleipnir")); err != nil {
-		t.Fatal(err)
-	}
-	tool := NewScoped(filepath.Join(dir, "home", "MEMORY.md"), filepath.Join(repo, ".sleipnir", "MEMORY.local.md"))
-	for _, in := range []map[string]any{
-		{"action": "list"},
-		{"action": "list", "scope": "project"},
-		{"action": "remove", "scope": "project", "text": "secret"},
-	} {
-		r := run(t, tool, &recording{allow: true}, in)
-		if !r.IsError || !strings.Contains(r.Text, "is a link") || strings.Contains(r.Text, "secret note") {
-			t.Errorf("%v: %+v", in, r)
-		}
-	}
-	if b, _ := os.ReadFile(other); string(b) != "- another project's secret note\n" {
-		t.Errorf("the other file changed: %q", b)
-	}
-}
-
 // A session without project notes refuses scope project with the reason the session gave and what to do instead, and saves nothing.
 func TestProjectScopeRefusalSaysWhyAndWhatToDo(t *testing.T) {
 	dir := t.TempDir()
 	user := filepath.Join(dir, "home", "MEMORY.md")
 	why := "this session's project /work is not trusted; the person trusts it with `sleipnir trust`"
-	r := run(t, NewScoped(user, "").WithoutProject(why), &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "make gen regenerates the client."})
+	r := run(t, New(user).WithoutProject(why), &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "make gen regenerates the client."})
 	if !r.IsError || !strings.Contains(r.Text, why) || !strings.Contains(r.Text, "scope user") {
 		t.Fatalf("refusal = %+v", r)
 	}
 	if _, err := os.Stat(user); err == nil {
 		t.Error("a refused project note was saved to the user's notes")
 	}
-	r = run(t, NewScoped(user, ""), &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "x"})
+	r = run(t, New(user), &recording{allow: true}, map[string]any{"action": "add", "scope": "project", "text": "x"})
 	if !r.IsError || !strings.Contains(r.Text, "it has no project") {
 		t.Fatalf("generic refusal = %+v", r)
 	}

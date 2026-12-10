@@ -5,12 +5,10 @@ import (
 	"testing"
 )
 
-// Without the notes, an import does not bring them in either: not the user's (from the user's file) and not the project's
-// (from the project's).
+// Without the notes, an import from the user's file does not bring them in either.
 func TestNoNotesHoldsForImports(t *testing.T) {
 	w := newWorld(t)
 	tree(t, w.home, map[string]string{".sleipnir/SLEIPNIR.md": "prefs\n@MEMORY.md\n", ".sleipnir/MEMORY.md": "- user note"})
-	tree(t, w.root, map[string]string{"AGENTS.md": "rules\n@.sleipnir/MEMORY.local.md\n", ".sleipnir/MEMORY.local.md": "- project note"})
 	srcs, _ := Load(Opts{Root: w.root, Cwd: w.root, Home: w.home, NoNotes: true})
 	for _, s := range srcs {
 		if strings.Contains(s.Text, "note") {
@@ -24,7 +22,7 @@ func TestNoNotesHoldsForImports(t *testing.T) {
 			n++
 		}
 	}
-	if n != 2 {
+	if n != 1 {
 		t.Errorf("with the notes, %d of them loaded: %+v", n, srcs)
 	}
 }

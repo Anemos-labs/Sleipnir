@@ -144,11 +144,6 @@ func checkAgainstOracle(t *testing.T, sn *Snapshot, o *oracle) {
 		}
 	}
 
-	// The governor.
-	if sn.Governor.Episodes != o.count["governor"] {
-		bad("%d governor episodes, the log has %d governor events", sn.Governor.Episodes, o.count["governor"])
-	}
-
 	// Whatever was folded, the tables are inside their caps and everything in the snapshot is a number.
 	checkSnapshotSane(t, sn)
 }

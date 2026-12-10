@@ -662,45 +662,6 @@ func TestGroupsAreNormalisedSeparately(t *testing.T) {
 	}
 }
 
-func TestGroupsFunction(t *testing.T) {
-	a := mkEp("a/0", "a", mkAgent("w", "worker", 1, 1))
-	b := mkEp("a/1", "a", mkAgent("w", "worker", 1, 1))
-	c := mkEp("b/0", "b", mkAgent("w", "worker", 1, 1))
-	d := mkEp("a/2", "a", mkAgent("w", "worker", 1, 1))
-	d.Policy.Checkpoint = "ckpt"
-	e := mkEp("x/0", "", mkAgent("w", "worker", 1, 1)) // no task id: derived from the episode id
-	e.Group = ""
-	tests := []struct {
-		by   string
-		want map[string]int
-	}{
-		{"task", map[string]int{"a": 3, "b": 1, "x": 1}},
-		{"task+policy", map[string]int{"a@m#": 2, "a@m#ckpt": 1, "b@m#": 1, "x@m#": 1}},
-		{"", map[string]int{"a@m#": 2, "a@m#ckpt": 1, "b@m#": 1, "x@m#": 1}},
-		{"group", map[string]int{"a@p": 3, "b@p": 1, "x@m#": 1}},
-	}
-	for _, tc := range tests {
-		g := Groups([]*rl.Episode{a, b, nil, c, d, a, e}, tc.by) // nil and a duplicate pointer
-		got := map[string]int{}
-		for k, v := range g {
-			got[k] = len(v)
-		}
-		if !reflect.DeepEqual(got, tc.want) {
-			t.Errorf("Groups(%q) = %v, want %v", tc.by, got, tc.want)
-		}
-	}
-	// Role overrides make a different policy setup.
-	x := mkEp("t/0", "t")
-	y := mkEp("t/1", "t")
-	y.Policy.RoleModels = map[string]string{"worker": "fixed"}
-	if g := Groups([]*rl.Episode{x, y}, "task+policy"); len(g) != 2 {
-		t.Errorf("role models split the group: %v", g)
-	}
-	if g := Groups(nil, "task"); len(g) != 0 {
-		t.Errorf("nil: %v", g)
-	}
-}
-
 func TestDropFlat(t *testing.T) {
 	flat := workers("flat", 0.5, 0.5, 0.5)
 	live := workers("live", 1, 0)

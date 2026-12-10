@@ -137,11 +137,10 @@ func resolveTrust(ctx context.Context, o *Options) (*trustInfo, error) {
 	return info, nil
 }
 
-// trustWrite is called before the session writes files that may be instruction files (a note of the
-// memory tool), and returns the renewal to call with the files once they are written. The harness keeps AGENTS.md for the agents of
-// later sessions, and a yes voided by its own edits would leave them out of exactly those sessions. The renewal does nothing unless
-// the project's files, before the write, were still the ones the person's yes covers: a change made before it is not the session's
-// doing, even in a file the session then writes too.
+// trustWrite is called before the session writes files that may be instruction files, and returns the renewal to call with the
+// files once they are written. The harness keeps AGENTS.md for the agents of later sessions, and a yes voided by its own edits would
+// leave them out of exactly those sessions. The renewal does nothing unless the project's files, before the write, were still the
+// ones the person's yes covers: a change made before it is not the session's doing, even in a file the session then writes too.
 func (s *Session) trustWrite() func(paths []string, by string) {
 	none := func([]string, string) {}
 	t := s.trust

@@ -119,7 +119,7 @@ const govGap = 5.0
 // govGap seconds while anything changed.
 func (t *Translator) checkGov(now time.Time, ts float64) {
 	g := t.st.GovernorAt(now)
-	ev := wire.Gov{RPM: g.RPM, R429: g.RateLimited, Retries: g.Retries, Inflight: g.Inflight, Queued: g.Queued}
+	ev := wire.Gov{RPM: g.RPM, R429: g.RateLimited, Retries: g.Retries}
 	o := &t.d.gov
 	if o.sent && ev == o.last {
 		return

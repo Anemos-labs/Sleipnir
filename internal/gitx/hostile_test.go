@@ -389,10 +389,6 @@ func battery(t *testing.T, h *hostileRepo, r *Repo) {
 		_, err := Init(ctx, filepath.Join(t.TempDir(), "shadow"), false, WithHermeticConfig())
 		return err
 	})
-	step("merge-file", func() error {
-		_, _, err := MergeFile(ctx, []byte("a\nb\n"), []byte("a\n"), []byte("a\nc\n"), "o", "b", "t", WithHermeticConfig())
-		return err
-	})
 }
 
 func TestHostileRepositoryRunsNothing(t *testing.T) {

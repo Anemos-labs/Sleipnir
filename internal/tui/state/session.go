@@ -196,12 +196,6 @@ func (s *State) root() string { return firstOf(s.sess.Root, s.sess.Cwd) }
 
 // govState is the governor's and the endpoint's side.
 type govState struct {
-	episodes    int
-	rate        float64
-	pauseUntil  time.Time
-	lastAt      time.Time
-	inflight    int
-	queued      int
 	retries     int
 	rateLimited int
 	reqs        [60]struct {
@@ -235,57 +229,6 @@ func (g *govState) rpm(now time.Time) int {
 		}
 	}
 	return n
-}
-
-func (s *State) onGovernor(e events.Event, t time.Time) {
-	var p struct {
-		Action     string  `json:"action"`
-		RatePerMin float64 `json:"rate_per_min"`
-		PauseMs    int64   `json:"pause_ms"`
-		Inflight   int     `json:"inflight"`
-		Queued     int     `json:"queued"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	g := &s.gov
-	g.episodes++
-	g.lastAt = t
-	g.rate = min(usd(p.RatePerMin), 1e9)
-	if p.PauseMs > 0 {
-		g.pauseUntil = t.Add(time.Duration(min(p.PauseMs, 3_600_000)) * time.Millisecond)
-	}
-	g.inflight, g.queued = clampInt(p.Inflight), clampInt(p.Queued)
-	s.line(e.Seq, t, "", FeedRetry, GlyphWarn, "the endpoint is rate limiting: requests slowed to "+fmtRate(g.rate)+" requests a minute", "paused "+fmtDur(p.PauseMs))
-}
-
-// onBudget shows, in the log of an older release, that the session's budget was spent (swarm.budget, which its fixed team's host
-// emitted once, then). A session now shows its budget from the session itself (the terminal's banner and /budget, the page's
-// budget gauge), and a run the budget stopped says so where it ends.
-func (s *State) onBudget(e events.Event, t time.Time) {
-	var p struct {
-		BudgetUSD float64 `json:"budget_usd"`
-		SpentUSD  float64 `json:"spent_usd"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the budget of "+fmtUSD(usd(p.BudgetUSD))+" is spent: running agents were stopped", fmtUSD(usd(p.SpentUSD))+" spent")
-}
-
-// onBudgetLow shows, in the log of an older release, that the session reached its budget's reserve (swarm.budget_low): nothing new
-// started and the running agents were asked to finish.
-func (s *State) onBudgetLow(e events.Event, t time.Time) {
-	var p struct {
-		BudgetUSD float64 `json:"budget_usd"`
-		SpentUSD  float64 `json:"spent_usd"`
-		Workers   int     `json:"workers"`
-	}
-	if !s.decode(e.Data, maxPayload, &p) {
-		return
-	}
-	s.line(e.Seq, t, "", FeedBudget, GlyphWarn, "the budget of "+fmtUSD(usd(p.BudgetUSD))+" is nearly spent: nothing new starts and "+
-		strconv.Itoa(clampInt(p.Workers))+" running agent(s) were asked to finish", fmtUSD(usd(p.SpentUSD))+" spent")
 }
 
 // permState is the permission dialog's state.

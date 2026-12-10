@@ -30,7 +30,7 @@ type evidenceRequest struct {
 // command that produced it.
 func evidenceText(e events.Event, calls map[string]string) string {
 	switch e.Type {
-	case "goal.evidence", "delivery.evidence", events.TypeToolCall, events.TypeToolResult, events.TypeAgentSpawn, events.TypeAgentRestore, events.TypeTaskMerge, events.TypeMergeMerged, events.TypeMergeVerifyFail, events.TypeToolJob, tree.EventMerge:
+	case "goal.evidence", "delivery.evidence", events.TypeToolCall, events.TypeToolResult, events.TypeAgentSpawn, events.TypeAgentRestore, events.TypeToolJob, tree.EventMerge:
 		return string(e.Data)
 	case events.TypeTurnAppend:
 		var t core.Turn

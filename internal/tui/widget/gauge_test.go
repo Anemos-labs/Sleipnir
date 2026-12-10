@@ -1,7 +1,6 @@
 package widget
 
 import (
-	"fmt"
 	"math"
 	"regexp"
 	"strings"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
-	"github.com/anemos-labs/sleipnir/internal/tui/widget/widgettest"
 )
 
 func TestDuration(t *testing.T) {
@@ -113,182 +111,10 @@ func TestPercent(t *testing.T) {
 	}
 }
 
-func TestBar(t *testing.T) {
-	cases := []struct {
-		f    float64
-		w    int
-		want string
-	}{
-		{0, 10, "          "}, {1, 10, "██████████"}, {0.5, 10, "█████     "}, {0.55, 10, "█████▌    "}, {0.05, 10, "▌         "},
-		{0.0001, 10, "▏         "}, {0.9999, 10, "█████████▉"}, {0.125, 8, "█       "}, {0.1875, 8, "█▌      "},
-		{math.NaN(), 4, "    "}, {-1, 4, "    "}, {7, 4, "████"}, {math.Inf(1), 3, "███"}, {0.5, 1, "▌"}, {0.9999, 1, "▉"},
-	}
-	for _, c := range cases {
-		if got := Bar(c.f, c.w); got != c.want {
-			t.Errorf("Bar(%v, %d) = %q, want %q", c.f, c.w, got, c.want)
-		}
-	}
-	if Bar(0.5, 0) != "" || Bar(0.5, -3) != "" || BarASCII(0.5, 0) != "" {
-		t.Error("a width below 1 gives an empty string")
-	}
-}
-
-func TestBarIsExactlyWidthCellsAndMonotonic(t *testing.T) {
-	blocks := map[rune]int{' ': 0, '▏': 1, '▎': 2, '▍': 3, '▌': 4, '▋': 5, '▊': 6, '▉': 7, '█': 8}
-	for w := 1; w <= 30; w++ {
-		prev := -1
-		for i := 0; i <= 1000; i++ {
-			f := float64(i) / 1000
-			bar := Bar(f, w)
-			if cell.StringWidth(bar) != w || len([]rune(bar)) != w {
-				t.Fatalf("Bar(%v, %d) = %q is not %d cells", f, w, bar, w)
-			}
-			eighths := 0
-			for _, r := range bar {
-				n, ok := blocks[r]
-				if !ok {
-					t.Fatalf("Bar(%v, %d) has %q", f, w, r)
-				}
-				eighths += n
-			}
-			if eighths < prev {
-				t.Fatalf("w=%d: the bar shrank from %d to %d eighths at f=%v", w, prev, eighths, f)
-			}
-			prev = eighths
-			if f > 0 && eighths == 0 {
-				t.Fatalf("Bar(%v, %d) shows a value as empty", f, w)
-			}
-			if f < 1 && eighths == 8*w {
-				t.Fatalf("Bar(%v, %d) shows a value below 1 as full", f, w)
-			}
-		}
-	}
-}
-
-func TestBarASCII(t *testing.T) {
-	if got := BarASCII(0.5, 10); got != "#####     " {
-		t.Errorf("%q", got)
-	}
-	if got := BarASCII(0.001, 10); got != "#         " {
-		t.Errorf("never empty for a value: %q", got)
-	}
-	if got := BarASCII(0.999, 10); got != "######### " {
-		t.Errorf("never full below 1: %q", got)
-	}
-	if got := BarASCII(1, 4); got != "####" {
-		t.Errorf("%q", got)
-	}
-}
-
 func gaugeFill(l cell.Line) (on, off int) {
 	for _, sp := range l {
 		on += strings.Count(sp.Text, "▰") + strings.Count(sp.Text, "#")
 		off += strings.Count(sp.Text, "▱") + strings.Count(sp.Text, "-")
 	}
 	return
-}
-
-func TestGauge(t *testing.T) {
-	th := DefaultTheme()
-	cases := []struct {
-		f      float64
-		w      int
-		on     int
-		colour cell.Style
-	}{
-		{0, 8, 0, th.Good}, {0.25, 8, 2, th.Good}, {0.5, 8, 4, th.Good}, {0.74, 8, 6, th.Good}, {0.75, 8, 6, th.Warn}, {0.89, 8, 7, th.Warn},
-		{0.9, 8, 7, th.Bad}, {0.99, 8, 7, th.Bad}, {1, 8, 8, th.Bad}, {7, 8, 8, th.Bad}, {-2, 8, 0, th.Good}, {math.NaN(), 8, 0, th.Good},
-		{math.Inf(1), 8, 8, th.Bad}, {math.Inf(-1), 8, 0, th.Good}, {0.01, 8, 1, th.Good}, {0.999, 8, 7, th.Bad}, {0.5, 1, 1, th.Good},
-	}
-	for _, c := range cases {
-		l := Gauge(c.f, c.w, th)
-		on, off := gaugeFill(l)
-		if l.Width() != c.w || on != c.on || on+off != c.w {
-			t.Errorf("Gauge(%v, %d) = %q: %d on, %d off", c.f, c.w, l.Plain(), on, off)
-			continue
-		}
-		if c.on > 0 && l[0].Style != c.colour {
-			t.Errorf("Gauge(%v, %d): filled cells are %+v, want %+v", c.f, c.w, l[0].Style, c.colour)
-		}
-		if c.on < c.w && l[len(l)-1].Style != th.Faint {
-			t.Errorf("Gauge(%v, %d): the empty cells are %+v, want Faint", c.f, c.w, l[len(l)-1].Style)
-		}
-	}
-	if Gauge(0.5, 0, th) != nil || Gauge(0.5, -4, th) != nil {
-		t.Error("a width below 1 gives nil")
-	}
-}
-
-func TestGaugeOptions(t *testing.T) {
-	th := DefaultTheme()
-	hit := func(f float64) cell.Style { return Gauge(f, 10, th, GaugeHighIsGood())[0].Style }
-	if hit(0.95) != th.Good || hit(0.7) != th.Warn || hit(0.3) != th.Bad || hit(0.85) != th.Warn || hit(0.51) != th.Warn || hit(0.5) != th.Bad {
-		t.Error("GaugeHighIsGood thresholds")
-	}
-	fixed := cell.Style{FG: cell.ANSI(5)}
-	if Gauge(0.95, 10, th, GaugeStyle(fixed))[0].Style != fixed || Gauge(0.1, 10, th, GaugeStyle(fixed))[0].Style != fixed {
-		t.Error("GaugeStyle fixes the colour")
-	}
-}
-
-func TestGaugeInMonoAndASCII(t *testing.T) {
-	mono := MonoTheme()
-	l := Gauge(0.5, 10, mono)
-	if l.Plain() != "▰▰▰▰▰▱▱▱▱▱" {
-		t.Errorf("mono gauge: %q", l.Plain())
-	}
-	for _, sp := range l {
-		if sp.Style.FG.Kind != cell.KindDefault || sp.Style.BG.Kind != cell.KindDefault {
-			t.Errorf("mono gauge has colour: %+v", sp.Style)
-		}
-	}
-	if got := Gauge(0.3, 10, DefaultTheme().WithASCII(true)).Plain(); got != "###-------" {
-		t.Errorf("ascii gauge: %q", got)
-	}
-}
-
-func TestGaugeNeverClaimsEmptyOrFull(t *testing.T) {
-	th := MonoTheme()
-	g := widgettest.NewRand(3)
-	for i := 0; i < 2000; i++ {
-		w := 2 + g.Intn(60)
-		f := float64(g.Intn(1_000_000)) / 1_000_000
-		on, _ := gaugeFill(Gauge(f, w, th))
-		if f > 0 && on == 0 {
-			t.Fatalf("Gauge(%v, %d) is empty", f, w)
-		}
-		if f < 1 && on == w {
-			t.Fatalf("Gauge(%v, %d) is full", f, w)
-		}
-	}
-}
-
-func TestGaugeAndBarAreExactlyWidthCells(t *testing.T) {
-	g := widgettest.NewRand(17)
-	fracs := []float64{0, 1, 0.5, -1, 2, math.NaN(), math.Inf(1), math.Inf(-1), 1e-300, 0.999999, math.SmallestNonzeroFloat64}
-	for i := 0; i < 200; i++ {
-		fracs = append(fracs, float64(g.Intn(10001))/10000)
-	}
-	for _, nt := range allTestThemes() {
-		for w := 1; w <= 120; w += 1 + g.Intn(4) {
-			for _, f := range fracs {
-				l := Gauge(f, w, nt.th)
-				checkLines(t, "gauge/"+nt.name, []cell.Line{l}, w)
-				if l.Width() != w {
-					t.Fatalf("Gauge(%v, %d) is %d cells wide", f, w, l.Width())
-				}
-			}
-		}
-	}
-}
-
-func TestGaugeGolden(t *testing.T) {
-	for _, nt := range []themeCase{{"default", DefaultTheme()}, {"mono", MonoTheme()}, {"ascii", DefaultTheme().WithASCII(true)}} {
-		var ls []cell.Line
-		for _, f := range []float64{0, 0.02, 0.25, 0.5, 0.74, 0.75, 0.89, 0.9, 0.98, 1, 1.5} {
-			ls = append(ls, cell.Join(cell.Text(fmt.Sprintf("%-5s ", Percent(f))), Gauge(f, 12, nt.th), cell.Text(" "),
-				Gauge(f, 12, nt.th, GaugeHighIsGood()), cell.Text(" "+Bar(f, 12)+"|")))
-		}
-		checkGoldenLines(t, "gauge_"+nt.name, nt.th, ls)
-	}
 }

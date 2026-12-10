@@ -538,12 +538,12 @@ func TestEventsParity(t *testing.T) {
 // the code is known to do).
 func TestEventsAreReadFromTheSource(t *testing.T) {
 	in := realEventInput(t)
-	for _, typ := range []string{"session.start", "agent.state", "log.corrupt", "mail.digest", "swarm.handover", "outcome"} {
+	for _, typ := range []string{"session.start", "agent.state", "log.corrupt", "workspace.create", "compact.plan", "outcome"} {
 		if _, ok := in.declared[typ]; !ok {
 			t.Errorf("event type %q (a constant of package events) was not found", typ)
 		}
 	}
-	if len(in.declared) < 60 {
+	if len(in.declared) < 35 {
 		t.Errorf("only %d event types were found in package events", len(in.declared))
 	}
 	for _, tc := range []struct {
@@ -718,9 +718,9 @@ func TestEventsViaStateIsMeasured(t *testing.T) {
 		t.Errorf("a type that became visible through the State was not asked for:\n%s", got)
 	}
 	f := cloneInput(in)
-	f.surfaced["governor"] = false // the translator stops showing it
+	f.surfaced["agent.stuck"] = false // the translator stops showing it
 	got := asText(c.check(f))
-	for _, want := range []string{`"governor" under via_state is stale`, `"governor" exists in the terminal interface and not in the web interface`} {
+	for _, want := range []string{`"agent.stuck" under via_state is stale`, `"agent.stuck" exists in the terminal interface and not in the web interface`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("a type that stopped being visible through the State: missing %q in:\n%s", want, got)
 		}

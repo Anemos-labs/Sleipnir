@@ -51,7 +51,7 @@ func fakeSession(t *testing.T, home, id string, at time.Time) string {
 
 // The cleanup of the data directory: asked to (Sessions), an old session goes and the newest are kept; the scratch directory of a
 // session nobody holds is emptied once it has gone a day unwritten, and the worktrees of a session that is gone are released, their
-// unsaved edits committed onto their branches first, in the data directory and in the cache directory of earlier versions alike. A
+// unsaved edits committed onto their branches first. A
 // tree whose owner is running is left as it is. A dry run measures all of that and changes nothing, and without Sessions no session
 // is deleted.
 func TestStorageCleanupRemovesWhatIsOldAndKeepsTheWork(t *testing.T) {
@@ -78,17 +78,15 @@ func TestStorageCleanupRemovesWhatIsOldAndKeepsTheWork(t *testing.T) {
 		}
 		return tr
 	}
-	legacy := filepath.Join(home, ".cache", "sleipnir", "worktrees")
 	gone := makeTree(session.WorktreesDir(home), "20250101-000000-dddddd")
-	goneOld := makeTree(legacy, "20250102-000000-eeeeee")
 	running := makeTree(session.WorktreesDir(home), "20250103-000000-ffffff")
-	for _, tr := range []*workspace.Tree{gone, goneOld} {
+	for _, tr := range []*workspace.Tree{gone} {
 		if err := os.WriteFile(filepath.Join(tr.Path, "wip.txt"), []byte("unsaved work of "+tr.Branch+"\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		crash(t, repo, tr.Path)
 	}
-	for _, tr := range []*workspace.Tree{gone, goneOld, running} {
+	for _, tr := range []*workspace.Tree{gone, running} {
 		ageAll(t, filepath.Dir(tr.Path), old)
 	}
 
@@ -104,10 +102,10 @@ func TestStorageCleanupRemovesWhatIsOldAndKeepsTheWork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Sessions.Delete) != 1 || plan.Sessions.Delete[0].ID != filepath.Base(oldSess) || plan.Scratch != 1 || len(plan.Trees) != 3 || plan.Freed() == 0 {
+	if len(plan.Sessions.Delete) != 1 || plan.Sessions.Delete[0].ID != filepath.Base(oldSess) || plan.Scratch != 1 || len(plan.Trees) != 2 || plan.Freed() == 0 {
 		t.Fatalf("dry run: %d sessions, %d scratch, trees %v, %d bytes", len(plan.Sessions.Delete), plan.Scratch, plan.Trees, plan.Freed())
 	}
-	for _, p := range []string{oldSess, filepath.Join(keptSess, "tmp", "go-build", "obj"), gone.Path, goneOld.Path} {
+	for _, p := range []string{oldSess, filepath.Join(keptSess, "tmp", "go-build", "obj"), gone.Path} {
 		if _, err := os.Stat(p); err != nil {
 			t.Fatalf("a dry run removed %s", p)
 		}
@@ -132,7 +130,7 @@ func TestStorageCleanupRemovesWhatIsOldAndKeepsTheWork(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(freshSess, "tmp", "go-build", "obj")); err != nil {
 		t.Errorf("the scratch directory of a session written an hour ago was emptied: %v", err)
 	}
-	for _, tr := range []*workspace.Tree{gone, goneOld} {
+	for _, tr := range []*workspace.Tree{gone} {
 		if _, err := os.Stat(tr.Path); !os.IsNotExist(err) {
 			t.Errorf("the tree of a session that is gone is still there: %s", tr.Path)
 		}
@@ -140,14 +138,11 @@ func TestStorageCleanupRemovesWhatIsOldAndKeepsTheWork(t *testing.T) {
 			t.Errorf("the unsaved work of %s was not kept on its branch: %q", tr.Branch, got)
 		}
 	}
-	if len(rep.Kept) != 3 {
+	if len(rep.Kept) != 2 {
 		t.Errorf("the branches holding the salvaged work are not reported: %v", rep.Kept)
 	}
 	if _, err := os.Stat(running.Path); err != nil {
 		t.Errorf("the tree of a running owner was removed: %v", err)
-	}
-	if _, err := os.Stat(legacy); !os.IsNotExist(err) {
-		t.Errorf("the old cache location is still there once empty: %v", err)
 	}
 }
 
@@ -286,18 +281,11 @@ func readFile(t *testing.T, path string) string {
 	return string(b)
 }
 
-// The usage lists the areas of the data directory, scratch apart from the sessions, and the worktrees of earlier versions.
+// The usage lists the areas of the data directory, scratch apart from the sessions.
 func TestStorageUsageNamesEachArea(t *testing.T) {
 	t.Setenv("SLEIPNIR_HOME", "")
 	home := t.TempDir()
 	fakeSession(t, home, "20260101-000000-aaaaaa", time.Now())
-	legacy := filepath.Join(home, ".cache", "sleipnir", "worktrees", "x", "be-1")
-	if err := os.MkdirAll(legacy, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(legacy, "f"), []byte("12345"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	areas, total := session.StorageUsage(home)
 	got := map[string]int64{}
 	var sum int64
@@ -305,7 +293,7 @@ func TestStorageUsageNamesEachArea(t *testing.T) {
 		got[a.Key] = a.Bytes
 		sum += a.Bytes
 	}
-	if got["scratch"] != 4096 || got["sessions"] <= 0 || got["legacy-worktrees"] != 5 {
+	if got["scratch"] != 4096 || got["sessions"] <= 0 {
 		t.Errorf("areas: %+v", areas)
 	}
 	if sum != total {

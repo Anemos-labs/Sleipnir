@@ -4,8 +4,7 @@
  *     place; the whole list is sent (PUT .../memory/notes) under the tool's limits. Agents save notes without asking: the Memory
  *     item of the left bar counts each change (96-ui-nav.js) until this view is opened.
  *   - Project notes: the same for the project's notes (scope project), which the harness keeps under its state directory, outside
- *     the repository, whether or not the project is trusted (PUT .../memory/notes with scope project); below them, when the project
- *     has one, the file an earlier version kept in the repository (.sleipnir/MEMORY.local.md, scope legacy).
+ *     the repository, whether or not the project is trusted (PUT .../memory/notes with scope project).
  *   - Session notes: the notes of the open session (scope session), kept in its directory and shown again when it is resumed.
  *   - Lore: what the agents of each role learned in this project under an earlier version (the lore files under the state
  *     directory), read-only. Sessions no longer read or save it.
@@ -40,18 +39,17 @@
   const NOTES = {
     user: ['Agent notes · scope user', 'memNew', 'What the agents chose to remember about you and your setup. Every session starts with them, in any project.', 'one fact in one sentence, e.g. I prefer pnpm over npm', ''],
     project: ['Project notes · scope project', 'memNewP', 'What the agents chose to remember about this project only. Its sessions start with them, trusted or not: Sleipnir keeps them outside the repository.', 'one fact about this project, e.g. make gen regenerates the client', 'Open a session of a project to see the notes the agents saved for it.'],
-    legacy: ['Project notes in the repository', 'memNewL', 'Where an earlier version kept project notes. Sessions still read them while the project is trusted; the agents now save to the project notes above.', 'one fact about this project', ''],
     session: ['Session notes · scope session', 'memNewS', 'What the agents of this session noted for each other. Only this session sees them, and again when it is resumed.', 'one fact for this session, e.g. decided to keep the v1 API', 'Open a session to see the notes its agents keep for it.'],
   };
   /** the notes of scope as the view last read them (undefined when the view has none of that scope) */
-  const notesOf = (v, scope) => v && (scope === 'project' ? v.project : scope === 'legacy' ? v.legacy : scope === 'session' ? v.session : v.notes);
+  const notesOf = (v, scope) => v && (scope === 'project' ? v.project : scope === 'session' ? v.session : v.notes);
   /** the scope a new-note input belongs to */
   const scopeOfInput = id => Object.keys(NOTES).find(k => NOTES[k][1] === id);
   function notesHtml(st, scope) {
     const [title0, inputId, about, hint, none] = NOTES[scope], n = notesOf(st.v, scope), A = SL.sessions && SL.sessions.active;
     /* whose notes they are: the project (its folder, in full on hover) or the session they belong to, as the view last read them */
     const root = st.v && st.v.root ? String(st.v.root) : '', proj = root ? root.replace(/\/+$/, '').split('/').pop() : '';
-    const title = esc(title0) + (scope === 'project' || scope === 'legacy' ? (proj ? ' · <span class="mem-whose" title="' + esc(root) + '">' + esc(proj) + '</span>' : '') : scope === 'session' && st.who ? ' · <span class="mem-whose">' + esc(st.who) + '</span>' : '');
+    const title = esc(title0) + (scope === 'project' ? (proj ? ' · <span class="mem-whose" title="' + esc(root) + '">' + esc(proj) + '</span>' : '') : scope === 'session' && st.who ? ' · <span class="mem-whose">' + esc(st.who) + '</span>' : '');
     if (!st.v) return '<section class="panel">' + head(title) + wait(st) + '</section>';
     if (!n) return none ? '<section class="panel mem-notes">' + head(title) + '<p class="stubnote mem-pad">' + none + '</p></section>' : '';
     const notes = arr(n.notes), ed = st.noteScope === scope ? st.noteEdit : -1, sc = ' data-scope="' + scope + '"';
@@ -59,7 +57,7 @@
       ? '<li class="mem-note editing"><span class="mem-n">' + (i + 1) + '</span><form class="mem-nf" data-note-save="' + i + '"' + sc + '><textarea rows="2" maxlength="' + (n.maxLen * 2) + '" aria-label="note ' + (i + 1) + '">' + esc(st.noteDraft) + '</textarea><div class="mem-btns"><button class="btn sm pri" type="submit">Save</button><button class="btn sm" type="button" data-note-cancel>Cancel</button></div></form></li>'
       : '<li class="mem-note"><span class="mem-n">' + (i + 1) + '</span><span class="mem-t">' + esc(t) + '</span><span class="mem-btns"><button class="btn sm" type="button" data-note-edit="' + i + '"' + sc + '>Edit</button><button class="btn sm" type="button" data-note-del="' + i + '"' + sc + ' aria-label="remove note ' + (i + 1) + '">Remove</button></span></li>').join('');
     return '<section class="panel mem-notes">' + head(title, onChip(n.on, 'the Memory notes plugin is off: sessions neither read nor save these notes') + '<span class="mono dim">' + esc(n.path) + '</span>') +
-      '<p class="mem-about">' + about + ((scope === 'project' || scope === 'legacy') && root ? ' <span class="dim">The project: <span class="mono">' + esc(root) + '</span>.</span>' : scope === 'session' && st.who ? ' <span class="dim">The session: <b>' + esc(st.who) + '</b>.</span>' : '') + (scope === 'legacy' && !st.v.trusted ? ' <b class="warm">This project is not trusted</b>, so its sessions do not read them.' : '') + '</p>' +
+      '<p class="mem-about">' + about + (scope === 'project' && root ? ' <span class="dim">The project: <span class="mono">' + esc(root) + '</span>.</span>' : scope === 'session' && st.who ? ' <span class="dim">The session: <b>' + esc(st.who) + '</b>.</span>' : '') + '</p>' +
       (notes.length ? '<ol class="mem-nl">' + rows + '</ol>' : '<p class="stubnote mem-pad">No notes yet. An agent adds one when it learns something lasting, or add one below.</p>') +
       '<form class="mem-add" data-note-add' + sc + '><input id="' + inputId + '" maxlength="' + (n.maxLen * 2) + '" value="' + esc(st.newDraft[scope]) + '" placeholder="' + esc(hint) + '" aria-label="a new note" autocomplete="off"><button class="btn sm pri" type="submit"' + (notes.length >= n.max ? ' disabled title="the memory is full: remove or merge notes first"' : '') + '>Add note</button></form>' +
       '<p class="mem-foot dim">' + notes.length + ' of ' + n.max + ' notes · at most ' + n.maxLen + ' characters each</p></section>';
@@ -139,7 +137,7 @@
   const PURPOSE = 'What the agents remember from one session to the next: the notes they saved, the instruction files they read and the lessons of earlier goals. Read it, correct it, remove what is wrong.';
   SL.views.register({ name: 'memory', title: 'Memory', mount(sc, root, params, S0) {
     const P = ui.pageHead(sc, root, S0 || SL.sessions.active, 'memory', params, { title: 'Memory', purpose: PURPOSE });
-    const st = { v: null, who: '', seq: 0, sig: '', open: {}, edit: {}, noteEdit: -1, noteScope: 'user', noteDraft: '', newDraft: { user: '', project: '', legacy: '', session: '' }, noteBase: null, base: {}, showAll: false, busy: false, err: '', flying: 0 };
+    const st = { v: null, who: '', seq: 0, sig: '', open: {}, edit: {}, noteEdit: -1, noteScope: 'user', noteDraft: '', newDraft: { user: '', project: '', session: '' }, noteBase: null, base: {}, showAll: false, busy: false, err: '', flying: 0 };
     const S = () => SL.sessions.active;
     /** The routes of the active tab, or the server's own (the user's files only) while there is no tab. */
     const api = sfx => { const s = S(); return (s && s.id ? net.tab(s, '/memory') : '/api/memory') + (sfx || ''); };
@@ -147,7 +145,7 @@
     function paint(force) {
       const sig = JSON.stringify([st.v, st.who, st.open, st.edit, st.noteEdit, st.noteScope, st.showAll]); if (!force && sig === st.sig) return; st.sig = sig;
       const a = document.activeElement, keep = a && root.contains(a) && a.tagName === 'TEXTAREA' ? a.closest('[data-file-save],[data-note-save]') : null, inNew = a && scopeOfInput(a.id) && root.contains(a) ? a.id : '';
-      P.fill({ 'memory.notes': notesHtml(st, 'user'), 'memory.project': notesHtml(st, 'project') + notesHtml(st, 'legacy'), 'memory.session': notesHtml(st, 'session'), 'memory.lore': loreHtml(st), 'memory.files': filesHtml(st), 'memory.lessons': lessonsHtml(st) });
+      P.fill({ 'memory.notes': notesHtml(st, 'user'), 'memory.project': notesHtml(st, 'project'), 'memory.session': notesHtml(st, 'session'), 'memory.lore': loreHtml(st), 'memory.files': filesHtml(st), 'memory.lessons': lessonsHtml(st) });
       if (keep) { const k = keep.dataset.fileSave != null ? '[data-file-save="' + CSS.escape(keep.dataset.fileSave) + '"] textarea' : '[data-note-save] textarea', n = root.querySelector(k); if (n) n.focus({ preventScroll: true }); }
       if (inNew) { const n = $('#' + inNew, root); if (n) { n.focus({ preventScroll: true }); n.setSelectionRange(n.value.length, n.value.length); } }
     }
@@ -175,7 +173,7 @@
     /** Send the whole list of notes with the version it was made from (base: the list and version an edit or a removal started from). */
     /** the index of the note of notes, other than skip, that says v (the server keeps one of notes that differ only in case or spacing), or -1 */
     const sameAs = (notes, v, skip) => { const k = s => String(s).trim().replace(/\s+/g, ' ').toLowerCase(), want = k(v); return notes.findIndex((n, j) => j !== skip && k(n) === want); };
-    /** the notes of scope (user, project, legacy or session) as the view last read them */
+    /** the notes of scope (user, project or session) as the view last read them */
     const listOf = scope => notesOf(st.v, scope) || { notes: [], version: '' };
     async function putNotes(scope, notes, done, version) {
       if (st.busy || !st.v) return false; st.busy = true;
@@ -217,7 +215,7 @@
       }
     });
     sc.interval(() => { if (!editing() && !st.busy && !st.flying) load(); }, 8000);   // a read still on its way is waited for, so that a slow one is not thrown away by the next
-    sc.on('activated', () => { st.v = null; st.who = ''; st.open = {}; st.edit = {}; st.noteEdit = -1; st.newDraft.project = st.newDraft.legacy = st.newDraft.session = ''; paint(); load(); });   // a project or session note not sent is that one's, not the next one's
+    sc.on('activated', () => { st.v = null; st.who = ''; st.open = {}; st.edit = {}; st.noteEdit = -1; st.newDraft.project = st.newDraft.session = ''; paint(); load(); });   // a project or session note not sent is that one's, not the next one's
     paint(); load();
   } });
 })(SL);

@@ -18,15 +18,10 @@ var allTypes = []string{
 	events.TypeAgentEnd, events.TypeAgentStuck, events.TypeAgentSnapshot, events.TypeAgentRestore, events.TypeTurnAppend, events.TypeModelRequest,
 	events.TypeModelResponse, events.TypeModelError, events.TypeToolCall, events.TypeToolResult, events.TypeToolJob, events.TypePermAsk,
 	events.TypePermDecide, events.TypeLayerCommit, events.TypeCachePlan, events.TypeCacheAnomaly, events.TypeCompactPlan, events.TypeCompactPatch,
-	events.TypeCompactCommit, events.TypeCompactReject, events.TypeRecall, events.TypeBoardOp, events.TypeMailSend, events.TypeMailRoute,
-	events.TypeMailDeliver, events.TypeMailAck, events.TypeLease, events.TypeGovernor, events.TypeSwarmHold, events.TypeSwarmUnfinished,
-	events.TypeSwarmWake, events.TypeSwarmWakePaused, events.TypeSwarmWakeLimit, events.TypeMailDigest, events.TypeMailDirect, events.TypeMailBatch,
-	events.TypeMailmanState, events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit,
-	events.TypeWorkspaceReset, events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail,
-	events.TypeMergeRolledBack, events.TypeMergeRejected, events.TypeMergeFastFwd, events.TypeTaskMerge, events.TypeSwarmIntegration,
-	events.TypeUserInput, events.TypeUserSteer, events.TypeOutcome, events.TypeAgentCancel, events.TypePermState, events.TypeModelSwitch, "goal.state",
+	events.TypeCompactCommit, events.TypeCompactReject, events.TypeRecall, events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit,
+	events.TypeWorkspaceReset, events.TypeUserInput, events.TypeUserSteer, events.TypeOutcome, events.TypeAgentCancel, events.TypePermState, events.TypeModelSwitch, "goal.state",
 	"agent.assign", "agent.panic", "agent.abandon", "mail.drop", "notice", "swarm.budget", "swarm.shutdown", "supervisor.panic", "sink.panic",
-	"tool.panic", "tool.timeout", "tool.spill", "tool.budget", "hook.run", TypeAgentMerge, TypeAgentWorktree, TypeAgentNarrate, "x.never.heard.of.it", "",
+	"tool.panic", "tool.timeout", "tool.spill", "tool.budget", "hook.run", TypeAgentMerge, TypeAgentWorktree, "x.never.heard.of.it", "",
 }
 
 // garbage is data that no producer writes: what a payload is not allowed to be trusted not to be.
@@ -176,7 +171,7 @@ func TestMissingAndWrongTypedFieldsLeaveTheRestOfTheEventInPlace(t *testing.T) {
 		t.Errorf("%+v", a)
 	}
 	n := len(st.Snapshot().Agents)
-	apply(t, st, b.Raw("swarm", events.TypeAgentSpawn, `{"work":"docs"}`))
+	apply(t, st, b.Raw("harness", events.TypeAgentSpawn, `{"work":"docs"}`))
 	if len(st.Snapshot().Agents) != n {
 		t.Error("an agent.spawn from the harness with no id created an agent")
 	}
@@ -374,7 +369,7 @@ func TestTimesAreTolerated(t *testing.T) {
 func TestOnlyAgentsGetRows(t *testing.T) {
 	b := newB()
 	st := New()
-	for _, who := range []string{"swarm", "harness", "curator", ""} {
+	for _, who := range []string{"harness", "curator", ""} {
 		apply(t, st, b.Call(who, "c", "bash", map[string]any{}))
 		apply(t, st, b.Request(who, who+".1", "m", "pk", secShared()))
 		apply(t, st, b.Emit(who, events.TypeAgentState, map[string]any{"state": "running"}))
@@ -384,7 +379,7 @@ func TestOnlyAgentsGetRows(t *testing.T) {
 		t.Errorf("agents %v", agentIDs(sn))
 	}
 	// They are still counted: the totals are of the session, not of its agents.
-	if sn.Totals.ToolCalls != 4 || sn.Totals.Requests != 4 {
+	if sn.Totals.ToolCalls != 3 || sn.Totals.Requests != 3 {
 		t.Errorf("totals %+v", sn.Totals)
 	}
 }

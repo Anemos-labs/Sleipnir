@@ -575,5 +575,10 @@
       "last_seq": 126
     }
   ],
-  "stats": {"events": 200, "last_seq": 200}
+  "stats": {
+    "events": 200,
+    "unknown": 32,
+    "last_seq": 200,
+    "unknown_types": {"board.op": 31, "lease": 1}
+  }
 }

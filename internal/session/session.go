@@ -926,8 +926,6 @@ func (s *Session) buildShared(ctx context.Context) error {
 			segs = append(segs, rc.Segments...)
 		}
 	}
-	s.adoptEarlierProjectNotes() // before the notes are read: the notes kept under the path as typed show as the project's
-	s.migrateLegacyAtStart()     // before the notes are read: moved notes show as the project's, and a marked old file is not read
 	var srcs []memory.Source
 	var err error
 	if s.pluginOn(plugin.Instructions) {
@@ -1108,13 +1106,8 @@ func (s *Session) build(ctx context.Context) error {
 				return nil
 			}
 			// A project's notes are kept under the state directory, keyed by its root: the agent's and the person's own, needing no
-			// trust. The file an earlier version kept in the repository is the repository's text unless the project is trusted.
+			// trust.
 			files := memtool.Files{User: filepath.Join(o.Home, ".sleipnir", NotesFile), Project: ProjectNotesPath(o.Home, o.Root), Session: SessionNotesPath(s.Dir), State: s.notesState()}
-			if o.TrustProject && o.Root != "" {
-				if _, state, _ := memtool.LegacyNotes(s.legacyNotesPath()); state == "" { // a file moved or skipped is not read
-					files.Legacy = s.legacyNotesPath()
-				}
-			}
 			reg.Register(memtool.NewFiles(files).WithoutProject("it has no project").WithSearch(s.memorySearcher(archive)))
 			return nil
 		},

@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -185,9 +186,9 @@ func TestMemoryWithoutATabShowsOnlyTheUsersFiles(t *testing.T) {
 }
 
 // The project's notes, kept under the state directory, are on the page whether or not the project is trusted, labelled with their
-// scope, and edited like the user's (scope project) with nothing written into the repository. The file an earlier version kept in
-// the repository is shown as such (scope legacy) and edited with the .gitignore that keeps it out of git. The project's lore by role is
-// read from the state directory, each role in name order.
+// scope, and edited like the user's (scope project) with nothing written into the repository. A .sleipnir/MEMORY.local.md in the
+// repository is not shown, and "legacy" is not a scope. The project's lore by role is read from the state directory, each role in
+// name order.
 func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	e := memEnv(t)
 	write(t, filepath.Join(e.repo, ".sleipnir", "MEMORY.local.md"), "- make gen regenerates the client.\n")
@@ -200,8 +201,8 @@ func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	if v.Project == nil || v.Project.Scope != "project" || strings.Join(v.Project.Notes, "|") != "Releases are cut with make dist." || !strings.HasPrefix(v.Project.Path, "~/.sleipnir/projects/") || !strings.Contains(v.Project.Label, "outside the repository") {
 		t.Fatalf("project notes = %+v", v.Project)
 	}
-	if v.Legacy == nil || v.Legacy.Scope != "legacy" || strings.Join(v.Legacy.Notes, "|") != "make gen regenerates the client." || v.Legacy.Path != ".sleipnir/MEMORY.local.md" || v.Legacy.Version == "" {
-		t.Fatalf("legacy notes = %+v", v.Legacy)
+	if b, _ := json.Marshal(v); strings.Contains(string(b), "make gen") {
+		t.Errorf("the repository's MEMORY.local.md is on the page: %s", b)
 	}
 	if v.Notes.Scope != "user" || v.Notes.Label == "" || v.Session != nil {
 		t.Errorf("user notes %+v, session %+v", v.Notes, v.Session)
@@ -219,14 +220,7 @@ func TestMemoryViewShowsTheProjectsNotesAndLore(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(e.repo, ".sleipnir", ".gitignore")); err == nil {
 		t.Error("an edit of the project's notes wrote into the repository")
 	}
-	e.ok(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: "legacy", Notes: []string{"make gen regenerates the client.", "x y z"}, Version: v.Legacy.Version}, nil, &v)
-	if strings.Join(v.Legacy.Notes, "|") != "make gen regenerates the client.|x y z" {
-		t.Errorf("after the edit of the earlier file: %+v", v.Legacy)
-	}
-	if b, err := os.ReadFile(filepath.Join(e.repo, ".sleipnir", ".gitignore")); err != nil || !strings.Contains(string(b), "MEMORY.local.md") {
-		t.Errorf(".gitignore: %q %v", b, err)
-	}
-	for _, scope := range []string{"team", "session"} {
+	for _, scope := range []string{"team", "legacy", "session"} {
 		if rec := e.do(http.MethodPut, "/api/sessions/t1/memory/notes", wire.MemoryNotesWrite{Scope: scope, Notes: []string{"x"}}, nil); rec.Code != http.StatusBadRequest {
 			t.Errorf("scope %s on a tab without a session: %d", scope, rec.Code)
 		}

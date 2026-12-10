@@ -36,36 +36,6 @@ func FakeWrite(path, content string) FakeStep {
 	return FakeStep{Op: "write", Path: path, Data: content, Mode: 0o644}
 }
 
-// FakeWriteMode describes a file write with the requested permissions; a zero mode uses 0644 when
-// executed.
-func FakeWriteMode(path, content string, mode os.FileMode) FakeStep {
-	return FakeStep{Op: "write", Path: path, Data: content, Mode: mode}
-}
-
-// FakeAppend describes an append that creates a missing file with mode 0644.
-func FakeAppend(path, content string) FakeStep {
-	return FakeStep{Op: "append", Path: path, Data: content}
-}
-
-// FakeDelete describes recursive removal of a workspace-relative or absolute path.
-func FakeDelete(path string) FakeStep { return FakeStep{Op: "delete", Path: path} }
-
-// FakeChmod describes a permission change on the resolved path.
-func FakeChmod(path string, mode os.FileMode) FakeStep {
-	return FakeStep{Op: "chmod", Path: path, Mode: mode}
-}
-
-// FakeSymlink describes creation of a symlink at path with target preserved as supplied.
-func FakeSymlink(path, target string) FakeStep {
-	return FakeStep{Op: "symlink", Path: path, Data: target}
-}
-
-// FakeMkdir describes directory creation, including missing parents, with mode 0755.
-func FakeMkdir(path string) FakeStep { return FakeStep{Op: "mkdir", Path: path} }
-
-// FakeExec describes a sh -c command run in the rollout workspace with the rollout environment.
-func FakeExec(cmd string) FakeStep { return FakeStep{Op: "exec", Data: cmd} }
-
 // FakeSleep describes a delay that ends early when the run context is cancelled.
 func FakeSleep(d time.Duration) FakeStep { return FakeStep{Op: "sleep", Dur: d} }
 

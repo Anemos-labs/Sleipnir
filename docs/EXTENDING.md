@@ -67,12 +67,7 @@ Plain Markdown that tells the agent how your project works: build and test comma
 2. for each directory from the project root down to the working directory: `AGENTS.md`, `CLAUDE.md`, `SLEIPNIR.md`,
    `.sleipnir/SLEIPNIR.md` (scope `project` at the root, `dir` below it)
 3. for each of those directories: `SLEIPNIR.local.md`, `.sleipnir/SLEIPNIR.local.md` (scope `local`, for personal notes;
-   keep them out of git), and at the root `.sleipnir/MEMORY.local.md`, where an earlier version kept the project's notes of the
-   `memory` tool (read only when the project is trusted, like the other project files; the tool lists and searches it but no
-   longer writes it; the Memory page still edits it). Its notes move into the project's notes of item 4 only with the person's
-   `/memory migrate` (or are left out with `/memory migrate skip`): the file is the repository's text, and moved notes are the
-   person's own, kept whatever the project's trust is later. A session start points the file out. After a move or a skip the file
-   stays, with a first line that marks it moved or skipped, and is no longer read
+   keep them out of git)
 4. the `memory` tool's notes with `scope: project`, kept by the harness under the state directory at
    `<state>/projects/<name>-<hash>/MEMORY.md` (the project folder's name and a hash of its path with its symbolic links resolved, so
    the project opened through a link has the same notes), outside the repository: nothing
@@ -96,8 +91,8 @@ search embedded. Vectors are kept by the hash of the text, one file per project 
 `grep` of the tree, and works in a session started with `--no-memory`.
 
 In the chat, `/memory` does the same for the person: `/memory [user|project|session]` lists the notes with their numbers,
-`/memory add [scope] TEXT` and `/memory remove [scope] N|WORDS` change them, `/memory search [scope|code] QUERY` searches, and
-`/memory migrate [skip]` moves the project's notes of an earlier version. The web interface's composer runs it too.
+`/memory add [scope] TEXT` and `/memory remove [scope] N|WORDS` change them, and `/memory search [scope|code] QUERY` searches.
+The web interface's composer runs it too.
 
 `AGENTS.md` and `CLAUDE.md` are both read; if one is a symlink to the other it is read once. `~/.claude/CLAUDE.md` and a
 `~/AGENTS.md` are not read.

@@ -292,15 +292,12 @@ type Warm struct {
 	TTL int `json:"ttl,omitempty"`
 }
 
-// Gov is the governor gauge: the requests per minute, the rate limits (R429) and retries counted so far, and the requests in flight
-// and queued.
+// Gov is the governor gauge: the requests per minute and the rate limits (R429) and retries counted so far.
 type Gov struct {
 	Base
-	RPM      int `json:"rpm"`
-	R429     int `json:"r429"`
-	Retries  int `json:"retries"`
-	Inflight int `json:"inflight,omitempty"`
-	Queued   int `json:"queued,omitempty"`
+	RPM     int `json:"rpm"`
+	R429    int `json:"r429"`
+	Retries int `json:"retries"`
 }
 
 // Ckpt announces or updates a checkpoint (the same CID updates in place). CID is the checkpoint's id, "c" and its number in at least

@@ -34,9 +34,8 @@ import (
 //     deleted session's are: salvaged onto their branches, then removed, unless a tree's owner may still be running.
 //
 // The automatic cleanup never deletes a session: a session and its history go only when a person deletes them (the page, `sessions
-// prune`, or `storage clean --sessions`), through RemoveStoredSession. Nothing outside the data directory is touched but the worktrees
-// that sessions of earlier versions kept in the user's cache directory (legacyWorktreesDir), and nothing of a project: a project's own
-// .sleipnir/ folder is its own.
+// prune`, or `storage clean --sessions`), through RemoveStoredSession. Nothing outside the data directory is touched, and nothing of a
+// project: a project's own .sleipnir/ folder is its own.
 
 // StorageArea is one part of the data directory, with the room it takes.
 type StorageArea struct {
@@ -86,14 +85,6 @@ func StorageUsage(home string) (areas []StorageArea, total int64) {
 		areas = append(areas, StorageArea{Key: "other", Name: "other", What: "settings, credentials, memories, plugins and launchers", Path: state, Bytes: rest})
 	}
 	total = all
-	if legacy := legacyWorktreesDir(home); legacy != "" {
-		if _, err := os.Lstat(legacy); err == nil {
-			n := DirSize(legacy)
-			areas = append(areas, StorageArea{Key: "legacy-worktrees", Name: "old worktrees", What: "worktrees of sessions of earlier versions, outside the data directory",
-				Path: legacy, Bytes: n, Cleaned: true})
-			total += n
-		}
-	}
 	sort.SliceStable(areas, func(i, j int) bool { return areas[i].Bytes > areas[j].Bytes })
 	return areas, total
 }
@@ -220,13 +211,7 @@ func CleanStorage(ctx context.Context, home string, o CleanOptions) (*CleanRepor
 	if o.TreesIdle > 0 {
 		reclaimIdleTrees(ctx, home, now, o, deleted, rep)
 	}
-	tops := []string{WorktreesDir(home)}
-	if os.Getenv("SLEIPNIR_HOME") == "" {
-		// The old cache location is shared by every data directory of the user: only the default one may take a folder there for
-		// a session that is gone, since a session of another may be recorded there.
-		tops = append(tops, legacyWorktreesDir(home))
-	}
-	for _, top := range tops {
+	for _, top := range []string{WorktreesDir(home)} {
 		if top != "" && ctx.Err() == nil {
 			cleanOrphanTrees(ctx, home, top, now, o, rep)
 		}
@@ -425,11 +410,6 @@ func cleanOrphanTrees(ctx context.Context, home, top string, now time.Time, o Cl
 		if freed {
 			rep.Trees = append(rep.Trees, dir)
 			rep.TreesBytes += n - DirSize(dir)
-		}
-	}
-	if top == legacyWorktreesDir(home) {
-		if os.Remove(top) == nil { // only when empty
-			_ = os.Remove(filepath.Dir(top))
 		}
 	}
 }

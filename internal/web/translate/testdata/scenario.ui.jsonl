@@ -69,7 +69,7 @@
 {"t":3.2,"k":"sys","seq":69,"ch":"main","glyph":"■","text":"catalogue was closed","ag":"catalogue"}
 {"t":3.2,"k":"agent","seq":70,"id":"catalogue","s":"closed","turns":1,"stop":"end_turn","report":"catalogue built; go test ./api/catalog passed","brief":"you build the catalogue","prompt":"Build the catalogue and run its tests.","worktree":"/state/worktrees/s1/catalogue","commit":"eb50679c","merge":{"into":"main","at":3.16,"applied":["api/catalog/items.go"],"files":1}}
 {"t":3.2,"k":"state","seq":71,"id":"catalogue","s":"done","doing":"closed"}
-{"t":3.21,"k":"gov","seq":72,"rpm":3,"r429":1,"retries":1,"inflight":3,"queued":2}
+{"t":3.21,"k":"gov","seq":72,"rpm":3,"r429":1,"retries":1}
 {"t":3.22,"k":"verdict","seq":73,"text":"not yet: the cart is unfinished","kind":"continue","left":["the cart"]}
 {"t":3.22,"k":"state","seq":74,"id":"tests","s":"idle","doing":"Build the tests and run its tests."}
 {"t":3.23,"k":"final","seq":75,"spent":{"cost":0.012}}

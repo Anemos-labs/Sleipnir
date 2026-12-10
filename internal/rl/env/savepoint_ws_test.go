@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/rl"
 )
@@ -152,37 +151,5 @@ func TestPrepareIDRejectsUnsafeIDs(t *testing.T) {
 	long1, long2 := StableID("task", 1, strings.Repeat("a", 300)), StableID("task", 1, strings.Repeat("a", 299)+"b")
 	if long1 == long2 || len(long1) > maxWorkspaceID || labelRe.MatchString(long1) {
 		t.Errorf("long run tags: %q %q", long1, long2)
-	}
-}
-
-// PruneStale keeps a workspace whose rollout can still be resumed and removes
-// it once the rollout has its episode.
-func TestPruneKeepsResumableWorkspaces(t *testing.T) {
-	m := newManager(t)
-	task := savepointTask(t)
-	w, err := m.PrepareID(ctxT(t), task, StableID(task.ID, 0, "run"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sample := t.TempDir()
-	if err := w.MarkResumable(sample); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(w.Info().Path, old, old); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := m.PruneStale(time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if !exists(w.Root) {
-		t.Fatal("a resumable workspace was pruned")
-	}
-	mustWrite(t, filepath.Join(sample, "episode.json"), "{}")
-	if _, err := m.PruneStale(time.Hour); err != nil {
-		t.Fatal(err)
-	}
-	if exists(w.Root) {
-		t.Fatal("the workspace of a finished rollout was kept")
 	}
 }

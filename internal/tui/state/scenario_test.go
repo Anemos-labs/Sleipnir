@@ -81,7 +81,7 @@ func handBuiltSession() []events.Event {
 	// A rate limit: one request is retried; the governor slows the requests.
 	at(secs(14)).Request("table-2", "table-2.2", "m", "prefix-ta-0003", shared, statetest.Sec{Name: "role", Tokens: 75, BP: true, Hash: "role-code"})
 	at(secs(14)+msec(100)).Emit("table-2", events.TypeModelError, map[string]any{"req": "table-2.2", "kind": "rate_limit", "status": 429, "attempt": 1, "delay_ms": 800})
-	at(secs(14)+msec(105)).Emit("", events.TypeGovernor, map[string]any{"action": "rate-limited", "rate_per_min": 384.0, "pause_ms": 1000, "retry_after_ms": 1000, "inflight": 4, "queued": 2})
+	at(secs(14)+msec(105)).Emit("", "governor", map[string]any{"action": "rate-limited", "rate_per_min": 384.0, "pause_ms": 1000, "retry_after_ms": 1000, "inflight": 4, "queued": 2})
 	at(secs(15)+msec(500)).Emit("table-2", events.TypeModelResponse, withTotal(statetest.ResponsePayload("table-2.2", "m", 200, 4700, 0, 30, 0.003), 600))
 
 	// A shared epoch: every agent will re-write the prefix; orders-1 syncs first.

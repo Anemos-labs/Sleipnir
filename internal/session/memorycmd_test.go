@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anemos-labs/sleipnir/internal/memory"
 	"github.com/anemos-labs/sleipnir/internal/provider/mock"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
@@ -57,8 +56,5 @@ func TestMemoryCommand(t *testing.T) {
 	}
 	if got := do("search code starts the demo server"); !strings.Contains(got, "server/server.go:") {
 		t.Errorf("search code:\n%s", got)
-	}
-	if got := do("migrate"); !strings.Contains(got, memory.ProjectNotes+" holds no notes") {
-		t.Errorf("migrate without an old file: %q", got)
 	}
 }

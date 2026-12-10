@@ -95,7 +95,7 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 	t0 := time.Date(2026, 10, 15, 0, 37, 0, 0, time.UTC)
 	writeLog(t, dir, t0, t0,
 		[3]any{"session.start", "", map[string]any{"model": "gpt-6-luna"}},
-		[3]any{"agent.spawn", "swarm", map[string]any{"id": "mm-1", "role": "mailman", "service": true}},
+		[3]any{"agent.spawn", "harness", map[string]any{"id": "mm-1", "role": "mailman", "service": true}},
 		[3]any{"model.response", "mgr", map[string]any{"cost_usd": 0, "list_usd": 1.25}},
 		[3]any{"model.response", "be-1", map[string]any{"cost_usd": 0.5}},
 		[3]any{"model.response", "mm-1", map[string]any{"cost_usd": 0, "list_usd": 0.75}},
@@ -103,7 +103,7 @@ func TestSummarizeCountsARunThatHasNotEnded(t *testing.T) {
 		[3]any{"model.response", "fe-1", json.RawMessage(`{"cost_usd":1,"list_usd":1e400}`)},
 		[3]any{"board.op", "harness", map[string]any{}},
 		[3]any{"workspace.create", "_integration", map[string]any{}},
-		[3]any{"mail.send", "swarm", map[string]any{}},
+		[3]any{"mail.send", "harness", map[string]any{}},
 	)
 	s := Summarize(filepath.Join(dir, "events.jsonl"))
 	if !s.Open || s.CostUSD != 0.5 || s.ListUSD != 2 || !s.Plan {

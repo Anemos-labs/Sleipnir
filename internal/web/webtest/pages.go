@@ -14,7 +14,7 @@ func Memory() wire.MemoryView {
 			"Prefer table-driven tests in Go packages; one case per line.",
 			"Run `go test ./...` before handing in a task that touched Go code.",
 		}},
-		Project: &wire.MemoryNotes{Path: ".sleipnir/MEMORY.local.md", Version: "p1", On: true, Max: 40, MaxLen: 400, Notes: []string{
+		Project: &wire.MemoryNotes{Path: "~/.sleipnir/projects/shop-0123456789ab/MEMORY.md", Version: "p1", On: true, Max: 40, MaxLen: 400, Notes: []string{
 			"The catalogue API pages with ?page=&size=; size is at most 50.",
 			"web/ uses vitest; its tests live beside the components as *.test.tsx.",
 		}},

@@ -84,9 +84,6 @@ func WithTrustedFilters(names ...string) Option {
 	}
 }
 
-// WithClock injects the time source used for commit dates (tests).
-func WithClock(now func() time.Time) Option { return func(s *settings) { s.now = now } }
-
 // WithLockWait sets how long commands retry on lock contention.
 func WithLockWait(d time.Duration) Option { return func(s *settings) { s.lockWait = d } }
 

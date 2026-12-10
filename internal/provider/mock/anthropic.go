@@ -126,14 +126,6 @@ func (a *AnthropicServer) AnthropicStats() []AnthropicStat {
 	return append([]AnthropicStat(nil), a.astats...)
 }
 
-// Reset clears stats and counters (the cache is kept).
-func (a *AnthropicServer) Reset() {
-	a.Server.Reset()
-	a.amu.Lock()
-	a.astats = nil
-	a.amu.Unlock()
-}
-
 // recordA stores Anthropic-specific statistics under lock and also records common call statistics.
 func (a *AnthropicServer) recordA(st AnthropicStat) {
 	a.amu.Lock()

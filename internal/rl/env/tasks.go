@@ -19,7 +19,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/rl"
 )
@@ -850,41 +849,6 @@ func Split(tasks []rl.Task, spec string, seed int64) (map[string][]rl.Task, erro
 type TaskMeta struct {
 	Commit     string `json:"commit,omitempty"`
 	AuthorDate string `json:"author_date,omitempty"` // RFC 3339
-}
-
-// Holdout implements --holdout-repos and --holdout-after: it returns the tasks
-// to train on and the tasks held out. A task is held out when its repository
-// is listed (see RepoKey) or its commit's author date is after `after`. Tasks
-// without a date are never held out by date, but Holdout reports them so a
-// caller can decide whether that is acceptable.
-func Holdout(tasks []rl.Task, repos []string, after time.Time) (train, held []rl.Task, undated int) {
-	hold := map[string]bool{}
-	for _, r := range repos {
-		hold[normalizeRepoURL(r)] = true
-		hold[path.Clean(strings.ReplaceAll(r, "\\", "/"))] = true
-	}
-	for _, t := range tasks {
-		isHeld := hold[RepoKey(t)]
-		if !after.IsZero() {
-			var m TaskMeta
-			if len(t.Meta) > 0 {
-				_ = json.Unmarshal(t.Meta, &m)
-			}
-			if d, err := time.Parse(time.RFC3339, m.AuthorDate); err == nil {
-				if d.After(after) {
-					isHeld = true
-				}
-			} else {
-				undated++
-			}
-		}
-		if isHeld {
-			held = append(held, t)
-		} else {
-			train = append(train, t)
-		}
-	}
-	return train, held, undated
 }
 
 // ---- contamination guard ----

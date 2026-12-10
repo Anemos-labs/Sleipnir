@@ -373,32 +373,6 @@ func TestBranchHelpers(t *testing.T) {
 	}
 }
 
-func TestMergeFile(t *testing.T) {
-	ctx := ctxT(t)
-	isolateHome(t)
-	merged, n, err := MergeFile(ctx, []byte("a\nb\nc\n"), []byte("a\nb\n"), []byte("a\nb\nd\n"), "ours", "base", "theirs", WithHermeticConfig())
-	if err != nil || n != 1 {
-		t.Fatalf("conflicting merge: n=%d err=%v", n, err)
-	}
-	for _, want := range []string{"<<<<<<< ours", "||||||| base", ">>>>>>> theirs", "c\n", "d\n"} {
-		if !strings.Contains(string(merged), want) {
-			t.Fatalf("merged text lacks %q:\n%s", want, merged)
-		}
-	}
-	clean, n, err := MergeFile(ctx, []byte("x\nb\n"), []byte("a\nb\n"), []byte("a\nb\nz\n"), "o", "b", "t", WithHermeticConfig())
-	if err != nil || n != 0 || string(clean) != "x\nb\nz\n" {
-		t.Fatalf("clean merge: %q n=%d err=%v", clean, n, err)
-	}
-	if _, _, err := MergeFile(ctx, []byte("a\x00b"), []byte("a"), []byte("a"), "o", "b", "t", WithHermeticConfig()); !errors.Is(err, ErrBinary) {
-		t.Fatalf("binary: %v", err)
-	}
-	// labels cannot smuggle extra lines into the marker text
-	m2, _, _ := MergeFile(ctx, []byte("1\n"), []byte("0\n"), []byte("2\n"), "o\nrm -rf", "b", "t", WithHermeticConfig())
-	if strings.Contains(string(m2), "\nrm -rf") {
-		t.Fatalf("label with newline leaked: %q", m2)
-	}
-}
-
 func TestInitCreatesQuietRepositories(t *testing.T) {
 	skipWithoutUnix(t)
 	home := isolateHome(t)

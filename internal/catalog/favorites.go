@@ -86,31 +86,6 @@ func SetFavorite(home, ref string, on bool) ([]string, error) {
 	return favs, SaveFavorites(home, favs)
 }
 
-// EditFavorites applies `models fav add|rm` to the favourites under home: add appends the references that are not there, rm removes
-// them. Every reference is checked first; the error names the first bad one. It returns the favourites after the change.
-func EditFavorites(home string, add bool, refs []string) ([]string, error) {
-	for _, r := range refs {
-		if err := checkRef(r); err != nil {
-			return nil, err
-		}
-	}
-	favMu.Lock()
-	defer favMu.Unlock()
-	favs, err := loadFavorites(home)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range refs {
-		if add && !slices.Contains(favs, r) {
-			favs = append(favs, r)
-		}
-		if !add {
-			favs = slices.DeleteFunc(favs, func(x string) bool { return x == r })
-		}
-	}
-	return favs, SaveFavorites(home, favs)
-}
-
 // SaveFavorites writes the favourites into the user's configuration under home (models.favorites), keeping every other setting of
 // the file (its comments are not kept: config.Save writes canonical JSON).
 func SaveFavorites(home string, favs []string) error {

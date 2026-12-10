@@ -39,7 +39,7 @@ func FuzzApply(f *testing.F) {
 		f.Add(e.Type, e.Agent, string(e.Data), e.Seq, e.TS.UnixNano())
 	}
 	for _, g := range garbage {
-		for _, typ := range []string{events.TypeModelRequest, events.TypeBoardOp, events.TypeMergeQueued, events.TypeLease, events.TypeCompactCommit, events.TypeMailSend} {
+		for _, typ := range []string{events.TypeModelRequest, "board.op", "merge.queued", "lease", events.TypeCompactCommit, "mail.send"} {
 			f.Add(typ, "be-1", g, uint64(0), int64(0))
 		}
 	}

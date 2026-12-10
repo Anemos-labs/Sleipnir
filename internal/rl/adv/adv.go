@@ -245,23 +245,6 @@ type Report struct {
 	Anchor AnchorStat
 }
 
-// Groups splits episodes into rollout groups keyed by task ("task"), task and
-// policy snapshot ("task+policy", the default) or the recorded Episode.Group
-// ("group"). Nil episodes are ignored; duplicates of one pointer count once.
-func Groups(eps []*rl.Episode, by string) map[string][]*rl.Episode {
-	out := map[string][]*rl.Episode{}
-	seen := map[*rl.Episode]bool{}
-	for _, ep := range eps {
-		if ep == nil || seen[ep] {
-			continue
-		}
-		seen[ep] = true
-		k := groupKey(ep, by)
-		out[k] = append(out[k], ep)
-	}
-	return out
-}
-
 // taskKey prefers explicit task identity, otherwise deriving it from the episode ID before the
 // final slash.
 func taskKey(ep *rl.Episode) string {

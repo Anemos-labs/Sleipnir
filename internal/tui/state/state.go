@@ -225,12 +225,6 @@ func (s *State) apply(e events.Event) {
 	case events.TypeLayerCommit:
 		s.onLayerCommit(e, t)
 
-	case events.TypeGovernor:
-		s.onGovernor(e, t)
-	case "swarm.budget":
-		s.onBudget(e, t)
-	case "swarm.budget_low":
-		s.onBudgetLow(e, t)
 	case events.TypePermAsk:
 		s.onPermAsk(e, t)
 	case events.TypePermDecide:
@@ -251,18 +245,11 @@ func (s *State) apply(e events.Event) {
 
 	case events.TypeTurnAppend, events.TypeAgentSnapshot, events.TypeCachePlan, events.TypeRecall,
 		events.TypeOutcome, events.TypeRLOutage, events.TypeRLFork, "tool.spill", "tool.budget", "hook.run",
-		events.TypePermState, events.TypeModelSwitch, "agent.prepare", "session.isolation", events.TypeSessionSavepoint, "swarm.integration_state", "swarm.progress_push", TypeWebAction, "verify.run",
-		"swarm.restart", events.TypeMergeBatch, TypeAgentNarrate:
+		events.TypePermState, events.TypeModelSwitch, "agent.prepare", "session.isolation", events.TypeSessionSavepoint, TypeWebAction, "verify.run":
 		// Known, and nothing the UI shows: the transcript is the conversation's, not the state's.
-	case events.TypeAgentEnd, "agent.assign", events.TypeBoardOp, events.TypeMailSend, events.TypeMailRoute, events.TypeMailDeliver, "mail.drop",
-		events.TypeMailAck, events.TypeMailDigest, events.TypeMailDirect, events.TypeMailBatch, events.TypeMailmanState, events.TypeLease,
-		events.TypeSwarmHold, events.TypeSwarmUnfinished, events.TypeSwarmWake, events.TypeSwarmWakePaused, events.TypeSwarmWakeLimit,
-		events.TypeSwarmStop, "swarm.shutdown", events.TypeSwarmStall, events.TypeSwarmHandover,
-		events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit, events.TypeWorkspaceReset,
-		events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail, events.TypeMergeRolledBack,
-		events.TypeMergeRejected, events.TypeMergeFastFwd, events.TypeTaskMerge, events.TypeSwarmIntegration:
-		// Known: the fixed team of an older release (its board, mail, leases, supervision and merge queue) and the workspace's own
-		// records. A log that has them is read for everything else; the agent tree's events say what a session's agents did.
+	case events.TypeAgentEnd,
+		events.TypeWorkspaceCreate, events.TypeWorkspaceRemove, events.TypeWorkspacePrune, events.TypeWorkspaceCommit, events.TypeWorkspaceReset:
+		// Known: the workspace's own records; the agent tree's events say what a session's agents did.
 	default:
 		s.stats.Unknown++
 		if _, ok := s.stats.UnknownTypes[e.Type]; ok || len(s.stats.UnknownTypes) < MaxUnknownTypes {
@@ -332,9 +319,8 @@ func (s *State) line(seq uint64, t time.Time, agent string, kind FeedKind, glyph
 
 // ---- agents -----------------------------------------------------------------------------------------------------------
 
-// nonAgents are the names the harness uses for events that are nobody's: the runtime of an older release's team ("swarm"), the
-// harness's own writes, the notes curator.
-var nonAgents = map[string]bool{"": true, "swarm": true, "harness": true, "curator": true}
+// nonAgents are the names the harness uses for events that are nobody's: the harness's own writes, the notes curator.
+var nonAgents = map[string]bool{"": true, "harness": true, "curator": true}
 
 // agent returns the agent with the id, creating it on first sight (an event about an agent may come before its agent.spawn). It returns nil for an id that is no agent, and for a new agent that does not fit under MaxAgents: the agent
 // that has been idle, done or failed the longest makes room; if all of them are active the new one is dropped.
