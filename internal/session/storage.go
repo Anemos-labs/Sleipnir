@@ -34,8 +34,9 @@ import (
 //     deleted session's are: salvaged onto their branches, then removed, unless a tree's owner may still be running.
 //
 // The automatic cleanup never deletes a session: a session and its history go only when a person deletes them (the page, `sessions
-// prune`, or `storage clean --sessions`), through RemoveStoredSession. Nothing outside the data directory is touched, and nothing of a
-// project: a project's own .sleipnir/ folder is its own.
+// prune`, or `storage clean --sessions`), through RemoveStoredSession. The scan for orphaned trees reads only the data directory; the
+// release of a recorded session's trees follows its isolation record, wherever that places them. Nothing of a project is touched: a
+// project's own .sleipnir/ folder is its own.
 
 // StorageArea is one part of the data directory, with the room it takes.
 type StorageArea struct {
