@@ -1277,9 +1277,12 @@ func (s *Session) build(ctx context.Context) error {
 						out = append(out, core.Text(f))
 					}
 				}
+				if f := budgetFrame(s.Budget(), s.cost()); f != "" {
+					out = append(out, core.Text(f))
+				}
 				return out
 			},
-			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before, NarrateAfter: agent.DefaultNarrateAfter,
+			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before,
 			Guard: guard, Snap: snap, Handles: handles, Perm: s.agentPerm(),
 			Sink: sink, Workdir: dir, Root: root, Tmp: s.tmp, Limits: limits,
 			Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,
@@ -2040,6 +2043,19 @@ func (s *Session) Budget() float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.budget
+}
+
+// budgetFrame is the <live budget> block every agent's live view carries while the session has a budget: what share of it is spent,
+// in steps of a tenth so the block changes about ten times in a run rather than on every request, and that the run stops when it
+// is spent. A limit the model cannot see is one it cannot plan around: without this an agent learns of the budget only when its
+// run ends mid-change. "" with no budget, or when what was spent is not a number.
+func budgetFrame(budget, spent float64) string {
+	if !(budget > 0) || math.IsNaN(spent) || math.IsInf(spent, 0) {
+		return ""
+	}
+	tenths := int(math.Floor(min(max(spent/budget, 0), 1) * 10))
+	return fmt.Sprintf("<live budget>\nThe session's budget is $%.2f, shared by every agent; about %d%% of it is spent. The run stops "+
+		"when it is spent, so size the remaining work to fit and leave the tree in a state that builds.\n</live>", budget, tenths*10)
 }
 
 // overBudget reports whether the session's agents, the children included, have spent its budget.

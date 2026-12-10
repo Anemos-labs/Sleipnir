@@ -7,6 +7,13 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- Agents are no longer reminded to narrate: the tool result after four responses without text used to carry a note asking for
+  two to four sentences of reasoning (`agent.narrate`). Models that keep their notes between tool calls in their reasoning were
+  reminded every few steps. The constitution's "Work out loud" section, which asked for that narration around every batch of
+  calls, is now "Progress updates": a line before a larger piece of work and a note when a finding changes the plan. Every
+  agent's `<live>` view also carries a `<live budget>` block while the session has a budget, giving the share spent in tenths.
+  This changes the bytes of the constant layer: a session's first request after the update writes it and the layers after it
+  to the provider's cache again, once.
 - The role text every agent shares tells it what the web interface draws in an answer: tables, mermaid diagrams, `chart` blocks
   (JSON), `svg` pictures in the page's colours, `widget` blocks (a self-contained HTML view run in a sandboxed frame) and callouts.
   This changes the bytes of the role layer: a session's first request after the update writes that layer and the layers after it

@@ -179,9 +179,6 @@ type Config struct {
 	// BeforeAnswer, when set, is asked before a run ends with an answer; a non-empty note sends the agent back to work with it
 	// (a bounded number of times in a run). The agent tree uses it for children still working or reports not yet read.
 	BeforeAnswer func(agent string) string
-	// NarrateAfter is how many responses in a row may call tools without a word of text before the next tool result
-	// carries a reminder to say what was found and what comes next (DefaultNarrateAfter is the session's). 0 turns it off.
-	NarrateAfter int
 	// ExtendSteps makes MaxSteps the length of a window of a run instead of its ceiling: a window in which the agent made
 	// progress (new edits) is followed by another, and one without by a few steps to wrap up, after which the run ends with
 	// ErrStepLimit (see steps.go). Off, the run ends after MaxSteps requests, which is what a rollout with a step budget needs.
@@ -427,7 +424,6 @@ type Agent struct {
 	truncWithdrawn          bool
 	rep                     repeatGuard       // the run's failed calls (see repeat.go); used by run only
 	loops                   answerRepeatGuard // the run's repeated answers (see repeats.go); used by run only
-	narrate                 string            // the narration reminder the next tool batch carries; used by run only
 	tests                   testGuard         // a failing test run followed by edits to tests only (see testguard.go); used by run only
 	win                     stepWindow        // the run's step windows (see steps.go); used by run only
 
@@ -817,7 +813,6 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 	leakNudges := 0   // times an answer was sent back because it held the markup of a tool call and no call
 	answerNudges := 0 // times an answer was sent back by BeforeAnswer
 	loopNudges := 0   // times an answer was sent back because the model said the same thing over and over
-	quiet := 0        // responses in a row that called tools and said nothing
 	a.beginImageRun()
 	if len(input) > 0 {
 		a.pushUser(origin, input)
@@ -1040,16 +1035,6 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			res.Compactions = a.comp.count
 			return res, nil
 		}
-		if strings.TrimSpace(kv.AnswerText(turn)) == "" {
-			quiet++
-		} else {
-			quiet = 0
-		}
-		a.narrate = ""
-		if n := a.narrateAfter(); n > 0 && quiet >= n {
-			a.narrate = fmt.Sprintf(narrateNote, quiet)
-			quiet = 0
-		}
 		phase = "tools"
 		stuck := a.toolBatch(ctx, calls, limit-step-1)
 		phase = "between"
@@ -1092,9 +1077,6 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, left int) (st
 	if note != "" && stuck == nil {
 		blocks = append(blocks, core.Text(note))
 		a.emit(events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": guard, "note": note})
-	} else if a.narrate != "" && stuck == nil {
-		blocks = append(blocks, core.Text(a.narrate))
-		a.emit(TypeNarrate, map[string]any{"note": a.narrate})
 	}
 	a.win.observe(calls, results)
 	if stuck == nil {
@@ -1142,20 +1124,6 @@ const maxPlanNudges = 1
 // maxAnswerNudges is how many times one Run sends a finished answer back because BeforeAnswer had something to say: children
 // still working, reports unread, a required review not done. Each is one step the agent can take, so a few rounds cover them.
 const maxAnswerNudges = 6
-
-// TypeNarrate is the event of a narration reminder.
-const TypeNarrate = "agent.narrate"
-
-// DefaultNarrateAfter is how many tool-only responses in a row are let pass before the reminder to narrate (Config.NarrateAfter).
-const DefaultNarrateAfter = 4
-
-// narrateNote reminds a model that has called tools for a while without saying anything to say what it found. Text a model writes
-// between tool calls stays in its context: it is how the model keeps track of what it has learned, as much as how the person follows it.
-const narrateNote = "[harness] Your last %d responses called tools without a word. Before your next calls, say in two to four sentences " +
-	"what these results showed, what you now believe, and what you will do next. This note is for your own bearings as much as for the reader."
-
-// narrateAfter is the configured streak (0: no reminder).
-func (a *Agent) narrateAfter() int { return max(a.cfg.NarrateAfter, 0) }
 
 // planOpen is how many steps of the agent's plan are open (0 with no plan, or when the session has no plan tool).
 func (a *Agent) planOpen() int {

@@ -67,7 +67,6 @@ func tokenPlanner() kv.Planner {
 }
 
 type rigOpts struct {
-	narrate   int
 	mock      mock.Config
 	planner   kv.Planner
 	noCompact bool
@@ -140,7 +139,6 @@ func newRig(t *testing.T, opts rigOpts, r mock.Responder) *rig {
 		SessionID: "testsession", MaxSteps: opts.steps, BudgetUSD: opts.budget,
 		Now: time.Now, Blobs: opts.blobs, CaptureTokens: opts.capture, TrainingLogs: opts.training, Hooks: opts.hooks,
 		Compactor: opts.compactor, CompactorModel: opts.compactorModel, CompactorHealth: opts.compactorHealth, PlanOpen: opts.planOpen, VerifyHint: opts.verifyHint, Sink: opts.sink,
-		NarrateAfter: opts.narrate,
 	})
 	if err != nil {
 		t.Fatal(err)
