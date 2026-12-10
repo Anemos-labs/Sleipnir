@@ -416,9 +416,15 @@ func TestEditStaleness(t *testing.T) {
 	p := filepath.Join(a.Cwd, "f.txt")
 	writeFile(t, p, "one\ntwo\n")
 
-	// Never read.
-	contains(t, mustErr(t, run(t, Edit{}, a, map[string]any{"path": "f.txt", "old_string": "one", "new_string": "1"})),
-		"f.txt has not been read by you yet")
+	// Never read: allowed, as for apply_patch; old_string matching the file exactly validates the edit.
+	unread := filepath.Join(a.Cwd, "unread.txt")
+	writeFile(t, unread, "x\n")
+	mustOK(t, run(t, Edit{}, a, map[string]any{"path": "unread.txt", "old_string": "x", "new_string": "y"}))
+	if got := readFileT(t, unread); got != "y\n" {
+		t.Errorf("unread edit: content = %q", got)
+	}
+	// A wrong old_string on an unread file changes nothing.
+	mustErr(t, run(t, Edit{}, b, map[string]any{"path": "unread.txt", "old_string": "x", "new_string": "z"}))
 
 	mustOK(t, run(t, Read{}, a, map[string]any{"path": "f.txt"}))
 	mustOK(t, run(t, Read{}, b, map[string]any{"path": "f.txt"}))

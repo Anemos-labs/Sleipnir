@@ -703,9 +703,9 @@ func TestApplyPatchRecordsFileStateForWrittenFiles(t *testing.T) {
 	a := testEnv(t)
 	b := agentEnv(a, "b")
 	mustOK(t, run(t, ApplyPatch{}, a, map[string]any{"patch": patchText("*** Add File: n.txt", "+one")}))
-	// The creator can edit without reading; b cannot.
-	mustOK(t, run(t, Edit{}, a, map[string]any{"path": "n.txt", "old_string": "one", "new_string": "two"}))
-	contains(t, mustErr(t, run(t, Edit{}, b, map[string]any{"path": "n.txt", "old_string": "two", "new_string": "x"})), "not been read")
+	// The creator can overwrite without reading; b cannot.
+	mustOK(t, run(t, Write{}, a, map[string]any{"path": "n.txt", "content": "two\n"}))
+	contains(t, mustErr(t, run(t, Write{}, b, map[string]any{"path": "n.txt", "content": "x\n"})), "not been read")
 }
 
 // The request of a patch names every file it changes, and one that the policy refuses for any of them refuses the whole patch, before any write.

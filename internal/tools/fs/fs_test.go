@@ -441,7 +441,7 @@ func TestAllToolsWorkWithABareEnv(t *testing.T) {
 	if got := readFileT(t, filepath.Join(dir, "a/b.txt")); got != "1\n2\n" {
 		t.Errorf("content = %q", got)
 	}
-	// Edit without a prior read is still refused: state was kept between calls.
+	// Overwriting without a prior read is still refused: state was kept between calls.
 	writeFile(t, filepath.Join(dir, "unread.txt"), "x\n")
-	contains(t, mustErr(t, run(t, Edit{}, env, map[string]any{"path": "unread.txt", "old_string": "x", "new_string": "y"})), "not been read")
+	contains(t, mustErr(t, run(t, Write{}, env, map[string]any{"path": "unread.txt", "content": "y\n"})), "not been read")
 }
