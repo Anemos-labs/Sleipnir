@@ -44,7 +44,7 @@ func TestConstitutionImpliesProductionQuality(t *testing.T) {
 			"Secure by default",
 			"professionally designed product",
 			"Fast at realistic scale",
-			"look at every screen in the browser tool",
+			"every screen of a user interface, at phone and desktop widths and in each theme",
 			"Look at work with a visual result before you call it done",
 			"vision: true",
 			"its stack and conventions win",

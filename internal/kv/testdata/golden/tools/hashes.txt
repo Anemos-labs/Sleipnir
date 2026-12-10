@@ -2,19 +2,19 @@
 # (core.MarshalStable of the tools, what a request's manifest hashes as its tools blob). A session's list is the registry's Specs().
 # columns: what, byte count, sha256, then for a session the tools in order
 # regenerate: go test ./internal/kv -run TestGoldenToolSpecs -update   (read docs/BUILDING.md, "Changing prompt bytes", first)
-tool agent	4766	cd130daf76fd41cef8cfd946185d0fdf361d2a5c9deb85ea428e292926022a57
+tool agent	4050	7c8999e9421e628b11ba831f019c51e26d1a72b11110ce0ed09935d9e8a4a181
 tool apply_patch	718	f28035994a76447cfcf40fa10c8bda1073f8c82f52f7d92e77f160c5251f2b9c
 tool bash	981	74011cf462b18f2d93edfaadfef0f42bb732ec3604d615c1e819abdaa2e6767f
 tool bash_kill	322	1b371d1734446bf9327472dec9f851012bc264ceda437045500d95eab911f46f
 tool bash_output	695	65d5901a5cc379e430c43d710465b78fb696ed2a414c07cf6f7546dd2b3c20ff
-tool edit	1023	105975eaeab97089ca5662d86453856631906cb10ae497127acf85022908aa41
+tool edit	1002	3c5b78c115c012d02f5efef8a0fa6a7e202e7d9652de9d438888f6bd7e54a442
 tool glob	574	c71f7387a1d2c2d6ae0238e4d7f5ec7c1f03b947d4a48c98db6151d24993c630
 tool grep	1353	e00f03faafe2cf81369bb69c2d759afafafcbeaa98fa17ee5f2775796579e8ae
 tool ls	585	f9a26bdc731904a30c39182a70e2b793236a3b9bc926d2e1045770cd757807b5
-tool read	892	08101e9cdabe93fc36f86392dd51e60ff4a8e2e61edaa734d3d13b2582a64f6f
+tool read	895	ee99aaab33b43728657c6e83ca468dfb648ac9c54ac9d9eb1316ea0ad8dc310f
 tool recall	1469	433d970a971187be2c6919423373f319b4edd7c66d4f99beb4f4551ccff53287
 tool skill	674	0b04738cba4c448210178e09812ee8a365b287b1f1459bb2a1ca0af8640c3dd0
 tool tools	750	3573319dc8bc59f33253f7bbce5c8d1f998592aa84d98c9610de39b970c825f6
 tool write	587	73b777ed8627d2c82797c99bb2d3bd0c983c9df30923c02606b1135f42baf7f7
-session default	15392	3a73331b6e26db9347c01395db02ce866e982bcc997286f760a29a0060687205	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
-session web_search	15404	c81fec311141dd892bc27c27fd72bea6b161aea963061dd79f920e5f001692f8	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
+session default	14658	6fb86525f0dcdb53520775cd7c6b1ed459bc2275de4658d2497f176a5ebd72a7	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
+session web_search	14670	17745a7707fd3bea40523e2ce4285be28f523884b778a17fc4134a28b8f95fbb	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write

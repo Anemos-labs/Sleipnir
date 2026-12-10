@@ -423,8 +423,8 @@ func (a *askCounter) Check(context.Context, perm.Request) perm.Decision {
 	return perm.Decision{Allow: true}
 }
 
-// A change to a file the agent has not read is refused before the person is asked: the question was asked, approved, and then answered
-// "read it first", so the same diff was asked about twice.
+// An overwrite of a file the agent has not read is refused before the person is asked: the question was asked, approved, and then
+// answered "read it first", so the same diff was asked about twice. (edit needs no read: its old_string validates it.)
 func TestAChangeToAnUnreadFileIsRefusedBeforeThePersonIsAsked(t *testing.T) {
 	env := testEnv(t)
 	asks := &askCounter{}
@@ -434,7 +434,6 @@ func TestAChangeToAnUnreadFileIsRefusedBeforeThePersonIsAsked(t *testing.T) {
 		input map[string]any
 	}{
 		"write": {Write{}, map[string]any{"path": "w.txt", "content": "new\n"}},
-		"edit":  {Edit{}, map[string]any{"path": "e.txt", "old_string": "original", "new_string": "new"}},
 	} {
 		file := in.input["path"].(string)
 		writeFile(t, filepath.Join(env.Cwd, file), "original\n")
@@ -457,9 +456,10 @@ func TestARefusedChangeShowsTheFileSoTheRetryNeedsNoRead(t *testing.T) {
 	p := filepath.Join(a.Cwd, "f.txt")
 	writeFile(t, p, "alpha\nbeta\n")
 
-	// Never read: refused, the file is shown, and the same edit then succeeds without a read call.
-	text := mustErr(t, run(t, Edit{}, a, map[string]any{"path": "f.txt", "old_string": "alpha", "new_string": "ALPHA"}))
+	// Never read: an overwrite is refused, the file is shown, and the same write then succeeds without a read call.
+	text := mustErr(t, run(t, Write{}, a, map[string]any{"path": "f.txt", "content": "alpha\nbeta\n"}))
 	contains(t, text, "f.txt has not been read by you yet", "now counts as read", "1\talpha", "2\tbeta")
+	mustOK(t, run(t, Write{}, a, map[string]any{"path": "f.txt", "content": "alpha\nbeta\n"}))
 	mustOK(t, run(t, Edit{}, a, map[string]any{"path": "f.txt", "old_string": "alpha", "new_string": "ALPHA"}))
 
 	// Changed by someone else since: refused with the new content, then the retry succeeds.
@@ -475,11 +475,11 @@ func TestARefusedChangeShowsTheFileSoTheRetryNeedsNoRead(t *testing.T) {
 	// A file too long to show whole keeps the bare refusal, and still needs a read.
 	big := filepath.Join(a.Cwd, "big.txt")
 	writeFile(t, big, strings.Repeat("0123456789abcdef\n", maxShownOnRefusal/16))
-	text = mustErr(t, run(t, Edit{}, a, map[string]any{"path": "big.txt", "old_string": "0123", "new_string": "x", "replace_all": true}))
+	text = mustErr(t, run(t, Write{}, a, map[string]any{"path": "big.txt", "content": "x\n"}))
 	if strings.Contains(text, "now counts as read") {
 		t.Errorf("a long file was shown on refusal: %.200q", text)
 	}
-	mustErr(t, run(t, Edit{}, a, map[string]any{"path": "big.txt", "old_string": "0123", "new_string": "x", "replace_all": true}))
+	mustErr(t, run(t, Write{}, a, map[string]any{"path": "big.txt", "content": "x\n"}))
 }
 
 // A refused change to an unread file shows its content only when a read of it would be allowed.

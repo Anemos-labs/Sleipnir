@@ -32,23 +32,19 @@ const (
 func (Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name: ToolName,
-		Description: "Delegate work to child agents and manage them. Children run in parallel; each works on its own (a worktree of " +
-			"its own when it writes code, merged back into your directory when its turn ends well) and reports back in its final " +
-			"message. Use children for independent pieces of a larger job, for research you do not need in your own context, or for " +
-			"a second opinion. Write each prompt as a full brief: the goal, the files or area, constraints, what done looks like and " +
-			"what to report. Actions: spawn (start a child; it returns at once and the child works in the background), send (another turn for a finished " +
-			"child, which keeps its context), wait (block until children finish and read their reports), status (see your children), " +
-			"cancel, merge (merge a child's worktree into your directory now, after manual merge or a conflict), close (end a child " +
-			"and remove its worktree). Start several children with separate spawn calls in one response, then wait for them all: wait " +
-			"blocks until they report, so never poll them with sleep or ls loops. Where a child works: a worktree child starts from a snapshot " +
-			"of your directory (your uncommitted changes included; untracked files git ignores, a local .env for one, are not in it) and works in its own copy " +
-			"of it, not in your directory, in the same subdirectory of the copy that you work in; its file tools resolve paths from that directory, so name " +
-			"paths in its brief relative to it (or spell out the copy's root for a project-root path), and say what it may change; its changes merge back " +
-			"when its turn ends well, or by merge (a reviewer's copy never merges: read its report, do not merge it). A spawn that fails to record the parent's " +
-			"files usually means your directory holds something git cannot snapshot (a nested repository without commits is one), but read the error it gives " +
-			"for the cause: clean the directory up, or give the child another isolation. Action ask puts one question to an external frontier " +
-			"agent, only where your context says the session allows it. " +
-			"The models you may use for each kind of work are listed in your context.",
+		Description: "Delegate work to child agents and manage them. Children run in parallel and report in their final message. " +
+			"Delegate an independent piece of a larger job, reading you do not need in your own context, or a second opinion; do " +
+			"small or tightly coupled work yourself. A prompt is the child's whole brief: the goal, the files or area, constraints, " +
+			"what done looks like and what to report. Actions: spawn (returns at once; the child works in the background), send " +
+			"(another turn for a finished child, which keeps its context), wait (blocks until children report: start several with " +
+			"spawn calls in one response, then wait, and never poll), status, cancel, merge (a child's worktree into your directory " +
+			"now, after manual_merge or a conflict), close (end a child and remove its worktree), ask (one question to an external " +
+			"frontier agent, where your context allows it). A worktree child works in its own copy of your directory, made from a " +
+			"snapshot that includes your uncommitted changes but not git-ignored files such as a local .env, in the same " +
+			"subdirectory you work in: name paths relative to it and say what it may change. Its changes merge back when its turn " +
+			"ends well; a reviewer's copy never merges. If a spawn cannot snapshot your directory (a nested repository without " +
+			"commits, say), read the error, then clean up or choose another isolation. The models allowed for each kind of work " +
+			"are listed in your context.",
 		InputSchema: json.RawMessage(`{"type":"object","required":["action"],"properties":{` +
 			`"action":{"type":"string","enum":["spawn","send","wait","status","cancel","merge","close","ask"]},` +
 			`"name":{"type":"string","description":"spawn: a short name for the child, e.g. auth-tests"},` +
@@ -59,7 +55,7 @@ func (Tool) Spec() core.ToolSpec {
 			`"context":{"type":"string","enum":["fork","fresh"],"description":"spawn: fork (the default, except for review work) starts the child from a copy of your context, so it knows what you know; fresh starts it from its brief alone, as a reviewer should"},` +
 			`"definition":{"type":"string","description":"spawn: an agent definition listed in your context; the child gets its instructions, its model when allowed, and its permissions"},` +
 			`"prompt":{"type":"string","description":"spawn, send: what to do now; ask: the question, with only what is needed to answer it"},` +
-			`"isolation":{"type":"string","enum":["auto","worktree","shared","readonly"],"description":"spawn: auto (default) gives code, test and docs work a worktree, plan and research work read-only access, and a reviewer a copy of your changed work to run, never merged; shared makes a child write straight into your directory, where its half-done edits break your builds and its siblings', so leave this out unless the child must see your files change"},` +
+			`"isolation":{"type":"string","enum":["auto","worktree","shared","readonly"],"description":"spawn: auto (default) is a worktree for code, test and docs work, read-only access for plan and research, and for review a copy of your changed work that never merges; shared writes straight into your directory, where half-done edits break builds, so use it only when the child must see your files change"},` +
 			`"manual_merge":{"type":"boolean","description":"spawn: leave a worktree child's changes for you to merge"},` +
 			`"id":{"type":"string","description":"send, cancel, merge, close: the child"},` +
 			`"ids":{"type":"array","items":{"type":"string"},"description":"wait, status: these children (default: all of yours)"},` +
