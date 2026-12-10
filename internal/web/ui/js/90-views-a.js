@@ -54,8 +54,17 @@
     : 'cache break: the prompt prefix did not change, the endpoint did not serve it';
   /** The glyph and word of an agent's state (wire.State.S). */
   ui.SG = { think: ['◇', 'thinking'], tool: ['⚙', 'running a tool'], edit: ['✎', 'editing'], wait: ['◷', 'waiting'], ask: ['?', 'asks you'], idle: ['◌', 'idle'], done: ['✓', 'done'], stuck: ['⚠', 'stuck'] };
-  /** The typed part of a streamed row at view time vt: [shown, done]. */
-  ui.typed = (full, t0, rate, vt) => { const n = Math.max(0, Math.floor((vt - t0) * rate)); return n >= full.length ? [full, true] : [full.slice(0, n), false]; };
+  /** The typed part of a streamed row at view time vt: [shown, done]. It types at rate characters a second from t0, but catches up
+   *  with what has arrived within half a second of its arrival at ta (the time of the last piece; t0 when omitted): a model that
+   *  streams faster than the rate, or a long text that arrives whole, is not left typing on while the agent has moved on. la is the
+   *  length before that last piece: only the piece is caught up with, so what was shown before it never goes back. */
+  ui.typed = (full, t0, rate, vt, ta, la) => {
+    const behind = Math.floor(rate * Math.max(0, ui.TYPE_LAG - (vt - (ta == null ? t0 : Math.max(ta, t0)))));
+    const n = Math.max(0, Math.floor((vt - t0) * rate), full.length - Math.min(behind, full.length - Math.min(la || 0, full.length)));
+    return n >= full.length ? [full, true] : [full.slice(0, n), false];
+  };
+  /** The most a streamed row's typing lags behind what has arrived, in seconds. */
+  ui.TYPE_LAG = 0.5;
   /** Stacked bar of an agent's latest prompt by layer G0..G5: solid = read from the cache, hatched = paid in full; a miss is all hatch. */
   ui.layerStack = function (m, id, h, withBrk) {
     const A = m.ag[id], toks = D.layerToks(id), tot = toks.reduce((a, b) => a + b, 0), r = A.ratios.length ? A.ratios[A.ratios.length - 1] : 0, miss = A.ratios.length > 0 && r === 0, readTok = r * tot; let cum = 0, out = '';

@@ -40,7 +40,7 @@ test('a code block with a line too long to draw copies the whole line, not its s
 test('a code block copied while its message still types leaves the typing caret out', async () => {
   const got = [];
   const L = await boot({ globals: { navigator: { clipboard: { writeText: t => { got.push(t); return Promise.resolve(); } }, webdriver: true } } }); await L.step(1);
-  await L.event('say', { who: 'main', text: 'Run:\n\n```\necho ok\nmake test and then everything else that follows in a long line\n```\n\nThat is all.', stream: true, rate: 20 }); await L.settle();
+  await L.event('say', { who: 'main', text: 'Run:\n\n```\necho ok\nmake test and then everything else that follows in a long line\n```', stream: true, rate: 20 }); await L.settle();
   let pre = null;
   for (let i = 0; i < 80 && !pre; i++) {
     await L.step(0.1); await L.settle();

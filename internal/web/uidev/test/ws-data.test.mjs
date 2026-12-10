@@ -187,7 +187,9 @@ test('files owned: the live edge\'s rows of an agent; the file being written; ty
   assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), true); S.m.diff['api/a.go'] = { done: true, t: 11 }; assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), false, 'a diff after the agent began: done');
   S.m.diff['api/a.go'] = { done: true, t: 9 }; assert.equal(ws.editing(S.m, ws.liveFile(S, I), 'api/a.go'), true, 'an older diff is not this edit');
   S.m.streams = { 'be-1': { code: true, file: 'new.go', text: '0123456789', rate: 10, t0: 0 }, 'fe-1': { code: false, text: 'prose', rate: 10, t0: 0 } };
-  assert.deepEqual(plain(ws.pending(S, I, 'new.go', 0.5)), { path: 'new.go', text: '01234', done: false, ag: 'be-1' });
+  /* arrived whole at 0: typed at 10 a second, and caught up within half a second (at 0.2: 2 typed, 3 still to catch up of 10) */
+  assert.deepEqual(plain(ws.pending(S, I, 'new.go', 0.2)), { path: 'new.go', text: '0123456', done: false, ag: 'be-1' });
+  assert.equal(ws.pending(S, I, 'new.go', 0.5).done, true, 'caught up half a second after it arrived');
   assert.equal(ws.pending(S, I, 'new.go', 1).done, true); assert.equal(ws.pending(S, I, 'new.go', 3), null, 'gone once the typing is over and the record is in'); assert.equal(ws.pendingAll(S, I, 0.5).length, 1, 'prose is not a file');
 });
 
