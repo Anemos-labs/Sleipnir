@@ -377,7 +377,9 @@
     const m = S.m, out = []; if (!m || !m.streams) return out;
     Object.keys(m.streams).forEach(id => {
       const st = m.streams[id]; if (!st || !st.code || !st.file || !st.rate) return;
-      const full = str(st.text), dur = full.length / st.rate, n = Math.max(0, Math.floor(full.length * Math.min(1, (vt - st.t0) / dur)));
+      /* typed as the conversation types it (ui.typed): at the stream's rate, caught up within half a second of each arrival */
+      const full = str(st.text), dur = full.length / st.rate, ta = st.ta == null ? st.t0 : Math.max(st.ta, st.t0);
+      const n = Math.max(0, Math.floor(full.length * Math.min(1, (vt - st.t0) / dur)), full.length - Math.floor(st.rate * Math.max(0, 0.5 - (vt - ta))));
       if (vt - st.t0 > dur + 1.5) return;
       out.push({ path: st.file, text: full.slice(0, n), done: n >= full.length, ag: id });
     });
