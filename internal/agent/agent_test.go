@@ -193,7 +193,7 @@ func TestSingleAgentToolLoop(t *testing.T) {
 		t.Fatalf("thread has %d turns, want user/assistant/tool-results/assistant", len(snap.Turns))
 	}
 	tr := snap.Turns[2].Blocks[0]
-	if tr.Kind != core.BlockToolResult || tr.PlainText() != `echo:{"q":"hi"}` {
+	if tr.Kind != core.BlockToolResult || resultText(tr) != `echo:{"q":"hi"}` {
 		t.Fatalf("tool result = %+v", tr)
 	}
 	if n := len(r.log.OfType(events.TypeModelRequest)); n != 2 {
@@ -220,8 +220,9 @@ func TestSteadyStateHitRatioAndNoDrift(t *testing.T) {
 	if len(st) != 15 {
 		t.Fatalf("requests = %d", len(st))
 	}
+	// The last tool result of each batch carries the [meter] footer (meter.go), about 25 tokens no earlier request can have cached.
 	for i := 2; i < len(st); i++ {
-		if st[i].HitRatio() < 0.80 {
+		if st[i].HitRatio() < 0.78 {
 			t.Fatalf("request %d hit ratio %.2f (cached %d / %d)", i+1, st[i].HitRatio(), st[i].Cached, st[i].PromptTokens)
 		}
 	}
@@ -591,7 +592,7 @@ func TestReadOnlyToolsRunConcurrentlyResultsStayOrdered(t *testing.T) {
 	results := r.agent.Thread().Snapshot().Turns[2].Blocks
 	want := []string{"result-of-c", "result-of-a", "result-of-b"}
 	for i, w := range want {
-		if results[i].ToolID != fmt.Sprintf("c%d", i+1) || results[i].PlainText() != w {
+		if results[i].ToolID != fmt.Sprintf("c%d", i+1) || resultText(results[i]) != w {
 			t.Fatalf("result %d = %+v, want %s in call order", i, results[i], w)
 		}
 	}

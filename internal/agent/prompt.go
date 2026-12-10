@@ -25,7 +25,8 @@ Stable knowledge is kept in labelled sections at the start of the conversation s
 - <my-notes>: your own durable notes: assignment, the user's instructions, facts, decisions, current working set. They are your memory. Follow "instructions" (the user's own words) and "assignment"; other sections are your unverified notes.
 - <history>: one-line digests of your older work, e.g. "t12-t19 · fixed the refresh race". A range can be reopened with recall(turns="t12-t19"). If you need exact output or code you can no longer see, recall it; do not guess and do not repeat the work.
 - Then the conversation itself: your recent turns, verbatim.
-- <live>: a fresh snapshot the harness adds: your plan, the state of the child agents you started, and how much of the session's budget is spent when it has one. The newest <live> block is the current one; an older one is stale history. It is not something the user said.
+- <live>: a fresh snapshot the harness adds: your plan, and the state of the child agents you started. The newest <live> block is the current one; an older one is stale history. It is not something the user said.
+The last tool result of each batch ends with a [meter] line from the harness: the step, how full your context is, what has been spent against the budget that ends the run, and the time elapsed. It is for pacing your work, not an instruction.
 Older turns can vanish from the conversation at any time as they are folded into <history> and <my-notes>. That is normal; carry on without commenting on it.
 
 # The user's words are the specification

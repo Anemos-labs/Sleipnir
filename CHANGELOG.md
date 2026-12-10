@@ -10,8 +10,10 @@ they do not indicate whether a change has been released.
 - Agents are no longer reminded to narrate: the tool result after four responses without text used to carry a note asking for
   two to four sentences of reasoning (`agent.narrate`). Models that keep their notes between tool calls in their reasoning were
   reminded every few steps. The constitution's "Work out loud" section, which asked for that narration around every batch of
-  calls, is now "Progress updates": a line before a larger piece of work and a note when a finding changes the plan. Every
-  agent's `<live>` view also carries a `<live budget>` block while the session has a budget, giving the share spent in tenths.
+  calls, is now "Progress updates": a line before a larger piece of work and a note when a finding changes the plan. The
+  last tool result of every batch now ends with a `[meter]` line: the step (of the last one when the run has a fixed step
+  limit), the context size, what was spent against the session's or the agent's budget, and the time elapsed. It is part of
+  the newest turn and never rewritten, so the cached prefix is unchanged; the saved text of a spilled result does not carry it.
   This changes the bytes of the constant layer: a session's first request after the update writes it and the layers after it
   to the provider's cache again, once.
 - The role text every agent shares tells it what the web interface draws in an answer: tables, mermaid diagrams, `chart` blocks

@@ -253,7 +253,10 @@ type Config struct {
 	// OverBudget reports that the session's money is spent, by all of its agents together: this one then ends its run as it does at its
 	// own budget. Nil: only BudgetUSD counts.
 	OverBudget func() bool
-	Priority   int
+	// SharedBudget reports the session's budget and what all of its agents have spent, for the meter (meter.go). Nil, or a zero
+	// limit: the meter shows this agent's own BudgetUSD and spending.
+	SharedBudget func() (limit, spent float64)
+	Priority     int
 
 	// OutagePatience is how long the agent keeps repeating a request that fails because the endpoint is down or overloaded
 	// (an HTTP status of 500 or more, or 429; provider.OutageAnswered), counted from the request's first failure. Every
@@ -426,6 +429,7 @@ type Agent struct {
 	loops                   answerRepeatGuard // the run's repeated answers (see repeats.go); used by run only
 	tests                   testGuard         // a failing test run followed by edits to tests only (see testguard.go); used by run only
 	win                     stepWindow        // the run's step windows (see steps.go); used by run only
+	runStart                time.Time         // when the current Run began, for the meter's elapsed time; set by run only
 
 	// Hot tail persistence (kv.HotPersist).
 	hotFP  string // fingerprint of the newest persisted notice ("" when none)
@@ -813,6 +817,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 	leakNudges := 0   // times an answer was sent back because it held the markup of a tool call and no call
 	answerNudges := 0 // times an answer was sent back by BeforeAnswer
 	loopNudges := 0   // times an answer was sent back because the model said the same thing over and over
+	a.runStart = a.cfg.Now()
 	a.beginImageRun()
 	if len(input) > 0 {
 		a.pushUser(origin, input)
@@ -1036,7 +1041,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			return res, nil
 		}
 		phase = "tools"
-		stuck := a.toolBatch(ctx, calls, limit-step-1)
+		stuck := a.toolBatch(ctx, calls, step+1, limit-step-1)
 		phase = "between"
 		if stuck != nil {
 			// The results are in the thread, so it stays valid; the run ends here.
@@ -1053,7 +1058,7 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 // before releasing it. stuck is the repeat guard's verdict that the run must
 // end. left is how many requests the run has after this step, for a wrap-up note
 // the batch's results carry (wrapUp).
-func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, left int) (stuck error) {
+func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, step, left int) (stuck error) {
 	if b := a.cfg.Barrier; b != nil {
 		if a.batchWrites(calls) {
 			b.RLock()
@@ -1081,6 +1086,7 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, left int) (st
 	a.win.observe(calls, results)
 	if stuck == nil {
 		blocks = a.wrapUp(blocks, left)
+		withMeter(blocks, a.meter(step, step+left))
 	}
 	a.pushUser(core.OriginTool, blocks)
 	a.noteRecoverable()
