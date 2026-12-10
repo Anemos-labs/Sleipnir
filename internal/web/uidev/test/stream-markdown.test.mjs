@@ -34,3 +34,18 @@ test('a long message is not typed on long after it arrived', async () => {
   assert.ok(!mt.querySelector('.caret') && mt.textContent.trim() === long.trim(), 'within a second, all of it, finished: ' + JSON.stringify(mt.textContent.slice(-80)) + ' caret=' + !!mt.querySelector('.caret'));
   assert.deepEqual(L.errors, []);
 });
+
+// A piece that arrives after the typing caught up is typed on from where it was: what was shown never goes back.
+test('a new piece never takes back text already shown', async () => {
+  const L = await boot(); await L.step(1);
+  const first = 'word '.repeat(200);   /* 1,000 characters at 240 a second */
+  await L.event('say', { who: 'main', text: first, stream: true, rate: 240, mid: 'm701' }); await L.settle();
+  await L.step(0.6); await L.settle();
+  const mt = [...L.doc.querySelectorAll('#talk .msg.say .mt')].at(-1), shown = () => mt.textContent.replace('▍', '').length;
+  const before = shown();
+  assert.ok(before >= first.trim().length, 'caught up half a second after it arrived: ' + before);
+  await L.event('more', { mid: 'm701', text: 'x ' }); await L.settle();
+  await L.step(0.15); await L.settle();   /* past the next Markdown repaint (every 120 ms) */
+  assert.ok(shown() >= before, 'a new piece leaves what was shown: ' + shown() + ' < ' + before);
+  assert.deepEqual(L.errors, []);
+});

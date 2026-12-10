@@ -304,9 +304,9 @@ case 'tool': {
       }
       case 'more': {   /* a streaming message grows: every copy of it and the agent's stream record; the child streaming it is at work */
         const list = m.mids[ev.mid];
-        /* ta: when the latest piece came, which the typing catches up with (ui.typed) */
-        if (list) list.forEach(e => { if (ev.text) { e.text += ev.text; e.ta = ev.t; } if (ev.end) e.done = true; });
-        Object.keys(m.streams).forEach(id => { const s = m.streams[id]; if (s.mid === ev.mid) { if (ev.text) { s.text += ev.text; s.ta = ev.t; } if (ev.end) s.done = true; if (id !== MAIN && m.ag[id] && ev.t > (m.ag[id].lastT || 0)) m.ag[id].lastT = ev.t; } });
+        /* ta: when the latest piece came, and la: the length before it, which the typing catches up with (ui.typed) */
+        if (list) list.forEach(e => { if (ev.text) { e.la = e.text.length; e.text += ev.text; e.ta = ev.t; } if (ev.end) e.done = true; });
+        Object.keys(m.streams).forEach(id => { const s = m.streams[id]; if (s.mid === ev.mid) { if (ev.text) { s.la = s.text.length; s.text += ev.text; s.ta = ev.t; } if (ev.end) s.done = true; if (id !== MAIN && m.ag[id] && ev.t > (m.ag[id].lastT || 0)) m.ag[id].lastT = ev.t; } });
         if (ev.end) delete m.mids[ev.mid];   /* an ended message takes no more text: its index is let go */
         break;
       }

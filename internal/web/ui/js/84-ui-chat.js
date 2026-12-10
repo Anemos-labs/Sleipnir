@@ -505,7 +505,7 @@
       }
       for (let i = L.stream.length - 1; i >= 0; i--) {
         const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
-        const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt, r.e.ta), done = typedAll && !growing;
+        const growing = !!(r.e.mid && !r.e.done), full = r.e.mid ? r.e.text : t.dataset.full, [s, typedAll] = ui.typed(full, +t.dataset.t0, +t.dataset.rate, vt, r.e.ta, r.e.la), done = typedAll && !growing;
         const shown = s + (done ? '' : '▍');
         if (t._t !== shown && !done && t.classList.contains('md')) {
           /* prose is drawn as Markdown while it streams, so its headings, lists and code do not jump into shape at the end: again at a
