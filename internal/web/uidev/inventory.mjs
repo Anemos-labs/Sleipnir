@@ -142,7 +142,6 @@ function seedCatalogues(SL) {
   X.config = { layers: [], effective: [], issues: [] };
   D.agents = { saved: { models: [{ model: 'a/w', work: ['test'], maxConcurrent: 2 }, { model: 'acp:claude', command: 'claude-acp', args: ['--stdio'] }], maxDepth: 2 }, session: { models: [] },
     defaults: { models: [], maxConcurrent: 64, maxTotal: 1000, maxDepth: 3, maxChildren: 32 }, kinds: ['plan', 'code', 'test', 'review', 'research', 'docs'], file: '~/.sleipnir/config.json', sources: {} };
-  D.review = { saved: { level: 'risky', model: '', reasoning: false, threshold: 0 }, file: '~/.sleipnir/config.json' };
   D.frontier = { saved: { enabled: true, agents: [], access: 'question', maxCalls: 0, guidance: 'stuck' }, presets: [{ id: 'stuck', name: 'When stuck', text: 't' }],
     agents: [{ id: 'claude-acp', name: 'Claude Code', program: 'claude', installed: true }], file: '~/.sleipnir/config.json' };
   D.machine = { facts: { os: 'linux', arch: 'amd64', cpu: 'c', threads: 8, memory: 17179869184, gpus: [], diskFree: 1 << 30 }, resources: { cpus: 0, heavySlots: 0, memoryReserveMB: 0, memoryLimit: 'on', priority: 'low', unlimited: false },
@@ -236,10 +235,6 @@ export const SETTING_MAP = [
   // Defaults: what every new session starts with
   [/^id:defModel$|^do:def-model$/, { scope: 'config', keys: ['models.default'] }],
   [/^seg:defmode$/, { scope: 'config', keys: ['permissions.mode'] }],
-  [/^seg:rvlevel$/, { scope: 'config', keys: ['permissions.review.level'] }],
-  [/^id:rvModel$/, { scope: 'config', keys: ['permissions.review.model'] }],
-  [/^id:rvReason$/, { scope: 'config', keys: ['permissions.review.reasoning'] }],
-  [/^id:rvThr$/, { scope: 'config', keys: ['permissions.review.threshold'] }],
   [/^id:frEnabled$/, { scope: 'config', keys: ['agents.frontier.enabled'] }],
   [/^fragent\*$/, { scope: 'config', keys: ['agents.frontier.agents'] }],
   [/^seg:fraccess$/, { scope: 'config', keys: ['agents.frontier.access'] }],

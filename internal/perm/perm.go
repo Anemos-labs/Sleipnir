@@ -260,9 +260,6 @@ type Request struct {
 	Writes  bool     `json:"writes,omitempty"`  // mutates workspace or system
 	Network bool     `json:"network,omitempty"` // reaches the network
 	Risk    Risk     `json:"risk,omitempty"`
-	// RiskWhy says why the tool marked the request high risk (a command reviewer's reason); the question says it in place of the
-	// generic reason. Empty: the generic one.
-	RiskWhy string `json:"risk_why,omitempty"`
 
 	// Remembers is set by the engine on a question: what a yes for the rest of the session would remember when it is more than this
 	// exact request, in words ("go test" commands, edits in this project). Empty: the exact request.
