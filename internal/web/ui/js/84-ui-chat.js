@@ -492,9 +492,16 @@
       for (let i = L.think.length - 1; i >= 0; i--) {
         const r = L.think[i], d = r.el, txt = r.e.text;
         if (r.n !== txt.length) { r.n = txt.length; const n = $('.tk-n', d); if (n) n.textContent = words(txt) + ' words'; }
-        /* the open text follows its own count: what came while the row was closed shows as soon as it opens */
-        if (d.open && r.bn !== txt.length) { r.bn = txt.length; const b = $('.tk-b', d); if (b) b.textContent = txt; }
-        if (r.e.done) { const l = $('.tk-l', d); if (l) l.textContent = 'Thought'; d.removeAttribute('data-live'); const b = $('.tk-b', d); if (b) b.textContent = txt; L.think.splice(i, 1); }
+        /* the open text follows its own count: what came while the row was closed shows as soon as it opens. Like the log, the box
+           keeps to its end while the person is at its end (and from the moment they open it), and stays where they scrolled it
+           otherwise; the log keeps to its own end as the open box grows */
+        const opened = d.open && !r.wasOpen; r.wasOpen = d.open;
+        if (d.open && (r.bn !== txt.length || r.e.done || opened)) {
+          r.bn = txt.length; const b = $('.tk-b', d);
+          if (b) { const end = opened || b.scrollHeight - b.scrollTop - b.clientHeight < 24; if (b.textContent !== txt) b.textContent = txt; if (end) b.scrollTop = b.scrollHeight; }
+          if (L.stick) L.toEdge();
+        }
+        if (r.e.done) { const l = $('.tk-l', d); if (l) l.textContent = 'Thought'; d.removeAttribute('data-live'); const b = $('.tk-b', d); if (b && b.textContent !== txt) b.textContent = txt; L.think.splice(i, 1); }
       }
       for (let i = L.stream.length - 1; i >= 0; i--) {
         const r = L.stream[i], t = r.t; if (!t || t.dataset.full == null) continue;
