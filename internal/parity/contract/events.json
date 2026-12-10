@@ -12,7 +12,7 @@
   ],
   "ignored": [
     {"item": "agent.assign", "reason": "A record of the fixed team, which sessions no longer start; a log that holds one is read without it, and neither interface shows anything for it."},
-    {"item": "agent.narrate", "reason": "Records that an agent was reminded to say what it is doing (docs/AGENT-TREE.md, Narration); the reminder is in the agent's tool result, and neither interface shows the record."},
+    {"item": "agent.narrate", "reason": "A record of the narration reminder that older releases put in an agent's tool results; a log that holds one is read without it, and neither interface shows anything for it."},
     {"item": "agent.prepare", "reason": "A record of the fixed team, written before a worker's spawn, which sessions no longer start; a log that holds one is read without it, and neither interface shows anything for it."},
     {"item": "agent.snapshot", "reason": "Names the blob that a resume restores an agent from; a record for recovery that no screen of either interface shows."},
     {"item": "board.op", "reason": "A record of the fixed team, which sessions no longer start; a log that holds one is read without it, and neither interface shows anything for it."},

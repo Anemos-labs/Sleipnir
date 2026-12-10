@@ -129,7 +129,7 @@ func toolMessages(c *mock.Call) []string {
 	var out []string
 	for _, m := range c.Messages {
 		if m.Role == "tool" {
-			out = append(out, m.Content)
+			out = append(out, withoutMeter(m.Content))
 		}
 	}
 	return out

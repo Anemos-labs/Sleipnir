@@ -213,10 +213,10 @@ agent's report is the text it streamed after its last tool call.
 
 ## Narration
 
-Every agent is asked to work out loud: a sentence before a batch of tool calls, a few after the results, saying what they
-showed and what comes next. The text stays in the agent's context, where it survives compaction better than raw tool
-output, and it is what the person reads. After four responses in a row that call tools without any text, the next tool
-result carries a reminder (`agent.narrate`).
+Agents are asked for short progress updates: a line on what they are about to do before a larger piece of work, and a
+note when a finding changes the plan. They are not asked to write out their reasoning or to narrate every tool call; a
+reasoning model keeps that in its reasoning, and the harness never reminds an agent to talk. Older releases put a
+reminder in the tool result after four silent responses (`agent.narrate`); a log that holds one is read without it.
 
 ## Events
 
@@ -227,7 +227,7 @@ result carries a reminder (`agent.narrate`).
 | `agent.worktree` | id, dir, base; kept when a worktree that holds unmerged work outlives the session |
 | `agent.ask` | id (the agent that asked), frontier; a question to a frontier agent was spent, counted again by a resumed session against its limit |
 | `agent.merge` | id, applied, conflicts, into, and base_error when the merged state could not be recorded for a resumed session; or error |
-| `agent.narrate` | the reminder |
+| `agent.narrate` | the reminder, written by older releases only |
 
 A child's own requests, responses and tool calls are logged under its id like any agent's.
 

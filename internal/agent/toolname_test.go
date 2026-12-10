@@ -34,7 +34,7 @@ func TestAToolNameWithChatFormatArtifactsStillRuns(t *testing.T) {
 	calls := snap.Turns[1].Blocks
 	results := snap.Turns[2].Blocks
 	for i, want := range []string{`echo:{"q":"one"}`, `echo:{"q":"two"}`} {
-		if results[i].IsError || results[i].PlainText() != want {
+		if results[i].IsError || resultText(results[i]) != want {
 			t.Errorf("result %d = %+v, want the echo tool's answer %q", i, results[i], want)
 		}
 	}
@@ -75,7 +75,7 @@ func TestAToolActionWrittenAsAToolNameRuns(t *testing.T) {
 	}
 	results := r.agent.Thread().Snapshot().Turns[2].Blocks
 	for i, want := range []string{`board:{"action":"get","id":"T1"}`, `board:{"action":"list"}`, `board:{"action":"get","id":"T2"}`} {
-		if results[i].IsError || results[i].PlainText() != want {
+		if results[i].IsError || resultText(results[i]) != want {
 			t.Errorf("call %d = %+v, want %q", i+1, results[i], want)
 		}
 	}
@@ -162,7 +162,7 @@ func TestAListSentAsOneStringReachesTheToolAsAList(t *testing.T) {
 	}
 	results := r.agent.Thread().Snapshot().Turns[2].Blocks
 	for i, want := range []string{`scope:{"files":["a.go"]}`, `scope:{"files":["a.go","b.go"]}`} {
-		if results[i].IsError || results[i].PlainText() != want {
+		if results[i].IsError || resultText(results[i]) != want {
 			t.Errorf("call %d = %+v, want %q", i+1, results[i], want)
 		}
 	}
@@ -190,7 +190,7 @@ func TestAnotherHarnesssToolNameRuns(t *testing.T) {
 	snap := r.agent.Thread().Snapshot()
 	results := snap.Turns[2].Blocks
 	for i, want := range []string{`read:{"path":"a"}`, `read:{"path":"b","limit":5}`} {
-		if results[i].IsError || results[i].PlainText() != want {
+		if results[i].IsError || resultText(results[i]) != want {
 			t.Errorf("call %d = %+v, want %q", i+1, results[i], want)
 		}
 	}

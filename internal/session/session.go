@@ -1279,12 +1279,13 @@ func (s *Session) build(ctx context.Context) error {
 				}
 				return out
 			},
-			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before, NarrateAfter: agent.DefaultNarrateAfter,
+			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before,
 			Guard: guard, Snap: snap, Handles: handles, Perm: s.agentPerm(),
 			Sink: sink, Workdir: dir, Root: root, Tmp: s.tmp, Limits: limits,
 			Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,
 			BlockingCompaction: s.cfg.Cache.CompactionMode == "blocking",
-			MaxSteps:           orDefault(o.MaxSteps, 200), ExtendSteps: !o.FixedSteps, BudgetUSD: budget, OverBudget: s.overBudget, CaptureTokens: o.CaptureTokens, TrainingLogs: o.TrainingLogs,
+			MaxSteps:           orDefault(o.MaxSteps, 200), ExtendSteps: !o.FixedSteps, BudgetUSD: budget, OverBudget: s.overBudget,
+			SharedBudget: func() (float64, float64) { return s.Budget(), s.cost() }, CaptureTokens: o.CaptureTokens, TrainingLogs: o.TrainingLogs,
 			Hooks: s.agentHooks(), OutagePatience: outagePatience(o.OutagePatience), WaitUnreachable: o.WaitUnreachable,
 			Barrier: s.agentBarrier(),
 		})
