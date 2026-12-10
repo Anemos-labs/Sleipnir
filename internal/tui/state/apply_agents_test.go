@@ -575,7 +575,7 @@ func TestAnAgentIsCreatedOnFirstSightAndLaterEventsFillItIn(t *testing.T) {
 		t.Errorf("one agent, got %v", agentIDs(st.Snapshot()))
 	}
 	// A spawn that names no one is bad, and a spawn of the harness's own name makes no agent.
-	apply(t, st, b.Emit("swarm", events.TypeAgentSpawn, map[string]any{"parent": "main"}))
+	apply(t, st, b.Emit("harness", events.TypeAgentSpawn, map[string]any{"parent": "main"}))
 	if st.Stats().Bad != 1 || len(st.Agents()) != 1 {
 		t.Errorf("bad %d, agents %v", st.Stats().Bad, agentIDs(st.Snapshot()))
 	}

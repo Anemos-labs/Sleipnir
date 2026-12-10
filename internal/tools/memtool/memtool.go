@@ -5,9 +5,7 @@
 //     or accounts;
 //   - project notes are shown only in that project: a fact about this code base, a lesson that cost time here. The harness keeps
 //     them under its state directory, keyed by the project's root (Files.Project), so nothing is written into the repository and
-//     no trust is needed. The file an earlier version kept in the repository (.sleipnir/MEMORY.local.md, git-ignored by the
-//     .sleipnir/.gitignore it wrote) is still read when the project is trusted (Files.Legacy), and listed and searched here, but
-//     no longer written;
+//     no trust is needed;
 //   - session notes (Files.Session, in the session's directory) live with one session: its agents share them through list and
 //     search at once, and they are shown again when the session is resumed.
 //
@@ -39,7 +37,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -83,9 +80,6 @@ type Files struct {
 	User string
 	// Project is the project's notes, kept by the harness outside the repository (<state>/projects/<key>/MEMORY.md).
 	Project string
-	// Legacy is the project's notes file of an earlier version, inside the repository (.sleipnir/MEMORY.local.md), set only for a
-	// trusted project: listed and searched, never written.
-	Legacy string
 	// Session is the session's notes (<session directory>/MEMORY.md).
 	Session string
 	// State is the state directory, which holds the locks that keep two processes from changing one notes file at once
@@ -95,46 +89,26 @@ type Files struct {
 
 // Tool is the memory tool over the user's notes file and, when known, the project's and the session's.
 type Tool struct {
-	path, project string
-	// projectInRepo marks a project notes file inside the repository (NewScoped): it is git-ignored and refused through a link, and
-	// saving is told of each change.
-	projectInRepo   bool
-	legacy, session string
+	path, project, session string
 	// state is the state directory of the notes files' locks (Files.State).
 	state string
 	// noProject is why scope project is refused when project is "" (WithoutProject); empty is the generic reason.
 	noProject string
-	// saving is called before a note of an in-repository project file is added or removed, and the function it returns once the
-	// notes file changed (nil tells nobody).
-	saving func() (saved func())
-	search *Searcher
+	search    *Searcher
 }
 
 // New returns the tool for the user's notes file at path (the directory is created on the first note), without project notes.
 func New(path string) *Tool { return &Tool{path: path} }
 
-// NewScoped returns the tool over the user's notes at userPath and a project's notes file inside its repository at projectPath
-// ("" for none: scope project is then refused with the reason), as an earlier version kept them.
-func NewScoped(userPath, projectPath string) *Tool {
-	return &Tool{path: userPath, project: projectPath, projectInRepo: projectPath != ""}
-}
-
 // NewFiles returns the tool over the notes files f.
 func NewFiles(f Files) *Tool {
-	return &Tool{path: f.User, project: f.Project, legacy: f.Legacy, session: f.Session, state: f.State}
+	return &Tool{path: f.User, project: f.Project, session: f.Session, state: f.State}
 }
 
 // WithoutProject sets why this session keeps no project notes, the reason a call with scope project is refused (the project is
 // not trusted, there is no project), and returns t. It has no effect on a tool that has a project notes file.
 func (t *Tool) WithoutProject(why string) *Tool {
 	t.noProject = strings.TrimSpace(why)
-	return t
-}
-
-// OnProjectSave has fn called before each add or remove of a note in a project notes file inside the repository (NewScoped), and the
-// function fn returns called once the write changed the notes file; it returns t.
-func (t *Tool) OnProjectSave(fn func() func()) *Tool {
-	t.saving = fn
 	return t
 }
 
@@ -225,9 +199,6 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		in.Scope = ScopeUser
 	case ScopeProject:
 		if t.project == "" {
-			if t.legacy != "" && in.Action == "list" {
-				return t.listLegacy()
-			}
 			why := t.noProject
 			if why == "" {
 				why = "it has no project"
@@ -244,84 +215,23 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		return tools.Errorf(`scope is "user", "project" or "session"`), nil
 	}
 	f := &Tool{path: file, state: t.state}
-	inRepo := in.Scope == ScopeProject && t.projectInRepo
-	if inRepo {
-		if err := CheckProjectPath(file); err != nil {
-			return tools.Errorf("memory: %v", err), nil
-		}
-	}
 	notes, err := f.read()
 	if err != nil {
 		return tools.Errorf("memory: %v", err), nil
 	}
-	if in.Scope == ScopeProject && in.Action == "list" && t.legacy != "" {
-		res, err := f.run(ctx, c, in, notes, inRepo)
-		if err == nil && res != nil && !res.IsError {
-			if old, lerr := t.listLegacy(); lerr == nil && old != nil && !old.IsError && old.Text != noLegacy {
-				res.Text += "\n\n" + old.Text
-			}
-		}
-		return res, err
-	}
-	var saved func()
-	if inRepo && t.saving != nil && (in.Action == "add" || in.Action == "remove") {
-		saved = t.saving()
-	}
-	res, err := f.run(ctx, c, in, notes, inRepo)
-	if in.Scope == ScopeProject && in.Action == "remove" && t.legacy != "" && res != nil && res.IsError && strings.HasPrefix(res.Text, "no note contains") {
-		if old, _ := ReadNotes(t.legacy); slices.ContainsFunc(old, func(n string) bool { return strings.Contains(strings.ToLower(n), strings.ToLower(clean(in.Text))) }) {
-			return tools.Errorf("that note is in the repository's %s, where an earlier version kept project notes; the tool no longer writes there: the person edits it on the Memory page or in the file", legacyName), nil
-		}
-	}
-	if saved != nil && err == nil && res != nil && !res.IsError && res.Meta[MetaChange] != nil {
-		saved()
-	}
-	return res, err
-}
-
-// legacyName is how the project's notes file of an earlier version is named to the model.
-const legacyName = ".sleipnir/MEMORY.local.md"
-
-// noLegacy is listLegacy's answer when that file holds no note.
-const noLegacy = "no notes in " + legacyName
-
-// listLegacy lists the notes of the project's notes file of an earlier version, labelled.
-func (t *Tool) listLegacy() (*tools.Result, error) {
-	notes, err := t.legacyNotes()
-	if err != nil {
-		return tools.Errorf("memory: %v", err), nil
-	}
-	if len(notes) == 0 {
-		return &tools.Result{Text: noLegacy}, nil
-	}
-	return &tools.Result{Text: "project notes in the repository (" + legacyName + ", where an earlier version kept them; read only here):\n" + numbered(notes)}, nil
-}
-
-// legacyNotes reads the project's notes file of an earlier version (none without one), refusing it through a link.
-func (t *Tool) legacyNotes() ([]string, error) {
-	if t.legacy == "" {
-		return nil, nil
-	}
-	if err := CheckProjectPath(t.legacy); err != nil {
-		return nil, err
-	}
-	return ReadNotes(t.legacy)
+	return f.run(ctx, c, in, notes)
 }
 
 // scopeFile is one scope's notes file as list and search label it.
 type scopeFile struct {
 	scope, heading, path string
-	legacy               bool
 }
 
-// files are t's notes files by scope, in the order list shows them: user, project (and its earlier file), session.
+// files are t's notes files by scope, in the order list shows them: user, project, session.
 func (t *Tool) files() []scopeFile {
 	out := []scopeFile{{scope: ScopeUser, heading: "user notes (every project):", path: t.path}}
 	if t.project != "" {
 		out = append(out, scopeFile{scope: ScopeProject, heading: "project notes (this project):", path: t.project})
-	}
-	if t.legacy != "" {
-		out = append(out, scopeFile{scope: ScopeProject, heading: "project notes in the repository (" + legacyName + ", where an earlier version kept them; read only here):", path: t.legacy, legacy: true})
 	}
 	if t.session != "" {
 		out = append(out, scopeFile{scope: ScopeSession, heading: "session notes (this session):", path: t.session})
@@ -330,14 +240,7 @@ func (t *Tool) files() []scopeFile {
 }
 
 // readScope reads the notes of one scope's file.
-func (t *Tool) readScope(f scopeFile) ([]string, error) {
-	if f.legacy || (f.scope == ScopeProject && t.projectInRepo) {
-		if err := CheckProjectPath(f.path); err != nil {
-			return nil, err
-		}
-	}
-	return ReadNotes(f.path)
-}
+func (t *Tool) readScope(f scopeFile) ([]string, error) { return ReadNotes(f.path) }
 
 // listAll lists the notes of every scope the session has, user first; a session with the user's notes alone lists them unlabelled.
 func (t *Tool) listAll() (*tools.Result, error) {
@@ -358,9 +261,6 @@ func (t *Tool) listAll() (*tools.Result, error) {
 		notes, err := t.readScope(f)
 		if err != nil {
 			return tools.Errorf("memory: %v", err), nil
-		}
-		if f.legacy && len(notes) == 0 {
-			continue // an empty earlier file is not worth a heading
 		}
 		found = found || len(notes) > 0
 		if i > 0 {
@@ -529,9 +429,8 @@ func (t *Tool) searchAll(ctx context.Context, c *tools.Call, in input) (*tools.R
 	return &tools.Result{Text: strings.TrimRight(b.String(), "\n")}, nil
 }
 
-// run carries out one action on the notes of t's one file; inRepo says it is a project's file inside the repository, which the
-// first note git-ignores.
-func (t *Tool) run(ctx context.Context, c *tools.Call, in input, notes []string, inRepo bool) (*tools.Result, error) {
+// run carries out one action on the notes of t's one file.
+func (t *Tool) run(ctx context.Context, c *tools.Call, in input, notes []string) (*tools.Result, error) {
 	switch in.Action {
 	case "list":
 		if len(notes) == 0 {
@@ -561,19 +460,8 @@ func (t *Tool) run(ctx context.Context, c *tools.Call, in input, notes []string,
 		case ScopeSession:
 			what, msg = "remember for this session: ", "saved for this session; list and search find it now, and it is in front of you again when the session is resumed"
 		}
-		if inRepo {
-			msg = "saved for this project; it will be in front of you from the next session on, when the project is trusted"
-		}
 		if r := t.authorize(ctx, c, what+note); r != nil {
 			return r, nil
-		}
-		if inRepo {
-			if err := CheckProjectPath(t.path); err != nil {
-				return tools.Errorf("memory: %v", err), nil
-			}
-			if err := ignoreBeside(t.path); err != nil {
-				return tools.Errorf("memory: %v", err), nil
-			}
 		}
 		return t.write(notes, append(slices.Clone(notes), note), msg, "added")
 	case "remove":
@@ -597,11 +485,6 @@ func (t *Tool) run(ctx context.Context, c *tools.Call, in input, notes []string,
 		}
 		if r := t.authorize(ctx, c, "forget: "+strings.Join(gone, " | ")); r != nil {
 			return r, nil
-		}
-		if inRepo {
-			if err := CheckProjectPath(t.path); err != nil { // again: the parent may have become a link while the person was asked
-				return tools.Errorf("memory: %v", err), nil
-			}
 		}
 		return t.write(notes, keep, fmt.Sprintf("removed %d note(s)", len(gone)), "removed")
 	}
@@ -711,23 +594,6 @@ func LoadNotes(path string) ([]byte, []string, error) {
 			return nil, fi, err
 		}
 		f, err := os.OpenFile(path, os.O_RDONLY|noWait, 0)
-		return f, fi, err
-	})
-}
-
-// LoadNotesIn is LoadNotes for rel inside the directory root: rel is resolved within root, so no link in it leads outside.
-func LoadNotesIn(root, rel string) ([]byte, []string, error) {
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer r.Close()
-	return loadNotes(func() (*os.File, os.FileInfo, error) {
-		fi, err := r.Stat(rel)
-		if err != nil || !fi.Mode().IsRegular() {
-			return nil, fi, err
-		}
-		f, err := r.OpenFile(rel, os.O_RDONLY|noWait, 0)
 		return f, fi, err
 	})
 }
@@ -872,66 +738,6 @@ func WriteNotes(path string, notes []string) error {
 	return nil
 }
 
-// CheckProjectPath refuses a project's notes file at path that a link would send elsewhere: its directory (.sleipnir), the file
-// or the .gitignore beside it being a symbolic link. The project is the repository's to shape, and its notes are written without
-// a question, so they are written only where they appear to be.
-func CheckProjectPath(path string) error {
-	dir := filepath.Dir(path)
-	for _, q := range []string{dir, path, filepath.Join(dir, ".gitignore")} {
-		if fi, err := os.Lstat(q); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("%s is a link: the project's notes are not written through it", filepath.Base(q))
-		}
-	}
-	return nil
-}
-
-// WriteProjectNotes is WriteNotes for a project's notes file: the .gitignore beside it keeps the file out of git first. A path a
-// link would send elsewhere is refused (CheckProjectPath).
-func WriteProjectNotes(path string, notes []string) error {
-	if err := CheckProjectPath(path); err != nil {
-		return fmt.Errorf("memory: %w", err)
-	}
-	if err := ignoreBeside(path); err != nil {
-		return fmt.Errorf("memory: %w", err)
-	}
-	return WriteNotes(path, notes)
-}
-
-// ignoreLineMatches judges one line of a .gitignore against a file name in its directory, as git does: leading blanks are part of
-// the pattern and trailing ones are not, a backslash escapes a leading ! or #, a pattern ending in / names directories only, one
-// with a / inside names a path below the directory, and a leading **/ matches in any directory, this one too. sure is false for a
-// line it cannot judge (a malformed pattern).
-func ignoreLineMatches(line, name string) (match, neg, sure bool) {
-	line = strings.TrimSuffix(line, "\r")
-	for strings.HasSuffix(line, " ") && !strings.HasSuffix(line, "\\ ") {
-		line = line[:len(line)-1]
-	}
-	if line == "" || line[0] == '#' {
-		return false, false, true
-	}
-	if neg = line[0] == '!'; neg {
-		line = line[1:]
-	}
-	if strings.HasPrefix(line, "\\!") || strings.HasPrefix(line, "\\#") {
-		line = line[1:]
-	}
-	if line == "" || strings.HasSuffix(line, "/") {
-		return false, neg, true
-	}
-	line = strings.TrimPrefix(line, "/")
-	for strings.HasPrefix(line, "**/") {
-		line = line[3:]
-	}
-	if strings.Contains(line, "/") {
-		return false, neg, true
-	}
-	ok, err := path.Match(line, name)
-	if err != nil {
-		return false, neg, false
-	}
-	return ok, neg, true
-}
-
 // readRegular reads the file at path, which must be a regular file: a FIFO planted there is refused at once instead of holding
 // the caller (and the notes lock) until something writes to it.
 func readRegular(path string) ([]byte, error) {
@@ -944,54 +750,4 @@ func readRegular(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is not a regular file", path)
 	}
 	return io.ReadAll(f)
-}
-
-// ignoreBeside makes git ignore the notes file at p with a .gitignore in its directory: created when missing, and given the
-// file's name when it does not ignore it yet (the last line whose pattern matches the name decides, as in git). A .gitignore the tool
-// creates lists itself too, so the directory leaves no untracked file behind: a run with --commit needs a clean checkout, and
-// a resumed one was refused for it.
-func ignoreBeside(p string) error {
-	dir, name := filepath.Dir(p), filepath.Base(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	gi := filepath.Join(dir, ".gitignore")
-	b, err := readRegular(gi)
-	if err != nil && !os.IsNotExist(err) {
-		return err
-	}
-	if os.IsNotExist(err) {
-		return os.WriteFile(gi, []byte(".gitignore\n"+name+"\n"), 0o644)
-	}
-	// The last line about the name decides, as in git: a later "!name" undoes an earlier "name", and the name is then
-	// listed again at the end.
-	// A pattern counts as well as the name itself: "*.md" ignores it, and a later "!*.md" includes it again.
-	// A line read wrong only ever adds the name once more: a pattern this cannot judge does not count as ignoring it, and a
-	// negation it cannot judge counts as taking it back.
-	ignored := false
-	for _, l := range strings.Split(string(b), "\n") {
-		match, neg, sure := ignoreLineMatches(l, name)
-		switch {
-		case sure && match:
-			ignored = !neg
-		case !sure && neg:
-			ignored = false
-		}
-	}
-	if ignored {
-		return nil
-	}
-	f, err := os.OpenFile(gi, os.O_APPEND|os.O_CREATE|os.O_WRONLY|noWait, 0o644)
-	if err != nil {
-		return err
-	}
-	line := name + "\n"
-	if len(b) > 0 && !strings.HasSuffix(string(b), "\n") {
-		line = "\n" + line
-	}
-	if _, err := f.WriteString(line); err != nil {
-		f.Close()
-		return err
-	}
-	return f.Close()
 }

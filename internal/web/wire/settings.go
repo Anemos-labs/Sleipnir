@@ -473,9 +473,6 @@ type MemoryView struct {
 	// Project are the notes the agents saved for this project (scope project), kept under the state directory outside the
 	// repository and read whether or not the project is trusted; absent with no project.
 	Project *MemoryNotes `json:"project,omitempty"`
-	// Legacy are the project's notes an earlier version kept in the repository (.sleipnir/MEMORY.local.md), read only while the
-	// project is trusted; absent when there is no such file.
-	Legacy *MemoryNotes `json:"legacy,omitempty"`
 	// Session are the notes of the tab's session (scope session), kept in its directory and shown again when it is resumed; absent
 	// with no session.
 	Session *MemoryNotes `json:"session,omitempty"`
@@ -496,8 +493,7 @@ type MemoryView struct {
 
 // MemoryNotes are the notes the agents saved with the memory tool (~/.sleipnir/MEMORY.md), shown at the start of every session.
 type MemoryNotes struct {
-	// Scope is user, project, legacy (the project's file in the repository) or session: what PUT .../memory/notes names; Label
-	// says in words where the notes are shown.
+	// Scope is user, project or session: what PUT .../memory/notes names; Label says in words where the notes are shown.
 	Scope   string   `json:"scope"`
 	Label   string   `json:"label"`
 	Path    string   `json:"path"`
@@ -574,8 +570,7 @@ type MemoryLesson struct {
 }
 
 // MemoryNotesWrite replaces the agent's notes: the whole list, and the version it was edited from. Scope is "" or "user" for the
-// user's notes, "project" for the project's (under the state directory), "legacy" for the project's file in the repository an
-// earlier version kept, "session" for the tab's session's.
+// user's notes, "project" for the project's (under the state directory), "session" for the tab's session's.
 type MemoryNotesWrite struct {
 	Notes   []string `json:"notes"`
 	Version string   `json:"version"`

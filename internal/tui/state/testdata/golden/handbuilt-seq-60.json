@@ -362,17 +362,7 @@
       "context": 1000000
     }
   ],
-  "governor": {
-    "episodes": 1,
-    "rate_per_min": 384,
-    "pause_until": "2026-01-02T03:04:20.105Z",
-    "last_at": "2026-01-02T03:04:19.105Z",
-    "inflight": 4,
-    "queued": 2,
-    "rpm": 7,
-    "rate_limited": 1,
-    "retries": 1
-  },
+  "governor": {"rpm": 7, "rate_limited": 1, "retries": 1},
   "perms": {},
   "feed": [
     {"seq": 2, "t": "2026-01-02T03:04:05.005Z", "kind": "session", "glyph": "·", "text": "session started: m", "detail": "prov"},
@@ -413,7 +403,6 @@
     },
     {"seq": 53, "t": "2026-01-02T03:04:18.01Z", "agent": "orders-1", "kind": "compact", "glyph": "◆", "text": "compacted 31k → 2.4k", "detail": "at a cold moment: the rewrite costs nothing extra"},
     {"seq": 56, "t": "2026-01-02T03:04:19.1Z", "agent": "table-2", "kind": "retry", "glyph": "⚠", "text": "retrying: rate_limit (http 429)", "detail": "in 800 ms"},
-    {"seq": 57, "t": "2026-01-02T03:04:19.105Z", "kind": "retry", "glyph": "⚠", "text": "the endpoint is rate limiting: requests slowed to 384 requests a minute", "detail": "paused 1.0 s"},
     {"seq": 59, "t": "2026-01-02T03:04:21Z", "kind": "epoch", "glyph": "↻", "text": "the shared prefix was re-written: a new epoch", "detail": "phase boundary"}
   ],
   "ttl": [
@@ -536,5 +525,10 @@
       "at": 1
     }
   ],
-  "stats": {"events": 60, "last_seq": 60}
+  "stats": {
+    "events": 60,
+    "unknown": 1,
+    "last_seq": 60,
+    "unknown_types": {"governor": 1}
+  }
 }

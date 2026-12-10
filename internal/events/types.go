@@ -75,77 +75,12 @@ const (
 	TypeCompactReject = "compact.reject"
 	TypeRecall        = "recall"
 
-	// The fixed team of an older release: its board, mail, leases and governor. Nothing writes these now; they are kept so that
-	// the logs of that release can still be read.
-	TypeBoardOp     = "board.op"
-	TypeMailSend    = "mail.send"
-	TypeMailRoute   = "mail.route"
-	TypeMailDeliver = "mail.deliver"
-	TypeMailAck     = "mail.ack"
-	TypeLease       = "lease"
-	TypeGovernor    = "governor"
-
-	// Supervision of an older release's manager, kept to read its logs. swarm.hold: a batch run's manager gave a final
-	// answer while the board still held unfinished work and was sent back to it
-	// (payload: reason). swarm.unfinished: the run ended anyway (the veto bound was
-	// reached) and reported what was left. swarm.wake: a finished worker, a
-	// submission or mail woke an idle manager of an interactive session (payload:
-	// n, note); swarm.wake.paused: the bound on automatic turns was reached.
-	TypeSwarmHold       = "swarm.hold"
-	TypeSwarmUnfinished = "swarm.unfinished"
-	TypeSwarmWake       = "swarm.wake"
-	TypeSwarmWakePaused = "swarm.wake.paused"
-	// swarm.stop: the person stopped the whole team (payload: phase = stopped, with workers, canceled, queued and turn; or
-	// phase = lifted, when they wrote again).
-	TypeSwarmStop = "swarm.stop"
-	// swarm.wake_limit: peer mail woke one worker as often as the bound allows for its
-	// current task (payload: limit, task); further mail waits in its inbox.
-	TypeSwarmWakeLimit = "swarm.wake_limit"
-	// swarm.stall: the stall sweep raised or cleared a named finding (payload: action
-	// = raise | clear, kind, task, agent, notify, detail). A finding is raised once
-	// while its condition holds.
-	TypeSwarmStall = "swarm.stall"
-	// swarm.handover: a worker's task moved, or failed to move, to a fresh worker
-	// (payload: phase = begin | done | abort, task, rev, from, to, by; closure on done,
-	// error on abort). The board.op of the move is the commit point.
-	TypeSwarmHandover = "swarm.handover"
-
-	// Mailman mode of an older release's team, kept to read its logs. mail.route: a worker's message was accepted by the
-	// router and handed to the mailman's ledger instead of being delivered (payload: id,
-	// from, to, kind). mail.digest: the mailman's digest for one recipient was delivered
-	// (payload: id, to, mailman, parcels = the original message ids, senders, frame).
-	// mail.direct: messages were delivered directly, as the router would have without a
-	// mailman, and why (payload: reason, n, ids). mail.batch: the mailman was asked to
-	// digest a batch of parcels (payload: batch, mailman, recipients, parcels).
-	// mail.mailman: the mailman is down for a while (or back) (payload: state, reason).
-	TypeMailDigest   = "mail.digest"
-	TypeMailDirect   = "mail.direct"
-	TypeMailBatch    = "mail.batch"
-	TypeMailmanState = "mail.mailman"
-
-	// Worktrees. internal/workspace emits these (its Event* constants are the same
-	// strings): workspace.* for the trees of child agents; merge.* came from the
-	// serial merge queue of an older release's team and are kept to read its logs.
+	// Worktrees of child agents. internal/workspace emits these (its Event* constants are the same strings).
 	TypeWorkspaceCreate = "workspace.create"
 	TypeWorkspaceRemove = "workspace.remove"
 	TypeWorkspacePrune  = "workspace.prune"
 	TypeWorkspaceCommit = "workspace.commit"
 	TypeWorkspaceReset  = "workspace.reset"
-	TypeMergeQueued     = "merge.queued"
-	TypeMergeMerged     = "merge.merged"
-	TypeMergeConflict   = "merge.conflict"
-	TypeMergeVerifyFail = "merge.verify_failed"
-	TypeMergeRolledBack = "merge.rolled_back"
-	TypeMergeRejected   = "merge.rejected"
-	TypeMergeFastFwd    = "merge.fast_forward"
-	TypeMergeBatch      = "merge.batch"
-	// Kept to read an older release's logs. task.merge is its team's account of one
-	// submission to the queue: which task, which outcome (merged, empty, conflict,
-	// verify_failed, rejected, error), the integration commit and the files;
-	// swarm.integration is the end of the run: the integration branch and whether its
-	// result reached the user's checkout.
-	TypeTaskMerge        = "task.merge"
-	TypeSwarmIntegration = "swarm.integration"
 
 	// Humans.
 	TypeUserInput = "user.input"

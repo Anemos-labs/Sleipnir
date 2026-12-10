@@ -99,15 +99,6 @@ var bestOfN = []criterion{
 	{"final_answer_chars", func(k RankKey) float64 { return k.FinalAnswerChars }, false},
 }
 
-// RankCriteria names the levels of the best-of-n ranking, most significant first.
-func RankCriteria() []string {
-	out := make([]string, len(bestOfN))
-	for i, c := range bestOfN {
-		out[i] = c.name
-	}
-	return out
-}
-
 // CompareRank orders two keys by the best-of-n ranking: verified first, then higher verifier
 // score, lower ITE, less waste and a shorter final answer. It returns -1 when a ranks before b,
 // 1 when after, and 0 when they tie on every level.

@@ -120,8 +120,7 @@ func copyOf[T any](in []T) []T {
 // govSnapshot copies governor counters and computes the request rate at now.
 func (s *State) govSnapshot(now time.Time) Governor {
 	g := &s.gov
-	return Governor{Episodes: g.episodes, RatePerMin: g.rate, PauseUntil: g.pauseUntil, LastAt: g.lastAt, Inflight: g.inflight, Queued: g.queued,
-		RPM: g.rpm(now), RateLimited: g.rateLimited, Retries: g.retries}
+	return Governor{RPM: g.rpm(now), RateLimited: g.rateLimited, Retries: g.retries}
 }
 
 func (s *State) permSnapshot() Perms {

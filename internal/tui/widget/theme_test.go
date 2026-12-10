@@ -301,7 +301,6 @@ func TestASCIIThemesDrawOnlyASCII(t *testing.T) {
 			"box":      Box("Title", plainLines("body line", strings.Repeat("wrap ", 20)), 30, th, BoxHardWrap()),
 			"dialog":   Dialog("Bash", plainLines("ls -la"), PermissionOptions("ls"), 1, 40, th),
 			"table":    Table{Columns: []Column{{Title: "Name"}, {Title: "Qty", Align: AlignRight}}, Rows: [][]cell.Line{tblRow("apple", "3"), tblRow("kiwi-very-long-name-indeed", "12")}, Grid: true}.RenderSelected(20, th, 1),
-			"gauge":    {Gauge(0.4, 10, th)},
 		}
 		for name, ls := range checks {
 			if !ascii(ls) {
@@ -332,7 +331,6 @@ func TestMonoThemeOutputHasNoColour(t *testing.T) {
 		plain("box", Box(g.Text(2), plainLines(g.Text(8)), 40, th, BoxAccent(cell.Hex("#ff0000"))))
 		plain("dialog", Dialog(g.Text(2), plainLines(g.Text(8)), PermissionOptions(g.Text(1)), g.Intn(3), 50, th))
 		plain("table", Table{Columns: []Column{{Title: g.Text(1)}, {Title: g.Text(1)}}, Rows: [][]cell.Line{tblRow(g.Text(2), g.Text(2))}, Zebra: true}.RenderSelected(40, th, 0))
-		plain("gauge", []cell.Line{Gauge(float64(g.Intn(101))/100, 12, th)})
 	}
 	for _, b := range strings.Split(asciiDoc, "\n\n") {
 		plain("markdown sample", Markdown(b, 30, th))

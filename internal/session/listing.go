@@ -212,9 +212,9 @@ func Summarize(path string) Summary {
 }
 
 // harnessWriter reports whether a writer of a log is the harness itself, never an agent: the names the terminal's State reads as no
-// agent (harness, curator, and swarm, an older release's team), and a name that starts with an underscore, which the harness keeps for its own worktrees.
+// agent (harness, curator), and a name that starts with an underscore, which the harness keeps for its own worktrees.
 func harnessWriter(name string) bool {
-	return name == "swarm" || name == "harness" || name == "curator" || strings.HasPrefix(name, "_")
+	return name == "harness" || name == "curator" || strings.HasPrefix(name, "_")
 }
 
 // responseSpend sums what model responses report: the cost billed, the value at the API list price of the usage a subscription plan

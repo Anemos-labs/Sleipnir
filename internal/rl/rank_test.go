@@ -13,13 +13,6 @@ func rankEp(id string, pass bool, score, ite float64, sig map[string]float64, fl
 	return e
 }
 
-func TestRankCriteriaAreTheApprovedOrder(t *testing.T) {
-	want := []string{"verified", "score", "ite", "waste", "final_answer_chars"}
-	if got := RankCriteria(); !reflect.DeepEqual(got, want) {
-		t.Fatalf("RankCriteria = %v, want %v", got, want)
-	}
-}
-
 func TestCompareRankIsLexicographic(t *testing.T) {
 	base := RankKey{Verified: true, Score: 1, ITE: 1000, Waste: 2, FinalAnswerChars: 100}
 	with := func(f func(*RankKey)) RankKey { k := base; f(&k); return k }

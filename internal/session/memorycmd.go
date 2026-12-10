@@ -10,27 +10,21 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/anemos-labs/sleipnir/internal/memory"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 )
 
 // MemoryUsage is what /memory answers when it is not understood.
-const MemoryUsage = "usage: /memory [list] [user|project|session] | add [scope] TEXT | remove [scope] N|WORDS | search [scope|code] QUERY | migrate [skip]"
+const MemoryUsage = "usage: /memory [list] [user|project|session] | add [scope] TEXT | remove [scope] N|WORDS | search [scope|code] QUERY"
 
 // memoryScopes are the scopes /memory names, in the order it lists them.
 var memoryScopes = []string{memtool.ScopeUser, memtool.ScopeProject, memtool.ScopeSession}
 
 // MemoryFiles are the notes files of this session's memory, by scope, as the memory tool keeps them: the user's, the project's
-// under the state directory, the session's, and the project's file of an earlier version when it is there and not dealt with yet.
+// under the state directory, and the session's.
 func (s *Session) MemoryFiles() memtool.Files {
 	f := memtool.Files{User: filepath.Join(s.opts.Home, ".sleipnir", NotesFile), Project: ProjectNotesPath(s.opts.Home, s.opts.Root), Session: SessionNotesPath(s.Dir), State: s.notesState()}
-	if legacy := s.legacyNotesPath(); legacy != "" {
-		if notes, state, err := memtool.LegacyNotes(legacy); err == nil && state == "" && len(notes) > 0 {
-			f.Legacy = legacy
-		}
-	}
 	if s.opts.Home == "" {
 		f.User = ""
 	}
@@ -38,9 +32,8 @@ func (s *Session) MemoryFiles() memtool.Files {
 }
 
 // MemoryCommand carries out the person's /memory: list the notes of every scope or one, add a note to a scope, remove one by its
-// number in list or by words only it contains, search the notes, lessons and (with scope code) the code, or move the project's
-// notes of an earlier version (migrate, migrate skip). It is the person's own act: no permission is asked, as on the Memory page of
-// the web interface, which edits the same files. It answers what it did, for the terminal and the web composer alike.
+// number in list or by words only it contains, or search the notes, lessons and (with scope code) the code. It is the person's own
+// act: no permission is asked, as on the Memory page of the web interface, which edits the same files. It answers what it did, for the terminal and the web composer alike.
 func (s *Session) MemoryCommand(ctx context.Context, args string) string {
 	f := strings.Fields(args)
 	action := "list"
@@ -90,12 +83,6 @@ func (s *Session) MemoryCommand(ctx context.Context, args string) string {
 			return "memory: give what to search for: /memory search [scope|code] QUERY"
 		}
 		return s.searchMemory(ctx, files, scope, text)
-	case "migrate":
-		msg, err := s.MigrateLegacyNotes(strings.EqualFold(text, "skip"))
-		if err != nil {
-			return "memory: " + err.Error()
-		}
-		return msg
 	}
 	return MemoryUsage
 }
@@ -114,13 +101,9 @@ func (s *Session) listMemory(files memtool.Files, only string) string {
 		return "memory: scope code is for search only"
 	}
 	var b strings.Builder
-	show := func(label, p string, readOnly bool) {
+	show := func(label, p string) {
 		notes, err := memtool.ReadNotes(p)
-		shown := displayPath(s.opts.Home, p)
-		if readOnly {
-			shown = memory.ProjectNotes // in the project's root
-		}
-		fmt.Fprintf(&b, "%s (%s)\n", label, shown)
+		fmt.Fprintf(&b, "%s (%s)\n", label, displayPath(s.opts.Home, p))
 		switch {
 		case err != nil:
 			fmt.Fprintf(&b, "  cannot be read: %v\n", err)
@@ -130,9 +113,6 @@ func (s *Session) listMemory(files memtool.Files, only string) string {
 		for i, n := range notes {
 			fmt.Fprintf(&b, "  %d. %s\n", i+1, tools.SanitizeForTerminal(n))
 		}
-		if readOnly && len(notes) > 0 {
-			b.WriteString("  read only here: /memory migrate moves them into the project's notes, /memory migrate skip leaves them out\n")
-		}
 	}
 	for _, sc := range memoryScopes {
 		if only != "" && only != sc {
@@ -141,18 +121,15 @@ func (s *Session) listMemory(files memtool.Files, only string) string {
 		switch sc {
 		case memtool.ScopeUser:
 			if files.User != "" {
-				show("user notes, every project", files.User, false)
+				show("user notes, every project", files.User)
 			}
 		case memtool.ScopeProject:
 			if files.Project != "" {
-				show("project notes, this project", files.Project, false)
-			}
-			if files.Legacy != "" {
-				show("project notes an earlier version kept in the repository", files.Legacy, true)
+				show("project notes, this project", files.Project)
 			}
 		case memtool.ScopeSession:
 			if files.Session != "" {
-				show("session notes, this session", files.Session, false)
+				show("session notes, this session", files.Session)
 			}
 		}
 	}

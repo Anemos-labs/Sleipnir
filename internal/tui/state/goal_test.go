@@ -202,7 +202,7 @@ func TestUnpricedReadsPerAgent(t *testing.T) {
 // A recovered panic of an agent's output sink is a line of the feed that says so, names the agent and shows the panic.
 func TestSinkPanicLineSaysWhatHappened(t *testing.T) {
 	b := newB()
-	st := fold(t, b.Emit("swarm", "sink.panic", map[string]any{"agent": "be-1", "panic": "index out of range [3] with length 2"}))
+	st := fold(t, b.Emit("harness", "sink.panic", map[string]any{"agent": "be-1", "panic": "index out of range [3] with length 2"}))
 	feed := st.Snapshot().Feed
 	if len(feed) != 1 || feed[0].Kind != FeedError || feed[0].Agent != "be-1" ||
 		feed[0].Text != "a panic in be-1's output sink was recovered" || feed[0].Detail != "index out of range [3] with length 2" {

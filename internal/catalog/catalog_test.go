@@ -256,12 +256,6 @@ func TestFavoritesRoundTripThroughTheConfiguration(t *testing.T) {
 	if on, err := ToggleFavorite(home, "acme/model-a"); err != nil || on {
 		t.Errorf("toggle unstars: %v %v", on, err)
 	}
-	if favs, _ := EditFavorites(home, true, []string{"a/1", "b/2", "a/1"}); !slices.Equal(favs, []string{"a/1", "b/2"}) {
-		t.Errorf("add: %v", favs)
-	}
-	if _, err := EditFavorites(home, true, []string{"ok/1", "bad"}); err == nil {
-		t.Error("one bad reference refuses the whole edit")
-	}
 }
 
 func TestConcurrentFavouriteChangesAreAllKept(t *testing.T) {
@@ -384,33 +378,5 @@ func TestKeyOriginSaysWhereTheKeyIs(t *testing.T) {
 	t.Setenv(env, "env-origin-value")
 	if got := KeyOrigin(env); got != "key from $"+env {
 		t.Errorf("the environment wins: %q", got)
-	}
-}
-
-// A change to the favourites starts from the user's own list: a project's list (which replaces the user's in the merged
-// configuration) is never saved into the user's file, and the user's own favourites are kept.
-func TestAFavoriteChangeInAProjectKeepsTheUsersOwnList(t *testing.T) {
-	home := isolate(t)
-	if err := config.Save(config.UserConfigPath(home), map[string]any{"models": map[string]any{"favorites": []string{"u/mine"}}}); err != nil {
-		t.Fatal(err)
-	}
-	proj := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(proj, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(proj, ".sleipnir"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(proj, ".sleipnir", "config.json"), []byte(`{"models":{"favorites":["p/theirs"]}}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	t.Chdir(proj)
-	favs, err := EditFavorites(home, true, []string{"x/new"})
-	if err != nil || !slices.Equal(favs, []string{"u/mine", "x/new"}) {
-		t.Fatalf("after add in a project: %v %v", favs, err)
-	}
-	own, _, _ := config.Load(config.LoadOpts{Home: home, NoProject: true})
-	if !slices.Equal(own.Models.Favorites, []string{"u/mine", "x/new"}) {
-		t.Errorf("the user's file holds %v", own.Models.Favorites)
 	}
 }

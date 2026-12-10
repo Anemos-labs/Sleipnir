@@ -33,8 +33,8 @@ import (
 // The Memory page: what the agents carry from one session to the next, and the person's way to read and change it.
 //
 //   - the notes of the memory tool in their scopes: the user's (~/.sleipnir/MEMORY.md), the project's (under the state directory,
-//     outside the repository, needing no trust), the session's (in its directory), and the project's file of an earlier version
-//     (.sleipnir/MEMORY.local.md), each replaced as a whole list under the tool's own limits;
+//     outside the repository, needing no trust) and the session's (in its directory), each replaced as a whole list under the
+//     tool's own limits;
 //   - how memory searches rank (memory.semantic, set with POST /api/memory/semantic, and the models the session searches with);
 //   - the instruction files (~/.sleipnir/SLEIPNIR.md, the project's AGENTS.md, CLAUDE.md, SLEIPNIR.md and the local files), each
 //     place memory.Load reads, whether a file is there or not, and the files they import (read-only);
@@ -134,7 +134,7 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 	if !web.DecodeJSON(w, r, &body) {
 		return
 	}
-	p, write := notesPath(s.homeOf(tc)), memtool.WriteNotes
+	p := notesPath(s.homeOf(tc))
 	switch body.Scope {
 	case "", "user":
 	case "project":
@@ -143,13 +143,6 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		p = session.ProjectNotesPath(s.homeOf(tc), tc.root)
-	case "legacy":
-		pp, why := projectNotesPath(tc)
-		if why != "" {
-			reply(w, nil, fail(http.StatusBadRequest, "bad_path", why))
-			return
-		}
-		p, write = pp, memtool.WriteProjectNotes
 	case "session":
 		if tc.sess == nil || tc.sess.Dir == "" {
 			reply(w, nil, fail(http.StatusBadRequest, "bad_path", "this page has no session: its notes are kept with a session"))
@@ -157,7 +150,7 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 		}
 		p = session.SessionNotesPath(tc.sess.Dir)
 	default:
-		reply(w, nil, fail(http.StatusBadRequest, "bad_request", `scope is "user", "project", "legacy" or "session"`))
+		reply(w, nil, fail(http.StatusBadRequest, "bad_request", `scope is "user", "project" or "session"`))
 		return
 	}
 	unlock, notice := memtool.LockNotes(session.StateRoot(s.homeOf(tc)), p)
@@ -179,7 +172,7 @@ func (s *service) handleMemoryNotes(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, fail(http.StatusBadRequest, "bad_request", err.Error()))
 		return
 	}
-	if err := write(p, notes); err != nil {
+	if err := memtool.WriteNotes(p, notes); err != nil {
 		reply(w, nil, fail(http.StatusInternalServerError, "internal", "the notes were not saved"))
 		return
 	}
@@ -270,19 +263,6 @@ func (s *service) memOpts(tc *tabCtx) memory.Opts {
 // notesPath is the memory tool's file under home, as the session gives it to the tool.
 func notesPath(home string) string { return filepath.Join(home, ".sleipnir", "MEMORY.md") }
 
-// projectNotesPath is the project's notes file an earlier version of the memory tool kept in the repository (memory.ProjectNotes
-// under its root), or why the page does not write it: there is no project, or .sleipnir, the file or the .gitignore beside it is a link (memtool.CheckProjectPath).
-func projectNotesPath(tc *tabCtx) (string, string) {
-	if tc.root == "" {
-		return "", "this page has no project: only your own notes are here"
-	}
-	p := filepath.Join(tc.root, filepath.FromSlash(memory.ProjectNotes))
-	if err := memtool.CheckProjectPath(p); err != nil {
-		return "", "the project's notes are not edited here: " + err.Error()
-	}
-	return p, ""
-}
-
 // lessonsPath is the lesson memory's file of home, as the session opens it.
 func lessonsPath(home string) string { return filepath.Join(session.StateRoot(home), "lessons.json") }
 
@@ -335,16 +315,6 @@ func (s *service) memoryView(tc *tabCtx) wire.MemoryView {
 		pp := session.ProjectNotesPath(home, tc.root)
 		raw, notes, rerr := memtool.LoadNotes(pp)
 		v.Project = notesOf("project", "every session of this project, trusted or not; kept outside the repository", s.display(pp), raw, notes, rerr)
-		if raw, notes, rerr := memtool.LoadNotesIn(tc.root, filepath.FromSlash(memory.ProjectNotes)); rerr == nil {
-			label := "where an earlier version kept project notes, in the repository; sessions read them while the project is trusted, and a trusted session moves them into the project's notes"
-			switch memory.LegacyState(raw) {
-			case memory.LegacyMoved:
-				label = "where an earlier version kept project notes, in the repository; they were moved into the project's notes, and sessions no longer read this file"
-			case memory.LegacySkipped:
-				label = "where an earlier version kept project notes, in the repository; you chose to leave them out, and sessions no longer read this file"
-			}
-			v.Legacy = notesOf("legacy", label, filepath.ToSlash(memory.ProjectNotes), raw, notes, rerr)
-		}
 		v.Lore = s.memoryLore(home, tc.root, on(plugin.MemoryTool))
 	}
 	if tc.sess != nil && tc.sess.Dir != "" {

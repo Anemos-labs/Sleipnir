@@ -342,7 +342,7 @@ agents, and the program
 
 what the model knows
 /recon             the project map in the shared layer
-/memory [list]     the agents' notes by scope; add, remove N, search Q, migrate
+/memory [list]     the agents' notes by scope; add, remove N, search Q
 /skills            the skills the model can load
 /mcp               tool servers: state and tools (/mcp reconnect NAME)
 /help              this text, and your custom commands and skills`

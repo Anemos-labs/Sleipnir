@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 )
@@ -180,12 +179,8 @@ type Change struct {
 	What string
 }
 
-// legacySumLen is the length of the sums an entry was written with before they were kept whole: the first 16 hex digits.
-const legacySumLen = 16
-
 // Changes says how the footprint differs from what the entry trusted, by path. It only describes a difference: whether the
-// project is still trusted is the footprint's digest, made from the whole sums. A file of an entry written with the 16-digit
-// prefix of its sum is unchanged when its sum still starts with it, so the file that did change is not lost among the others.
+// project is still trusted is the footprint's digest, made from the whole sums.
 func Changes(prev Entry, fp *Footprint) []Change {
 	var out []Change
 	now := map[string]string{}
@@ -194,7 +189,7 @@ func Changes(prev Entry, fp *Footprint) []Change {
 		switch old, ok := prev.Files[f.Path]; {
 		case !ok:
 			out = append(out, Change{f.Path, "added"})
-		case old != f.Sum && !(len(old) == legacySumLen && len(f.Sum) > legacySumLen && strings.HasPrefix(f.Sum, old)):
+		case old != f.Sum:
 			out = append(out, Change{f.Path, "changed"})
 		}
 	}

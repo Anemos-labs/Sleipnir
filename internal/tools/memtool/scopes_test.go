@@ -97,35 +97,6 @@ func TestSessionNotesComeBackOnResume(t *testing.T) {
 	}
 }
 
-// The project's notes file of an earlier version is listed and searched, labelled, and not written: a remove that only it matches
-// says where the note is.
-func TestLegacyProjectNotesAreReadOnly(t *testing.T) {
-	dir := t.TempDir()
-	f := scopedFiles(dir)
-	f.Legacy = filepath.Join(dir, "repo", ".sleipnir", "MEMORY.local.md")
-	if err := WriteProjectNotes(f.Legacy, []string{"the old note about migrations"}); err != nil {
-		t.Fatal(err)
-	}
-	before, _ := os.ReadFile(f.Legacy)
-	tool := NewFiles(f)
-	allow := &recording{allow: true}
-	if all := run(t, tool, allow, map[string]any{"action": "list"}).Text; !strings.Contains(all, legacyName) || !strings.Contains(all, "the old note") {
-		t.Errorf("list: %s", all)
-	}
-	if r := run(t, tool, allow, map[string]any{"action": "list", "scope": "project"}); !strings.Contains(r.Text, "the old note") {
-		t.Errorf("list of the project scope: %+v", r)
-	}
-	if r := run(t, tool, allow, map[string]any{"action": "remove", "scope": "project", "text": "old note"}); !r.IsError || !strings.Contains(r.Text, legacyName) {
-		t.Errorf("remove of an earlier note: %+v", r)
-	}
-	if r := run(t, tool, allow, map[string]any{"action": "search", "query": "migrations"}); !strings.Contains(r.Text, "[note, project] the old note") {
-		t.Errorf("search: %+v", r)
-	}
-	if after, _ := os.ReadFile(f.Legacy); string(after) != string(before) {
-		t.Error("the earlier file was written")
-	}
-}
-
 // meaningEmbedder puts "ship" and "release" on one axis and every other word on its first letter's.
 type meaningEmbedder struct{ fail error }
 

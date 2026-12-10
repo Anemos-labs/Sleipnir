@@ -2,16 +2,8 @@ package state
 
 import "time"
 
-// Governor is the request governor and the endpoint's rate limits.
+// Governor is the request rate and the endpoint's rate limits.
 type Governor struct {
-	// Episodes counts rate-limit episodes the governor reported (governor events: one burst of 429s is one episode);
-	// RatePerMin is the request rate it allowed after the last one, PauseUntil when admission resumes, Inflight and Queued what it held then.
-	Episodes   int       `json:"episodes,omitempty"`
-	RatePerMin float64   `json:"rate_per_min,omitempty"`
-	PauseUntil time.Time `json:"pause_until,omitzero"`
-	LastAt     time.Time `json:"last_at,omitzero"`
-	Inflight   int       `json:"inflight,omitempty"`
-	Queued     int       `json:"queued,omitempty"`
 	// RPM is how many model requests were sent in the last 60 seconds before the snapshot's now.
 	RPM int `json:"rpm"`
 	// RateLimited counts rate-limit answers (model.error retries of kind rate_limit), Retries every repeated attempt.

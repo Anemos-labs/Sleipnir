@@ -12,7 +12,6 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/kv"
 	"github.com/anemos-labs/sleipnir/internal/lessons"
 	"github.com/anemos-labs/sleipnir/internal/lore"
-	"github.com/anemos-labs/sleipnir/internal/plugin"
 	"github.com/anemos-labs/sleipnir/internal/provider/gateway"
 	"github.com/anemos-labs/sleipnir/internal/tools/memtool"
 )
@@ -30,35 +29,6 @@ func ProjectNotesPath(home, root string) string {
 		return ""
 	}
 	return filepath.Join(StateRoot(home), "projects", lore.Key(root), NotesFile)
-}
-
-// EarlierProjectNotesPath is where earlier versions kept the notes of the project at root when a link is on its path: under the
-// key of the path as typed (lore.TypedKey). It is "" when that is ProjectNotesPath, and without a project.
-func EarlierProjectNotesPath(home, root string) string {
-	if root == "" || lore.TypedKey(root) == lore.Key(root) {
-		return ""
-	}
-	return filepath.Join(StateRoot(home), "projects", lore.TypedKey(root), NotesFile)
-}
-
-// adoptEarlierProjectNotes moves the project's notes that earlier versions kept under the key of its path as typed into its notes
-// under the resolved path's key (memtool.AdoptNotes), at the start of a session that reads them, before they are read: a project
-// opened through a link keeps the notes it had. Notes that cannot be moved stay where they are, and the start says so.
-func (s *Session) adoptEarlierProjectNotes() {
-	from := EarlierProjectNotesPath(s.opts.Home, s.opts.Root)
-	if from == "" || s.opts.NoMemory || !s.pluginOn(plugin.MemoryTool) {
-		return
-	}
-	moved, notice, err := memtool.AdoptNotes(s.notesState(), from, ProjectNotesPath(s.opts.Home, s.opts.Root))
-	switch {
-	case err != nil:
-		s.startNotice(fmt.Sprintf("project notes: the notes kept for this project under the path as typed (%s) were not moved, and are not shown: %v", from, err))
-	case moved > 0:
-		s.startNotice(fmt.Sprintf("project notes: %s saved when the project was opened through a link moved into its notes, which are now kept under its resolved path", notesCount(moved)))
-	}
-	if notice != "" {
-		s.startNotice("project notes: " + notice)
-	}
 }
 
 // notesState is the state directory that holds the locks of the session's notes files (memtool.LockNotes): "" for a session

@@ -458,31 +458,6 @@ func TestRepoKeyNormalisation(t *testing.T) {
 	}
 }
 
-func TestHoldout(t *testing.T) {
-	mk := func(id, repo, date string) rl.Task {
-		tk := goodTask(id)
-		tk.Repo.Path = repo
-		if date != "" {
-			tk.Meta = json.RawMessage(fmt.Sprintf(`{"commit":"c","author_date":%q}`, date))
-		}
-		return tk
-	}
-	tasks := []rl.Task{
-		mk("old", "/r/a", "2023-01-01T00:00:00Z"),
-		mk("new", "/r/a", "2025-06-01T00:00:00Z"),
-		mk("other", "/r/b", "2020-01-01T00:00:00Z"),
-		mk("undated", "/r/c", ""),
-	}
-	train, held, undated := Holdout(tasks, []string{"/r/b"}, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
-	if !reflect.DeepEqual(ids(train), []string{"old", "undated"}) || !reflect.DeepEqual(ids(held), []string{"new", "other"}) || undated != 1 {
-		t.Fatalf("train=%v held=%v undated=%d", ids(train), ids(held), undated)
-	}
-	train, held, undated = Holdout(tasks, nil, time.Time{})
-	if len(train) != 4 || len(held) != 0 || undated != 0 {
-		t.Fatalf("no criteria: %d %d %d", len(train), len(held), undated)
-	}
-}
-
 func TestExcludeSet(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "train.jsonl")

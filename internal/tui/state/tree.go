@@ -16,8 +16,6 @@ const (
 	TypeAgentMerge = "agent.merge"
 	// TypeAgentWorktree is a child's worktree made: {id, dir, base}.
 	TypeAgentWorktree = "agent.worktree"
-	// TypeAgentNarrate is the narration reminder an agent's loop gave it in older releases; a log that holds one shows nothing for it.
-	TypeAgentNarrate = "agent.narrate"
 )
 
 // TreeState is an agent's life in the agent tree, as agent.state says it (internal/tree: the States of a node).

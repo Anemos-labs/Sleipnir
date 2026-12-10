@@ -34,7 +34,7 @@
   /* ---------------- what comes from the server, made plain once (it is data: a log can name anything) ---------------- */
   const { safeId, okId } = SL.u, BAD = SL.u.BAD_ID;
   const ID_FIELDS = ['id', 'cid', 'qid', 'ag', 'from', 'to', 'mid', 'parent', 'ch'], ID_LISTS = ['agents'];
-  const NUM_FIELDS = ['rd', 'un', 'out', 'wr', 'ratio', 'p', 'o', 'rpm', 'r429', 'retries', 'inflight', 'queued', 'read', 'expected', 'pct', 'ms', 'add', 'del', 'tok', 'ttl', 'turns', 'max', 'rate', 'reqSince', 'n', 'breaks', 'loud', 'compacts', 'reqs', 'carried', 'carriedList'];
+  const NUM_FIELDS = ['rd', 'un', 'out', 'wr', 'ratio', 'p', 'o', 'rpm', 'r429', 'retries', 'queued', 'read', 'expected', 'pct', 'ms', 'add', 'del', 'tok', 'ttl', 'turns', 'max', 'rate', 'reqSince', 'n', 'breaks', 'loud', 'compacts', 'reqs', 'carried', 'carriedList'];
   const STATES = new Set(['think', 'tool', 'edit', 'wait', 'ask', 'idle', 'done', 'stuck']);
   /** The states of a child's life (wire.Agent.S). */
   const LIFE = new Set(['queued', 'running', 'idle', 'failed', 'cancelled', 'closed']);
@@ -234,7 +234,7 @@ case 'tool': {
       }
       case 'use': if (A) { A.rd = ev.rd; A.un = ev.un; A.out = ev.out; if (ev.wr != null) A.wr = ev.wr; if (typeof ev.cost === 'number') A.cost = ev.cost; if (typeof ev.saved === 'number') A.saved = ev.saved; A.savedPartial = !!ev.savedPartial; A.unpriced = typeof ev.unpriced === 'number' ? ev.unpriced : 0; A.list = typeof ev.list === 'number' && isFinite(ev.list) && ev.list > 0 ? ev.list : 0; A.onPlan = !!ev.plan; } break;
       case 'warm': m.lastReq = ev.t; m.ttl = ev.ttl || 0; break;
-      case 'gov': m.rpm = ev.rpm; m.rpmHist.push({ t: ev.t, rpm: ev.rpm }); if (m.rpmHist.length > 60) m.rpmHist.shift(); if (ev.r429 != null) m.r429 = ev.r429; if (ev.retries != null) m.retries = ev.retries; m.inflight = ev.inflight || 0; m.queued = ev.queued || 0; break;
+      case 'gov': m.rpm = ev.rpm; m.rpmHist.push({ t: ev.t, rpm: ev.rpm }); if (m.rpmHist.length > 60) m.rpmHist.shift(); if (ev.r429 != null) m.r429 = ev.r429; if (ev.retries != null) m.retries = ev.retries; break;
       case 'ckpt': {   /* the same id updates in place (its file set grows while it is current) */
         const id = ev.cid, old = m.ckpts.find(c => c.id === id);
         const c = { id, ts: ev.ts, files: ev.files, note: ev.note, skipped: !!ev.skipped, safety: !!ev.safety, at: ev.at, agents: ev.agents || [], add: ev.add || 0, del: ev.del || 0 };

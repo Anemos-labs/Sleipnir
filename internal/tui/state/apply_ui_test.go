@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-
-	"github.com/anemos-labs/sleipnir/internal/events"
 )
 
 func TestFeedIsABoundedRingOfShortCleanLines(t *testing.T) {
@@ -39,7 +37,7 @@ func TestFeedIsABoundedRingOfShortCleanLines(t *testing.T) {
 	evil := "rm -rf /\x1b]52;c;Y2xpcGJvYXJk\x07\x1b[2J‮reversed​ zero\nwidth\r\n" + strings.Repeat("A", 500)
 	apply(t, st2, b.Call("w", "e1", "bash", map[string]any{"command": evil}))
 	apply(t, st2, b.Result("w", "e1", "bash", false, 1))
-	apply(t, st2, b.Emit("w", events.TypeMailSend, map[string]any{"id": "m", "from": "w\x1b[31m", "to": "mgr\x00", "text": evil}))
+	apply(t, st2, b.Emit("w", "mail.send", map[string]any{"id": "m", "from": "w\x1b[31m", "to": "mgr\x00", "text": evil}))
 	bs, _ := json.Marshal(st2.Snapshot())
 	for _, bad := range []string{`\u001b`, `\u0007`, `\u0000`, `‮`, `​`, `\n`, `\r`} {
 		if strings.Contains(string(bs), bad) {

@@ -55,11 +55,6 @@ type Sandbox interface {
 	Exec(ctx context.Context, dir string, env []string, cmd string, timeout time.Duration) (ExecResult, error)
 }
 
-// Exec lets any Exec function be used as a Sandbox.
-func (f Exec) Exec(ctx context.Context, dir string, env []string, cmd string, timeout time.Duration) (ExecResult, error) {
-	return f(ctx, dir, env, cmd, timeout)
-}
-
 // Limits are per-command resource limits (setrlimit). Zero means "default" for
 // FileSize and "unset" for the rest; a negative FileSize removes the default.
 type Limits struct {

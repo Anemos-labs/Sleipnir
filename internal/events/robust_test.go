@@ -395,7 +395,7 @@ func randomRun(t *testing.T, seed int64) (string, []uint64) {
 		t.Fatal(err)
 	}
 	agents := []string{"", "a1", "a2", "mgr"}
-	types := []string{TypeTurnAppend, TypeToolCall, TypeToolResult, TypeModelResponse, TypeBoardOp, TypeMailSend, "custom"}
+	types := []string{TypeTurnAppend, TypeToolCall, TypeToolResult, TypeModelResponse, "custom"}
 	words := []string{"alpha", "世界", "🐎", "tab\there", "line\nbreak", "quote\"", "back\\slash", "<&>", "\u2028", "é", ""}
 	var seqs []uint64
 	var stored [][]byte

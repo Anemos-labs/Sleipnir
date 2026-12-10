@@ -64,11 +64,6 @@ func TestReadOnlyAllowances(t *testing.T) {
 			t.Errorf("may write, run code or reach the network, allowed: %s: %s", c, cl.Why)
 		}
 	}
-	for _, c := range allow {
-		if !ReadsOnly(c) {
-			t.Errorf("ReadsOnly disagrees with the engine: %s", c)
-		}
-	}
 }
 
 // python -m venv --help imports a venv.py or venv/ of the working directory before the standard library's module, so it asks there.

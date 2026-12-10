@@ -369,20 +369,3 @@ func FuzzCheckEndpoint(f *testing.F) {
 		}
 	})
 }
-
-func TestValidAllowHost(t *testing.T) {
-	for _, ok := range []string{"gateway.example.com", "gateway.example.com:8443", "localhost", "10.0.0.5", "10.0.0.5:80", "[2001:db8::1]", "[2001:db8::1]:8443", "a", "Gateway.Example.COM"} {
-		if err := ValidAllowHost(ok); err != nil {
-			t.Errorf("ValidAllowHost(%q) = %v", ok, err)
-		}
-	}
-	for _, bad := range []string{
-		"", " gateway.example.com", "gateway.example.com ", "https://gateway.example.com", "gateway.example.com/v1", "user@gateway.example.com",
-		"gateway.example.com?x=1", "gateway.example.com#f", "gateway.example.com:", "gateway.example.com:0", "gateway.example.com:99999",
-		"gateway.example.com:http", "a b", "gate\x1bway", ":8080", "[::1", "gateway.example.com\\x",
-	} {
-		if err := ValidAllowHost(bad); err == nil {
-			t.Errorf("ValidAllowHost(%q) accepted", bad)
-		}
-	}
-}

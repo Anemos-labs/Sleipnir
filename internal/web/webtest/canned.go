@@ -151,7 +151,7 @@ func Shop() *Scenario {
 	h.at(16.1, &wire.Layers{ID: "catalogue", Toks: [6]int{900, 1200, 400, 300, 800, 2600}})
 	h.at(16.5, &wire.Req{ID: "cart", Ratio: 0.88, P: 5900, O: 520})
 	h.at(16.5, &wire.Use{ID: "cart", Rd: 5192, Un: 708, Out: 520, Wr: 708, Cost: 0.0298, Saved: 0.0131})
-	h.at(18.0, &wire.Gov{RPM: 31, R429: 0, Retries: 0, Inflight: 3, Queued: 0})
+	h.at(18.0, &wire.Gov{RPM: 31, R429: 0, Retries: 0})
 	h.at(19.5, &wire.Tool{ID: "catalogue", Name: "Agent", Arg: "spawn tests (test)", Out: "Started tests (test work on " + Small + ", in your directory).", OK: true, TID: "toolu_06"})
 	h.at(20.0, &wire.Agent{ID: "tests", S: "queued", Prompt: testsPrompt})
 	h.at(20.0, &wire.Sys{Ch: "main", Glyph: "+", Text: "started tests (test, " + Small + ") for catalogue · " + testsPrompt, Ag: "tests"})
@@ -168,7 +168,7 @@ func Shop() *Scenario {
 	h.at(35.0, &wire.Req{ID: "main", Ratio: 0.95, P: 9100, O: 310})
 	h.at(35.0, &wire.Use{ID: "main", Rd: 8645, Un: 455, Out: 310, Wr: 455, Cost: 0.0419, Saved: 0.0213})
 	h.at(37.0, &wire.Warm{TTL: 300})
-	h.at(38.0, &wire.Gov{RPM: 44, R429: 0, Retries: 0, Inflight: 4, Queued: 0})
+	h.at(38.0, &wire.Gov{RPM: 44, R429: 0, Retries: 0})
 
 	l := &timeline{}
 	testsReport := "3 table tests for catalogue.List pass (go test ./api/catalog/...)"
@@ -189,7 +189,7 @@ func Shop() *Scenario {
 	l.at(47.5, &wire.State{ID: "catalogue", S: "idle", Doing: catReport})
 	l.at(48.0, &wire.Ask{Q: LaterQuestion()})
 	l.at(48.0, &wire.State{ID: "main", S: "ask", Doing: "wants to run `go test ./api/catalog/...`"})
-	l.at(50.0, &wire.Gov{RPM: 52, R429: 1, Retries: 1, Inflight: 3, Queued: 1})
+	l.at(50.0, &wire.Gov{RPM: 52, R429: 1, Retries: 1})
 	l.at(52.0, &wire.Plan{Steps: steps, St: []string{"done", "done", "act", "pending"}})
 	l.at(60.0, &wire.Say{Who: "main", Text: "The catalogue is merged and its tests pass. The cart is still running.", Stream: true, Rate: 240, Mid: "@wait"})
 	l.at(61.0, &wire.More{Mid: "@wait", Text: " I will wait for the cart's question to be answered.", End: true})

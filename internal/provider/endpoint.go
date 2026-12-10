@@ -2,12 +2,10 @@ package provider
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 	"unicode/utf16"
 )
@@ -303,27 +301,4 @@ func splitHostPort(s string) (host, port string) {
 		return h, p
 	}
 	return strings.Trim(s, "[]"), ""
-}
-
-// ValidAllowHost reports whether s is a usable AllowHosts entry: a host name or IP
-// literal with an optional port, and nothing else (no scheme, credentials or path).
-func ValidAllowHost(s string) error {
-	if s == "" || strings.TrimSpace(s) != s {
-		return errors.New("must not be empty or padded with spaces")
-	}
-	if strings.ContainsAny(s, "/\\@?# \t\r\n") || strings.Contains(s, "://") {
-		return errors.New("must be a host such as gateway.example.com or gateway.example.com:8443, not a URL")
-	}
-	u, err := url.Parse("//" + s)
-	if err != nil || u.Hostname() == "" || u.Host != s {
-		return errors.New("is not a valid host name or address")
-	}
-	if p := u.Port(); p != "" {
-		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 {
-			return errors.New("has an invalid port")
-		}
-	} else if strings.HasSuffix(u.Host, ":") {
-		return errors.New("has an empty port")
-	}
-	return nil
 }

@@ -48,38 +48,3 @@ func TestWilsonNarrowsWithMoreTrials(t *testing.T) {
 		}
 	}
 }
-
-func TestQuantileMeanSD(t *testing.T) {
-	xs := []float64{9, 1, 5, 3, 7}
-	if got := Quantile(xs, 0.5); got != 5 {
-		t.Errorf("median = %v", got)
-	}
-	if got := Quantile(xs, 0.9); !near(got, 8.2, 1e-12) {
-		t.Errorf("p90 = %v, want 8.2", got)
-	}
-	if Quantile(xs, 0) != 1 || Quantile(xs, 1) != 9 || Quantile(xs, -3) != 1 || Quantile(xs, 7) != 9 {
-		t.Error("the ends and out-of-range q")
-	}
-	if xs[0] != 9 || xs[1] != 1 {
-		t.Errorf("Quantile sorted its input: %v", xs)
-	}
-	if got := Median([]float64{1, 2, 3, 4}); got != 2.5 {
-		t.Errorf("even median = %v", got)
-	}
-	if Mean(xs) != 5 || Sum(xs) != 25 {
-		t.Errorf("mean %v sum %v", Mean(xs), Sum(xs))
-	}
-	if got := SD([]float64{2, 4, 4, 4, 5, 5, 7, 9}); !near(got, 2.13809, 1e-4) {
-		t.Errorf("SD = %v, want the sample SD 2.13809", got)
-	}
-	for name, f := range map[string]func() float64{
-		"Mean":     func() float64 { return Mean(nil) },
-		"Quantile": func() float64 { return Quantile(nil, 0.5) },
-		"SD one":   func() float64 { return SD([]float64{3}) },
-		"SD none":  func() float64 { return SD(nil) },
-	} {
-		if got := f(); got != 0 {
-			t.Errorf("%s of nothing = %v, want 0", name, got)
-		}
-	}
-}

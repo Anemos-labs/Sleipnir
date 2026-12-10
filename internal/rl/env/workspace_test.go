@@ -596,36 +596,6 @@ func TestSnapshotSurvivesManagerRestart(t *testing.T) {
 	}
 }
 
-func TestPruneStale(t *testing.T) {
-	r, base := mathxRepo(t)
-	m := newManager(t)
-	w, err := m.Prepare(ctxT(t), mathxTask(r, base), "s0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-48 * time.Hour)
-	if err := os.Chtimes(filepath.Dir(w.Root), old, old); err != nil {
-		t.Fatal(err)
-	}
-	fresh, err := m.Prepare(ctxT(t), mathxTask(r, base), "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = fresh.Cleanup() }()
-	n, err := m.PruneStale(24 * time.Hour)
-	if err != nil || n != 1 {
-		t.Fatalf("pruned %d, %v", n, err)
-	}
-	if exists(filepath.Dir(w.Root)) || !exists(filepath.Dir(fresh.Root)) {
-		t.Fatal("wrong directories pruned")
-	}
-	// Snapshots are never pruned.
-	ents, _ := os.ReadDir(filepath.Join(m.Root(), "snaps"))
-	if len(ents) != 1 {
-		t.Fatalf("snapshot cache was pruned: %d entries", len(ents))
-	}
-}
-
 func TestAttach(t *testing.T) {
 	r, base := mathxRepo(t)
 	m := newManager(t)

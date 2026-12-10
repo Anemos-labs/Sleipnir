@@ -255,27 +255,3 @@ func (w *Workspace) MarkResumable(sampleDir string) error {
 	}
 	return os.WriteFile(filepath.Join(w.dir, resumableMarker), b, 0o600)
 }
-
-// keepResumable reports whether PruneStale must keep the workspace directory
-// dir: it is marked resumable, its rollout has not finished, and the mark is
-// recent.
-func keepResumable(dir string, now time.Time) bool {
-	b, err := os.ReadFile(filepath.Join(dir, resumableMarker))
-	if err != nil {
-		return false
-	}
-	var mk struct{ Sample, At string }
-	if json.Unmarshal(b, &mk) != nil {
-		return false
-	}
-	at, err := time.Parse(time.RFC3339, mk.At)
-	if err != nil || now.Sub(at) > ResumableTTL {
-		return false
-	}
-	if mk.Sample != "" {
-		if _, err := os.Stat(filepath.Join(mk.Sample, "episode.json")); err == nil {
-			return false
-		}
-	}
-	return true
-}

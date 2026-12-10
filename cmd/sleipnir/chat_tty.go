@@ -645,7 +645,7 @@ var chatCommands = []chatCommand{
 	{"rewind", "[N both|conversation|code]", "go back to before one of your messages: the code, the conversation or both; a checkpoint id restores files only; undo takes it back"},
 	{"diff", "[id]", "show what changed in the newest checkpoint that changed a file, or in checkpoint <id>"},
 	{"recon", "", "show the project map pinned in the shared layer"},
-	{"memory", "[list|add|remove|search|migrate] [user|project|session|code] [TEXT]", "the agents' notes by scope: list them, add or remove one, search them (scope code: the code, by meaning); migrate moves the old in-repository notes"},
+	{"memory", "[list|add|remove|search] [user|project|session|code] [TEXT]", "the agents' notes by scope: list them, add or remove one, search them (scope code: the code, by meaning)"},
 	{"skills", "", "list the skills the model can load"},
 	{"mcp", "", "MCP tool servers: state and tools"},
 	{"exit", "", "quit (also Ctrl-D, or Ctrl-C twice at the prompt)"},

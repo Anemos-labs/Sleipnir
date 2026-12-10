@@ -1,11 +1,8 @@
 package gitx
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -213,52 +210,6 @@ func (r *Repo) Blob(ctx context.Context, id string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	return out.stdout, nil
-}
-
-// MergeFile three-way merges file contents the way git does for text, without a
-// repository and without consulting merge drivers, and returns the merged text
-// with diff3-style conflict markers and the number of conflicts. Binary content
-// yields ErrBinary.
-func MergeFile(ctx context.Context, ours, base, theirs []byte, oursLabel, baseLabel, theirsLabel string, opts ...Option) (merged []byte, conflicts int, err error) {
-	s, err := newSettings(opts)
-	if err != nil {
-		return nil, 0, err
-	}
-	for _, b := range [][]byte{ours, base, theirs} {
-		if bytes.IndexByte(b, 0) >= 0 {
-			return nil, 0, ErrBinary
-		}
-	}
-	dir, err := os.MkdirTemp("", "sleipnir-merge-*")
-	if err != nil {
-		return nil, 0, &Error{Kind: KindOther, Op: "merge-file", ExitCode: -1, Err: err}
-	}
-	defer os.RemoveAll(dir)
-	files := make([]string, 3)
-	for i, content := range [][]byte{ours, base, theirs} {
-		files[i] = filepath.Join(dir, [...]string{"ours", "base", "theirs"}[i])
-		if err := os.WriteFile(files[i], content, 0o600); err != nil {
-			return nil, 0, &Error{Kind: KindOther, Op: "merge-file", ExitCode: -1, Err: err}
-		}
-	}
-	clean := func(s string) string { return strings.NewReplacer("\n", " ", "\x00", "").Replace(s) }
-	ok := make([]int, 0, 128)
-	for i := 1; i <= 127; i++ { // exit status is the number of conflicts (capped at 127)
-		ok = append(ok, i)
-	}
-	out, err := s.exec(ctx, call{
-		dir: dir,
-		args: []string{"merge-file", "-p", "--diff3", "-L", clean(oursLabel), "-L", clean(baseLabel), "-L", clean(theirsLabel),
-			files[0], files[1], files[2]},
-		okExit: ok,
-	})
-	if err != nil {
-		if strings.Contains(err.Error(), "binary") {
-			return nil, 0, ErrBinary
-		}
-		return nil, 0, err
-	}
-	return out.stdout, out.exit, nil
 }
 
 // clip limits diagnostic text to n bytes and appends a truncation notice; n must be nonnegative.

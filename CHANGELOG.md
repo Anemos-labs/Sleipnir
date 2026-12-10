@@ -7,6 +7,14 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- Data written by releases before 1.0.0 is no longer converted or read specially. Session logs of the fixed team (board, mail,
+  leases, governor, swarm supervision, merge queue and `agent.narrate` events) still open, but those events count as unknown and
+  show nothing. The project notes an earlier version kept in the repository (`.sleipnir/MEMORY.local.md`) are neither read nor
+  moved any more: `/memory migrate` and the Memory page's "Project notes in the repository" are gone. Notes kept under the
+  project's path as typed are no longer moved to its resolved path. A trust-ledger entry with 16-digit file sums now shows every
+  file as changed, so the project is asked about again once. Worktrees left in the old cache folder
+  (`<cache>/sleipnir/worktrees`) are no longer listed or cleaned by `sleipnir storage`; remove that folder by hand. The web
+  governor gauge no longer carries `inflight` and `queued`, which only the fixed team's governor set.
 - The constitution drops procedure a capable model does not need and repeats nothing: the tool-install recipe is one bullet,
   the library examples in "Build to ship" are gone, the user-interface and security conventions are folded into the sections
   that already covered them, and "Debugging" is two bullets. The `agent` tool's description is about 40% shorter and now says

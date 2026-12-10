@@ -16,8 +16,7 @@
 //     CLAUDE.md, SLEIPNIR.md and .sleipnir/SLEIPNIR.md (scope "project" at the
 //     root, "dir" below it)
 //  3. for each directory from the root down to cwd, SLEIPNIR.local.md and
-//     .sleipnir/SLEIPNIR.local.md (scope "local"), and at the root
-//     .sleipnir/MEMORY.local.md, the memory tool's notes for this project as an earlier version kept them (scope "local")
+//     .sleipnir/SLEIPNIR.local.md (scope "local")
 //  4. the memory tool's notes of this project (Opts.ProjectNotes, scope "project notes") and of this session (Opts.SessionNotes,
 //     scope "session notes"), which the harness keeps under its state directory, outside the repository
 //
@@ -100,37 +99,6 @@ const (
 	ProjectNotesLabel = "Memory notes, project scope (this project only; kept by Sleipnir outside the repository)"
 	SessionNotesLabel = "Memory notes, session scope (this session only)"
 )
-
-// ProjectNotes is where an earlier version of the memory tool kept a project's notes, relative to the project root. It is
-// git-ignored by the .sleipnir/.gitignore that version wrote beside it, and read like the project's other local files: only when
-// the project is trusted. The tool now keeps a project's notes under the state directory (Opts.ProjectNotes).
-const ProjectNotes = ".sleipnir/MEMORY.local.md"
-
-// Markers of a ProjectNotes file whose notes were dealt with once: moved into the project's notes under the state directory, or
-// left out at the person's word. A file whose first line is one of them is no longer read.
-const (
-	LegacyMovedMarker   = "<!-- sleipnir: notes moved -->"
-	LegacySkippedMarker = "<!-- sleipnir: notes skipped -->"
-)
-
-// Legacy states LegacyState reports.
-const (
-	LegacyMoved   = "moved"
-	LegacySkipped = "skipped"
-)
-
-// LegacyState says whether the bytes of a ProjectNotes file carry a marker on their first line: LegacyMoved, LegacySkipped, or ""
-// for a file whose notes were not dealt with yet.
-func LegacyState(raw []byte) string {
-	first, _, _ := bytes.Cut(raw, []byte("\n"))
-	switch strings.TrimSpace(string(first)) {
-	case LegacyMovedMarker:
-		return LegacyMoved
-	case LegacySkippedMarker:
-		return LegacySkipped
-	}
-	return ""
-}
 
 const (
 	// MaxFileBytes caps one file; longer files are cut and say so. It is the most a notes file of the memory tool holds
@@ -287,12 +255,9 @@ func Load(opts Opts) ([]Source, error) {
 				ld.file(ld.proj, path.Join(d, name), scope, 0)
 			}
 		}
-		for i, d := range ld.dirs {
+		for _, d := range ld.dirs {
 			for _, name := range localNames {
 				ld.file(ld.proj, path.Join(d, name), ScopeLocal, 0)
-			}
-			if i == 0 && !opts.NoNotes {
-				ld.file(ld.proj, path.Join(d, ProjectNotes), ScopeLocal, 0) // the project's notes of the memory tool (scope project)
 			}
 		}
 	}
@@ -452,7 +417,7 @@ func (ld *loader) notesFile(path, label, scope string) {
 	ld.file(d, filepath.Base(path), scope, MaxImportDepth)
 }
 
-// excludeNotes counts the notes files of the memory tool (the user's, the project's in the repository and the harness's files
+// excludeNotes counts the notes files of the memory tool (the user's and the harness's files
 // at extra) as loaded already, by what they are rather than by name: without the notes, an "@path" import or an instruction file
 // linked to one does not bring it in either.
 func (ld *loader) excludeNotes(extra ...string) {
@@ -466,11 +431,6 @@ func (ld *loader) excludeNotes(extra ...string) {
 	}
 	if ld.user != nil {
 		if fi, err := os.Stat(filepath.Join(ld.user.dir, "MEMORY.md")); err == nil {
-			ld.seen = append(ld.seen, fi)
-		}
-	}
-	if ld.proj != nil {
-		if fi, err := ld.proj.root.Stat(filepath.FromSlash(ProjectNotes)); err == nil {
 			ld.seen = append(ld.seen, fi)
 		}
 	}
@@ -497,9 +457,6 @@ func (ld *loader) file(d *domain, rel, scope string, depth int) {
 	}
 	if !ok {
 		return // not a regular file, or already loaded
-	}
-	if scope == ScopeLocal && path.Base(rel) == path.Base(ProjectNotes) && LegacyState(raw) != "" {
-		return // its notes were moved to the project's notes, or left out at the person's word
 	}
 	if scope == ScopeImport {
 		ld.importBytes += len(raw)

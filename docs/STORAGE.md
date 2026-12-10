@@ -21,12 +21,9 @@ project and is never touched by anything on this page.
 The files of the last row are read from `~/.sleipnir` whatever `SLEIPNIR_HOME` says, so a scratch data directory (a test, a
 fixture) runs with your own settings. With `SLEIPNIR_HOME` unset, all of it is the one directory `~/.sleipnir`.
 
-Earlier versions kept the worktrees in the user's cache directory (`$XDG_CACHE_HOME/sleipnir/worktrees`, or
-`~/.cache/sleipnir/worktrees`, and the platform's cache directory elsewhere). They are not moved: a git worktree records its
-path in the repository. They drain as their sessions are deleted, and the
-folder is removed once it is empty. Since that folder is shared by every data directory of the user, a folder of trees there
-whose session is gone is released only by the cleanup of the default data directory (`SLEIPNIR_HOME` unset). `sleipnir storage`
-lists them while any are left.
+Releases before 1.0.0 kept the worktrees in the user's cache directory (`$XDG_CACHE_HOME/sleipnir/worktrees`, or
+`~/.cache/sleipnir/worktrees`, and the platform's cache directory elsewhere). The trees of a session whose record still names that
+place are released when that session is deleted; nothing else there is listed or cleaned, so remove what is left by hand.
 
 `sleipnir storage` prints the location and the room each area takes:
 

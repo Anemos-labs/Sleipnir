@@ -248,5 +248,10 @@
       "last_seq": 50
     }
   ],
-  "stats": {"events": 50, "last_seq": 50}
+  "stats": {
+    "events": 50,
+    "unknown": 13,
+    "last_seq": 50,
+    "unknown_types": {"board.op": 13}
+  }
 }

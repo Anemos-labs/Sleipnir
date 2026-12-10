@@ -30,14 +30,4 @@ func TestNotesFilesAreReadBoundedAndOnlyWhenRegular(t *testing.T) {
 		t.Errorf("a missing file: %v %v", notes, err)
 	}
 
-	project, outside := t.TempDir(), t.TempDir()
-	if err := os.WriteFile(filepath.Join(outside, "n.md"), []byte("- host secret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(outside, filepath.Join(project, ".sleipnir")); err != nil {
-		t.Fatal(err)
-	}
-	if _, notes, err := LoadNotesIn(project, filepath.Join(".sleipnir", "n.md")); err == nil {
-		t.Errorf("read notes through a link out of the project: %v", notes)
-	}
 }

@@ -131,7 +131,7 @@ func readOracle(t testing.TB, log []byte, price prices) *oracle {
 		typ, agent, d := e.str("type"), e.str("agent"), e.sub("data")
 		o.events++
 		o.count[typ]++
-		if agent != "" && agent != "swarm" && agent != "harness" && agent != "curator" {
+		if agent != "" && agent != "harness" && agent != "curator" {
 			o.actors[agent] = true
 		}
 		switch typ {

@@ -263,10 +263,6 @@ func (s *Session) broadcast() {
 	s.changed = make(chan struct{})
 }
 
-// Write types p at the terminal. The line discipline sees it as input from a
-// keyboard: it is echoed, edited (backspace) and collected into lines.
-func (s *Session) Write(p []byte) (int, error) { return s.master.Write(p) }
-
 // WriteString types str at the terminal; "\n" is the Enter key.
 func (s *Session) WriteString(str string) (int, error) { return s.master.Write([]byte(str)) }
 
@@ -290,9 +286,6 @@ func (s *Session) Resize(rows, cols uint16) error { return setWinsize(s.master, 
 // Signal sends sig to the command itself (not to its group, and not through the
 // terminal): for signals the keyboard cannot type, such as SIGTERM.
 func (s *Session) Signal(sig os.Signal) error { return s.cmd.Process.Signal(sig) }
-
-// PID is the command's process id.
-func (s *Session) PID() int { return s.cmd.Process.Pid }
 
 // Transcript is everything the program has written so far, as written (terminal line
 // ends included).

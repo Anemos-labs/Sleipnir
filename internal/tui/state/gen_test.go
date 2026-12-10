@@ -72,7 +72,7 @@ func genEvents(n int, seed int64) []events.Event {
 			add(a, TypeAgentWorktree, fmt.Sprintf(`{"id":%q,"dir":"/w/%s","base":"abc%d"}`, a, a, r.Intn(9)))
 		case k < 86:
 			// The events of an older release's fixed team: known, and passed over.
-			add(a, []string{events.TypeBoardOp, events.TypeMailSend, events.TypeMailDeliver, "mail.drop", events.TypeLease, events.TypeSwarmHold, "agent.assign"}[r.Intn(7)],
+			add(a, []string{"board.op", "mail.send", "mail.deliver", "mail.drop", "lease", "swarm.hold", "agent.assign"}[r.Intn(7)],
 				fmt.Sprintf(`{"op":"create","task":%q,"id":"m%d","from":%q,"to":%q,"text":"x","action":"acquire","path":"/r/f%d"}`, task(), len(evs), a, agent(), r.Intn(99)))
 		case k < 90:
 			add(a, events.TypeToolCall, fmt.Sprintf(`{"id":"c%d","name":"agent","input":{"action":%q,"work":"code","name":"x%d","prompt":"p","ids":[%q]}}`,
@@ -88,12 +88,12 @@ func genEvents(n int, seed int64) []events.Event {
 		case k < 95:
 			add(a, events.TypeAgentStuck, fmt.Sprintf(`{"phase":%q,"note":"n","error":"e"}`, []string{"nudge", "stop"}[r.Intn(2)]))
 		case k < 96:
-			add(a, []string{events.TypeMergeQueued, events.TypeMergeMerged, events.TypeMergeConflict, events.TypeMergeVerifyFail, events.TypeMergeRolledBack, events.TypeMergeRejected, events.TypeWorkspaceCreate, events.TypeWorkspaceRemove}[r.Intn(8)],
+			add(a, []string{"merge.queued", "merge.merged", "merge.conflict", "merge.verify_failed", "merge.rolled_back", "merge.rejected", events.TypeWorkspaceCreate, events.TypeWorkspaceRemove}[r.Intn(8)],
 				fmt.Sprintf(`{"task":"%s: title","position":%d,"files":["a","b"],"after":"0123456789abcdef","cmd":"go test","exit_code":1,"reason":"r","empty":%v,"hunks":2}`, task(), r.Intn(5), r.Intn(4) == 0))
 		case k < 97:
-			add("swarm", events.TypeTaskMerge, fmt.Sprintf(`{"task":%q,"outcome":%q,"commit":"0123456789abcdef","files":["a"]}`, task(), []string{"merged", "empty", "conflict", "error"}[r.Intn(4)]))
+			add("harness", "task.merge", fmt.Sprintf(`{"task":%q,"outcome":%q,"commit":"0123456789abcdef","files":["a"]}`, task(), []string{"merged", "empty", "conflict", "error"}[r.Intn(4)]))
 		case k < 98:
-			add("", events.TypeGovernor, fmt.Sprintf(`{"action":"rate-limited","rate_per_min":%d,"pause_ms":%d,"inflight":3,"queued":4}`, r.Intn(600), r.Intn(9000)))
+			add("", "governor", fmt.Sprintf(`{"action":"rate-limited","rate_per_min":%d,"pause_ms":%d,"inflight":3,"queued":4}`, r.Intn(600), r.Intn(9000)))
 		case k < 99:
 			cmd := fmt.Sprintf("run something %d", r.Intn(40))
 			if r.Intn(2) == 0 {

@@ -20,11 +20,10 @@ func uiID(id string) string {
 	return id
 }
 
-// nonAgent reports whether a log's agent field names nobody of the vocabulary: the harness itself, an older release's team runtime,
-// the notes curator.
+// nonAgent reports whether a log's agent field names nobody of the vocabulary: the harness itself or the notes curator.
 func nonAgent(id string) bool {
 	switch id {
-	case "", "swarm", "harness", "curator":
+	case "", "harness", "curator":
 		return true
 	}
 	return false
