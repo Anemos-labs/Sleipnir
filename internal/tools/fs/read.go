@@ -28,7 +28,7 @@ func (Read) Spec() core.ToolSpec {
 			"For Markdown, `section` (a heading's text or anchor, or path#heading) reads just that heading and what is under it. " +
 			"Very long lines are cut. Images (png, jpg, gif, webp) are returned as images. " +
 			"Binary files and directories give an error (use ls for directories). " +
-			"Read a file before you edit or overwrite it.",
+			"Read a file before you overwrite it with write.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string","description":"File to read"},` +
 			`"offset":{"type":"integer","description":"First line to read (1-based)"},` +

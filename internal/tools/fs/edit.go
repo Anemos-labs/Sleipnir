@@ -28,7 +28,7 @@ func (Edit) Spec() core.ToolSpec {
 		Description: "Replace exact text in a file. Give `old_string` and `new_string`; old_string must match exactly once, " +
 			"whitespace included (add surrounding lines to make it unique, or set `replace_all`). " +
 			"To change several places in one file pass `edits`, a list of {old_string,new_string,replace_all} applied in order, " +
-			"all-or-nothing. Read the file first. Line endings, BOM and file mode are preserved. Returns a short diff.",
+			"all-or-nothing. Line endings, BOM and file mode are preserved. Returns a short diff.",
 		InputSchema: json.RawMessage(`{"type":"object","properties":{` +
 			`"path":{"type":"string","description":"File to edit"},` +
 			`"old_string":{"type":"string","description":"Exact text to replace"},` +
@@ -121,9 +121,6 @@ func (Edit) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if msg != "" {
 		return k.fail("%s", msg), nil
 	}
-	if r := k.unread(canon, disp); r != nil {
-		return r, nil
-	}
 	if r := k.authorize("edit "+disp, true, perm.RiskMedium, canon); r != nil {
 		return r, nil
 	}
@@ -143,7 +140,9 @@ func (Edit) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if res != nil {
 		return res, nil
 	}
-	if r := k.freshness(canon, disp, data, true); r != nil {
+	// An unread file is fine, as for apply_patch: old_string must match the file exactly, which validates the edit against what is on
+	// disk. A file the agent read and something else has changed since is refused, and the refusal shows it the file as it is now.
+	if r := k.freshness(canon, disp, data, false); r != nil {
 		return r, nil
 	}
 	if i := bytes.IndexByte(data, 0); i >= 0 {

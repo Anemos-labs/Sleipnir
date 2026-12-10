@@ -7,6 +7,13 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The constitution drops procedure a capable model does not need and repeats nothing: the tool-install recipe is one bullet,
+  the library examples in "Build to ship" are gone, the user-interface and security conventions are folded into the sections
+  that already covered them, and "Debugging" is two bullets. The `agent` tool's description is about 40% shorter and now says
+  when to work without delegating. `edit` no longer refuses a file the agent has not read: as for `apply_patch`, its
+  `old_string` validates the change, and a file changed since the agent read it is still refused; `write` still needs a read
+  before it overwrites. These change the bytes of the constant and tools layers: a session's first request after the update
+  writes them and the layers after them to the provider's cache again, once.
 - Agents are no longer reminded to narrate: the tool result after four responses without text used to carry a note asking for
   two to four sentences of reasoning (`agent.narrate`). Models that keep their notes between tool calls in their reasoning were
   reminded every few steps. The constitution's "Work out loud" section, which asked for that narration around every batch of
