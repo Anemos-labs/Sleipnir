@@ -1874,10 +1874,13 @@ func (t *webTab) switchNow(text string, op func(context.Context, *session.Sessio
 		return false
 	}
 	g := t.goals.State()
-	resume := g != nil && g.Paused == ""
+	resume := g != nil && g.Paused == "" // a goal the person had paused stays paused
 	t.enqueueFront(queued{text: text, op: func(ctx context.Context, s *session.Session) {
 		op(ctx, s)
-		if resume && t.resumeGoal("") == nil {
+		// Read the goal when the switch runs, not when it was asked for: the interruption usually pauses it, but a turn that failed on
+		// the outage just before the interruption arrived leaves it active, and a resume of a goal that is not paused does nothing.
+		// An active goal goes on through the turn below, which runs under it.
+		if g := t.goals.State(); resume && g != nil && g.Paused != "" && t.resumeGoal("") == nil {
 			return
 		}
 		t.turn(ctx, s, goOnPrompt, "", false)
