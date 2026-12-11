@@ -57,7 +57,7 @@ func (t *webTab) rewind(ctx context.Context, req wire.RewindRequest) (any, error
 		return nil, werr(http.StatusConflict, "busy", "the session is starting: try again when it has started")
 	case req.Gen != 0 && req.Gen != gen:
 		return nil, werr(http.StatusConflict, "stale", "the session was started again since that message was shown: rewind from the conversation as it is now")
-	case req.Point == 0 || req.Point > logPoint(s):
+	case req.Point == 0 && req.What != "fork" || req.Point > logPoint(s):
 		return nil, werr(http.StatusNotFound, "no_point", "that message has no place in this session's log")
 	}
 	if err := s.Log.Flush(); err != nil {
@@ -90,7 +90,10 @@ func (t *webTab) rewind(ctx context.Context, req wire.RewindRequest) (any, error
 		}
 		return map[string]any{"session": id, "fresh": fresh}, nil
 	case "fork":
-		return t.forkTab(ctx, s, req.Point)
+		if req.Point == 0 { // the whole session: a copy of its log as it is now
+			return t.forkTab(ctx, s, logPoint(s), true)
+		}
+		return t.forkTab(ctx, s, req.Point, false)
 	}
 	return nil, werr(http.StatusBadRequest, "bad_request", "what is plan, conversation or fork")
 }
@@ -196,8 +199,9 @@ func forkAt(s *session.Session, point uint64) (id, dir string, fresh bool, err e
 }
 
 // forkTab opens a new tab that continues from point, with the flags this session runs with (and what was allowed while it ran,
-// which is raised as a resume raises it), in the same folder.
-func (t *webTab) forkTab(ctx context.Context, s *session.Session, point uint64) (any, error) {
+// which is raised as a resume raises it), in the same folder. whole says point is the end of the log: the fork carries the whole
+// conversation, and its origin line says so instead of naming a message.
+func (t *webTab) forkTab(ctx context.Context, s *session.Session, point uint64, whole bool) (any, error) {
 	id, dir, fresh, err := forkAt(s, point)
 	if err != nil {
 		return nil, err
@@ -224,7 +228,12 @@ func (t *webTab) forkTab(ctx context.Context, s *session.Session, point uint64) 
 	}
 	webAction(s, "fork", "to tab "+nt.id)
 	text := "A fork of " + name + ", from just before " + messageAt(s, point) + ". "
-	if fresh {
+	switch {
+	case whole && fresh:
+		text = "A fork of " + name + ", which had no finished turn yet, so this conversation starts empty. "
+	case whole:
+		text = "A fork of " + name + ", with its whole conversation. "
+	case fresh:
 		text += "That was its first message, so this conversation starts empty. "
 	}
 	carried := session.Summarize(eventsPath(dir)) // what the copy had spent: the fork's figures include it, the source's too

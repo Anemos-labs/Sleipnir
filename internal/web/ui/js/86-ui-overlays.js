@@ -117,7 +117,7 @@
   ui.sessionMenu = function (btn) {
     if (MENU.cur) { closeMenu(false); return; }
     const S = SL.sessions.active, app = $('#app');
-    const p = mk('div', { class: 'popover sessmenu', role: 'menu' }, '<button role="menuitem" type="button" data-a="rename">Rename…</button>' + (S && !S.readOnly ? '<button role="menuitem" type="button" data-a="pin" title="sleipnir web reopens a pinned session, in a tab of its own, each time it starts, unless it needs your confirmation">' + (S.pinned ? 'Unpin: do not reopen at start' : 'Pin: reopen when sleipnir web starts') + '</button>' : '') + '<button role="menuitem" type="button" data-a="restart">Start it again…</button>' +
+    const p = mk('div', { class: 'popover sessmenu', role: 'menu' }, '<button role="menuitem" type="button" data-a="rename">Rename…</button>' + (S && !S.readOnly ? '<button role="menuitem" type="button" data-a="pin" title="sleipnir web reopens a pinned session, in a tab of its own, each time it starts, unless it needs your confirmation">' + (S.pinned ? 'Unpin: do not reopen at start' : 'Pin: reopen when sleipnir web starts') + '</button>' : '') + '<button role="menuitem" type="button" data-a="fork" title="a copy of the conversation in a new session; this one runs on">Fork the session</button>' +
       /* what stops work stands apart from the rest, below a rule, so that a tap meant for Rename never lands on it */
       '<hr role="separator" class="smsep"><div class="smdanger" role="group" aria-label="Stop or close"><button role="menuitem" type="button" data-a="stop" class="bad">Stop the run…</button><button role="menuitem" type="button" data-a="close" class="bad">Close this session…</button></div>');
     app.appendChild(p); const r = btn.getBoundingClientRect(), ar = app.getBoundingClientRect(); p.style.top = (r.bottom - ar.top + 4) + 'px'; p.style.left = Math.max(8, Math.min(r.left - ar.left, ar.width - p.offsetWidth - 8)) + 'px'; $('button', p).focus();   /* it stays inside the window */
@@ -128,7 +128,7 @@
     p.addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (!a) return; closeMenu(false); const k = a.dataset.a;
       if (k === 'rename') ui.dialogs.rename(S);
       else if (k === 'pin') { const r2 = SL.act.pinSession(S.id); if (r2 && r2.ok === false) ui.toast(r2.why, 'warm'); }
-      else if (k === 'restart') ui.confirm({ title: 'Start it again', text: 'Start <b>' + esc(S.name) + '</b> again with the settings it has now (its agents policy, its model)? The conversation carries over.', ok: 'Start it again', run: () => { const r2 = SL.act.restart([]); if (r2 && r2.ok === false) ui.toast(r2.why, 'warm'); } });
+      else if (k === 'fork') { const r2 = SL.act.forkSession(S.id); if (r2 && r2.ok === false) ui.toast(r2.why || 'cannot fork here', 'warm'); }
       else if (k === 'stop') ui.confirm({ title: 'Stop the run', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S) + ' The session stays open and its log is kept.', ok: 'Stop the run', danger: true, run: () => { const r2 = SL.act.stopAll(); if (r2 && r2.ok === false) ui.toast(r2.why || 'nothing was running', 'warm'); } });
       else ui.closeSessionAsk(S);
     });

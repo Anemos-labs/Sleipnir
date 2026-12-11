@@ -134,10 +134,11 @@ input[type=range]{accent-color:var(--accent)}
 .modemenu .efcn{margin:6px 2px 4px;padding:0 8px;font:400 12px/1.4 var(--f-ui);color:var(--dim)}
 /* the page's own right-click menu */
 .ctxmenu{position:fixed;z-index:65;min-width:220px;max-width:min(340px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-lg);padding:6px;font-size:13px}
-.ctxmenu .dmi{display:flex;flex-direction:column;align-items:flex-start;width:100%;padding:6px 10px;border-radius:var(--r);text-align:left;color:var(--fg)}
+/* button.dmi: it outranks the popover's own menuitem rule, which centres; the label and its line stack left, a key hint stands right */
+.ctxmenu button.dmi{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;width:100%;padding:6px 10px;border-radius:var(--r);text-align:left;color:var(--fg)}
 .ctxmenu .dmi:hover,.ctxmenu .dmi:focus-visible{background:var(--raise);color:var(--bright);outline:none}
 .ctxmenu .dmi[disabled]{opacity:.5}
-.ctxmenu .dml{font:400 13.5px var(--f-ui)}
+.ctxmenu .dml{display:flex;flex-direction:column;align-items:flex-start;min-width:0;font:400 13.5px var(--f-ui)}
 .ctxmenu .dmi small,.ctxmenu .dms{font:400 12px var(--f-ui);color:var(--dim)}
 .ctxmenu .dmh{padding:6px 10px 3px;font:500 12px var(--f-ui);color:var(--dim)}
 .ctxmenu .ctxsep{border-top:1px solid var(--line);margin:5px 2px}

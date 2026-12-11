@@ -3,7 +3,7 @@
  * A right-click (a long press on a touch screen, the Menu key or Shift+F10 on the focused element) opens a menu of what can be done
  * with the thing under the pointer, instead of the browser's menu. The thing is read from the markup the views already draw:
  *
- *   a session (.stab[data-sid])       switch, rename, pin, stop the run, start it again, open in a new browser tab, copy its id, close
+ *   a session (.stab[data-sid])       switch, rename, pin, fork it, stop the run, open in a new browser tab, copy its id, close
  *   an agent ([data-ag])              show its card, ask the main agent about it, copy its name (the main agent: interrupt its turn)
  *   a file ([data-file])              open its diff, the whole file or its preview in the side panel, mention it (@path), copy the path
  *   a folder ([data-dir])             mention it, copy the path
@@ -69,7 +69,6 @@
   /* ------------------------------------------------------------------------------------------------ the sections, closest first */
   function sessionSection(el) {
     const S = SL.sessions.get(el.dataset.sid); if (!S) return null; const act = SL.sessions.active === S, live = !S.recorded && !S.placeholder;
-    const viaActive = fn => () => { if (!act) SL.act.switchSession(S.id); fn(); };
     return { title: 'Session · ' + S.name, items: [
       { label: 'Switch to it', off: act, act: () => SL.act.switchSession(S.id) },
       { label: 'Rename…', hint: 'F2', off: !live, act: () => ui.dialogs.rename(S) },
@@ -77,9 +76,9 @@
       typeof SL.act.pinSession === 'function' ? { label: S.pinned ? 'Unpin' : 'Pin', sub: S.pinned ? '' : 'opens again when Sleipnir starts', off: !live, act: () => did(SL.act.pinSession(S.id)) } : null,
       { label: 'Open in a new browser tab', act: () => newTab(pageUrl(S.ui && S.ui.view, S.id)) },
       { label: 'Copy the session id', act: () => copy(S.id, 'session id') },
+      { label: 'Fork the session', sub: 'a copy in a new session', off: !live, act: () => did(SL.act.forkSession(S.id)) },
       { sep: '' },
       { label: 'Stop the run…', off: !live, act: () => ui.confirm({ title: 'Stop the run', text: 'Stop <b>' + esc(S.name) + '</b>? ' + SL.stopAsk(S) + ' The session stays open and its log is kept.', ok: 'Stop the run', danger: true, run: () => did(SL.act.stopAll(S.id)) }) },
-      { label: 'Start it again…', off: !live, act: viaActive(() => ui.confirm({ title: 'Start it again', text: 'Start <b>' + esc(S.name) + '</b> again with the settings it has now? The conversation carries over.', ok: 'Start it again', run: () => did(SL.act.restart([], S.id)) })) }, /* the session the menu was for, whichever is active by the OK */
       { label: 'Close this session…', hint: 'Del', danger: true, off: S.placeholder, act: () => ui.closeSessionAsk(S) },
     ].filter(Boolean) };
   }

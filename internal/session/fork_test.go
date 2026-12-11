@@ -130,3 +130,64 @@ func mustDir(t *testing.T, dir string) []os.DirEntry {
 	}
 	return ents
 }
+
+// A fork of the whole session (the point just past the log's last event) keeps the conversation as a compaction left it, with the
+// turns logged after the newest snapshot.
+func TestForkLogOfTheWholeSessionKeepsACompactedConversation(t *testing.T) {
+	home := t.TempDir()
+	src := filepath.Join(home, "src")
+	blobs, err := events.NewDirBlobs(filepath.Join(src, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := func(id int, role, text string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"id":%d,"role":%q,"blocks":[{"kind":"text","text":%q}]}`, id, role, text))
+	}
+	// after the compaction the snapshot holds a summary in place of turns 1 to 4, then turns 5 and 6
+	compacted, _ := json.Marshal(map[string]any{"version": 1, "agent": RootAgent, "turns": []json.RawMessage{turn(5, "user", "summary of one and two"), turn(6, "assistant", "ok")}, "next_turn": 7, "requests": 3})
+	h, err := blobs.Put(compacted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeForkLog(t, src,
+		events.Event{Type: events.TypeSessionStart, Data: json.RawMessage(`{"root":"/p"}`)},
+		events.Event{Type: events.TypeUserInput, Agent: RootAgent, Data: json.RawMessage(`{"text":"one"}`)},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(1, "user", "one")},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(2, "assistant", "ok")},
+		events.Event{Type: events.TypeUserInput, Agent: RootAgent, Data: json.RawMessage(`{"text":"two"}`)},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(3, "user", "two")},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(4, "assistant", "ok")},
+		events.Event{Type: events.TypeCompactCommit, Agent: RootAgent, Data: json.RawMessage(`{}`)},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(5, "user", "summary of one and two")},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(6, "assistant", "ok")},
+		events.Event{Type: events.TypeAgentSnapshot, Agent: RootAgent, Data: json.RawMessage(`{"blob":"` + string(h) + `"}`)},
+		events.Event{Type: events.TypeUserInput, Agent: RootAgent, Data: json.RawMessage(`{"text":"three"}`)},
+		events.Event{Type: events.TypeTurnAppend, Agent: RootAgent, Data: turn(7, "user", "three")}, // 13: after the newest snapshot
+	)
+	_, dir, fresh, err := ForkLog(home, src, 14)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh || !Resumable(dir) {
+		t.Errorf("the whole-session fork: fresh %v, resumable %v", fresh, Resumable(dir))
+	}
+	snap, err := agent.LatestSnapshot(dir, RootAgent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []int
+	for _, tr := range snap.Turns {
+		ids = append(ids, int(tr.ID))
+	}
+	if fmt.Sprint(ids) != "[5 6 7]" || snap.NextTurn != 8 {
+		t.Errorf("the fork's conversation holds the turns %v, next %d; want the compacted 5 and 6 and the later 7, next 8", ids, snap.NextTurn)
+	}
+	// a point before the compaction still takes the turns the log recorded before it
+	_, early, _, err := ForkLog(home, src, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap, err := agent.LatestSnapshot(early, RootAgent); err != nil || len(snap.Turns) != 2 || snap.Turns[1].ID != 2 {
+		t.Errorf("a fork from before the second message holds %+v, %v; want turns 1 and 2", snap, err)
+	}
+}

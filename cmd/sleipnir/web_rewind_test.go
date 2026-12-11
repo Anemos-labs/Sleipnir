@@ -92,6 +92,23 @@ func TestRewindAndForkFromAMessage(t *testing.T) {
 	r.waitEv(forked.Tab.ID, "say", map[string]any{"who": "sys", "origin": true,
 		"text": "A fork of project, from just before “first message”. That was its first message, so this conversation starts empty. The folder is the same one, and project runs on."})
 
+	// point 0 forks the whole session: every message so far, said as such; it names no message for anything but a fork
+	r.json("POST", "/api/sessions/"+tab.ID+"/rewind", wire.RewindRequest{Point: 0, Gen: gen, What: "fork"}, 200, &forked)
+	if forked.Tab.ID == "" || forked.Tab.ID == tab.ID || forked.Fresh {
+		t.Fatalf("fork of the whole session = %+v", forked)
+	}
+	r.waitForSID(forked.Tab.ID, 1)
+	r.waitEv(forked.Tab.ID, "say", map[string]any{"who": "sys", "origin": true,
+		"text": "A fork of project, with its whole conversation. The folder is the same one, and project runs on."})
+	if got := inputsOf(t, r.h.tab(forked.Tab.ID).session().Dir); strings.Join(got, "|") != "first message|second message" {
+		t.Errorf("the whole-session fork's log holds the messages %q", got)
+	}
+	for _, what := range []string{"plan", "conversation"} {
+		if code, _ := r.do("POST", "/api/sessions/"+tab.ID+"/rewind", wire.RewindRequest{Point: 0, Gen: gen, What: what}); code != 404 {
+			t.Errorf("%s at point 0 = %d, want 404", what, code)
+		}
+	}
+
 	// conversation: the tab starts again on the conversation before the second message
 	r.json("POST", "/api/sessions/"+tab.ID+"/rewind", wire.RewindRequest{Point: p2, Gen: gen, What: "conversation"}, 200, nil)
 	nsid := r.waitForSID(tab.ID, gen+1)
