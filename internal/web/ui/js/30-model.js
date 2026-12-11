@@ -206,7 +206,7 @@ case 'tool': {
       case 'agent': {   /* each agent event is the whole record of a child's life: a field it omits is empty, never "as before" */
         if (!A || A.id === MAIN) break;
         const g = ev.merge && typeof ev.merge === 'object' ? ev.merge : null, list = (x, n) => Array.isArray(x) ? x.slice(0, n).map(v => str(v, 400)) : [];
-        A.spawned = true; A.lifeT = ev.t;
+        A.spawned = true; if (!A.life || A.life.s !== ev.s) A.lifeT = ev.t;   /* when its state last changed: a merge reported after a turn's end is no change */
         A.life = { s: ev.s, turns: ev.turns || 0, stop: str(ev.stop, 60), error: str(ev.error, 300), report: str(ev.report, 2000), brief: str(ev.brief, 300), prompt: str(ev.prompt, 600), worktree: str(ev.worktree, 400), commit: str(ev.commit, 64),
           merge: g ? { into: mainId(safeId(str(g.into, 64))), at: num(g.at), applied: list(g.applied, 64), files: num(g.files), conflicts: list(g.conflicts, 64), conflicted: num(g.conflicted), error: str(g.error, 300) } : null };
         break;

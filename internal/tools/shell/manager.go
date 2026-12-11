@@ -301,6 +301,28 @@ func (m *Manager) CloseAgent(agent string) {
 	m.endAgent(agent, true)
 }
 
+// KillAgent ends everything of agent's at once: the commands it is running now, which a cancelled turn would otherwise end only
+// when the cancellation reaches them, then all that CloseAgent ends (its background jobs and whatever its commands left). A host
+// calls it when the person stops the agent: a command stuck in a loop must not outlive the stop. Another agent's commands are left
+// alone.
+func (m *Manager) KillAgent(agent string) {
+	if m == nil || agent == "" {
+		return
+	}
+	m.mu.Lock()
+	var running []*proc
+	for p := range m.procs {
+		if p.agent == agent && !p.job && !p.leaderDone() {
+			running = append(running, p)
+		}
+	}
+	m.mu.Unlock()
+	for _, p := range running {
+		p.requestKill(killCancel) // its supervisor ends the whole process group, as for an interrupt
+	}
+	m.CloseAgent(agent)
+}
+
 // endAgent is EndAgent, and with jobs CloseAgent's end of what the agent's finished background jobs left as well.
 func (m *Manager) endAgent(agent string, jobs bool) {
 	if m == nil || agent == "" {

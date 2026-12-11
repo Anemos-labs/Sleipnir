@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -787,8 +788,9 @@ func printContext(w io.Writer, s *session.Session) {
 	fmt.Fprintf(w, "  %-17s %7d tokens (estimated from the text)\n", "total", total)
 }
 
-// agentsSlash is /agents: the session's child agents as a tree, one line each, or, with `stop ID`, cancels a child's turn and
-// everything below it (its parent is told when it next looks); `stop all` cancels every child of the main agent.
+// agentsSlash is /agents: the session's child agents as a tree, one line each, or, with `stop ID`, stops a child (stopAgent: its turn
+// and everything below it, and every process those agents started; its parent is told when it next looks); `stop all` stops every
+// child of the main agent.
 func agentsSlash(w io.Writer, s *session.Session, args []string) {
 	switch {
 	case len(args) == 0:
@@ -813,7 +815,7 @@ func agentsSlash(w io.Writer, s *session.Session, args []string) {
 				}
 				continue
 			}
-			if err := s.Tree.Cancel(parent, id); err != nil {
+			if err := stopAgent(s, parent, id); err != nil {
 				fmt.Fprintln(w, "agents:", tools.SanitizeForTerminal(err.Error()))
 				return
 			}
@@ -832,8 +834,32 @@ func agentsSlash(w io.Writer, s *session.Session, args []string) {
 	}
 }
 
-// stopChildren cancels the turn of every child of the main agent that works or waits for a slot, and with it everything below it;
-// it returns their ids.
+// stopAgent stops the child id of parent: its turn and every turn below it are cancelled (tree.Cancel), and every process those agents
+// started is ended at once (Session.KillAgentWork), the command running now included: a command stuck in a loop does not outlive the stop,
+// nor does a background job.
+func stopAgent(s *session.Session, parent, id string) error {
+	if err := s.Tree.Cancel(parent, id); err != nil {
+		return err
+	}
+	below := map[string]bool{id: true}
+	for changed := true; changed; { // the agents under id, at any depth, in whatever order the snapshot lists them
+		changed = false
+		for _, st := range s.Tree.Snapshot() {
+			if !below[st.ID] && below[s.Tree.ParentOf(st.ID)] {
+				below[st.ID], changed = true, true
+			}
+		}
+	}
+	var wg sync.WaitGroup // each kill may wait out a grace period: together, not one after another
+	for a := range below {
+		wg.Go(func() { s.KillAgentWork(a) })
+	}
+	wg.Wait()
+	return nil
+}
+
+// stopChildren stops every child of the main agent that works or waits for a slot (stopAgent: its turn and everything below it, and
+// every process those agents started); it returns their ids.
 func stopChildren(s *session.Session) []string {
 	if s == nil || s.Tree == nil {
 		return nil
@@ -843,7 +869,7 @@ func stopChildren(s *session.Session) []string {
 		if st.State != tree.StateRunning && st.State != tree.StateQueued {
 			continue
 		}
-		if s.Tree.Cancel(session.RootAgent, st.ID) == nil {
+		if stopAgent(s, session.RootAgent, st.ID) == nil {
 			out = append(out, st.ID)
 		}
 	}

@@ -63,6 +63,26 @@
     return fmt(own) + (U.spendOf(t) > U.spendOf(own) + 1e-12 ? ' · ' + fmt(t) + ' with children' : '');
   };
 
+  /* ---------- stopping a child ---------- */
+  /** A child that works or waits for a slot can be stopped; one whose turn ended has nothing to stop. */
+  const stoppable = life => life === 'running' || life === 'waiting' || life === 'queued';
+  /** The person can stop a child of S: a live session of this page, not a recording or a watched one. */
+  const canStop = S => !!(S && !S.recorded && !S.replay && !S.follow && !S.placeholder && !S.readOnly);
+  /**
+   * Stop child id of the active session, after the person confirms: its turn and every turn below it end, and every command those
+   * agents run, background jobs included, is killed (/agents stop ID, as the terminal says it). The server's line is toasted.
+   */
+  function stopAgent(id) {
+    const S = SL.sessions.active, m = S && S.m; if (!canStop(S) || !m || !m.ag[id] || id === 'main') return;
+    const name = label(m, id), n = M().below(m, id).length;
+    ui.confirm({ title: 'Stop ' + name, danger: true, ok: 'Stop it',
+      text: 'Stop <b>' + esc(name) + '</b>' + (n === 1 ? ' and the agent it started' : n ? ' and the ' + n + ' agents it started' : '') + '? Its turn ends and every command it runs is killed, background jobs included. Its parent is told.',
+      run: () => {
+        const r = SL.act.command('/agents stop ' + id, S.id); if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); return; }
+        if (r && r.done) r.done.then(x => { const out = String((x && x.data && x.data.output) || (x && x.message) || '').trim(); if (out) ui.toast(out, x && x.ok && /^stopped/.test(out) ? 'ok' : 'warm'); });
+      } });
+  }
+
   /* ---------- cards ---------- */
   /** The cards on screen: id -> {el, head, line, body, log, kids, sig}. A card that left the DOM is forgotten at the next update. */
   const CARDS = new Map();
@@ -70,7 +90,7 @@
   /** A new card for child id of S (the conversation or a parent's card puts it in place). */
   function card(S, id) {
     const el = mk('div', { class: 'acard', 'data-agent': id, 'data-ag': id, style: '--ac:' + agCol(id) });
-    el.innerHTML = '<button type="button" class="ac-h"></button><div class="ac-l"></div><div class="ac-b" hidden></div>';
+    el.innerHTML = '<button type="button" class="ac-h"></button><button type="button" class="btn sm danger ac-x" data-ag-stop="' + esc(id) + '" hidden>Stop</button><div class="ac-l"></div><div class="ac-b" hidden></div>';
     const rec = { id, el, head: $('.ac-h', el), line: $('.ac-l', el), body: $('.ac-b', el), log: null, sig: '', bsig: '', placed: new Set() };
     el._card = rec; CARDS.set(el, rec); paint(S, S.m, rec);
     return el;
@@ -86,6 +106,7 @@
     const name = label(m, A.id), sig = life + '|' + open + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model;
     if (rec.sig !== sig) {
       rec.sig = sig; rec.el.dataset.life = life; rec.el.classList.toggle('open', open);   // the head opens a pane, it does not fold the card: it carries no aria-expanded
+      const x = $('.ac-x', rec.el); if (x) { const on = stoppable(life) && !rec.pane && canStop(S); x.hidden = !on; rec.el.classList.toggle('stoppable', on); x.setAttribute('aria-label', 'Stop ' + name + ' and the agents it started'); }
       rec.head.innerHTML = headHtml(A, life, name, kids, cost) + '<span class="ac-chev" aria-hidden="true">›</span>';
       rec.head.setAttribute('aria-label', name + ', ' + (A.work ? A.work + ' agent, ' : '') + ui.lifeWord(life) + '. Open it in a pane of its own');
     }
@@ -227,7 +248,7 @@
     }
     const A = m.ag[id], life = M().lifeOf(A, m);
     if (force || PANE.id !== id || PANE.sid !== S.id || PANE.m !== m) {
-      el.innerHTML = '<div class="ap-top"><button type="button" class="ap-back" data-ap-back title="Back to the conversation (Esc)"><span aria-hidden="true">‹</span> Conversation</button><nav class="ap-path" aria-label="Its parents"></nav></div>' +
+      el.innerHTML = '<div class="ap-top"><button type="button" class="ap-back" data-ap-back title="Back to the conversation (Esc)"><span aria-hidden="true">‹</span> Conversation</button><nav class="ap-path" aria-label="Its parents"></nav><button type="button" class="btn sm danger ap-stop" data-ag-stop="' + esc(id) + '" hidden>Stop</button></div>' +
         '<div class="ap-head" data-life="' + life + '" style="--ac:' + agCol(id) + '"></div><div class="ap-line"></div><div class="ap-body" tabindex="0"></div>' +
         '<p class="ap-note">You follow this agent; you write to the main agent. <button type="button" class="lnk" data-ap-back>Back to the conversation</button></p>';
       el.hidden = false; chat.classList.add('focus');
@@ -239,6 +260,7 @@
     const hsig = life + '|' + kids + '|' + cost + '|' + name + '|' + A.work + '|' + A.model + '|' + line;
     if (PANE.hsig !== hsig) {
       PANE.hsig = hsig; const h = $('.ap-head', el); h.dataset.life = life; h.innerHTML = headHtml(A, life, name, kids, cost);
+      const x = $('.ap-stop', el); if (x) { x.hidden = !(stoppable(life) && canStop(S)); x.setAttribute('aria-label', 'Stop ' + name + ' and the agents it started'); }
       const l = $('.ap-line', el); l.textContent = clip1(line, 300); l.hidden = !line;
     }
     /* the path only when it changed: a status change must not take the focus from one of its links */
@@ -249,6 +271,7 @@
   function mountPane(sc) {
     const el = paneEl(); if (!el) return;
     sc.listen(el, 'click', e => {
+      const x = e.target.closest('[data-ag-stop]'); if (x) { stopAgent(x.dataset.agStop); return; }
       if (e.target.closest('[data-ap-back]')) { close(); return; }
       const g = e.target.closest('[data-ap-go]'); if (g) { if (g.dataset.apGo === 'main') close(); else open(g.dataset.apGo); return; }
       const fr = e.target.closest('.acfold'); if (fr) { const S = SL.sessions.active; S.ui.folds[fr.dataset.fold] = !S.ui.folds[fr.dataset.fold]; foldCards(S, S.m); return; }
@@ -261,14 +284,14 @@
   }
 
   /* ---------- the Agents tab of the side panel: the whole tree ---------- */
-  /** The children of the main agent, the recently active first: those at work now (running or waiting for an answer), then the ones
-   *  seen at work last (the model's lastT), then the ones never seen; the order they started in breaks every tie. In a long session the
-   *  children that matter are the ones that moved last, and a list in spawn order buries them. The conversation's cards keep the order
-   *  the children started in, where a card sits next to what its parent said before starting it. */
+  /** The children of the main agent in the order the Agents tab lists them: those at work now (running or waiting for an answer) first,
+   *  in the order they started, then the others, the one whose turn ended last first; the order they started in breaks every tie. A
+   *  row moves when its child starts or stops working, never because it wrote: ordered by its latest output, ten working children
+   *  swapped places with every piece of text one of them sent. The conversation's cards keep the order the children started in. */
   function recentFirst(m, kids) {
     const loud = id => { const s = M().lifeOf(m.ag[id], m); return s === 'running' || s === 'waiting'; }, started = new Map();
     kids.forEach((id, i) => started.set(id, i));
-    return kids.slice().sort((a, b) => (loud(b) - loud(a)) || ((m.ag[b].lastT || 0) - (m.ag[a].lastT || 0)) || (started.get(a) - started.get(b)));
+    return kids.slice().sort((a, b) => (loud(b) - loud(a)) || (loud(a) ? 0 : (m.ag[b].lifeT || 0) - (m.ag[a].lifeT || 0)) || (started.get(a) - started.get(b)));
   }
   /** The tree as rows: the main agent, then every child in tree order, each indented by its depth. */
   function treeHtml(S, m) {
@@ -276,7 +299,7 @@
     const mainA = m.ag.main, mainLife = M().lifeOf(mainA, m), kids = calc.children(m);
     const counts = {}; kids.forEach(id => { const s = M().lifeOf(m.ag[id], m); counts[s] = (counts[s] || 0) + 1; });
     const sum = kids.length ? Object.keys(LIFE).filter(k => counts[k]).map(k => counts[k] + ' ' + ui.lifeWord(k).toLowerCase()).join(' · ') : '';
-    const row = (id, A, life, depth) => '<button type="button" class="at-row' + ((S.ui.focus || 'main') === id ? ' cur' : '') + '" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + ((S.ui.focus || 'main') === id ? ' aria-current="true"' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it; shows the conversation' : 'open it in a pane of its own') + '">' +
+    const row = (id, A, life, depth) => '<button type="button" class="at-row' + ((S.ui.focus || 'main') === id ? ' cur' : '') + '" data-key="' + esc(id) + '" data-reveal="' + esc(id) + '" data-life="' + life + '" style="--d:' + depth + ';--ac:' + agCol(id) + '"' + ((S.ui.focus || 'main') === id ? ' aria-current="true"' : '') + ' title="' + esc(id === 'main' ? 'the main agent: you talk to it; shows the conversation' : 'open it in a pane of its own') + '">' +
       '<span class="ac-st">' + ui.lifeMark(life) + '</span><span class="at-t"><span class="at-1"><span class="ac-n">' + esc(id === 'main' ? 'Main agent' : label(m, id)) + '</span>' + (A.work ? '<span class="ac-w">' + esc(A.work) + '</span>' : '') + '<span class="sp"></span><span class="ac-c num" title="what it cost itself; with children: what it and every agent below it cost together">' + esc(spend(m, id) || '') + '</span></span>' +
       '<span class="at-2"><span class="ac-m">' + esc(modelName(A.model)) + '</span><span class="at-l">' + esc(clip1(id === 'main' ? (mainA.doing || '') : lastLine(m, A, life), 160)) + '</span></span></span></button>';
     let h = '<div class="at-head"><b>' + kids.length + ' child agent' + (kids.length === 1 ? '' : 's') + '</b>' + (sum ? '<span class="dim">' + esc(sum) + '</span>' : '') + '</div><div class="at-list" role="group" aria-label="the agent tree">' + row('main', mainA, mainLife, 0);
@@ -292,6 +315,7 @@
     const talk = $('#talk'); mountPane(sc);
     sc.listen(talk, 'click', e => {
       const fr = e.target.closest('.acfold'); if (fr) { const S = SL.sessions.active; S.ui.folds[fr.dataset.fold] = !S.ui.folds[fr.dataset.fold]; foldCards(S, S.m); return; }
+      const x = e.target.closest('[data-ag-stop]'); if (x) { stopAgent(x.dataset.agStop); return; }
       const c = e.target.closest('.acard'); if (!c) return;
       const rec = c._card, h = e.target.closest('.ac-h');
       if (h && h.parentNode === c) { open(rec.id); return; }
@@ -299,5 +323,5 @@
       const logEl = e.target.closest('.ac-log'), owner = logEl && logEl.closest('.acard'); if (owner && owner._card && owner._card.log && ui.chat) ui.chat.logClick(owner._card.log, e);
     });
   }
-  SL.agents = { card, update, frame, toggle, reveal, open, close, get focused() { return PANE.id; }, treeHtml, mount, childNamed, lastLine, label, LIFE, get cards() { return CARDS; } };
+  SL.agents = { card, update, frame, toggle, reveal, open, close, stopAgent, stoppable, canStop, get focused() { return PANE.id; }, treeHtml, mount, childNamed, lastLine, label, LIFE, get cards() { return CARDS; } };
 })(SL);

@@ -4,7 +4,7 @@
  * with the thing under the pointer, instead of the browser's menu. The thing is read from the markup the views already draw:
  *
  *   a session (.stab[data-sid])       switch, rename, pin, fork it, stop the run, open in a new browser tab, copy its id, close
- *   an agent ([data-ag])              show its card, ask the main agent about it, copy its name (the main agent: interrupt its turn)
+ *   an agent ([data-ag])              show its card, ask the main agent about it, copy its name, stop it (the main agent: interrupt its turn)
  *   a file ([data-file])              open its diff, the whole file or its preview in the side panel, mention it (@path), copy the path
  *   a folder ([data-dir])             mention it, copy the path
  *   a message (.msg of a transcript)  copy its text, quote it in a reply, edit and send again (your own lines)
@@ -96,6 +96,7 @@
       { label: 'Show where it started', act: () => SL.agents && SL.agents.reveal(id) },
       { label: 'Ask the main agent about it', act: () => compose('About ' + (A.name || id) + ': ') },
       { label: 'Copy its name', act: () => copy(A.name || id, 'name') },
+      SL.agents ? { label: 'Stop it…', sub: 'its turn, its commands and the agents it started', danger: true, off: !(SL.agents.stoppable(SL.model.lifeOf(A, S.m)) && SL.agents.canStop(S)), act: () => SL.agents.stopAgent(id) } : null,
     ].filter(Boolean) };
   }
   function fileSection(el) {
