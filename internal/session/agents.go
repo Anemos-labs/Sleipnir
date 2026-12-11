@@ -780,3 +780,13 @@ func (s *Session) frontierHelp(ctx context.Context) tree.Frontier {
 	})
 	return s.frontier
 }
+
+// KillAgentWork ends every process the agent id started: the command it runs now, its background jobs and what its commands left
+// running (shell.Manager.KillAgent). The person's stop of a child agent calls it for the child and each agent below it, beside the
+// cancellation of their turns, so a command stuck in a loop does not outlive the stop.
+func (s *Session) KillAgentWork(id string) {
+	if s == nil || s.shell == nil || id == "" || id == RootAgent {
+		return
+	}
+	s.shell.KillAgent(id)
+}

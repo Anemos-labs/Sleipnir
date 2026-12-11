@@ -1,7 +1,7 @@
 /* child agents: a card in the conversation (and inside its parent's card), and the tree in the Agents tab of the side panel. The
    state of a child is data-life: queued, running, waiting, idle (done), failed, cancelled, closed. */
 .talk{container:talk/inline-size}
-.acard{margin:10px 0;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);box-shadow:0 1px 2px var(--shade);transition:border-color .15s,box-shadow .3s}
+.acard{position:relative;margin:10px 0;border:1px solid var(--line);border-radius:var(--r-lg);background:var(--panel);box-shadow:0 1px 2px var(--shade);transition:border-color .15s,box-shadow .3s}
 .acard[hidden]{display:none}
 /* the children that are simply at work, as one row */
 .acfold{display:flex;align-items:center;gap:10px;width:100%;margin:10px 0;padding:9px 12px;border:1px dashed var(--line2);border-radius:var(--r-lg);text-align:left}
@@ -114,3 +114,7 @@ button.ap-crumb:hover{color:var(--fg);text-decoration:underline}
 .ap-note{margin:8px 0 10px;font:400 12.5px var(--f-ui);color:var(--dim);text-align:center}
 .at-row.cur{background:var(--raise);box-shadow:inset 2px 0 0 var(--ac,var(--accent))}
 @media (max-width:640px){.agentpane{padding:6px 10px 0}.ap-head .ac-m,.ap-head .ac-k{display:none}}
+/* Stop on a working child: over the right of its head, which keeps room for it */
+.acard>.ac-x{position:absolute;top:6px;right:30px;min-height:22px;padding:0 9px;font-size:12px}
+.acard.stoppable>.ac-h{padding-right:96px}
+.ap-top .ap-stop{margin-left:auto;flex:none}

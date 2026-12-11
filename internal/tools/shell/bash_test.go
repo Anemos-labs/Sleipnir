@@ -1543,6 +1543,48 @@ func TestCloseAgentEndsItsJobsAndWhatTheyLeft(t *testing.T) {
 	}
 }
 
+// KillAgent ends a command of the agent's that is still running, also one whose call nobody cancels (a loop that never returns), and
+// its background jobs; another agent's command and job run on.
+func TestKillAgentEndsTheCommandItRunsNow(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, Options{DrainGrace: 100 * time.Millisecond, KillGrace: 300 * time.Millisecond})
+	t.Cleanup(h.m.Shutdown)
+	pidFile := filepath.Join(h.root, "loop.pid")
+	done := make(chan *tools.Result, 1)
+	go func() {
+		done <- h.bash(h.env("w1"), `echo $$ > `+pidFile+`; while true; do sleep 0.1; done`, map[string]any{"timeout": 600000})
+	}()
+	var loop int
+	waitFor(t, "the loop to start", 5*time.Second, func() bool {
+		b, err := os.ReadFile(pidFile)
+		if err != nil {
+			return false
+		}
+		_, err = fmt.Sscanf(strings.TrimSpace(string(b)), "%d", &loop)
+		return err == nil && loop > 0
+	})
+	job := h.startJob(h.env("w1"), "sleep 600")
+	other := h.startJob(h.env("w2"), "sleep 600")
+
+	h.m.KillAgent("w1")
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("w1's running command outlived KillAgent")
+	}
+	waitDead(t, loop, 5*time.Second)
+	status := map[string]string{}
+	for _, j := range h.m.Jobs() {
+		status[j.ID] = j.Status
+	}
+	if status[job] != "killed" {
+		t.Errorf("w1's job is %q after KillAgent, want killed", status[job])
+	}
+	if status[other] != "running" {
+		t.Errorf("w2's job is %q after KillAgent(w1), want running", status[other])
+	}
+}
+
 // The EXIT trap writes only to its own temp file, whatever the command assigns.
 func TestCwdTrapDestinationCannotBeRedirected(t *testing.T) {
 	h := newHarness(t)

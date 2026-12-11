@@ -156,7 +156,7 @@
     return send(whenStarted(() => api().post(tab(S) + '/stop')), d => toast(String((d && d.line) || SL.stopText(S)), 'warm'), r => { if (r && r.code === 'idle') { toast(r.message || 'nothing was running', 'warm'); return true; } return false; });
   });
   /** Interrupt the running turn (Esc): the main agent's turn stops, its child agents with it, and the goal is paused. The person talks
-   *  to the main agent only: a child agent is observed, never interrupted on its own. */
+   *  to the main agent only: a child agent is stopped on its own by its Stop button (/agents stop ID), never interrupted. */
   act('interrupt', (target, sid) => {
     const S = ses(sid); if (!S) return { ok: false };
     if (target !== 'turn' && target !== 'main') return { ok: false, why: 'you talk to the main agent only: interrupt the turn, and its child agents stop with it' };

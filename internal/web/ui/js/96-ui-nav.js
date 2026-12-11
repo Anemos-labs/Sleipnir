@@ -162,7 +162,7 @@
       if (!S) return;
       if (P.tab === 'agents') {
         if (P.mounted !== 'agents' || P.sid !== S.id) { unmountBody(); P.mounted = 'agents'; P.sid = S.id; body.innerHTML = '<div class="agents-tab" id="agentsTree"></div>'; }
-        const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree'); if (el && P.sig !== h) { P.sig = h; el.innerHTML = h; }
+        const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree'); if (el && P.sig !== h) { P.sig = h; U.morph(el, h); }   /* in place: a child's new line changes its row only, under the pointer and the focus */
         return;
       }
       if (P.tab === 'browser') {
