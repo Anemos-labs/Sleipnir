@@ -254,19 +254,21 @@
     }
     /**
      * The model under the message box: a menu of the catalogue's models with the session's chosen, so the model changes on the spot
-     * (as /model does). A session that cannot change (a recorded one, a read-only one) shows it without the choice.
+     * (as /model does). A session that cannot change (a recorded one, a read-only one) shows it without the choice, by the same name.
      */
     function footModel(S) {
       const el = $('#footModel'), cur = S.placeholder ? '' : S.meta.model || '', refs = (SL.D.models || []).map(x => x.ref), fixed = !!(S.recorded || S.readOnly);
-      const sig = cur + '|' + fixed + '|' + (SL.G ? SL.G.ver : 0) + '|' + refs.join(',');
+      const sig = S.id + '|' + S.sid + '|' + cur + '|' + fixed + '|' + (SL.G ? SL.G.ver : 0) + '|' + refs.join(',');
       if (H.txt.fm === sig) return; H.txt.fm = sig;
       el.hidden = !cur; if (!cur) { el.innerHTML = ''; return; }
-      el.innerHTML = U.modelOptions(fixed ? [] : refs, cur); el.value = cur; el.disabled = fixed;
+      el.innerHTML = fixed ? '<option value="' + esc(cur) + '" title="' + esc(cur) + '" selected>' + esc(U.shortName(cur)) + '</option>' : U.modelOptions(refs, cur); el.value = cur; el.disabled = fixed;
       el.title = cur + ' · session ' + S.sid + (fixed ? '' : ' · choose another model');
     }
+    /* a choice always goes to the server, even of the session's own model: a switch chosen during a turn waits behind it (the
+       session's model is still the old one), and choosing the old one again is what takes it back */
     sc.listen($('#footModel'), 'change', e => {
-      const el = e.target, S = SL.sessions.active, ref = el.value, back = () => { H.txt.fm = ''; if (S) footModel(S); };
-      if (!S || !ref || ref === S.meta.model) return;
+      const el = e.target, S = SL.sessions.active, ref = el.value, back = () => { H.txt.fm = ''; const A = SL.sessions.active; if (A) footModel(A); };
+      if (!S || !ref) return;
       const r = SL.act.setModel(ref);
       if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); back(); return; }
       if (r && r.done) r.done.then(x => { if (x && x.ok) ui.toast((x.data || {}).restarted ? 'the session starts again on ' + ref : 'model: ' + ref + ' (the conversation carries over)', 'ok'); else back(); });

@@ -168,11 +168,12 @@
    */
   /**
    * A model's own name, as a menu shows it: the last part of its reference ("heimdallm/qwen/qwen3.8-flash" is "qwen3.8-flash"), so
-   * a gateway's family does not repeat in every row. When another of peers (the refs listed beside it) has the same last part, the
-   * name keeps what tells them apart: the reference without its provider.
+   * a gateway's family does not repeat in every row. When another of peers (the refs listed beside it; by default the catalogue's
+   * models of the same provider) has the same last part, the name keeps what tells them apart: the reference without its provider.
    */
   const shortName = (ref, peers) => {
     ref = String(ref || ''); const last = ref.slice(ref.lastIndexOf('/') + 1), p = providerOf(ref);
+    if (peers == null) peers = ((SL.D || {}).models || []).map(x => x.ref).filter(x => providerOf(x) === p);
     if (!(peers || []).some(x => x !== ref && x.slice(x.lastIndexOf('/') + 1) === last)) return last || ref;
     return p && ref.startsWith(p + '/') ? ref.slice(p.length + 1) : ref;
   };

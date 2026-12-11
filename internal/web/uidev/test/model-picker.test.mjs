@@ -23,6 +23,8 @@ test('a model is named by its own name; a family stays only to tell two of the s
   assert.equal(U.shortName('heimdallm/qwen/qwen3.8-flash', refs), 'qwen3.8-flash');
   assert.equal(U.shortName('openai/gpt-6', refs), 'gpt-6');
   assert.equal(U.shortName('heimdallm/a/same', refs), 'a/same', 'two of the same name keep what tells them apart');
+  assert.equal(U.shortName('heimdallm/b/same'), 'b/same', 'without peers, the catalogue\'s models of the provider are its peers');
+  assert.equal(U.shortName('heimdallm/qwen/qwen3.8-flash'), 'qwen3.8-flash');
   const html = U.modelOptions(refs, 'heimdallm/qwen/qwen3.8-flash');
   assert.match(html, />qwen3\.8-flash</); assert.match(html, />deepseek-v4\.1-flash</); assert.doesNotMatch(html, />qwen\/qwen3\.8-flash</);
   assert.match(html, /title="heimdallm\/qwen\/qwen3\.8-flash"/, 'the title keeps the whole reference');
@@ -38,11 +40,15 @@ test('the model under the message box is a menu that changes the model on the sp
   const post = L.posts.find(x => /\/model$/.test(x.path));
   assert.ok(post, 'it asks the server to change the model: ' + L.calls.join(', '));
   assert.deepEqual(post.body, { ref: 'openai/gpt-6' });
+  /* a switch chosen during a turn waits behind it: choosing the session's own model again takes it back, so it is sent too */
+  sel.value = 'heimdallm/qwen/qwen3.8-flash'; sel.dispatchEvent(new FakeEvent('change', { bubbles: true })); await L.settle();
+  assert.deepEqual(L.posts.filter(x => /\/model$/.test(x.path)).map(x => x.body.ref), ['openai/gpt-6', 'heimdallm/qwen/qwen3.8-flash']);
 });
 
 test('a recorded session shows its model without the choice', async () => {
   const L = await page(), S = L.SL.sessions.active; S.recorded = true; L.SL.loop.dirty = true; await L.step(1); await L.settle();
   const sel = L.$('#footModel');
   assert.equal(sel.disabled, true); assert.equal(sel.value, 'heimdallm/qwen/qwen3.8-flash');
+  assert.match(sel.innerHTML, /title="heimdallm\/qwen\/qwen3\.8-flash" selected>qwen3\.8-flash</, 'by the same short name');
   assert.doesNotMatch(sel.innerHTML, /gpt-6/, 'no other model to choose');
 });
