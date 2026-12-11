@@ -202,8 +202,8 @@ func TestTheStateOfARealSessionCancelledWhileAQuestionWaited(t *testing.T) {
 	}
 }
 
-// Ctrl-C while a request is out. The transport's words for it are "provider: network: request cancelled", and the request is not a
-// failure. Whatever the words, agent.cancel says the run was cancelled in its request, and then it was not a failure either.
+// Ctrl-C while a request is out. The harness's words for it are Go's for a cancelled context, and the request is not a failure.
+// Whatever the words, agent.cancel says the run was cancelled in its request, and then it was not a failure either.
 func TestTheStateOfARealSessionCancelledInARequest(t *testing.T) {
 	log := modelCancelLog(t)
 	evs := decodeLog(t, log)
@@ -213,7 +213,7 @@ func TestTheStateOfARealSessionCancelledInARequest(t *testing.T) {
 			said = e.sub("data").str("error")
 		}
 	}
-	if said != "provider: network: request cancelled" {
+	if !isCancelText(said) {
 		t.Fatalf("the harness's words for a cancelled request are %q: isCancelText has to know them", said)
 	}
 	for name, l := range map[string][]byte{

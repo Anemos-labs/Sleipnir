@@ -3,6 +3,7 @@ package agent_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -655,6 +656,23 @@ func TestCancellationStopsTheLoop(t *testing.T) {
 	_, err := r.agent.Run(ctx, "go")
 	if err == nil {
 		t.Fatal("expected cancellation error")
+	}
+}
+
+// A run cancelled while its request is in flight ends with the cancellation, also when the endpoint's refusal comes back first: a
+// caller that stops a turn (a switch of the model during an outage) must not read its own stop as the provider's failure.
+func TestACancelledRequestEndsWithTheCancellationNotTheRefusal(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	r := newRig(t, rigOpts{noCompact: true}, func(*mock.Call) mock.Reply {
+		cancel()
+		return mock.Reply{Fault: &mock.Fault{Status: 503, Message: "overloaded"}}
+	})
+	_, err := r.agent.Run(ctx, "go")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want the cancellation", err)
+	}
+	if _, isProvider := provider.AsError(err); isProvider {
+		t.Fatalf("err = %v reads as the provider's failure", err)
 	}
 }
 

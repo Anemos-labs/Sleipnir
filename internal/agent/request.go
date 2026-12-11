@@ -671,8 +671,11 @@ func (a *Agent) callOn(ctx context.Context, prov provider.Provider, req *provide
 			}
 			return resp, nil
 		}
+		if ctx.Err() != nil { // the caller stopped it: that is the error, whatever the endpoint or the transport said meanwhile
+			return nil, ctx.Err()
+		}
 		pe, ok := provider.AsError(err)
-		if !ok || ctx.Err() != nil {
+		if !ok {
 			return nil, err
 		}
 		if failed.IsZero() {

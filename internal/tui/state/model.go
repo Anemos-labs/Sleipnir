@@ -299,9 +299,10 @@ func (s *State) touchCache(a *agentState, p responseWire, rq openReq, had bool, 
 }
 
 // isCancelText reports whether the error text of a model.error says that the request was cut off because its run was stopped, not
-// that it failed: Go's own word for a cancelled context, and the provider adapters' (internal/provider/openaichat and anthropic
-// write "provider: network: request cancelled" when the caller's context was cancelled). It is a reading of text; agent.cancel is
-// the authoritative word, and onCancel corrects a failure that this did not recognise.
+// that it failed: Go's own word for a cancelled context, which the agent reports for a request whose run was stopped, and the
+// provider adapters' ("provider: network: request cancelled", which logs written before the agent reported the cancellation itself
+// carry). It is a reading of text; agent.cancel is the authoritative word, and onCancel corrects a failure that this did not
+// recognise.
 func isCancelText(msg string) bool {
 	m := strings.ToLower(msg)
 	return strings.Contains(m, "context canceled") || strings.Contains(m, "context cancelled") || strings.Contains(m, "network: request cancelled")
