@@ -36,6 +36,11 @@ test('ten children writing: the Agents tab keeps its rows in place and is not dr
   /* a child whose turn ended moves below the ones at work */
   await send(L, 'agent', { id: 'w0', s: 'idle', turns: 1, report: 'done' }); await L.step(1);
   assert.equal(order(), 'main,' + IDS.slice(1).join(',') + ',w0');
+  /* the one that stopped last first; a merge reported after a turn's end moves nothing */
+  await send(L, 'agent', { id: 'w1', s: 'idle', turns: 1, report: 'done' }); await L.step(1);
+  assert.equal(order(), 'main,' + IDS.slice(2).join(',') + ',w1,w0');
+  await send(L, 'agent', { id: 'w0', s: 'idle', turns: 1, report: 'done', merge: { into: 'main', at: 1, applied: ['a.go'], files: 1 } }); await L.step(1);
+  assert.equal(order(), 'main,' + IDS.slice(2).join(',') + ',w1,w0', 'w0\'s merge is no change of its state');
 });
 
 test('a working child has Stop on its card, its pane and its menu; Stop asks, then sends /agents stop ID', async () => {

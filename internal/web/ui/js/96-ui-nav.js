@@ -162,7 +162,13 @@
       if (!S) return;
       if (P.tab === 'agents') {
         if (P.mounted !== 'agents' || P.sid !== S.id) { unmountBody(); P.mounted = 'agents'; P.sid = S.id; body.innerHTML = '<div class="agents-tab" id="agentsTree"></div>'; }
-        const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree'); if (el && P.sig !== h) { P.sig = h; U.morph(el, h); }   /* in place: a child's new line changes its row only, under the pointer and the focus */
+        const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree');
+        if (el && P.sig !== h) {
+          /* in place: a child's new line changes its row only, under the pointer and the focus; a row a move takes the focus from gets it back */
+          P.sig = h; const a = document.activeElement, key = a && el.contains(a) ? a.getAttribute('data-key') : null;
+          U.morph(el, h);
+          if (key != null && document.activeElement !== a) { const r = el.querySelector('[data-key="' + CSS.escape(key) + '"]'); if (r) r.focus({ preventScroll: true }); }
+        }
         return;
       }
       if (P.tab === 'browser') {
