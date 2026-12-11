@@ -162,21 +162,31 @@
   const providerName = id => { const p = ((SL.D || {}).providers || []).find(x => x.id === id); return p && p.name ? p.name : id || 'Other'; };
   /**
    * The options of a model select: refs (in the server's order, catalog.MenuLess) in one group per provider, Heimdallm's first, each
-   * model named without its provider (the group says it; its title has the whole reference) and a favorite starred. cur is chosen; one
-   * the list does not have comes first, by its whole reference. o.blank names a first option of value '' (chosen when cur is empty);
-   * o.none is a disabled line for an empty list.
+   * model named by its own name (shortName; the group says the provider, its title has the whole reference) and a favorite starred.
+   * cur is chosen; one the list does not have comes first, by its whole reference. o.blank names a first option of value '' (chosen
+   * when cur is empty); o.none is a disabled line for an empty list.
    */
+  /**
+   * A model's own name, as a menu shows it: the last part of its reference ("heimdallm/qwen/qwen3.8-flash" is "qwen3.8-flash"), so
+   * a gateway's family does not repeat in every row. When another of peers (the refs listed beside it) has the same last part, the
+   * name keeps what tells them apart: the reference without its provider.
+   */
+  const shortName = (ref, peers) => {
+    ref = String(ref || ''); const last = ref.slice(ref.lastIndexOf('/') + 1), p = providerOf(ref);
+    if (!(peers || []).some(x => x !== ref && x.slice(x.lastIndexOf('/') + 1) === last)) return last || ref;
+    return p && ref.startsWith(p + '/') ? ref.slice(p.length + 1) : ref;
+  };
   const modelOptions = function (refs, cur, o) {
     o = o || {}; refs = refs || [];
     const favs = SL.G && SL.G.favs && typeof SL.G.favs.has === 'function' ? SL.G.favs : new Set(), groups = new Map();
     refs.forEach(r => { const p = providerOf(r); if (!groups.has(p)) groups.set(p, []); groups.get(p).push(r); });
     const keys = [...groups.keys()].sort((a, b) => (b === 'heimdallm') - (a === 'heimdallm'));
-    const opt = (r, p) => '<option value="' + esc(r) + '" title="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + (favs.has(r) ? '★ ' : '') + esc(p && r.startsWith(p + '/') ? r.slice(p.length + 1) : r) + '</option>';
+    const opt = (r, p) => '<option value="' + esc(r) + '" title="' + esc(r) + '"' + (r === cur ? ' selected' : '') + '>' + (favs.has(r) ? '★ ' : '') + esc(shortName(r, groups.get(p))) + '</option>';
     return (o.blank != null ? '<option value=""' + (cur ? '' : ' selected') + '>' + esc(o.blank) + '</option>' : '') +
       (cur && refs.indexOf(cur) < 0 ? '<option value="' + esc(cur) + '" selected>' + esc(cur) + '</option>' : '') +
       (!refs.length && o.none ? '<option disabled>' + esc(o.none) + '</option>' : '') +
       keys.map(p => '<optgroup label="' + esc(providerName(p)) + '">' + groups.get(p).map(r => opt(r, p)).join('') + '</optgroup>').join('');
   };
-  SL.u = { GIT_MODES, GIT_WORDS, gitName, elapsed, fmtAge, morph, composing, agCol, okId, safeId, BAD_ID, own, clip1, NSV, $, $$, esc, fmtK, fmtN, fmtHours, fmtUsd, PLAN_HELP, spendOf, fmtSpend, planTag, planOnly, budgetPct, fmtMs, splitArgs, pct, clock, mmss, tod, dur, clamp, hitCls, mk, sv, frag, rng, hash, uid, deepCopy, upperBound, makeBus, copy, ucfirst, modelOptions };
+  SL.u = { GIT_MODES, GIT_WORDS, gitName, elapsed, fmtAge, morph, composing, agCol, okId, safeId, BAD_ID, own, clip1, NSV, $, $$, esc, fmtK, fmtN, fmtHours, fmtUsd, PLAN_HELP, spendOf, fmtSpend, planTag, planOnly, budgetPct, fmtMs, splitArgs, pct, clock, mmss, tod, dur, clamp, hitCls, mk, sv, frag, rng, hash, uid, deepCopy, upperBound, makeBus, copy, ucfirst, modelOptions, shortName };
   SL.bus = makeBus();
 })(SL);

@@ -250,9 +250,28 @@
       const col = m.goal.state === 'met' ? 'var(--ok)' : q ? 'var(--warm)' : mg.state !== 'idle' ? 'var(--accent)' : 'var(--faint)', sl = $('#statusLine');
       const h = '<span class="dot" style="--c:' + col + '"></span><span>' + esc(word) + '</span>' + (c.prompt || c.out ? '<span class="tok" title="tokens of every agent of the session: sent to the model (input), the share of it the cache served, and written by it (output)">tokens <b class="num">' + U.fmtK(c.prompt) + '</b> in' + (c.prompt ? ' <span class="tokc">(' + c.pct + '% cached)</span>' : '') + ' · <b class="num">' + U.fmtK(c.out) + '</b> out</span>' : '') + (m.goal.state === 'met' && !S.readOnly ? '<button class="btn sm" type="button" data-act="again">Run it again</button>' : '') + jobsChip(S);
       if (sl._h !== h) { sl._h = h; sl.innerHTML = h; }
-      txt('fm', $('#footModel'), S.placeholder ? '' : S.meta.model);
-      $('#footModel').title = S.placeholder ? '' : S.meta.model + ' · session ' + S.sid;
+      footModel(S);
     }
+    /**
+     * The model under the message box: a menu of the catalogue's models with the session's chosen, so the model changes on the spot
+     * (as /model does). A session that cannot change (a recorded one, a read-only one) shows it without the choice.
+     */
+    function footModel(S) {
+      const el = $('#footModel'), cur = S.placeholder ? '' : S.meta.model || '', refs = (SL.D.models || []).map(x => x.ref), fixed = !!(S.recorded || S.readOnly);
+      const sig = cur + '|' + fixed + '|' + (SL.G ? SL.G.ver : 0) + '|' + refs.join(',');
+      if (H.txt.fm === sig) return; H.txt.fm = sig;
+      el.hidden = !cur; if (!cur) { el.innerHTML = ''; return; }
+      el.innerHTML = U.modelOptions(fixed ? [] : refs, cur); el.value = cur; el.disabled = fixed;
+      el.title = cur + ' · session ' + S.sid + (fixed ? '' : ' · choose another model');
+    }
+    sc.listen($('#footModel'), 'change', e => {
+      const el = e.target, S = SL.sessions.active, ref = el.value, back = () => { H.txt.fm = ''; if (S) footModel(S); };
+      if (!S || !ref || ref === S.meta.model) return;
+      const r = SL.act.setModel(ref);
+      if (r && r.ok === false) { if (r.why) ui.toast(r.why, 'warm'); back(); return; }
+      if (r && r.done) r.done.then(x => { if (x && x.ok) ui.toast((x.data || {}).restarted ? 'the session starts again on ' + ref : 'model: ' + ref + ' (the conversation carries over)', 'ok'); else back(); });
+      el.blur(); $('#input') && $('#input').focus();
+    });
     sc.listen($('#statusLine'), 'click', e => { if (e.target.closest('[data-act="again"]')) { const r = SL.act.restart([]); if (r && r.ok === false) ui.toast(r.why, 'warm'); } else if (e.target.closest('[data-act="jobs"]')) ui.jobs.open(); });
     /** The status line's chip of the background jobs that run (a dev server, a watcher): how many, and how many serve a local address. */
     function jobsChip(S) {

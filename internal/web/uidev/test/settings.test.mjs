@@ -244,7 +244,7 @@ test('a service role that needs a kind of model is offered only that kind, and i
   D.providers = [{ id: 'heimdallm', name: 'Heimdallm' }, { id: 'a', name: 'Provider A' }];
   const html = T.parts.roles(S, T.newState({ page: 'roles' })), judge = new RegExp('<select data-role="judge"[^>]*>(.*?)</select>').exec(html)[1];
   assert.deepEqual([...judge.matchAll(/<optgroup label="([^"]*)">/g)].map(x => x[1]), ['Heimdallm', 'Provider A']);
-  assert.match(judge, /<option value="heimdallm\/qwen\/q1" title="heimdallm\/qwen\/q1">qwen\/q1<\/option>/);
+  assert.match(judge, /<option value="heimdallm\/qwen\/q1" title="heimdallm\/qwen\/q1">q1<\/option>/, 'a model is named without its family');
   assert.match(judge, /<option value="a\/cheap" title="a\/cheap">★ cheap<\/option>/, 'a favorite is starred');
 });
 
