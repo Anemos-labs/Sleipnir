@@ -209,6 +209,9 @@ func snapshotAt(srcDir, dir string, before uint64) (fresh bool, err error) {
 		}
 	}
 	kept, ok := truncatedTurns(snap, at, found)
+	if !found && snap != nil { // no turn from the point on (the whole session): the newest snapshot, compacted or not, and what came after it
+		kept, ok = withLaterTurns(snap, turns)
+	}
 	if !ok {
 		if compacts || snap == nil {
 			return false, errors.New("the conversation was compacted since that message, so it cannot be taken back to before it: choose a later message")
@@ -302,6 +305,35 @@ func truncatedTurns(snap map[string]json.RawMessage, at core.TurnID, found bool)
 		}
 	}
 	return nil, false
+}
+
+// withLaterTurns is the conversation of snap with the turns of logTurns it does not hold yet (those after its newest turn) after it:
+// the conversation as the log has it at its end. A snapshot holds the conversation as a compaction left it, which the log's turns do
+// not, so it is the base. It reports false when snap's turns cannot be read.
+func withLaterTurns(snap map[string]json.RawMessage, logTurns []json.RawMessage) ([]json.RawMessage, bool) {
+	var turns []json.RawMessage
+	if json.Unmarshal(snap["turns"], &turns) != nil {
+		return nil, false
+	}
+	var top core.TurnID
+	for _, raw := range turns {
+		var t struct {
+			ID core.TurnID `json:"id"`
+		}
+		if json.Unmarshal(raw, &t) == nil {
+			top = max(top, t.ID)
+		}
+	}
+	for _, raw := range logTurns {
+		var t struct {
+			ID core.TurnID `json:"id"`
+		}
+		if json.Unmarshal(raw, &t) == nil && t.ID > top {
+			turns = append(turns, raw)
+			top = t.ID
+		}
+	}
+	return turns, true
 }
 
 // linkTree makes dst a copy of the regular files under src, each a hard link when the file system allows it; a missing src is an
