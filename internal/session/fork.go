@@ -28,8 +28,9 @@ import (
 // as far as it can in the source, and a restore made there can be undone here. The permissions are the newest the source's log holds,
 // so no rule taken back returns and no denial is lost.
 //
-// The source is not changed. The caller saves its permissions and flushes its log first. A before that no event of the log reaches is
-// refused: the point is not in this log.
+// The source is not changed. The caller saves its permissions and flushes its log first. A before just past the log's last event
+// copies the whole log (a fork of the session as it is); any other before that no event of the log reaches is refused: the point is
+// not in this log.
 func ForkLog(home, srcDir string, before uint64) (id, dir string, fresh bool, err error) {
 	if before == 0 {
 		return "", "", false, errors.New("fork: no point in the log")
@@ -65,7 +66,7 @@ func ForkLog(home, srcDir string, before uint64) (id, dir string, fresh bool, er
 	}
 	w := bufio.NewWriter(out)
 	rd := bufio.NewReader(src)
-	reached := false
+	reached, last := false, uint64(0)
 	for {
 		line, rerr := rd.ReadBytes('\n')
 		if len(line) > 0 {
@@ -79,6 +80,7 @@ func ForkLog(home, srcDir string, before uint64) (id, dir string, fresh bool, er
 				reached = true
 				break
 			}
+			last = e.Seq
 			if _, err := w.Write(line); err != nil {
 				out.Close()
 				return "", "", false, fmt.Errorf("fork: %w", err)
@@ -99,7 +101,7 @@ func ForkLog(home, srcDir string, before uint64) (id, dir string, fresh bool, er
 	if err := out.Close(); err != nil {
 		return "", "", false, fmt.Errorf("fork: %w", err)
 	}
-	if !reached {
+	if !reached && (last == 0 || before != last+1) {
 		return "", "", false, fmt.Errorf("fork: the log has no event at %d", before)
 	}
 	// before the blobs: a manifest is written after the contents it names

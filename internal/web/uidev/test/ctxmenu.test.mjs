@@ -25,7 +25,7 @@ test('a session of the sidebar has its own section: switch, rename, a new browse
   assert.equal(e.defaultPrevented, true, 'the browser menu is replaced');
   const r = menuRows(L);
   assert.equal(r[0], '# Session · b');
-  for (const want of ['Switch to it', 'Rename…', 'Open in a new browser tab', 'Copy the session id', 'Stop the run…', 'Start it again…', 'Close this session…']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
+  for (const want of ['Switch to it', 'Rename…', 'Open in a new browser tab', 'Copy the session id', 'Fork the session', 'Stop the run…', 'Close this session…']) assert.ok(r.includes(want), want + ' in ' + r.join(' | '));
   pick(L, 'Switch to it'); await L.settle();
   assert.equal(L.SL.sessions.active.id, 'b');
   assert.equal(L.$('.ctxmenu'), null, 'an entry closes the menu');
@@ -103,13 +103,12 @@ test('a session tab offers Pin or Unpin when the page can pin, and calls it with
   L.SL.act.pinSession = keep;
 });
 
-test('"Start it again" restarts the session the menu was for, even when another is active by the time OK is clicked', async () => {
+test('"Fork the session" forks the session the menu was for: its whole conversation, in a new session', async () => {
   const L = await boot({ two: true });
   rclick(L.$('.stab[data-sid="b"]'));
-  pick(L, 'Start it again'); await L.settle();
-  L.SL.act.switchSession('a'); await L.settle();
-  assert.equal(L.SL.sessions.active.id, 'a');
-  L.$('#overlayHost [data-ok]').click(); await L.settle();
-  const restarts = L.posts.filter(p => /\/restart$/.test(p.path)).map(p => p.path);
-  assert.deepEqual(restarts, ['/api/sessions/b/restart']);
+  pick(L, 'Fork the session'); await L.settle();
+  const forks = L.posts.filter(p => /\/rewind$/.test(p.path));
+  assert.equal(forks.length, 1); assert.equal(forks[0].path, '/api/sessions/b/rewind');
+  assert.equal(forks[0].body.what, 'fork'); assert.equal(forks[0].body.point, 0, 'point 0: the whole session');
+  assert.equal(L.posts.filter(p => /\/restart$/.test(p.path)).length, 0, 'nothing is started again');
 });

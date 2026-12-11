@@ -277,6 +277,12 @@
   /** Rewind the conversation or fork from a person's message (its point in the log, wire.Say.Point; the files go back only through the Workspace's restore): what is plan (resolves {ckpt, fresh}),
    *  conversation (the tab starts again on the conversation as it was before the message) or fork (a new tab from there, which is
    *  then in front). Returns {ok, done}. */
+  /** Fork the whole session: a new tab on a copy of its conversation as it is now, in the same folder, which is then in front; this
+   *  one runs on. Returns {ok, done}. */
+  act('forkSession', sid => {
+    const S = ses(sid); if (why(S)) return refuse(S); if (S.follow) return { ok: false, why: 'a watched session belongs to another process' };
+    return send(api().post(tab(S) + '/rewind', { point: 0, gen: S.gen, what: 'fork' }), d => { if (d && d.tab) activateWhenReady(d.tab.id, d.tab); });
+  });
   act('fromMessage', (point, what, sid) => {
     const S = ses(sid); if (why(S)) return refuse(S); if (S.follow) return { ok: false, why: 'a watched session belongs to another process' };
     if (!(point > 0)) return { ok: false, why: 'that message has no place in the log' };

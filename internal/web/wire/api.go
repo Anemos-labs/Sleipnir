@@ -379,8 +379,8 @@ type RestartRequest struct {
 // RewindRequest names a person's message by its Point (wire.Say) in the session's log, read in the tab's generation Gen. What is
 // "plan" (what a rewind there would do: RewindPlan), "conversation" (the tab continues from the conversation as it was before the
 // message: a resume of a copy of the log up to that point, or an empty chat before the first finished turn; the session it leaves
-// stays recorded) or "fork" (a new tab continues from that point, and this one runs on). The files are put back by the workspace's
-// restore of the checkpoint the plan names.
+// stays recorded) or "fork" (a new tab continues from that point, and this one runs on; Point 0 forks the whole session, its log as
+// it is now). The files are put back by the workspace's restore of the checkpoint the plan names.
 type RewindRequest struct {
 	Point uint64 `json:"point"`
 	Gen   uint64 `json:"gen"`
