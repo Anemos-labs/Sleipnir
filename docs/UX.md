@@ -302,8 +302,9 @@ Agents, Connections, Skills & extensions, Configuration), or **This browser only
 starts with: the model (`models.default`), the permission mode (`permissions.mode`: any mode, each described in plain words; bypass
 and yolo are kept once the person confirms them, the page says what they still guard, and a session started in the kept mode asks no
 further confirmation) and GitHub access (`permissions.git`); New session starts from them, and a running session keeps what it runs with,
-also when it starts again. A session's own GitHub access is chosen on its Permissions & trust page, which says what it has and,
-when another mode is chosen, that it takes that one when it starts again, with `Start it again now` beside it. The Agents page
+also when it starts again. A change to the open session's own settings on these pages (its GitHub access on Permissions & trust, a model, its delegation
+policy, `Start without tool servers`, `Use this project’s own files`, a tool server approved or revoked) applies at once: it is saved for
+the session (`PATCH .../launch`) and the session starts again with its conversation and goes on with its work, as a model switch does. The Agents page
 warns when the review mode is cross-family and no model of another family is listed, as the New session dialog does. The page that
 lists every sleipnir command is `Commands`; the agents' own tools are under Plugins. The list of every live and recorded session is reached from the
 sidebar's `All sessions…`, which is always there. A session row in the sidebar names its folder (with the folder above it when two

@@ -2241,10 +2241,6 @@
      "flag": "agent-model"
     },
     {
-     "id": "do:agents-restart",
-     "scope": "view"
-    },
-    {
      "id": "do:agents-revert",
      "scope": "config",
      "keys": [
