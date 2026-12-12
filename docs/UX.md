@@ -25,7 +25,9 @@ read-only, supports batched record reads, and is bounded by the session budget,
 model context budget and 24 retrieval requests per judgment; an exhausted
 inspection limit pauses the goal without certifying completion. A judge answer
 that is neither an evidence request nor a verdict is asked for again, twice at
-most; a third pauses the goal. `/goal` shows its state and plan.
+most; a third pauses the goal. `/goal` shows its state and plan. The plan keeps what was done: a list the agent sends without
+its finished steps keeps them, in front. The person empties it with `/goal clear-plan` (the web plan's *Clear the plan*, which
+asks first); `/goal clear` drops the goal and its plan.
 
 The judge runs on the session's model unless the `judge` role names one
 (`--role-model judge=provider/model`, `models.roles.judge`, or `/roles
@@ -182,7 +184,7 @@ right that opens when it is wanted.
   before them, where they were, as long as the page holds them (the newest 4,000 events of a resumed session's history; Replay of
   the recorded session has all of it). A conversation that follows its end keeps its last 220 rows.
 - **Under the conversation** come, when they apply: the goal plan (its steps weighed by their estimates, the step in hand drawn as an
-  outline, with the judge's verdict) and the notices of the session's start, each one collapsed line; a question that waits for an
+  outline, with the judge's verdict and, opened, *Clear the plan*) and the notices of the session's start, each one collapsed line; a question that waits for an
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first
   one filled, and the rule answer 2 would remember); what runs now (`Working · 2 child agents at work`, with `Stop all` and
   `Interrupt`); and the message box. The message box queues a line while a turn runs (each

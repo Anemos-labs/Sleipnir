@@ -120,6 +120,7 @@
   });
   act('pauseGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'active') return { ok: false, why: 'no active goal to pause' }; return goal(S, { action: 'pause' }); });
   act('resumeGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'paused') return { ok: false, why: 'the goal is not paused' }; return goal(S, { action: 'resume' }); });
+  act('clearPlan', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; return goal(S, { action: 'clear-plan' }); });
   act('clearGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; return goal(S, { action: 'clear' }); });
 
   /* the question: the quiet-period rule lives in 85-ui-approvals.js; the server enforces its own floor (409 too_soon), after which the answer is sent again */

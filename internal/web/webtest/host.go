@@ -832,6 +832,8 @@ func (t *Tab) Goal(_ context.Context, req wire.GoalRequest) error {
 		}
 		t.emitLocked(&wire.Say{Who: "you", Text: "/goal " + req.Text}, &wire.Goal{S: "active", Objective: req.Text, Max: 20},
 			&wire.Say{Who: "sys", Glyph: "◇", Text: "goal set; plan:", Plan: true})
+	case "clear-plan":
+		t.emitLocked(&wire.Plan{Steps: []string{}, St: []string{}}, &wire.Say{Who: "sys", Glyph: "◇", Text: "plan cleared: the agent writes a new one when it next plans"})
 	case "pause", "resume", "clear":
 		if t.goal == "" {
 			return werr(409, "no_goal", "there is no goal")

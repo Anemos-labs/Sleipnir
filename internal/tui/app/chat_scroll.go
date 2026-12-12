@@ -211,7 +211,12 @@ func (k *chatLook) foldRecord(c state.Compaction, who string, width int) []cell.
 	if len(bits) > 0 {
 		r.add(k.st.dim, "  "+k.g.dot+" "+strings.Join(bits, " "+k.g.dot+" "))
 	}
-	return []cell.Line{k.fit(r.line(), width)}
+	out := []cell.Line{k.fit(r.line(), width)}
+	if c.Summary != "" {
+		// the compactor's summary of where the work stands, under the fold, as the web page shows it
+		out = append(out, wrapWithPrefix(cell.Text("  "), "  ", cell.Styled(cell.Style{}, c.Summary), width)...)
+	}
+	return out
 }
 
 // compactFallbackNote is said of a compaction whose compactor patch could not be used, in the chat of both interfaces.

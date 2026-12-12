@@ -202,6 +202,7 @@ func (s *State) onCompactCommit(e events.Event, t time.Time) {
 		SqueezedTokens int64  `json:"squeezed_tokens"`
 		Fallback       bool   `json:"fallback"`
 		HeldMs         int64  `json:"held_ms"`
+		Summary        string `json:"summary"`
 	}
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
@@ -218,7 +219,7 @@ func (s *State) onCompactCommit(e events.Event, t time.Time) {
 		Removed: clampTokens(p.RemovedTokens), Retained: clampTokens(p.RetainedTokens), SpineAdded: clampTokens(p.SpineAdded),
 		RemovedTurn: clampTokens(p.RemovedTurns), Masked: clampTokens(p.Masked), MaskedTokens: clampTokens(p.MaskedTokens),
 		Squeezed: clampTokens(p.Squeezed), SqueezedTokens: clampTokens(p.SqueezedTokens),
-		HeldMs: max(p.HeldMs, 0), Fallback: p.Fallback, Moment: "unknown"}
+		HeldMs: max(p.HeldMs, 0), Fallback: p.Fallback, Moment: "unknown", Summary: clean(p.Summary, textSummary)}
 	c.Before = clampTokens(p.SnapTokens)
 	if c.Before == 0 {
 		c.Before = min(c.Removed+c.Retained, smallCount)

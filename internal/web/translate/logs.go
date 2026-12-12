@@ -329,6 +329,8 @@ func (t *Translator) derive(e events.Event, ts float64, at int64) {
 		t.toolCall(e, ts, at)
 	case events.TypeToolResult:
 		t.toolResult(e, ts, at)
+	case typePlanClear, typeGoalStart:
+		t.planCleared(e, ts, at)
 	case events.TypeModelRequest:
 		var p struct {
 			Req   string `json:"req"`
@@ -784,6 +786,9 @@ func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float6
 	if err != nil {
 		return
 	}
+	uid := uiID(agent)
+	pp := t.d.plans[uid]
+	items, _ = plan.KeepDone(pp.items, items) // as the plan tool keeps them
 	ev := &wire.Plan{Steps: make([]string, 0, len(items)), St: make([]string, 0, len(items))}
 	eff, ms := make([]float64, len(items)), make([]string, len(items))
 	for i, it := range items {
@@ -804,10 +809,35 @@ func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float6
 		}
 		ev.St = append(ev.St, st)
 	}
-	uid := uiID(agent)
-	pp := t.d.plans[uid]
-	t.d.plans[uid] = pendPlan{id: id, shown: ev, prev: pp.shown}
+	t.d.plans[uid] = pendPlan{id: id, shown: ev, prev: pp.shown, items: items, prevItems: pp.items}
 	t.put(ev, ts, at, nil)
+}
+
+// The events that start the main agent's plan over (session.TypePlanClear, the person's clear; a goal's start), as the session's
+// restorePlans reads them.
+const (
+	typePlanClear = "plan.clear"
+	typeGoalStart = "goal.start"
+)
+
+// planCleared is a plan the person cleared, or a goal's start, which clears the main agent's: the page shows no plan, and the next
+// call's finished steps are not merged with the old one's.
+func (t *Translator) planCleared(e events.Event, ts float64, at int64) {
+	ids := []string{e.Agent}
+	if e.Type == typeGoalStart {
+		ids = []string{"main", "mgr"}
+	}
+	shown := false
+	for _, a := range ids {
+		uid := uiID(a)
+		if _, had := t.d.plans[uid]; had {
+			shown = true
+		}
+		delete(t.d.plans, uid)
+	}
+	if shown && e.Type == typePlanClear {
+		t.put(&wire.Plan{Steps: []string{}, St: []string{}}, ts, at, nil)
+	}
 }
 
 // pendPlan is the plan the page shows for an agent: the last call's, and the one before it, which the page goes back to when the
@@ -815,6 +845,8 @@ func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float6
 type pendPlan struct {
 	id          string
 	shown, prev *wire.Plan
+	// items and prevItems are the plans shown and prev stand for, which the next call's finished steps are kept against.
+	items, prevItems []plan.Item
 }
 
 // planResult takes back a plan the tool refused: the page shows the one before it again.
@@ -828,7 +860,7 @@ func (t *Translator) planResult(agent, id string, isErr bool, ts float64, at int
 	if prev == nil {
 		prev = &wire.Plan{Steps: []string{}, St: []string{}}
 	}
-	t.d.plans[uid] = pendPlan{shown: prev}
+	t.d.plans[uid] = pendPlan{shown: prev, items: pp.prevItems}
 	t.put(prev, ts, at, nil)
 }
 

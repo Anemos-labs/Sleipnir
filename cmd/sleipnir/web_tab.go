@@ -1044,6 +1044,9 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 			res.Output = out.String()
 			return res, nil
 		case "pause", "resume", "clear":
+		case "clear-plan":
+			res.Output = clearPlan(s)
+			return res, nil
 		default:
 			req = wire.GoalRequest{Action: "set", Text: arg}
 		}
@@ -1600,6 +1603,10 @@ func (t *webTab) goalActionShown(ctx context.Context, s *session.Session, req wi
 			t.turn(ctx, s, start, "", false)
 		}})
 		return err == nil, err
+	case "clear-plan":
+		webAction(s, "goal", "clear-plan")
+		t.emit(&wire.Say{Who: "sys", Glyph: "◇", Text: clearPlan(s)})
+		return false, nil
 	case "pause", "clear":
 		g := t.goals.State()
 		switch {

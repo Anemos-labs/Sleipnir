@@ -2,6 +2,8 @@ package translate
 
 import (
 	"fmt"
+
+	"github.com/anemos-labs/sleipnir/internal/events"
 	"testing"
 	"time"
 )
@@ -13,7 +15,7 @@ func TestAPlanCarriesItsEstimatesAndMilestones(t *testing.T) {
 	h := newHarness(t, Config{StartedAt: start})
 	h.feed(
 		ev(1, start.Add(time.Second), "main", "tool.call", map[string]any{"id": "p1", "name": "plan", "input": map[string]any{"items": []map[string]any{
-			{"step": "api", "status": "done", "effort": 2, "milestone": "m1"}, {"step": "ui", "effort": "6h", "milestone": "M2"}, {"step": "release"}}}}),
+			{"step": "api", "status": "doing", "effort": 2, "milestone": "m1"}, {"step": "ui", "effort": "6h", "milestone": "M2"}, {"step": "release"}}}}),
 		ev(2, start.Add(2*time.Second), "main", "tool.call", map[string]any{"id": "p2", "name": "plan", "input": map[string]any{"items": []map[string]any{
 			{"step": "just this"}}}}),
 	)
@@ -45,5 +47,31 @@ func TestARefusedPlanIsTakenBack(t *testing.T) {
 	plans := ofKind(h.decoded(), "plan")
 	if len(plans) == 0 || fmt.Sprint(plans[len(plans)-1]["steps"]) != "[kept]" {
 		t.Fatalf("plans: %v", plans)
+	}
+}
+
+// The page's plan is the plan tool's: a call that leaves out finished steps shows them still, a plan the person cleared is empty
+// and the next one is not merged with it, and a goal's start starts the plan over.
+func TestThePagesPlanKeepsFinishedStepsUntilCleared(t *testing.T) {
+	start := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	h := newHarness(t, Config{StartedAt: start})
+	call := func(seq uint64, id string, items ...map[string]any) events.Event {
+		return ev(seq, start.Add(time.Duration(seq)*time.Second), "main", "tool.call", map[string]any{"id": id, "name": "plan", "input": map[string]any{"items": items}})
+	}
+	h.feed(
+		call(1, "p1", map[string]any{"step": "read", "status": "done"}, map[string]any{"step": "write", "status": "doing"}),
+		call(2, "p2", map[string]any{"step": "test", "status": "doing"}),
+		ev(3, start.Add(3*time.Second), "main", "plan.clear", map[string]any{}),
+		call(4, "p3", map[string]any{"step": "anew", "status": "doing"}),
+		ev(5, start.Add(5*time.Second), "", "goal.start", map[string]any{"objective": "x"}),
+		call(6, "p4", map[string]any{"step": "goal step", "status": "doing"}),
+	)
+	var got []string
+	for _, p := range ofKind(h.decoded(), "plan") {
+		got = append(got, fmt.Sprint(p["steps"], p["st"]))
+	}
+	want := []string{"[read write] [done act]", "[read test] [done act]", "[] []", "[anew] [act]", "[goal step] [act]"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Errorf("plans:\n got %v\nwant %v", got, want)
 	}
 }

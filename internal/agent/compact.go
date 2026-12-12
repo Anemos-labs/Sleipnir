@@ -532,7 +532,7 @@ func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus s
 	a.emit(events.TypeCompactPatch, map[string]any{
 		"stage": "ready", "req": label, "keep_from": res.KeepFrom, "removed_tokens": res.RemovedTokens, "retained_tokens": res.RetainedTokens,
 		"snap_tokens": res.SnapTokens, "spine_added": res.SpineAdded, "masked": res.MaskedResults, "mechanical_lines": res.Mechanical,
-		"fallback": rp.fallback, "warnings": res.Warnings, "cost_ite": rp.itc,
+		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary, "cost_ite": rp.itc,
 	})
 	return rp, nil
 }

@@ -388,6 +388,8 @@ type Compact struct {
 	From int    `json:"from"`
 	To   int    `json:"to"`
 	Pct  int    `json:"pct"`
+	// Summary is the compactor's summary of what the folded turns did and where the work stands; absent when it wrote none.
+	Summary string `json:"summary,omitempty"`
 }
 
 // Stream opens a child agent's streamed prose (ID names the child; the page shows it in the child's card, as the child's

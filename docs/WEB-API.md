@@ -249,7 +249,8 @@ folded, in the terminal's words: `fork` (the compactor model's patch), `mask` (b
 (the harness's own safety net); a page shows a compaction with no `moment` as, say, "emergency compaction", as the terminal's feed
 does. A `final` event carries `spent` (`cost`, `list`, `plan`), what the session had spent when the turn ended (absent while nothing was spent): the line under the
 turn shows it however late it is drawn, as the terminal's does. `fallback`, on a `fork` compaction only, says the compactor's patch could not be used and the harness folded the thread with
-its own; the terminal's chat and the page both say so. A `break` event carries `layer`, the layer of the prompt that changed (none for the endpoint's own miss), `missUsd`, what
+its own; the terminal's chat and the page both say so. `summary`, when the compactor wrote one, is its account of what the folded
+turns did and where the work stands, shown under the compaction's row as the terminal shows it under its fold. A `break` event carries `layer`, the layer of the prompt that changed (none for the endpoint's own miss), `missUsd`, what
 the miss cost at list price when the price is known, and `quiet` when the terminal's chat would not say it without `/verbose`: the
 endpoint's own miss that cost less than a cent, or one after the first three that did (`state.BreakNotices`; one `sys` row says that
 further ones are not said). A page keeps a quiet break for its cache view and leaves it out of its feed (unless `/verbose` is on), its
@@ -365,7 +366,7 @@ question: the person is the one who asks.
 
 | Method | Path | Does | Confirmation |
 |---|---|---|---|
-| `POST` | `/api/sessions/{id}/goal` | `wire.GoalRequest` (`autoFix` and `autoMerge` apply only to `set`, for that objective): `action` is `set` (with `text`), `pause`, `resume` or `clear`; answers `{ok, state, queued}`: `queued` says that the action waits to run (`set` and `resume` run as the tab's next item; `pause` and `clear` while a turn stops), and `state` is then the goal's state before it | - |
+| `POST` | `/api/sessions/{id}/goal` | `wire.GoalRequest` (`autoFix` and `autoMerge` apply only to `set`, for that objective): `action` is `set` (with `text`), `pause`, `resume`, `clear` (the goal and its plan) or `clear-plan` (only the main agent's plan, finished steps included; there need be no goal); answers `{ok, state, queued}`: `queued` says that the action waits to run (`set` and `resume` run as the tab's next item; `pause` and `clear` while a turn stops), and `state` is then the goal's state before it | - |
 | `GET` | `/api/sessions/{id}/research` | The project's deep research runs, newest first (`wire.ResearchRun`: its phase, evidence counts, whether a build matches the ledger, whether a goal drives it now), the depths a run can have (`wire.ResearchDepth`) and `on`, whether the research plugin is on for the session | - |
 | `POST` | `/api/sessions/{id}/research` | `wire.ResearchRequest`: `action` `start` (with `question` and `depth`: the run's goal is set as `/research` sets it, answering `{ok, queued}`) or `export` (with `slug` and `dir`, a directory inside the project: the wiki is rendered there from the ledger, answering `{ok, dir}`); `400 bad_research`, `400 bad_export`, `409 plugin_off` | - |
 | `GET` | `/research/{id}/{slug}/{file...}` | A file of a run's wiki (`index.html` when none is named), rendered by the server from the run's ledger as it is now: pages, the stylesheet, the script, the search index and the fonts. Nothing is read from the project as it is, so the page's origin serves only what the renderer escaped; `404 not_found` for another file | - |

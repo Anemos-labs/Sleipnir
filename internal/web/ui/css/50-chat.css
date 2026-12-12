@@ -72,6 +72,7 @@
 .peerlink{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
 .msg.break,.msg.compact{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:4px 0;font:400 12.5px/1.5 var(--f-ui);color:var(--dim)}
 .msg.break b{color:var(--warm);font-weight:500}.msg.compact b{color:var(--fg2);font-weight:500}
+.msg.compact .csum{flex-basis:100%;margin:2px 0 0 18px;color:var(--fg2);font:400 13px/1.5 var(--f-ui);max-width:72ch}
 .msg.break em{flex-basis:100%;font-style:normal;color:var(--faint);padding-left:20px}
 .msg.qbrk:not(.verbose .msg.qbrk){display:none}
 .msg.local{border:1px solid var(--line);border-radius:var(--r-lg);padding:10px 14px;background:var(--panel)}
@@ -175,6 +176,7 @@
 .plist .pc{font:400 12px var(--f-ui);color:var(--faint)}
 .ptag{font:400 11.5px var(--f-ui);color:var(--faint)}
 .verdict{margin:0 12px 10px;padding:8px 10px;border-radius:var(--r);background:var(--bg2);font-size:13px;color:var(--fg2)}
+#planBox .prow{display:flex;justify-content:flex-end;margin:0 12px 10px}
 .verdict b{font-weight:600;color:var(--bright);margin-right:6px}
 .verdict.met{background:var(--ok-a)}
 .chhead{display:flex;align-items:center;gap:8px;font:400 13px var(--f-ui);color:var(--dim);padding:0 4px}

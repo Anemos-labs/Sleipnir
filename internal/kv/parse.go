@@ -80,6 +80,13 @@ func decodeRaw(c []byte) (*rawPatch, []string, error) {
 			return nil, nil, fmt.Errorf("keep_from: want a turn id such as \"t41\", got %s", cutRunes(string(b), 40))
 		}
 	}
+	if b, ok := m["summary"]; ok && !isJSONNull(b) {
+		if s, ok := jsonScalar(b); ok {
+			rp.Summary = s
+		} else {
+			warn("summary: not a string, ignored")
+		}
+	}
 	for i, b := range jsonElements(m["spine"]) {
 		var e map[string]json.RawMessage
 		if json.Unmarshal(b, &e) != nil {
@@ -220,6 +227,7 @@ func buildPatch(rp *rawPatch) (*Patch, error) {
 		return nil, fmt.Errorf("keep_from: %w", err)
 	}
 	p.KeepFrom = kf
+	p.Summary = strings.Join(strings.Fields(rp.Summary), " ")
 	for i, s := range rp.Spine {
 		from, to, err := parseRange(s.Turns)
 		if err != nil || to < from {

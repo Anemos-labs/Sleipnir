@@ -72,9 +72,20 @@ func loadGoal(ctx context.Context, s *session.Session) (g *goal.State, note stri
 	return g, note
 }
 
+// clearPlan empties the main agent's plan, finished steps included (the plan tool keeps those against the agent; the person may
+// drop them), and says what it did.
+func clearPlan(s *session.Session) string {
+	if len(s.GoalPlan()) == 0 {
+		return "there is no plan to clear"
+	}
+	s.ClearPlan()
+	return "plan cleared: the agent writes a new one when it next plans"
+}
+
 // goalCommandTo is /goal ARG: with text it sets the goal and returns the message that starts on it; alone it writes where the goal
-// stands; pause, resume and clear are what they say (resume returns the continuation to send). What it says goes to out, and the
-// goal is saved in the session's log whatever it did.
+// stands; pause, resume and clear are what they say (resume returns the continuation to send; clear drops the goal and its plan), and
+// clear-plan empties the main agent's plan and keeps the goal, with or without one. What it says goes to out, and the goal is saved
+// in the session's log whatever it did.
 func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg string, out io.Writer) (send string) {
 	g := *gp
 	defer func() { s.SaveGoal(*gp) }()
@@ -112,7 +123,11 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 			return ""
 		}
 		*gp = nil
+		s.ClearGoalPlan() // as the web interface's clear: a goal's plan goes with it
 		fmt.Fprintln(out, "goal cleared")
+		return ""
+	case "clear-plan":
+		fmt.Fprintln(out, clearPlan(s))
 		return ""
 	case "pause":
 		if g == nil {

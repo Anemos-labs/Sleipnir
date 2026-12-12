@@ -54,11 +54,12 @@ const (
 	// maxToolPayload bounds a tool.call payload. Only a few short fields are read from it, the rest is skipped.
 	maxToolPayload = 8 << 20
 
-	textLine  = 160 // one line of a feed, a note, a reason
-	textShort = 80  // a detail, a tool summary
-	textID    = 64  // an id, a name, a label
-	textPath  = 200 // a path or a command shown whole
-	textLong  = 300 // a result, an evidence line, a goal
+	textLine    = 160 // one line of a feed, a note, a reason
+	textShort   = 80  // a detail, a tool summary
+	textID      = 64  // an id, a name, a label
+	textPath    = 200 // a path or a command shown whole
+	textLong    = 300 // a result, an evidence line, a goal
+	textSummary = 900 // a compactor's summary of the work (kv.MaxSummaryRunes)
 	// maxPanicText bounds the record of a panic a handler made (Stats.LastPanic): the value, the event, and the top of the stack.
 	maxPanicText = 1600
 	maxTokens    = 1 << 40

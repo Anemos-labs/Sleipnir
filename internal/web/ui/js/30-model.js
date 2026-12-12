@@ -274,7 +274,8 @@ case 'tool': {
            is absent it is left out of both outputs, so an older event keeps its behaviour */
         const worth = typeof ev.hit_worth === 'boolean' ? { hit_worth: ev.hit_worth } : {};
         if (A) A.pendingCompact = true; m.ncompactions++; m.compactions.push(Object.assign({ t: ev.t, id: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback }, worth)); capList(m.compactions, COMPACT_CAP);
-        push(m, chOf(ev.id), Object.assign({ k: 'compact', ag: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback, t: ev.t }, worth), ev);
+        const summary = typeof ev.summary === 'string' ? ev.summary : ''; /* the compactor's summary of where the work stands */
+        push(m, chOf(ev.id), Object.assign({ k: 'compact', ag: ev.id, from: ev.from, to: ev.to, pct: ev.pct, moment, mode, fallback, summary, t: ev.t }, worth), ev);
         break;
       }
       case 'stream': {   /* a child's prose (its card's transcript), a file being written by any agent (code), or any agent's reasoning (think) */

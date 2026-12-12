@@ -2992,7 +2992,7 @@ flags:
 | Command | What it does |
 |---|---|
 | `/help` (also `/?`) | this list, your custom commands, and a pointer to the skills |
-| `/goal [text\|pause\|resume\|clear]` | with text, set a standing goal and start on it: the agents keep working until a judge finds it met on evidence (`--research=DEPTH` researches first); alone, where the goal stands and its plan (`docs/UX.md`) |
+| `/goal [text\|pause\|resume\|clear\|clear-plan]` | with text, set a standing goal and start on it: the agents keep working until a judge finds it met on evidence (`--research=DEPTH` researches first); alone, where the goal stands and its plan (`docs/UX.md`); `clear` drops the goal and its plan, `clear-plan` only the main agent's plan, finished steps included, which an agent's own rewrite of the plan keeps |
 | `/delivery [fix\|merge\|both\|off\|resume]` | GitHub automation, standing until changed: repair CI and review findings, merge when the checks pass, or both; needs full GitHub access (`--git github`) (`docs/GITHUB-DELIVERY.md`) |
 | `/plugins [enable\|disable\|reset ID]` | the session's plugins and their state, or switch one on or off for the next start (`docs/PLUGINS.md`) |
 | `/mcp` | the tool servers of the session: state and tools (`docs/MCP.md`) |

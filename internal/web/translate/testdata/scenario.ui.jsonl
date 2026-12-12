@@ -38,7 +38,7 @@
 {"t":0.535,"k":"diff","seq":38,"file":"api/catalog/items.go","done":true}
 {"t":0.54,"k":"state","seq":39,"id":"catalogue","s":"think","doing":"write api/catalog/items.go"}
 {"t":0.55,"k":"break","seq":40,"id":"catalogue","kind":"low_hit","read":0,"expected":4500,"why":"the prompt prefix did not change: the endpoint did not serve it","missUsd":0.00405,"quiet":true}
-{"t":0.57,"k":"compact","seq":41,"id":"catalogue","from":1400,"to":625,"pct":-55,"moment":"cold","mode":"fork","hit_worth":false}
+{"t":0.57,"k":"compact","seq":41,"id":"catalogue","from":1400,"to":625,"pct":-55,"summary":"Read the catalogue handlers and wrote the list endpoint; its test passes. Next: paging.","moment":"cold","mode":"fork","hit_worth":false}
 {"t":0.58,"k":"ckpt","seq":42,"at":1791584130570,"cid":"c07","ts":"22:15:30","files":0,"note":"turn 1: build the shop","skipped":true}
 {"t":2.58,"k":"ckpt","seq":43,"at":1791584130580,"cid":"c07","ts":"22:15:30","files":1,"note":"turn 1: build the shop","agents":["catalogue"],"add":3,"del":1}
 {"t":2.58,"k":"state","seq":44,"id":"main","s":"think","doing":"plan"}
