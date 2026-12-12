@@ -51,7 +51,7 @@ test('a frame that says it is ready gets its code, its plugin, the colours and t
   assert.deepEqual(Object.keys(init.state).sort(), ['busy', 'session', 'speaking']);
 });
 
-test('a new version is swapped in place: the old frame runs until the new one has run, and nothing else is reloaded', async () => {
+test('a new version is swapped in place: the old frame runs until the new one has run or 3 s pass (a slow or hung start), and nothing else is reloaded', async () => {
   const L = await open([part('face', 'avatar', 'v1')]);
   const old = frame(L, 'face'); await L.say(old.contentWindow, { mounted: true });
   await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v2') });
@@ -66,8 +66,8 @@ test('a new version is swapped in place: the old frame runs until the new one ha
   assert.equal(L.windows().length, 1);
   await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v2') });
   assert.equal(L.windows().length, 1, 'the same version again changes nothing');
-  /* a frame says it has run once its script has, even one that throws; a frame that never loads, or whose script never returns,
-   * gives way to the version on disk after 3 s, so the page does not keep showing code the files no longer hold */
+  /* a frame says it has run once its script has, even one that throws; a frame that starts slowly, never loads, or whose script never
+   * returns gives way to the version on disk after 3 s all the same, so the page does not keep showing code the files no longer hold */
   await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v3') });
   L.advance(3100); await L.settle();
   assert.deepEqual(L.windows().map(f => f.dataset.ver), ['v3']);

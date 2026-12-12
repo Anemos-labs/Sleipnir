@@ -85,9 +85,9 @@
       const f = newFrame(part); x.next = f;
       if (x.cur) f.classList.add('pw-pending');
       body.appendChild(f);
-      /* a frame says it has run once its script has (a script that throws has run too: its error is reported), so only a frame that never
-       * loads or whose script never returns gets here; the version on disk then takes the place, so the page does not go on showing code
-       * the files no longer hold, and an inspection reports it as not mounted */
+      /* a frame says it has run once its script has (a script that throws has run too: its error is reported), so only a frame that
+       * starts slowly, never loads, or whose script never returns gets here; the version on disk then takes the place, so the page does
+       * not go on showing code the files no longer hold. A frame that cannot answer leaves an inspection saying no open page answered */
       clearTimeout(x.timer); x.timer = setTimeout(() => promote(part.id, f), 3000);
     }
     x.wrap.hidden = !!PW.hidden[part.id]; paintSlots(); bump();
