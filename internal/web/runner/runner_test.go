@@ -262,11 +262,7 @@ func TestRunnerKillsProcessGroup(t *testing.T) {
 	if !end.Result.Canceled {
 		t.Errorf("result %+v", end.Result)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for alive(pid) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if alive(pid) {
+	if !goneWithin(pid, 5*time.Second) {
 		t.Errorf("the command's child %d outlived the stop", pid)
 	}
 	if w := rg.do(req{method: "DELETE", path: "/api/runs/" + id}); w.Code != 200 {
