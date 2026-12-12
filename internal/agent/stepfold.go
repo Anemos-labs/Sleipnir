@@ -18,7 +18,7 @@ import (
 // usual planner still folds a step that grows too large on its own.
 
 // StepFoldMinTokens is the least verbatim thread, in tokens, that a finished step is folded for.
-const StepFoldMinTokens = 8_000
+const StepFoldMinTokens = 4_000
 
 // stepFolds tracks the plan steps that finished in this agent's runs.
 type stepFolds struct {
