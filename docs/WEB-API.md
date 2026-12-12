@@ -202,6 +202,7 @@ Nothing dropped is lost: the journal of the session holds it and a snapshot brin
 | `ping` | `wire.Ping`: `{now: {tab: seconds}}` | every 15 seconds, the session time of each tab |
 | `bye` | `wire.ReasonFrame`: `{reason}` | the server is stopping: the last frame of every stream, delivered after what the stream holds (for half a second at most); the stream then ends |
 | `toast` | `wire.Toast`: `{tab?, text, kind?}` | a notice for the page to show; the server sends none at present |
+| `plugweb` | `plugweb.Op`: `{op, part?, id?, req?}` | a plugin's web part (docs/PLUGINS.md, "Web parts"): `put` with `part` (`{id, title, slot, height?, dev?, version, script?, style?, error?}`) shows it or swaps in its new version, `remove` with `id` takes it off the page, `inspect` with `id` and `req` asks the page what the part's frame drew (answered with `POST /api/plugweb/report`) |
 | `gap` | `{reason, dropped, last}` | frames may have been missed: `reason` is `aged` (the id left the history), `ahead` (the server restarted) or `overflow` (`dropped` frames were given up); `last` is the id of the newest frame |
 | `lagged` | `{after}` | the page was cut off for not holding critical frames; reconnect after `after` |
 | `closed` | `{}` | the stream's topic ended (the server is stopping) |
@@ -514,6 +515,9 @@ reached; `version` is the page's format (2: cards on every page).
 |---|---|---|---|
 | `GET` | `/api/preview/mermaid` | The diagram frame of the file previews: a document that draws mermaid diagrams (the vendored `@mermaid-js/tiny` build, `internal/web/preview`). It is served sandboxed with scripts and no origin, its two inline scripts named by their hashes, framed by this server's page only, gzip-compressed when accepted. The page posts it `{sl: "mermaid", id, src, theme}` and gets `{sl: "mermaid", id, svg, w, h}` or `{..., error}` back, and shows the SVG as an image | - |
 | `GET` | `/api/preview/widget` | The widget frame: runs an interactive view an agent wrote (a `widget` block of its answer). It is served sandboxed with scripts and no origin, with a policy that allows inline scripts and loads and connects to nothing (`default-src 'none'`, `form-action 'none'`), framed by this server's page only. The page posts it `{sl: "widget", html, theme}`; it answers `{sl: "widget", ready}`, `{..., h}` with its height, `{..., error}`, and `{..., ask}` when the view calls `sleipnir.ask(text)`, which puts the text in the message box without sending it | - |
+| `GET` | `/api/plugweb` | The plugins' web parts the page shows: `{parts: [plugweb.Part]}`, each with its script and style sheet; later changes come as `plugweb` frames | - |
+| `GET` | `/api/plugweb/frame` | The frame a web part runs in: a driver and nothing else, served sandboxed with scripts and no origin, with a policy that allows inline scripts and loads and connects to nothing, framed by this server's page only. The page posts it `{sl: "plugweb", init: {script, style, plugin, theme, state}}`, then `{..., ev}` (the open session's events), `{..., theme}` and `{..., snap: req}`; it answers `{sl: "plugweb", ready}`, `{..., mounted}`, `{..., h}`, `{..., log: {level, text}}` and `{..., snap: req, data}` | - |
+| `POST` | `/api/plugweb/report` | `plugweb.Report`: `{id, version, logs?, req?, snap?}`: a page's console lines and errors of a part's frame, and its answer to an `inspect` frame (at most 256 KiB) | - |
 
 ### Recorded sessions
 

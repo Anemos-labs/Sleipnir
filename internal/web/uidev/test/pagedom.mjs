@@ -370,6 +370,8 @@ export async function boot(o) {
   if (errors.length || LOG.errors.length) throw new Error('the page failed to boot: ' + errors.concat(LOG.errors)[0]);
   const L = {
     SL, doc, $, calls, posts, errors, snaps, settle, advance, store,
+    /** The page's window, to dispatch what reaches it from elsewhere (a frame's message). */
+    win,
     /** The page's own clock, moved by `s` seconds (the quiet period of a question, the window of a chord). */
     async step(s) { SL.loop.step(s); advance(s * 1000); await settle(); },
     /** A frame of the event stream, as the server sends it. */

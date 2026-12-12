@@ -193,6 +193,14 @@
    "label": "Browser",
    "key": "",
    "radio": false
+  },
+  {
+   "id": "panels",
+   "view": "workspace",
+   "tab": "panels",
+   "label": "Panels",
+   "key": "",
+   "radio": false
   }
  ],
  "palette": [

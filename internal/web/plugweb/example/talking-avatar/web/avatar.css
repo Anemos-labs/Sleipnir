@@ -1,0 +1,14 @@
+.av{position:relative;width:150px;height:150px;user-select:none}
+.av svg{display:block;width:100%;height:100%}
+.av .head{fill:var(--panel2,#2a2938);stroke:var(--accent,#7aa2f7);stroke-width:3;transition:stroke .3s}
+.av.busy .head{stroke:var(--warm,#e0af68)}
+.av .eye{fill:var(--bright,#e9e7f5)}
+.av .lid{fill:var(--panel2,#2a2938)}
+.av .mouth{fill:var(--bg,#1a1b26);stroke:var(--bright,#e9e7f5);stroke-width:2.5}
+.av .cheek{fill:var(--err,#f7768e);opacity:0;transition:opacity .4s}
+.av.speaking .cheek{opacity:.35}
+.av .tool{position:absolute;left:0;right:0;bottom:2px;text-align:center;font:600 10.5px/1.4 var(--f-ui,system-ui);color:var(--dim,#888);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:0;transition:opacity .25s}
+.av .tool.on{opacity:1}
+.av .voice{position:absolute;left:2px;top:2px;padding:1px 6px;font-size:10.5px;border-radius:999px;opacity:.65}
+.av .voice[aria-pressed="true"]{opacity:1;border-color:var(--accent,#7aa2f7);color:var(--accent,#7aa2f7)}

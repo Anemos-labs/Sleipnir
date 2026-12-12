@@ -1,0 +1,8 @@
+{
+  "id": "face",
+  "title": "Face",
+  "description": "a web part in the avatar slot",
+  "version": "0.1.0",
+  "api": 2,
+  "web": {"script": "web/face.js", "style": "./web/face.css", "slot": "avatar", "title": "  A   face ", "height": 160}
+}

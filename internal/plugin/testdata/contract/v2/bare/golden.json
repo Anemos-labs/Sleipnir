@@ -1,0 +1,15 @@
+{
+  "manifest": {
+    "id": "plain-two",
+    "title": "plain-two",
+    "description": "an installed plugin",
+    "category": "external",
+    "external": true,
+    "dir": "\u003cDIR\u003e",
+    "api": 2
+  },
+  "hooks": null,
+  "mcp": null,
+  "problems": [],
+  "state": "on"
+}

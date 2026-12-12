@@ -1,0 +1,29 @@
+{
+  "manifest": {
+    "id": "face",
+    "title": "Face",
+    "description": "a web part in the avatar slot",
+    "category": "external",
+    "contributes": [
+      {
+        "kind": "web.part",
+        "name": "avatar"
+      }
+    ],
+    "external": true,
+    "dir": "\u003cDIR\u003e",
+    "version": "0.1.0",
+    "api": 2,
+    "web": {
+      "script": "web/face.js",
+      "style": "web/face.css",
+      "slot": "avatar",
+      "title": "A face",
+      "height": 160
+    }
+  },
+  "hooks": null,
+  "mcp": null,
+  "problems": [],
+  "state": "on"
+}

@@ -152,6 +152,7 @@ hello/
   agents/<name>.md        agent definitions
   hooks.json              hooks, in the shape of the "hooks" key (or hooks/hooks.json)
   mcp.json                MCP servers: {"mcpServers": {...}} (or .mcp.json)
+  web/                    the files of a web part (plugin API 2): a script and a style sheet the web page runs (below)
 ```
 
 `plugin.json`:
@@ -175,7 +176,8 @@ hello/
 
 - `id` (or `name`): lower-case letters, digits and `- _ . :`, at most 64 characters. `core:` and `view:` are
   reserved, and a built-in id cannot be taken.
-- `api`: the plugin API the plugin is written for ([below](#updates-and-the-plugin-api)); 1 when it is left out.
+- `api`: the plugin API the plugin is written for ([below](#updates-and-the-plugin-api)); 1 when it is left out. Write 2 for a
+  plugin with a web part.
 - `requires`: plugin ids that must be on; otherwise the plugin is pending.
 - `config`: the settings the Plugins page shows a form for (`string`, `number`, `integer` or `boolean`; a setting with an
   `enum` list is a choice of its values). `sleipnir plugins set hello greeting=Hi` writes one from the terminal.
@@ -190,13 +192,84 @@ In `hooks.json` and `mcp.json`, `${SLEIPNIR_PLUGIN_ROOT}` (or `${CLAUDE_PLUGIN_R
 `${setting:NAME}` is the value of the setting (or its default). A plugin's MCP servers are named `<id>-<server>`, and
 its skills, commands and agents join yours with your own files winning a name collision.
 
+- `web` (plugin API 2): the plugin's web part, [below](#web-parts).
+
 A complete example is in [docs/examples/plugins/hello](examples/plugins/hello/).
+
+## Web parts
+
+A plugin of plugin API 2 may add to the web page of `sleipnir web`: a script and a style sheet that the page runs in a slot, fed
+with the events of the open session. A face that speaks while the assistant writes, a panel that charts what the agents do, a band
+that shows a build's state: anything drawn from what the conversation shows.
+
+```json
+"web": {"script": "web/avatar.js", "style": "web/avatar.css", "slot": "avatar", "title": "Talking avatar", "height": 150}
+```
+
+| Field | Meaning |
+|---|---|
+| `script` | the part's script, a `.js` file of the plugin (at most 512 KiB) |
+| `style` | its style sheet, a `.css` file of the plugin (optional) |
+| `slot` | `panel` (a frame in the **Panels** tab of the side panel, which shows while a plugin has a panel), `band` (across the top of the conversation, at most a third of the window high) or `avatar` (a square at the lower right corner of the conversation); `panel` when left out |
+| `title` | the name its slot shows (the plugin's title when left out) |
+| `height` | the side of the avatar's square, or the starting height of a panel or band, in pixels (24 to 800; an avatar is 48 to 320) |
+
+The page shows the web parts of the installed plugins that are on in a session of the server, and those an agent loads (below). A
+web part is web only: a terminal cannot run it, and the parity contract lists it (`workspace/panels` in
+`internal/parity/contract/views.json`); the plugin's other parts work in both interfaces.
+
+### What a part can do
+
+Each part runs in a frame of its own (`GET /api/plugweb/frame`): a sandboxed document of no origin, with a policy that loads nothing
+from any address and connects nowhere. A part can draw (HTML, SVG, canvas, `data:` and `blob:` pictures), animate, and speak with the
+browser's speech synthesis after a click in its frame. It cannot read or change the page, its cookie or storage, call the API, fetch
+anything, open a window, navigate, or submit a form. The page reads from a frame its height, its console lines and errors, and its
+answer to an inspection, and nothing else. A part sees what the conversation of the open session shows, never more: a tool call's
+name and outcome, without its argument or output.
+
+The script finds a `sleipnir` object:
+
+| | |
+|---|---|
+| `sleipnir.root` | the element to draw into; the page's colours are CSS variables of the frame (`--fg`, `--bright`, `--dim`, `--accent`, `--panel`, `--line`, `--ok`, `--warm`, `--err`, `--f-ui`, ...), so a part follows the theme |
+| `sleipnir.on(type, fn)` | subscribes to an event and returns a function that unsubscribes: `text` `{text, mid}` (the main agent's text as it streams, each piece once), `speaking` `{on}` (that text is being written out, at the pace the conversation types it), `busy` `{on}` (a turn runs), `tool` `{name, agent, phase, ok}` (`phase` is `start` or `end`), `session` `{id, name, busy}` (the page shows another session), `theme` (the colours changed) |
+| `sleipnir.state` | `{speaking, busy, session}`, what is true now |
+| `sleipnir.plugin` | `{id, title, slot, version}` |
+| `sleipnir.report(value)` | a JSON value of the part's own state (at most 8 KB), which an inspection shows |
+
+The page swaps a part in place when its files change: the new version starts in a frame of its own beside the old one, which goes
+once the new one has run. Nothing else on the page moves or reloads, and no session starts again. A part that cannot run (its
+manifest does not load, a file is missing) shows why in its slot. The person can hide a part with its ×; it shows again when the page
+is opened again.
+
+### Building one live
+
+The agent the person talks to builds a web part on the open page with the `sleipnir` tool's `ui` action:
+
+| Op | What it does |
+|---|---|
+| `load` | `source`, the plugin's directory: shows its web part on every open page at once, and follows its files: each save is pushed to the page and swapped in place within a second. A loaded part takes the place of an installed plugin of the same id while it is loaded. The answer says what the part did when it first ran |
+| `inspect` | `id`: asks the open pages what the part drew and answers with its slot and version, whether its frame is mounted and on screen and its size, the state it reported, the text it shows and the markup of its root, and the console lines and errors of its current version |
+| `unload` | `id`: takes a loaded part off the page |
+| `list` | the parts the page shows |
+
+So "add a talking avatar that speaks when you do" is: write the plugin in the project, `ui op load`, look with `ui op inspect`, fix,
+look again; then install it (`plugins op install`, enable) to keep it after the server stops. Showing and unloading a part is a change
+of state that lasts the server's run: it asks in the default mode, passes in bypass, and is refused in plan mode; inspecting only
+looks. In the terminal chat the action answers that web parts run in `sleipnir web`.
+
+[docs/examples/plugins/talking-avatar](examples/plugins/talking-avatar/) is a complete web part: a face whose mouth follows the
+assistant's text as it is written out (open on vowels, half open on consonants, shut on spaces), whose outline turns warm while a
+turn runs, which names the tool an agent runs, and whose voice button reads each finished sentence aloud. `sleipnir web --fixture
+avatar` (with `SLEIPNIR_HOME` set to a scratch directory) runs a scripted agent that writes it, loads it, changes its style and
+inspects it; `internal/web/uidev/test/plugweb.browser.mjs` drives that end to end in headless Chromium.
 
 ## Updates and the plugin API
 
 The plugin API is everything above: the manifest's fields, the directory's layout, the placeholders and the built-in plugin ids
 a plugin may require. It has a version, and a plugin says which one it was written for with `"api"`. Sleipnir reads every
-version from `plugin.MinAPIVersion` to `plugin.APIVersion` (today, 1 to 1) the same way in every release:
+version from `plugin.MinAPIVersion` to `plugin.APIVersion` (today, 1 to 2) the same way in every release. API 2 adds the web
+part (`"web"`); a plugin of API 1 that has a `"web"` field loads without it, as it always did, and check says why:
 
 - A change that would make a plugin of a supported version load differently gets a new API version; the older one keeps its
   behaviour. `internal/plugin/testdata/contract/v<N>/` holds plugins that use every part of version N with golden files of what
@@ -223,6 +296,7 @@ The `sleipnir` tool (plugin `harness`, on by default) lets the agent the person 
 | `plugins` | `list`, `check`, `install` (a directory or git URL; `replace` installs a new version over the old), `enable`, `disable`, `reset`, `remove` |
 | `reload` | the session starts again when the turn ends, with its conversation, so plugin and configuration changes apply |
 | `sessions` | the other sessions running beside this one (the tabs of `sleipnir web`): `list`, `read` (`id`, `n` rows), `send` (`id`, `text`), `wait` (`id`, `timeout_sec`), `spawn` (`text` and/or `goal`, and `dir`, `name`, `model`) |
+| `ui` | a plugin's web part on the page of `sleipnir web`, live: `load` (`source`), `inspect` (`id`), `unload` (`id`), `list` ([Building one live](#building-one-live)) |
 
 The built-in skill `sleipnir-plugin` gives the agent the loop: write the plugin in its own directory, check it, install it,
 reload, try it. On the web page and in the terminal chat the reload starts the session again and sends the agent on, naming any
