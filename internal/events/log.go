@@ -688,7 +688,7 @@ type Head struct {
 var dataTurnID = []byte(`"data":{"id":`)
 
 // TurnID reads the id of a turn.append from its line (a core.Turn, whose id is its first member), without decoding the turn. ok is
-// false when the line does not have that shape.
+// false when the line does not have that shape or is not valid JSON: a damaged line gives no id, as it gives no event to Scan.
 func (h Head) TurnID() (id uint64, ok bool) {
 	i := bytes.Index(h.Line, headData)
 	if i < 0 || !bytes.HasPrefix(h.Line[i:], dataTurnID) {
@@ -700,7 +700,7 @@ func (h Head) TurnID() (id uint64, ok bool) {
 		id = id*10 + uint64(rest[n]-'0')
 		n++
 	}
-	if n == 0 || n >= len(rest) || (rest[n] != ',' && rest[n] != '}') {
+	if n == 0 || n >= len(rest) || (rest[n] != ',' && rest[n] != '}') || !json.Valid(h.Line) {
 		return 0, false
 	}
 	return id, true

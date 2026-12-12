@@ -62,7 +62,7 @@ func LongLog(dir, session, agent string, steps int) error {
 		emit(events.TypeToolResult, map[string]any{"id": callID, "name": name, "error": false, "chars": len(out), "ms": 1200, "meta": map[string]any{"exit": 0}})
 		turnID++
 		emit(events.TypeTurnAppend, map[string]any{"id": turnID, "role": "user", "blocks": []map[string]any{
-			{"kind": "tool_result", "tool_id": callID, "content": []map[string]any{{"kind": "text", "text": out}}},
+			{"kind": "tool_result", "tool_id": callID, "result": []map[string]any{{"kind": "text", "text": out}}},
 		}})
 		if i%500 == 499 {
 			emit(events.TypePermState, map[string]any{"mode": "bypass"})

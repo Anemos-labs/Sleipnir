@@ -52,6 +52,7 @@ func TestHeadTurnIDReadsTheIDALogWrote(t *testing.T) {
 		`{"seq":1,"type":"turn.append","data":{"id":3.5}}`,
 		`{"seq":1,"type":"turn.append","data":{"id":12345678901234567890}}`, // more than an id holds
 		`{"seq":1,"type":"turn.append"}`,
+		`{"seq":1,"type":"turn.append","data":{"id":900,"role":}}`, // damaged after the id
 	} {
 		if id, ok := (Head{Line: []byte(line)}).TurnID(); ok {
 			t.Errorf("%s: read id %d", line, id)
