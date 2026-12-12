@@ -40,7 +40,7 @@
   const KIND = {
     tool: ['tool', 'tools'], slash: ['command', 'commands'], cli: ['CLI command', 'CLI commands'], skill: ['skill', 'skills'], role: ['role', 'roles'],
     hook: ['hook', 'hooks'], mcp: ['MCP server', 'MCP servers'], prompt: ['prompt', 'prompts'], provider: ['provider', 'providers'],
-    'web.view': ['view', 'views'], 'web.card': ['card', 'cards'], 'web.setting': ['setting', 'settings'], 'web.nav': ['menu entry', 'menu entries'],
+    'web.view': ['view', 'views'], 'web.card': ['card', 'cards'], 'web.part': ['web part', 'web parts'], 'web.setting': ['setting', 'settings'], 'web.nav': ['menu entry', 'menu entries'],
     'tui.panel': ['terminal panel', 'terminal panels'], event: ['event', 'events'],
   };
   /** Who decided whether a plugin is on, in plain words. */

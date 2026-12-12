@@ -20,6 +20,11 @@ wrong.
 4. Action `reload` with `why` saying what it adds. The session starts again with this conversation when your turn ends, and you
    are told to go on: then check it is there (`sleipnir` action `help`, `run /skills`, or the command itself) and tell the person.
 
+A plugin with a web part (below) has a faster loop on the page of `sleipnir web`: write it, then `sleipnir` action `ui`, op `load`,
+source = its directory. The page shows it at once and swaps it in place each time you save one of its files, with no reload; op
+`inspect` with its `id` says what it drew, the state it reported and its console errors. Fix and look again until it is right, then
+install it as above to keep it. The `sleipnir` tool is in the `harness` group: load it with the `tools` tool first.
+
 ## The directory
 
 ```
@@ -30,6 +35,7 @@ wrong.
   agents/<name>.md        agent definitions a child agent can be started from: front matter (name, description, tools), then its instructions
   hooks.json              hooks: {"EventName": [{"matcher": "tool", "hooks": [{"type": "command", "command": "..."}]}]}
   mcp.json                tool servers: {"mcpServers": {"name": {"command": "...", "args": [...]}}}
+  web/panel.js            a web part (API 2): a script, and a style sheet beside it, that the web page runs in a slot
 ```
 
 Only `plugin.json` is required; add only what the request needs. A skill is the cheapest way to teach the agents something; a slash
@@ -41,7 +47,7 @@ tools.
 ```json
 {
   "id": "standup",
-  "api": 1,
+  "api": 2,
   "title": "Standup",
   "description": "a /standup command that summarises yesterday's commits",
   "version": "1.0.0",
@@ -61,6 +67,24 @@ tools.
   `mcp` for tool servers).
 - `config`: settings the Plugins page shows a form for (`string`, `number`, `integer`, `boolean`; an `enum` list makes a choice).
 - `needs`: leave it out unless the plugin runs a program the person may not have installed; check says what is wrong with one.
+- `web` (API 2: write `"api": 2`): `{"script": "web/panel.js", "style": "web/panel.css", "slot": "panel" | "band" | "avatar",
+  "title": "...", "height": 160}`. The slot is a frame in the side panel's Panels tab, a band over the conversation, or a square of
+  `height` pixels at the conversation's lower right corner.
+
+## A web part
+
+The script runs in a sandboxed frame: it can draw, animate and speak (`speechSynthesis`, after a click in the frame), and it cannot
+fetch, reach the page, its cookie or the API, or load anything from an address (draw with SVG, canvas or `data:` pictures). It gets a
+`sleipnir` object:
+
+- `sleipnir.root`: the element to draw into. The page's colours are CSS variables (`--fg`, `--bright`, `--accent`, `--panel`, `--line`,
+  `--ok`, `--warm`, `--err`, `--f-ui`), so the part follows the theme.
+- `sleipnir.on(type, fn)`: `text` `{text, mid}` (the assistant's text as it streams, each piece once), `speaking` `{on}` (that text is
+  being written out), `busy` `{on}` (a turn runs), `tool` `{name, agent, phase: "start" | "end", ok}`, `session` `{id, name, busy}`
+  (the page shows another session), `theme`. It returns a function that unsubscribes.
+- `sleipnir.state`: `{speaking, busy, session}` now; `sleipnir.plugin`: `{id, title, slot, version}`.
+- `sleipnir.report(value)`: a JSON value of the part's own state, which `ui op inspect` shows: report what you need to check.
+- `console.log`, `console.error` and uncaught errors go to `ui op inspect` too.
 
 In `hooks.json` and `mcp.json`, `${SLEIPNIR_PLUGIN_ROOT}` is the plugin's installed directory and `${setting:NAME}` a setting's
 value. Commands of a plugin are named `<id>:<name>` (`/standup:today`), skills `<id>:<name>`.

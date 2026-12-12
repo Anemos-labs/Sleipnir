@@ -138,7 +138,8 @@ func children() []int {
 	return out
 }
 
-// alive reports whether a process exists and is not a zombie.
+// alive reports whether a process exists and is neither a zombie (Z) nor dead (X, the state an exiting process shows while it is
+// taken down).
 func alive(pid int) bool {
 	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
@@ -146,5 +147,23 @@ func alive(pid int) bool {
 	}
 	s := string(b)
 	i := strings.LastIndexByte(s, ')')
-	return i >= 0 && !strings.HasPrefix(strings.TrimSpace(s[i+1:]), "Z")
+	if i < 0 {
+		return false
+	}
+	st := strings.TrimSpace(s[i+1:])
+	return !strings.HasPrefix(st, "Z") && !strings.HasPrefix(st, "X")
+}
+
+// goneWithin reports whether the process pid is seen gone twice in a row, 20 ms apart, before d passes: one read of /proc taken
+// while the process exits can say it is gone a moment before another says it is not, so one read alone does not settle it.
+func goneWithin(pid int, d time.Duration) bool {
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if !alive(pid) {
+			time.Sleep(20 * time.Millisecond)
+			if !alive(pid) {
+				return true
+			}
+		}
+	}
+	return false
 }

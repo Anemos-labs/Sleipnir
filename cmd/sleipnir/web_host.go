@@ -36,6 +36,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/update"
 	"github.com/anemos-labs/sleipnir/internal/web"
 	"github.com/anemos-labs/sleipnir/internal/web/approvals"
+	"github.com/anemos-labs/sleipnir/internal/web/plugweb"
 	"github.com/anemos-labs/sleipnir/internal/web/seam"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
@@ -112,8 +113,9 @@ type webHostImpl struct {
 	knownAt time.Time
 	known   []string
 
-	clones  cloneTracker // how far each clone of the Deep scan page is (web_scan.go)
-	sandbox sandboxProbe // whether a container engine answers, asked at most every so often (web_sandbox.go)
+	clones  cloneTracker     // how far each clone of the Deep scan page is (web_scan.go)
+	sandbox sandboxProbe     // whether a container engine answers, asked at most every so often (web_sandbox.go)
+	plugweb *plugweb.Service // the plugins' web parts (web_routes_plugweb.go); nil in a build without them
 }
 
 // idemEntry is a request with a client id: claimed by the first request, which answers it (done is closed then); ok says that it

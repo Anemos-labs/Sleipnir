@@ -22,7 +22,7 @@ import (
 // The plugins of internal/plugin/testdata/contract hold each version to what it promised (TestPluginContract).
 const (
 	// APIVersion is the newest plugin API this Sleipnir reads.
-	APIVersion = 1
+	APIVersion = 2
 	// MinAPIVersion is the oldest plugin API this Sleipnir still reads.
 	MinAPIVersion = 1
 )
@@ -35,7 +35,7 @@ var RenamedPlugins = map[string]string{}
 // a newer API), and loading ignores it.
 var manifestFields = map[string]bool{
 	"id": true, "name": true, "title": true, "description": true, "version": true, "api": true, "requires": true,
-	"config": true, "needs": true,
+	"config": true, "needs": true, "web": true,
 	// fields of the Claude Code layout that the plugin API reads nothing from
 	"author": true, "homepage": true, "repository": true, "license": true, "keywords": true,
 }
@@ -110,7 +110,10 @@ func Check(dir string, known []string) (Manifest, []Problem) {
 				add(false, ManifestFile, "unknown field %q is ignored (a typo, or a field of a newer plugin API)", k)
 			}
 			if _, ok := raw["api"]; !ok {
-				add(false, ManifestFile, `no "api": it is read as plugin API 1; write "api": %d to say which contract it was written for`, APIVersion)
+				add(false, ManifestFile, `no "api": it is read as plugin API 1; write "api": 1 to say which contract it was written for`)
+			}
+			if _, ok := raw["web"]; ok && m.API < WebAPIVersion {
+				add(false, ManifestFile, `"web" is read from plugin API %d on; this plugin says API %d, so its web part is not loaded`, WebAPIVersion, m.API)
 			}
 		}
 	}

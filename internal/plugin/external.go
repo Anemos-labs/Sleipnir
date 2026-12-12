@@ -22,6 +22,7 @@ import (
 //	hooks.json            (or hooks/hooks.json) the "hooks" key's shape: events to matchers
 //	mcp.json              (or .mcp.json) {"mcpServers": {...}} or the servers directly
 //	web/card.js           a card for the web page (optional web/card.css): listed among the plugin's contributions, not shown by the page
+//	web/...               from plugin API 2, the files of the web part plugin.json declares under "web" (web.go): run by the page
 //
 // The manifest names the plugin (id, or name in the Claude Code layout),
 // says what it is (title, description, version) and may declare requires and
@@ -43,6 +44,8 @@ type externalDoc struct {
 	Requires    []string `json:"requires"`
 	Config      *Schema  `json:"config"`
 	Needs       []Need   `json:"needs"`
+	// Web is the web part (web.go), read from plugin API 2 on.
+	Web json.RawMessage `json:"web"`
 }
 
 // Dirs returns the directories external plugins are read from, user first.
@@ -62,7 +65,11 @@ const maxDocBytes = 1 << 20
 
 // readDoc reads a plugin's document rel inside dir: through dir as a root, so a link in the plugin cannot lead out of it; only
 // a regular file (never a device or a pipe, whose read would not end), and at most maxDocBytes of it.
-func readDoc(dir, rel string) ([]byte, error) {
+func readDoc(dir, rel string) ([]byte, error) { return readDocMax(dir, rel, maxDocBytes) }
+
+// readDocMax is readDoc with a bound of max bytes; rel may use slashes.
+func readDocMax(dir, rel string, max int) ([]byte, error) {
+	rel = filepath.FromSlash(rel)
 	r, err := os.OpenRoot(dir)
 	if err != nil {
 		return nil, err
@@ -83,12 +90,12 @@ func readDoc(dir, rel string) ([]byte, error) {
 	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s is not a regular file", rel)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxDocBytes+1))
+	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > maxDocBytes {
-		return nil, fmt.Errorf("%s is larger than %d bytes", rel, maxDocBytes)
+	if len(b) > max {
+		return nil, fmt.Errorf("%s is larger than %d bytes", rel, max)
 	}
 	return b, nil
 }
@@ -132,6 +139,14 @@ func LoadDir(dir string) (Manifest, error) {
 			return Manifest{}, fmt.Errorf("%s: %w", ManifestFile, err)
 		}
 	}
+	web, err := readWeb(d.Web, m.API)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("%s: %w", ManifestFile, err)
+	}
+	m.Web = web
+	if web != nil && web.Title == "" {
+		web.Title = m.Title
+	}
 	if m.Title == "" {
 		m.Title = id
 	}
@@ -139,6 +154,9 @@ func LoadDir(dir string) (Manifest, error) {
 		m.Description = "an installed plugin"
 	}
 	m.Contributes = scanContributions(dir)
+	if m.Web != nil {
+		m.Contributes = append(m.Contributes, Contribution{KindWebPart, m.Web.Slot})
+	}
 	return m, nil
 }
 

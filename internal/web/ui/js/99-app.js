@@ -50,7 +50,7 @@
     const sh = SL.shell = SL.makeScope($('#app'), 'shell');
     /* first of all the page's key handlers: a key of an input method's composition reaches none of them (no Enter sends half a word) */
     sh.listen(document, 'keydown', e => { if (U.composing(e)) e.stopImmediatePropagation(); }, true);
-    ui.shell.mount(sh); ui.navMount(sh); SL.chat.mount(sh); ui.approvals.mount(sh); SL.link.bind(sh); SL.keys.mount(sh); ui.ctx.mount(sh);
+    ui.shell.mount(sh); ui.navMount(sh); SL.chat.mount(sh); if (SL.plugweb && SL.plugweb.mount) SL.plugweb.mount(sh); ui.approvals.mount(sh); SL.link.bind(sh); SL.keys.mount(sh); ui.ctx.mount(sh);
     sh.on('activated', () => { const v = SL.views.current; SL.views.show(v ? v.name : 'chat'); if (SL.plugins) SL.plugins.load(); });   /* a page shows the new session's */
     /* the plugin catalogue: which pages, menu items and palette entries are on (an older server has none: everything is) */
     if (SL.plugins) SL.plugins.load();

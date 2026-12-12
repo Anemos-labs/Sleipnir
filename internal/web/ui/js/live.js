@@ -146,6 +146,7 @@
     S.add([ev]);
     if (ev.seq) S.lastSeq = ev.seq;
     S.stepWorld(S.wt);
+    if (SL.bus) SL.bus.emit('live-ev', { S, ev });   /* as it arrives, for what follows the live session (the plugins' web parts) */
     if (S.log.length > LOG_CAP && !S.recorded && !S.replay && !L.pending[S.id]) loadTab(S.id, { fresh: true });   /* the server's bounds and keyframe instead of an ever longer log */
     if (SL.loop) SL.loop.dirty = true;
   }

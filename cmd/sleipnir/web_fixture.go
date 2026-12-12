@@ -15,6 +15,8 @@ package main
 //	browser the main agent opens the project's dev server (a page this process serves on 127.0.0.1) in the session's browser,
 //	        looks at it at desktop and phone sizes and reads it: the Browser tab of the side panel shows the page. It needs a
 //	        Chrome or Chromium (tools.browser_path, SLEIPNIR_TOOLS_BROWSER_PATH, or one in the usual places).
+//	avatar  the main agent writes a plugin whose web part is a talking avatar, shows it on the page with the sleipnir tool's ui
+//	        action, changes its style (the page swaps it in place), looks at it, and answers at length while the face speaks.
 //	all     shop, orders and docs as tabs.
 //
 // Nothing reaches the network: the provider is a loopback server of this process, and the `npm` the frontend runs is a script of
@@ -44,7 +46,7 @@ import (
 )
 
 // fixtureNames are the fixtures --fixture takes.
-var fixtureNames = []string{"shop", "orders", "docs", "fanout", "outage", "browser", "all"}
+var fixtureNames = []string{"shop", "orders", "docs", "fanout", "outage", "browser", "avatar", "all"}
 
 // fixtureAllowed refuses a fixture outside a scratch state directory, an unknown name, or an address that is not loopback.
 func fixtureAllowed(name, addr string) error {
@@ -129,6 +131,8 @@ func newWebFixture(ctx context.Context, name string) (*webFixture, error) {
 			sc, err = fx.outage()
 		case "browser":
 			sc, err = fx.browser()
+		case "avatar":
+			sc, err = fx.avatar()
 		}
 		if err != nil {
 			fx.close()

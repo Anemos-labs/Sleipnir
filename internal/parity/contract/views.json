@@ -57,6 +57,10 @@
       "reason": "the changes by task or agent with a diff and a per-line gutter; the terminal has /diff, which prints one checkpoint's diff with the agents that wrote each file"
     },
     {
+      "item": "workspace/panels",
+      "reason": "the plugins' web parts: a plugin of plugin API 2 may ship a script and a style sheet that the page runs in a sandboxed frame (a panel in this tab, a band over the conversation, an avatar in its corner), fed with the open session's events and swapped in place when its files change. A web part is HTML and script drawn in a browser, which a terminal cannot run; in the terminal the same plugin's skills, commands, hooks and tool servers work as on the page, `sleipnir plugins` and /plugins list and toggle it, and the sleipnir tool's ui action answers that web parts run in sleipnir web"
+    },
+    {
       "item": "workspace/browser",
       "reason": "the session's browser live: a picture of the page refreshed as the agents act, its address, its tabs and which agent drives each, the person's own address bar, and pointing by a click or a drag on the picture; a terminal cannot show the live picture or take a click on it, so the terminal has /browser, which prints the same tabs, addresses and agents, saves the newest screenshot (and /browser shot a fresh one) to a file that can be opened, opens an address (/browser open URL) and points by coordinates (/browser point X Y [W H] NOTE), sending the agent the same message with the same crop"
     },

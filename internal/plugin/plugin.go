@@ -58,6 +58,7 @@ const (
 	KindProvider = "provider"
 	KindView     = "web.view"
 	KindCard     = "web.card"
+	KindWebPart  = "web.part"
 	KindSetting  = "web.setting"
 	KindNav      = "web.nav"
 	KindPanel    = "tui.panel"
@@ -119,6 +120,8 @@ type Manifest struct {
 	Version  string `json:"version,omitempty"`
 	// API is the plugin API version an external plugin was written for (compat.go); 0 for a built-in plugin.
 	API int `json:"api,omitempty"`
+	// Web is an external plugin's web part (web.go), nil when it has none.
+	Web *WebPart `json:"web,omitempty"`
 }
 
 // DefaultOn reports whether the plugin is on when no profile or layer says otherwise.
