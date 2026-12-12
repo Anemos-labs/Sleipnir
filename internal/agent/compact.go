@@ -685,7 +685,7 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		"notes_changed": res.NotesChanged, "notes_tokens": res.NotesAfter, "notes_evicted": res.NotesEvicted,
 		"notes_over_budget": res.NotesOverBudget, "notices_dropped": res.NoticesDropped,
 		"user_text_cut": res.UserTextCut, "proposals": len(res.Proposals),
-		"fallback": rp.fallback, "warnings": res.Warnings,
+		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary,
 		"held_ms": a.cfg.Now().Sub(rp.at).Milliseconds(),
 		// Always present, "" when no compactor was asked: a reader tells a commit without a compactor call
 		// from one written before commits named their request.
