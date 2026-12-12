@@ -319,12 +319,17 @@ func rosterEvent(e events.Event, model string, known bool) bool {
 // derive sends the events one log event means, by its type.
 func (t *Translator) derive(e events.Event, ts float64, at int64) {
 	hid := e.Agent
-	t.d.mark.See(e)
+	// a turn is the largest event there is, and both the message mark and the row want it: it is decoded once, here
+	var turn *core.Turn
+	if e.Type == events.TypeTurnAppend && (isMain(e.Agent) || (t.d.logOnly && len(e.Data) <= maxTurnData)) {
+		turn = decodeTurn(e.Data)
+	}
+	t.d.mark.see(e, turn)
 	switch e.Type {
 	case events.TypeUserInput:
 		t.userInput(e, ts, at)
 	case events.TypeTurnAppend:
-		t.turnAppend(e, ts, at)
+		t.turnAppend(e, turn, ts, at)
 	case events.TypeToolCall:
 		t.toolCall(e, ts, at)
 	case events.TypeToolResult:
@@ -581,6 +586,27 @@ type MessageMark struct {
 
 // See takes the next event of the log.
 func (m *MessageMark) See(e events.Event) {
+	var turn *core.Turn
+	if e.Type == events.TypeTurnAppend && isMain(e.Agent) {
+		turn = decodeTurn(e.Data)
+	}
+	m.see(e, turn)
+}
+
+// decodeTurn reads the turn of a turn.append, nil when it is not one.
+func decodeTurn(data []byte) *core.Turn {
+	var turn core.Turn
+	if json.Unmarshal(data, &turn) != nil {
+		return nil
+	}
+	return &turn
+}
+
+// maxTurnData is the largest turn a translation reads into rows.
+const maxTurnData = 16 << 20
+
+// see is See with the event's turn already decoded (nil when it is not a turn.append of the main agent or does not decode).
+func (m *MessageMark) see(e events.Event, turn *core.Turn) {
 	first := func() {
 		if m.from == 0 {
 			m.from = e.Seq
@@ -596,8 +622,7 @@ func (m *MessageMark) See(e events.Event) {
 		}
 	case !isMain(e.Agent):
 	case e.Type == events.TypeTurnAppend:
-		var turn core.Turn
-		if json.Unmarshal(e.Data, &turn) == nil && turn.Role == core.RoleUser && !slices.ContainsFunc(turn.Blocks, func(b core.Block) bool { return b.Kind == core.BlockToolResult }) {
+		if turn != nil && turn.Role == core.RoleUser && !slices.ContainsFunc(turn.Blocks, func(b core.Block) bool { return b.Kind == core.BlockToolResult }) {
 			first()
 		} else {
 			m.from = 0
@@ -651,12 +676,8 @@ func (t *Translator) userInput(e events.Event, ts float64, at int64) {
 
 // turnAppend is turn.append: in a log-only translation, the main agent's answer (a say row), a child agent's message (a stream that
 // names it) and the output of tool calls (the rows waiting for it).
-func (t *Translator) turnAppend(e events.Event, ts float64, at int64) {
-	if !t.d.logOnly {
-		return
-	}
-	var turn core.Turn
-	if len(e.Data) > 16<<20 || json.Unmarshal(e.Data, &turn) != nil {
+func (t *Translator) turnAppend(e events.Event, turn *core.Turn, ts float64, at int64) {
+	if !t.d.logOnly || turn == nil || len(e.Data) > maxTurnData {
 		return
 	}
 	uid := uiID(e.Agent)

@@ -41,6 +41,7 @@ go test -count=1 -timeout 3m ./internal/tools/shell ./internal/session -run '^Te
 | Fuzz tests | Malformed inputs and parser limits |
 | Leak, chaos and soak tests | Cleanup, endpoint failures and long sessions |
 | Allocation gates and benchmarks | Memory behavior and hot-path performance |
+| Long-session load | Resuming a synthetic session of 36,000 events (`internal/events/eventstest`) costs at most six decodings of its log, measured without the race detector; `BenchmarkResumeLongSession` and `BenchmarkReadLongHistory` time a resume and the web page's history of one of 200,000 events |
 | Repository checks | Links, workflows, platform and release configuration |
 | Code-age collector | Committed line attribution across formatting and renames, unusual paths, incomplete history, and safe report rendering; see [Maintenance](MAINTENANCE.md) |
 | Production doc coverage | At least 90% of named, non-generated Go functions and methods have doc comments; tests and fixtures are excluded |

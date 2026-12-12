@@ -407,6 +407,8 @@ type Session struct {
 	// resumedNote heads the first message after a resume whose log holds work past the newest snapshot (restore), under mu: the
 	// restored conversation ends earlier than what was done, and the model is told so before it acts again.
 	resumedNote string
+	// snapAhead delivers the main agent's newest snapshot to a resume (readSnapshotAhead), read while the session is built.
+	snapAhead chan snapshotRead
 	// running counts the turns in progress (runTurnWith), under mu: TurnRunning.
 	running int
 }
@@ -566,6 +568,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 	defer func() {
 		if !built {
 			s.git.stop()
+			s.waitSnapshotAhead() // its reading ends before the directory is unlocked
 			unlock()
 		}
 	}()
@@ -577,6 +580,7 @@ func New(ctx context.Context, o Options) (*Session, error) {
 		return nil, errors.New("this session was removed before it could be resumed")
 	}
 	if o.Resume != "" {
+		s.snapAhead = readSnapshotAhead(s.Dir)
 		s.shownAtStart = loggedStartNotices(s.Dir)
 	}
 	shown := s.shownAtStart

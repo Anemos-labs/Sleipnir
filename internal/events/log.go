@@ -678,9 +678,32 @@ func ScanFilter(path string, keep func(Head) bool, fn func(Event) error) error {
 }
 
 // Head is the envelope of an event line as ScanFilter reads it: TS is the time as written (RFC 3339), parsed only by a reader
-// that needs it.
+// that needs it. Line is the whole line as written, valid only during the call to keep and not checked to be a valid event: a
+// reader that needs one number from a large event (TurnID) takes it from there and turns the line away, instead of decoding it.
 type Head struct {
 	Type, Agent, TS string
+	Line            []byte
+}
+
+var dataTurnID = []byte(`"data":{"id":`)
+
+// TurnID reads the id of a turn.append from its line (a core.Turn, whose id is its first member), without decoding the turn. ok is
+// false when the line does not have that shape.
+func (h Head) TurnID() (id uint64, ok bool) {
+	i := bytes.Index(h.Line, headData)
+	if i < 0 || !bytes.HasPrefix(h.Line[i:], dataTurnID) {
+		return 0, false
+	}
+	rest := h.Line[i+len(dataTurnID):]
+	n := 0
+	for n < len(rest) && n < 19 && rest[n] >= '0' && rest[n] <= '9' {
+		id = id*10 + uint64(rest[n]-'0')
+		n++
+	}
+	if n == 0 || n >= len(rest) || (rest[n] != ',' && rest[n] != '}') {
+		return 0, false
+	}
+	return id, true
 }
 
 // Types is a keep for ScanFilter: the events of the given types.
@@ -726,7 +749,7 @@ func peekHead(line []byte) (h Head, ok bool) {
 	if !found || !ok1 || !ok2 || !ok3 {
 		return Head{}, false
 	}
-	return Head{Type: typ, Agent: agent, TS: ts}, true
+	return Head{Type: typ, Agent: agent, TS: ts, Line: line}, true
 }
 
 // scan is Scan with an optional keep (ScanFilter).
@@ -776,7 +799,7 @@ func scan(path string, keep func(Head) bool, fn func(Event) error) error {
 			}
 			continue
 		}
-		if keep != nil && !peeked && !keep(Head{Type: e.Type, Agent: e.Agent, TS: e.TS.Format(time.RFC3339Nano)}) {
+		if keep != nil && !peeked && !keep(Head{Type: e.Type, Agent: e.Agent, TS: e.TS.Format(time.RFC3339Nano), Line: line}) {
 			continue
 		}
 		if err := fn(e); err != nil {

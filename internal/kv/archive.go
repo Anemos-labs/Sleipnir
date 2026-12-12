@@ -3,6 +3,7 @@ package kv
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -28,6 +29,9 @@ type Archive struct {
 
 	mu      sync.RWMutex
 	byAgent map[string]*agentIndex
+	pending map[string][]func() // Defer: what fills an agent's index on its first read; under mu
+
+	loadMu sync.Mutex // held while a deferred fill runs, so that a reader that comes meanwhile waits for it
 }
 
 // agentIndex is one agent's entries in ascending turn-id order.
@@ -109,20 +113,66 @@ func sizeU32(n int) uint32 {
 	return uint32(n)
 }
 
+// Defer registers fill to fill an agent's index the first time it is read (Range, RangeLimit, Search, Len), instead of now:
+// re-indexing a long session's turns on resume reads its whole log, and most sessions never recall a folded turn. fill runs
+// once, without the archive's lock held (it calls Put), and every reader of that agent waits until it has run. Turns Put
+// meanwhile are kept: entries are ordered by turn id and a re-put of a turn replaces it. Release and Close drop fills that
+// have not run.
+func (a *Archive) Defer(agent string, fill func()) {
+	a.mu.Lock()
+	if a.pending == nil {
+		a.pending = map[string][]func(){}
+	}
+	a.pending[agent] = append(a.pending[agent], fill)
+	a.mu.Unlock()
+}
+
+// load runs the deferred fills of an agent, once, before a read of its index.
+func (a *Archive) load(agent string) {
+	a.mu.RLock()
+	n := len(a.pending[agent])
+	a.mu.RUnlock()
+	if n == 0 {
+		return
+	}
+	a.loadMu.Lock()
+	defer a.loadMu.Unlock()
+	a.mu.RLock()
+	fills := a.pending[agent]
+	a.mu.RUnlock()
+	for _, fill := range fills {
+		fill()
+	}
+	// removed only now: a reader that comes while they run finds them still pending and waits on loadMu
+	a.mu.Lock()
+	if len(a.pending[agent]) == len(fills) {
+		delete(a.pending, agent)
+	} else {
+		a.pending[agent] = slices.Clone(a.pending[agent][len(fills):]) // registered while the others ran
+	}
+	a.mu.Unlock()
+}
+
 // Release drops the index of one agent (a retired agent has no further use for it).
 // The turns stay in the blob store; only the in-memory entries go. A Put for the same
 // agent afterwards starts a new index, so a run that was still winding down when its
 // agent was retired costs a few entries, not a leak.
 func (a *Archive) Release(agent string) {
+	a.loadMu.Lock() // a fill that is running finishes first, so that it cannot bring the index back
+	defer a.loadMu.Unlock()
 	a.mu.Lock()
 	delete(a.byAgent, agent)
+	delete(a.pending, agent)
 	a.mu.Unlock()
 }
 
 // Close drops every index, at the end of a session.
 func (a *Archive) Close() {
+	a.loadMu.Lock()
+	defer a.loadMu.Unlock()
 	a.mu.Lock()
 	a.byAgent = map[string]*agentIndex{}
+	a.pending = nil
 	a.mu.Unlock()
 }
 
@@ -147,6 +197,7 @@ func (a *Archive) RangeLimit(agent string, from, to core.TurnID, maxTurns, maxBy
 	if maxBytes <= 0 {
 		maxBytes = MaxRangeBytes
 	}
+	a.load(agent)
 	a.mu.RLock()
 	ix := a.byAgent[agent]
 	if ix == nil {
@@ -185,6 +236,7 @@ func (a *Archive) RangeLimit(agent string, from, to core.TurnID, maxTurns, maxBy
 // capped preview of each turn (its beginning and its end), not at the whole text. The previews are taken under the lock
 // and ranked after it is released: a long query must not hold up the turns being archived meanwhile.
 func (a *Archive) Search(agent, query string, limit int) []Hit {
+	a.load(agent)
 	a.mu.RLock()
 	ix := a.byAgent[agent]
 	if ix == nil {
@@ -201,6 +253,7 @@ func (a *Archive) Search(agent, query string, limit int) []Hit {
 
 // Len reports how many turns are archived for an agent.
 func (a *Archive) Len(agent string) int {
+	a.load(agent)
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	if ix := a.byAgent[agent]; ix != nil {
