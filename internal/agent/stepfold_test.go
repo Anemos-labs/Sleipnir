@@ -19,7 +19,8 @@ func stepFoldRig(t *testing.T, before, after int, test string) *rig {
 	t.Helper()
 	var done atomic.Bool
 	pl := tokenPlanner()
-	pl.SoftThreadTokens, pl.HardThreadTokens = 1_000_000, 2_000_000 // only a step fold compacts here
+	// the planner compacts at 24k: a finished step folds from 12k, and nothing else compacts before the step is done
+	pl.SoftThreadTokens, pl.HardThreadTokens = 24_000, 2_000_000
 	var step atomic.Int32
 	r := newRig(t, rigOpts{planner: pl, verifyHint: "go test ./...",
 		doneSteps: func(string) []string {
@@ -89,7 +90,8 @@ func TestADoneAndCheckedStepIsFolded(t *testing.T) {
 	}
 }
 
-// A step marked done without a passing test run after the code edit, or whose turns are small, is not folded.
+// A step marked done without a passing test run after the code edit, or while the thread is far from its compaction point, is not
+// folded.
 func TestAStepIsFoldedOnlyWhenCheckedAndLarge(t *testing.T) {
 	for _, c := range []struct {
 		name          string
@@ -98,8 +100,10 @@ func TestAStepIsFoldedOnlyWhenCheckedAndLarge(t *testing.T) {
 	}{{"untested", 16, 16, ""}, {"failing", 16, 16, "fail"}, {"small", 2, 16, "pass"}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := stepFoldRig(t, c.before, c.after, c.test)
-			if got := stepCommits(r); len(got) > 0 {
-				t.Errorf("commits %q, want none", got)
+			for _, got := range stepCommits(r) {
+				if got != "" {
+					t.Errorf("a step fold committed (%q); the planner's own compactions may", got)
+				}
 			}
 			if len(r.log.OfType(events.TypeCompactPlan)) == 0 {
 				t.Error("no compact.plan event says why the step was not folded")

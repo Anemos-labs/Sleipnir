@@ -14,10 +14,12 @@ import (
 // after the last code edit passed, or the step changed no code), what the agent read and tried for it is history: the step is folded
 // at the next boundary into a few lines of the history spine. The fold is an ordinary compaction with a brief that names the step,
 // so everything a compaction keeps stays: what the person typed is pinned in the notes in full, and the plan and the goal live in
-// layers of their own. A step whose thread is small is not folded (a compaction costs a compactor call and a cache rewrite), and the
-// usual planner still folds a step that grows too large on its own.
+// layers of their own. A step fold moves a compaction that is coming anyway to the step's end, rather than adding one: a step is
+// folded once the thread has reached half the soft limit the planner compacts at (at least StepFoldMinTokens), since a fold costs
+// a compactor call and a cache rewrite that a thread far from its limit never needs. The usual planner still folds a step that
+// grows too large on its own.
 
-// StepFoldMinTokens is the least verbatim thread, in tokens, that a finished step is folded for.
+// StepFoldMinTokens is the least verbatim thread, in tokens, that a finished step is folded for, whatever the soft limit.
 const StepFoldMinTokens = 4_000
 
 // stepFolds tracks the plan steps that finished in this agent's runs.
@@ -84,9 +86,9 @@ func (a *Agent) stepFold(ctx context.Context, st kv.State) bool {
 	if len(due) == 0 || busy {
 		return false
 	}
-	if st.ThreadTokens < StepFoldMinTokens || a.foldableUnits() < 2 {
+	if st.ThreadTokens < a.stepFoldAt(st) || a.foldableUnits() < 2 {
 		a.emit(events.TypeCompactPlan, map[string]any{"decision": "step", "step": strings.Join(due, "; "), "thread_tokens": st.ThreadTokens,
-			"reason": "step done and checked, but its turns are too small to be worth a fold"})
+			"fold_at": a.stepFoldAt(st), "reason": "step done and checked, but the thread is far from its compaction point: no fold is due"})
 		a.mu.Lock()
 		a.steps.due = nil
 		a.mu.Unlock()
@@ -100,6 +102,16 @@ func (a *Agent) stepFold(ctx context.Context, st kv.State) bool {
 	a.emit(events.TypeCompactPlan, map[string]any{"decision": "start", "mode": "fork", "reason": reason, "step": label, "warm": st.Warm, "thread_tokens": st.ThreadTokens})
 	a.startCompactionWith(ctx, reason, stepBrief(due), label)
 	return true
+}
+
+// stepFoldAt is the thread size, in tokens, from which a finished step is folded: half the planner's soft limit for this model,
+// at least StepFoldMinTokens.
+func (a *Agent) stepFoldAt(st kv.State) int {
+	window := st.ContextWindow
+	if st.WindowGuessed {
+		window = 0
+	}
+	return max(StepFoldMinTokens, a.cfg.Planner.LimitsFor(window).Soft/2)
 }
 
 // stepBrief is the line the compactor's brief gains for a step fold. The steps are the agent's own words (its plan), one escaped,

@@ -93,7 +93,9 @@ compacted every so often, these summaries are the account of the work that agent
 step's work is checked (the last test command after the last code edit passed, or the run changed no code), the next boundary starts
 a compaction whose brief names the step and asks for its turns to fold into two to four spine lines. It commits at the next boundary
 whenever it shrinks the prompt, the rewrite included: by the time a cheaper moment comes, the next step has grown on top of it. A
-step marked done without that check, or whose verbatim thread is under 4,000 tokens, is not folded (a `compact.plan` event with
+step fold moves a compaction that is coming anyway to the step's end rather than adding one: a step is folded only once the thread
+has reached half the planner's soft limit for the model (at least 4,000 tokens), since a thread far from its limit never pays for a
+compactor call and a rewrite. A step marked done without that check, or before that point, is not folded (a `compact.plan` event with
 `"decision":"step"` says why). What the person typed stays pinned in the notes and the plan and goal are layers of their own, so a
 fold loses neither. The commit event carries `step`, and both chats show "step done: …" on the fold's line.
 
