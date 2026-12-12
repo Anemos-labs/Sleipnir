@@ -7,6 +7,9 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The compaction start no longer falls with the price of cached tokens: on a large window it stops at 96,000 tokens for every
+  model (it fell to 48,000 for a model whose cached input costs as much as fresh input), so an expensive model keeps as much of its
+  work in view as a cheap one. `compact_at_percent` and `--compact-at` are unchanged.
 - A compactor's patch carries a `summary`: a few plain sentences on what the folded turns did, where the work stands and what comes
   next. The harness keeps it in a notes section of its own, `progress`, which each compaction with a summary replaces, and shows it
   under the compaction's line in the chat of both interfaces (`compact.commit` carries `summary`, the web's `compact` event too).

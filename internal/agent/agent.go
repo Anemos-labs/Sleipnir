@@ -656,7 +656,7 @@ func (a *Agent) applyPolicy() kv.ApplyPolicy {
 		if a.cfg.Model.WindowGuessed {
 			window = 0 // a placeholder sizes nothing: the token limits apply (kv.State.WindowGuessed)
 		}
-		pol.KeepTarget = a.cfg.Planner.LimitsFor(window, a.cfg.Model.Price.Weights().Read).Soft / 2
+		pol.KeepTarget = a.cfg.Planner.LimitsFor(window).Soft / 2
 	}
 	return pol
 }
