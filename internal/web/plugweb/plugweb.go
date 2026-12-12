@@ -198,8 +198,8 @@ func (s *Service) Register(srv *web.Server) {
 		if !web.DecodeJSON(w, r, &rep) {
 			return
 		}
-		s.Report(rep)
-		_ = web.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+		kept := s.Report(rep)
+		_ = web.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "kept": kept})
 	}, web.RouteOpts{MaxBody: reportBody})
 }
 
@@ -321,7 +321,8 @@ func (s *Service) Scan() int {
 		}
 		s.mu.Lock()
 		if e != nil && e.part.Version == p.Version && e.src == src {
-			e.sig = sig // a touch, not a change
+			e.sig = sig            // a touch, not a change
+			e.part.files = p.files // the content is the same, but the manifest may name it from another path now
 			s.mu.Unlock()
 			continue
 		}
@@ -488,14 +489,16 @@ func (s *Service) Unload(id string) bool {
 }
 
 // Report takes a page's report on a part: console lines and errors of its current version are kept (the newest maxLogs), and an
-// answer to an inspect request goes to the Inspect that waits for it.
-func (s *Service) Report(r Report) {
+// answer to an inspect request goes to the Inspect that waits for it. It reports how many of the lines it kept: none for a part it
+// does not show or a version it no longer serves.
+func (s *Service) Report(r Report) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e := s.parts[r.ID]
 	if e == nil {
-		return
+		return 0
 	}
+	kept := 0
 	now := s.o.Now()
 	if r.Version == e.part.Version {
 		for _, l := range r.Logs {
@@ -507,6 +510,7 @@ func (s *Service) Report(r Report) {
 			}
 			l.Version, l.At = r.Version, now.UnixMilli()
 			e.logs = append(e.logs, l)
+			kept++
 		}
 		if n := len(e.logs); n > maxLogs {
 			e.logs = append([]Log(nil), e.logs[n-maxLogs:]...)
@@ -527,6 +531,7 @@ func (s *Service) Report(r Report) {
 			ch <- snap
 		}
 	}
+	return kept
 }
 
 // clip cuts s to at most n bytes, on a rune boundary.

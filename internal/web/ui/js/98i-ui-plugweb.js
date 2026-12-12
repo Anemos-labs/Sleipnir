@@ -92,7 +92,8 @@
     }
     x.wrap.hidden = !!PW.hidden[part.id]; paintSlots(); bump();
   }
-  /** The new version's frame has run: it takes the old one's place. */
+  /** The new version's frame takes the old one's place: once it says it has run, or when the 3 s wait for that runs out (then it may
+   *  not have run at all). */
   function promote(id, f) {
     const x = live[id]; if (!x || x.next !== f) return;
     clearTimeout(x.timer); if (x.cur && x.cur !== f) x.cur.remove();
@@ -152,7 +153,8 @@
     SL.api.post('/api/plugweb/report', { id: x.part.id, version: f.dataset.ver, req, snap, logs: f.dataset.ver === x.part.version ? x.logs.splice(0) : [] });
   }
   /** The server asks what the part id drew: the frame that runs its newest version answers (one that is still starting answers once it
-   *  has run); a part that does not run answers that it is not mounted. */
+   *  has run); a part with no frame answers that it is not mounted. A frame that never runs does not answer, and the server's
+   *  inspection then says no open page answered. */
   function inspect(id, req) {
     const x = live[id]; if (!x) return;
     if (x.next) { x.asked = req; return; }

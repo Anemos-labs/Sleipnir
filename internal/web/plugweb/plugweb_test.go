@@ -129,6 +129,18 @@ func TestScanSeesTheDeclaredFilesInAFullDirectory(t *testing.T) {
 	if got := fr.take(); len(got) != 1 || got[0].Op != "put" || !strings.Contains(got[0].Part.Script, "two") {
 		t.Fatalf("a script edit in a full web directory: %+v", got)
 	}
+	/* the manifest names another file with the same content, past the walk's cutoff: nothing to push, but that file is watched now */
+	write(t, filepath.Join(dir, "web", "zz.js"), "sleipnir.root.textContent = 'two, longer';")
+	write(t, filepath.Join(dir, "plugin.json"), `{"id":"face","title":"Face","api":2,"web":{"script":"web/zz.js","style":"web/face.css","slot":"avatar","height":120}}`)
+	s.Scan()
+	if got := fr.take(); len(got) != 0 {
+		t.Fatalf("the same content under another name was pushed: %+v", got)
+	}
+	write(t, filepath.Join(dir, "web", "zz.js"), "sleipnir.root.textContent = 'three';")
+	s.Scan()
+	if got := fr.take(); len(got) != 1 || !strings.Contains(got[0].Part.Script, "three") {
+		t.Fatalf("an edit of the newly named script: %+v", got)
+	}
 }
 
 // TestInstalledPartThatBreaksShowsWhy: an installed part whose script goes missing stays on the page as an error, and comes back when
@@ -263,8 +275,15 @@ func TestInspectAsksThePageAndSaysWhatItDrew(t *testing.T) {
 	s = New(Options{Publish: fr.publish, Sources: func() []Source { return []Source{{ID: "face", Dir: dir}} }})
 	s.Scan()
 	v := s.Parts()[0].Version
-	s.Report(Report{ID: "face", Version: "an-older-version", Logs: []Log{{Level: "error", Text: "old trouble"}}})
-	s.Report(Report{ID: "face", Version: v, Logs: []Log{{Level: "info", Text: "ready"}, {Level: "weird", Text: "odd level"}}})
+	if n := s.Report(Report{ID: "face", Version: "an-older-version", Logs: []Log{{Level: "error", Text: "old trouble"}}}); n != 0 {
+		t.Errorf("lines of a version no longer served were kept: %d", n)
+	}
+	if n := s.Report(Report{ID: "nobody", Version: v, Logs: []Log{{Level: "error", Text: "x"}}}); n != 0 {
+		t.Errorf("lines of an unknown part were kept: %d", n)
+	}
+	if n := s.Report(Report{ID: "face", Version: v, Logs: []Log{{Level: "info", Text: "ready"}, {Level: "weird", Text: "odd level"}}}); n != 2 {
+		t.Errorf("kept %d of 2 lines", n)
+	}
 	out, err := s.Inspect(context.Background(), "face", 2*time.Second)
 	if err != nil {
 		t.Fatal(err)

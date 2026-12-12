@@ -30,7 +30,7 @@ const ok = (what, fn) => { try { fn(); console.log('ok', what); } catch (e) { fa
 const until = async (js, ms = 15000) => { const t0 = Date.now(); for (;;) { const v = await p.eval(js); if (v) return v; if (Date.now() - t0 > ms) return v; await p.sleep(150); } };
 try {
   await until(`!!(window.SL && SL.sessions && SL.sessions.active && SL.sessions.active.id && document.getElementById('pwAvatar'))`);
-  await p.eval(`window.__mark = 'no reload'; window.__reports = []; const post = SL.api.post; SL.api.post = function (u, b) { if (u !== '/api/plugweb/report') return post.apply(this, arguments); const rec = JSON.parse(JSON.stringify(b)); return post.apply(this, arguments).then(r => { rec.status = r.status; rec.ok = r.ok; window.__reports.push(rec); return r; }); }; true`);
+  await p.eval(`window.__mark = 'no reload'; window.__reports = []; const post = SL.api.post; SL.api.post = function (u, b) { if (u !== '/api/plugweb/report') return post.apply(this, arguments); const rec = JSON.parse(JSON.stringify(b)); return post.apply(this, arguments).then(r => { rec.status = r.status; rec.ok = r.ok; rec.kept = r.data && r.data.kept; window.__reports.push(rec); return r; }); }; true`);
   /* the person asks for the avatar */
   await p.eval(`(() => { const i = document.getElementById('input'); i.value = 'add a talking avatar that speaks when you do'; i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('composer').requestSubmit(); return true; })()`);
   const mounted = await until(`(() => { const x = SL.plugweb.frames['talking-avatar']; return !!(x && x.cur && !x.next); })()`, 30000);
@@ -83,12 +83,14 @@ try {
   const good = fs.readFileSync(js, 'utf8');
   await p.eval(`window.__reports.length = 0; true`);
   fs.writeFileSync(js, good.replace("console.info('talking avatar ready');", "console.info('talking avatar ready'); undefinedThing.call();"));
-  const errored = await until(`(() => { const r = window.__reports.find(r => (r.logs || []).some(l => l.level === 'uncaught' && /undefinedThing/.test(l.text))); return r && { ok: r.ok, version: r.version, text: r.logs.find(l => l.level === 'uncaught').text }; })()`, 8000);
+  const errored = await until(`(() => { const r = window.__reports.find(r => (r.logs || []).some(l => l.level === 'uncaught' && /undefinedThing/.test(l.text))); return r && { ok: r.ok, kept: r.kept, id: r.id, version: r.version, text: r.logs.find(l => l.level === 'uncaught').text }; })()`, 8000);
   /* the server keeps lines of the version it serves: the report must name that version, and the server must have taken it */
   const served = await p.eval(`SL.api.get('/api/plugweb').then(r => (r.data.parts.find(x => x.id === 'talking-avatar') || {}).version)`);
   ok('an error of a new version reaches the server with its line, under the version the server serves', () => {
     assert.ok(errored, 'no uncaught error was reported');
     assert.equal(errored.ok, true, 'the server refused the report');
+    assert.equal(errored.id, 'talking-avatar');
+    assert.ok(errored.kept >= 1, 'the server kept none of the lines: ' + errored.kept);
     assert.equal(errored.version, served, 'the report names a version the server no longer serves, so it would drop the lines');
     assert.match(errored.text, /undefinedThing.*\(line \d+(:\d+)?\)/);
   });
