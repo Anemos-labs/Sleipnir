@@ -180,7 +180,7 @@
    * the stream is opened again after the browser gave up on it (a refused or broken response). The browser's own reconnects carry
    * Last-Event-ID; a reopen carries ?after= the last id seen. Returns {close(), lastId()}.
    */
-  const FRAMES = ['ev', 'meta', 'roster', 'tab', 'reset', 'recorded', 'run', 'toast', 'ping', 'bye', 'gap', 'lagged', 'closed', 'hello'];
+  const FRAMES = ['ev', 'meta', 'roster', 'tab', 'reset', 'recorded', 'run', 'toast', 'ping', 'bye', 'gap', 'lagged', 'closed', 'hello', 'plugweb'];
   function stream(after, handlers) {
     handlers = handlers || {};
     let es = null, last = Number(after) || 0, stopped = false, timer = null, state = '';

@@ -1,0 +1,8 @@
+{
+  "id": "talking-avatar",
+  "title": "Talking avatar",
+  "description": "an example web part: a face in the corner of the conversation that speaks while the assistant writes",
+  "version": "1.0.0",
+  "api": 2,
+  "web": {"script": "web/avatar.js", "style": "web/avatar.css", "slot": "avatar", "title": "Talking avatar", "height": 150}
+}

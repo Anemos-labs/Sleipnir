@@ -70,13 +70,16 @@ const harnessDescription = "Sleipnir's own features, for when the person asks fo
 	"sessions (the other sessions running beside this one: op list; op read with id; op send with id " +
 	"and text, a message its agent reads as mail, whose answer comes back to you as mail by itself; op wait with id: one call that returns " +
 	"its answer when it comes, for when you cannot go on without it (never poll with sleep or read); op spawn with text and/or goal, and " +
-	"dir, name, model: a new session, whose first answer comes back to you). Changes ask the person unless the permission mode allows them."
+	"dir, name, model: a new session, whose first answer comes back to you); " +
+	"ui (a plugin's web part on the page of sleipnir web, live: op load with source, the plugin's directory, shows it at once and swaps it " +
+	"in place each time you save its files; op inspect with id says what it drew, the state it reported and its console errors; op unload, op list). " +
+	"Changes ask the person unless the permission mode allows them."
 
 const harnessSchema = `{"type":"object","properties":{` +
-	`"action":{"type":"string","enum":["help","run","schedule","plugins","reload","sessions"]},` +
+	`"action":{"type":"string","enum":["help","run","schedule","plugins","reload","sessions","ui"]},` +
 	`"line":{"type":"string","description":"run: the slash command"},` +
-	`"op":{"type":"string","description":"schedule: list|add|remove|pause|resume; plugins: list|check|install|enable|disable|reset|remove; sessions: list|read|send|wait|spawn"},` +
-	`"id":{"type":"string","description":"schedule: the job (j3); plugins: the plugin id; sessions read, send, wait: the session"},` +
+	`"op":{"type":"string","description":"schedule: list|add|remove|pause|resume; plugins: list|check|install|enable|disable|reset|remove; sessions: list|read|send|wait|spawn; ui: list|load|inspect|unload"},` +
+	`"id":{"type":"string","description":"schedule: the job (j3); plugins: the plugin id; sessions read, send, wait: the session; ui inspect, unload: the plugin"},` +
 	`"cron":{"type":"string","description":"schedule add: five fields minute hour day-of-month month day-of-week, or @hourly, @daily, @weekly"},` +
 	`"goal":{"type":"string","description":"schedule add: what each run works on, complete in itself: nobody is there to ask; sessions spawn: a standing goal for the new session"},` +
 	`"model":{"type":"string","description":"schedule add, sessions spawn: provider/model (default: this session's)"},` +
@@ -87,7 +90,7 @@ const harnessSchema = `{"type":"object","properties":{` +
 	`"name":{"type":"string","description":"sessions spawn: the new session's name"},` +
 	`"n":{"type":"integer","description":"sessions read: how many of its newest transcript rows (default 20)"},` +
 	`"timeout_sec":{"type":"integer","description":"sessions wait: the longest it waits, in seconds (default 300, at most 600)"},` +
-	`"source":{"type":"string","description":"plugins install, check: a plugin directory (relative to the project) or a git URL"},` +
+	`"source":{"type":"string","description":"plugins install, check: a plugin directory (relative to the project) or a git URL; ui load: the plugin's directory"},` +
 	`"replace":{"type":"boolean","description":"plugins install: replace the installed plugin of the same id (an update of your own plugin)"},` +
 	`"why":{"type":"string","description":"reload: what changed, in a line, shown to the person"}},` +
 	`"required":["action"]}`
@@ -167,8 +170,10 @@ func (t harnessTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		return t.reload(in.Why, ask), nil
 	case "sessions":
 		return t.sessions(ctx, in, ask), nil
+	case "ui":
+		return t.ui(ctx, in, cwd, ask), nil
 	}
-	return tools.Errorf("sleipnir: action is help, run, schedule, plugins, reload or sessions"), nil
+	return tools.Errorf("sleipnir: action is help, run, schedule, plugins, reload, sessions or ui"), nil
 }
 
 // lookLines are the slash commands that only look: the host answers them at once, beside the running turn.
@@ -277,6 +282,9 @@ func (t harnessTool) help() string {
 	b.WriteString("- Look: run /status, /cost, /skills, /mcp, /jobs, /agents.\n")
 	if _, ok := t.s.currentHost().(Peers); ok {
 		b.WriteString("- Other sessions: sessions op list shows the sessions running beside this one, op read what one said, op send writes to one (its answer comes back to you as mail by itself), op wait returns that answer when you cannot go on without it, op spawn starts a new one on a goal or a first message.\n")
+	}
+	if _, ok := t.s.currentHost().(WebParts); ok {
+		b.WriteString("- Web parts: a plugin of plugin API 2 may show a part on this page (a panel, a band over the conversation, an avatar) that sees the conversation's events: ui op load with source shows it at once and swaps it in place when you save its files, ui op inspect says what it drew and its console errors. The sleipnir-plugin skill says how to write one.\n")
 	}
 	b.WriteString("The person's own: the permission mode and rules, models and roles, the budget, sign-in, project trust, and starting the conversation over.\n")
 	if h := t.s.currentHost(); h == nil {

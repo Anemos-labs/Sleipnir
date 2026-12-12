@@ -42,7 +42,9 @@
     ['cache', 'Cache', 'how much of each prompt was read from the cache, and why not'],
   ];
   /** The tabs of the side panel: [id, label]. */
-  const TABS = [['agents', 'Agents'], ['changes', 'Changes'], ['files', 'Files'], ['checkpoints', 'Checkpoints'], ['browser', 'Browser']];
+  const TABS = [['agents', 'Agents'], ['changes', 'Changes'], ['files', 'Files'], ['checkpoints', 'Checkpoints'], ['browser', 'Browser'], ['panels', 'Panels']];
+  /** The tabs the panel shows now: Panels only while a plugin's web part sits in the panel slot (98i-ui-plugweb.js). */
+  const shownTabs = () => TABS.filter(t => t[0] !== 'panels' || (SL.plugweb && SL.plugweb.count('panel') > 0));
   const WS_TABS = new Set(['changes', 'files', 'checkpoints']);
   const PREF_KEY = 'sleipnir.web.shell';
   /** The narrowest the side panel is dragged to, and the least the conversation keeps beside it. */
@@ -152,14 +154,20 @@
     function paintTabs(S) {
       const m = S && S.m, c = S && ui.ws && ui.ws.counts ? ui.ws.counts(S) || {} : {}, act = m ? calc.active(m) : 0, kids = m ? calc.children(m).length : 0;
       const badge = { agents: act ? String(act) : kids ? String(kids) : '', changes: c.changed ? String(c.changed) : '', checkpoints: c.ckpts ? String(c.ckpts) : '' };
-      const h = TABS.map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="panelBody">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
+      if (P.tab === 'panels' && !shownTabs().some(t => t[0] === 'panels')) P.tab = 'agents';
+      const h = shownTabs().map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="' + (id === 'panels' ? 'pwPanels' : 'panelBody') + '">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
       if (tabsEl._h !== h) { tabsEl._h = h; tabsEl.innerHTML = h; }
       const pb = $('#panelBadge'), n = act; pb.hidden = !n || open(); pb.textContent = n ? String(n) : '';
     }
     function unmountBody() { if (P.sc) { P.sc.dispose(); P.sc = null; } P.mounted = ''; P.sig = ''; body.innerHTML = ''; }
+    /** The plugins' panels live in a host of their own beside the body (their frames keep running while another tab is open): it shows
+     *  instead of the body on the Panels tab. */
+    function panelsHost(on) { const h = $('#pwPanels'); if (h) h.hidden = !on; body.hidden = !!on; }
     /** Draw the panel's tab: the agents tree, or the Workspace in panel mode (mounted once per session; another of its tabs is setTab). */
     function fill(S) {
       if (!S) return;
+      panelsHost(P.tab === 'panels');
+      if (P.tab === 'panels') { if (P.mounted !== 'panels') { unmountBody(); P.mounted = 'panels'; } P.sid = S.id; return; }
       if (P.tab === 'agents') {
         if (P.mounted !== 'agents' || P.sid !== S.id) { unmountBody(); P.mounted = 'agents'; P.sid = S.id; body.innerHTML = '<div class="agents-tab" id="agentsTree"></div>'; }
         const h = SL.agents ? SL.agents.treeHtml(S, S.m) : '', el = $('#agentsTree');
@@ -227,12 +235,13 @@
     sc.listen(window, 'resize', refitPanel);
     sc.listen(tabsEl, 'click', e => { const b = e.target.closest('[data-ptab]'); if (b) show(b.dataset.ptab); });
     sc.listen(tabsEl, 'keydown', e => {
-      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const i = TABS.findIndex(t => t[0] === P.tab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return; const T = shownTabs(), i = T.findIndex(t => t[0] === P.tab), n = T[(i + (e.key === 'ArrowRight' ? 1 : T.length - 1)) % T.length][0];
       e.preventDefault(); show(n); const b = $('[data-ptab="' + n + '"]', tabsEl); if (b) b.focus();
     });
     sc.listen(body, 'click', e => { if (e.target.closest('[data-treefold]')) { const S = SL.sessions.active; S.ui.treeFold = !S.ui.treeFold; fill(S); return; } const r = e.target.closest('[data-reveal]'); if (r && SL.agents) { if (r.dataset.reveal === 'main') SL.agents.close(); else SL.agents.open(r.dataset.reveal); fill(SL.sessions.active); } });
     sc.update(S => { if (!S) return; paintTabs(S); if (open()) { if (P.sid !== S.id) { unmountBody(); } fill(S); } });
     sc.on('activated', () => { unmountBody(); if (open()) fill(SL.sessions.active); });
+    sc.on('plugweb-changed', () => paintPanel());
     sc.listen(window, 'resize', () => { paintSide(); paintPanel(); });
     ui.panel = { show, close, toggle, get open() { return open(); }, get tab() { return P.tab; }, get wide() { return !!pref.wide; }, phone: isPhone, tabs: TABS.map(t => t[0]) };
 
@@ -243,7 +252,7 @@
       if (id === 'palette') { SL.palette.open(''); return true; }
       if (id === 'help') { ui.sheets.help(); return true; }
       if (id === 'chat' || id === 'radio') { SL.views.show('chat'); ui.messageManager(); return true; }
-      if (id === 'agents' || id === 'browser' || WS_TABS.has(id)) { show(id); return true; }
+      if (id === 'agents' || id === 'browser' || id === 'panels' || WS_TABS.has(id)) { show(id); return true; }
       if (id === 'workspace') { show(WS_TABS.has(P.tab) ? P.tab : 'changes'); return true; }
       if (id === 'runner' || id === 'doctor') { SL.views.show(id); return true; }
       if (!SL.views.V.reg[id]) return false;
