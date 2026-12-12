@@ -1,8 +1,8 @@
 package session
 
 import (
-	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -96,7 +96,7 @@ func LatestStart(dir string) LastStart {
 			}
 		}
 		return true
-	})
+	}, events.TypeSessionStart, events.TypePermState)
 	return ls
 }
 
@@ -117,21 +117,18 @@ func hasLog(dir string) bool {
 	return err == nil && !st.IsDir()
 }
 
-// scanHead calls fn for the events of a log until it returns false.
-func scanHead(dir string, fn func(events.Event) bool) {
-	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1<<20), 32<<20)
-	for sc.Scan() {
-		var e events.Event
-		if json.Unmarshal(sc.Bytes(), &e) == nil && !fn(e) {
-			return
+// errStopHead ends scanHead early.
+var errStopHead = errors.New("session: stop")
+
+// scanHead calls fn for the events of the given types in a log, in order, until it returns false. Only those lines are decoded
+// (events.ScanFilter): a resume reads the log this way more than once before the session opens, and a long log is mostly turns.
+func scanHead(dir string, fn func(events.Event) bool, types ...string) {
+	_ = events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.Types(types...), func(e events.Event) error {
+		if !fn(e) {
+			return errStopHead
 		}
-	}
+		return nil
+	})
 }
 
 // logInfo is what a resume decision needs to know about a session log.
@@ -168,7 +165,7 @@ func inspectLog(dir string) logInfo {
 			li.snaps[e.Agent] = true
 		}
 		return !(started && li.resumable())
-	})
+	}, isolationEvent, events.TypeSessionStart, events.TypeAgentSnapshot)
 	return li
 }
 
@@ -176,7 +173,7 @@ func inspectLog(dir string) logInfo {
 // tree are restored by the tree itself (restoredChildren), each from its own snapshot when it next runs.
 func (s *Session) restore() error {
 	a := s.Agent
-	snap, err := agent.LatestSnapshot(s.Dir, a.ID())
+	snap, err := s.latestSnapshot(a.ID())
 	if err != nil {
 		return err
 	}
@@ -188,13 +185,60 @@ func (s *Session) restore() error {
 	// What the restored thread points at must still resolve: folded turns (recall
 	// turns=...) and truncated output (recall handle=...) live in the blob store,
 	// their indexes in memory.
-	if _, err := agent.RebuildArchive(s.Dir, a.ID(), s.archive); err != nil {
-		s.notice("", "resume: the archive could not be re-indexed, so recall of folded turns may miss: "+err.Error())
-	}
+	s.deferArchive("", a.ID(), "resume: the archive could not be re-indexed, so recall of folded turns may miss: ")
 	if _, err := agent.RebuildHandles(s.Dir, s.handles); err != nil {
 		s.notice("", "resume: recall handles could not be restored: "+err.Error())
 	}
 	return nil
+}
+
+// snapshotRead is what agent.LatestSnapshot returned.
+type snapshotRead struct {
+	snap *agent.Snapshot
+	err  error
+}
+
+// readSnapshotAhead starts reading the main agent's newest snapshot from the log in dir, for restore. It is the one read of a
+// resume that decodes much of the log (every request and response of the main agent), and nothing that runs before restore writes
+// what it reads (the main agent's turns, requests, responses and snapshots): it runs while the session is built, instead of after.
+func readSnapshotAhead(dir string) chan snapshotRead {
+	ch := make(chan snapshotRead, 1)
+	go func() {
+		snap, err := agent.LatestSnapshot(dir, RootAgent)
+		ch <- snapshotRead{snap, err}
+	}()
+	return ch
+}
+
+// latestSnapshot is agent.LatestSnapshot of the session's log, taken from readSnapshotAhead for the main agent.
+func (s *Session) latestSnapshot(id string) (*agent.Snapshot, error) {
+	if ch := s.snapAhead; ch != nil {
+		s.snapAhead = nil
+		if r := <-ch; id == RootAgent {
+			return r.snap, r.err
+		}
+	}
+	return agent.LatestSnapshot(s.Dir, id)
+}
+
+// waitSnapshotAhead waits for a readSnapshotAhead that restore will not take (the session failed to open).
+func (s *Session) waitSnapshotAhead() {
+	if ch := s.snapAhead; ch != nil {
+		s.snapAhead = nil
+		<-ch
+	}
+}
+
+// deferArchive re-indexes the turns the log holds for agentID when its archive is first read (kv.Archive.Defer), not now: the
+// re-index decodes every turn of a long session, which made a resume take seconds for a recall that may never come. A failure
+// is a notice to who, starting with failure.
+func (s *Session) deferArchive(who, agentID, failure string) {
+	dir, ar := s.Dir, s.archive
+	ar.Defer(agentID, func() {
+		if _, err := agent.RebuildArchive(dir, agentID, ar); err != nil {
+			s.notice(who, failure+err.Error())
+		}
+	})
 }
 
 // carrySpend keeps what a resumed session had spent before: the restored agent and the children that come back carry their own

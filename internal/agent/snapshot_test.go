@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -226,6 +227,15 @@ func TestLatestSnapshotKeepsPostSnapshotIDsAndSpending(t *testing.T) {
 	if err := log.Close(); err != nil {
 		t.Fatal(err)
 	}
+	// a damaged turn (its id readable, the rest not) is no turn: it does not move the next turn's id
+	f, err := os.OpenFile(filepath.Join(dir, "events.jsonl"), os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"seq":99,"ts":"2026-01-02T03:04:05Z","session":"s1","agent":"main","type":"turn.append","data":{"id":900,"role":}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
 	restored, err := agent.LatestSnapshot(dir, "main")
 	if err != nil {
 		t.Fatal(err)
