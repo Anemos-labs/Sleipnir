@@ -379,7 +379,25 @@ func LatestSnapshot(dir, agentID string) (*Snapshot, error) {
 		CostUSD float64    `json:"cost_usd"`
 		ListUSD *float64   `json:"list_usd"` // present on a plan's response only
 	}{}
-	err = events.ScanFilter(filepath.Join(dir, "events.jsonl"), events.AgentTypes(agentID, events.TypeTurnAppend, events.TypeModelRequest, events.TypeModelResponse, events.TypeAgentSnapshot), func(e events.Event) error {
+	keep := func(h events.Head) bool {
+		if h.Agent != agentID {
+			return false
+		}
+		switch h.Type {
+		case events.TypeTurnAppend:
+			// only the id is wanted, and a turn is the largest event there is: read it from the line when it is where a turn
+			// puts it, and decode the turn only when it is not
+			if id, ok := h.TurnID(); ok && id <= math.MaxInt64-1 {
+				nextTurn = max(nextTurn, core.TurnID(id)+1)
+				return false
+			}
+			return true
+		case events.TypeModelRequest, events.TypeModelResponse, events.TypeAgentSnapshot:
+			return true
+		}
+		return false
+	}
+	err = events.ScanFilter(filepath.Join(dir, "events.jsonl"), keep, func(e events.Event) error {
 		if e.Agent != agentID {
 			return nil
 		}

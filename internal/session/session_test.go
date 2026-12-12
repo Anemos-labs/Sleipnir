@@ -33,7 +33,7 @@ import (
 )
 
 // newRepo makes a small Go project under git.
-func newRepo(t *testing.T) string {
+func newRepo(t testing.TB) string {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name, body string) {
@@ -60,7 +60,7 @@ func newRepo(t *testing.T) string {
 	return dir
 }
 
-func startMock(t *testing.T, r mock.Responder) (*openaichat.Client, cost.Model) {
+func startMock(t testing.TB, r mock.Responder) (*openaichat.Client, cost.Model) {
 	t.Helper()
 	agent.RetryBase = time.Millisecond
 	srv := mock.New(mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}, r)
@@ -89,7 +89,7 @@ func assistantTurns(c *mock.Call) int {
 	return n
 }
 
-func opts(t *testing.T, repo string, client *openaichat.Client, model cost.Model) session.Options {
+func opts(t testing.TB, repo string, client *openaichat.Client, model cost.Model) session.Options {
 	return session.Options{
 		Cwd: repo, Root: repo, Home: t.TempDir(), Dir: t.TempDir(),
 		Provider: client, ModelInfo: &model, Model: "mock-1",
