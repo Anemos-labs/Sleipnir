@@ -390,6 +390,8 @@ type Compact struct {
 	Pct  int    `json:"pct"`
 	// Summary is the compactor's summary of what the folded turns did and where the work stands; absent when it wrote none.
 	Summary string `json:"summary,omitempty"`
+	// Step names the plan steps a step fold folded: done, their work checked; absent for any other compaction.
+	Step string `json:"step,omitempty"`
 }
 
 // Stream opens a child agent's streamed prose (ID names the child; the page shows it in the child's card, as the child's

@@ -7,6 +7,8 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- A plan step that is done and checked is folded at the next boundary into a few spine lines (a step fold): `compact.commit`
+  carries `step`, the web's `compact` event too. Prompt cache: one extra declared rewrite per folded step.
 - The compaction start no longer falls with the price of cached tokens: on a large window it stops at 96,000 tokens for every
   model (it fell to 48,000 for a model whose cached input costs as much as fresh input), so an expensive model keeps as much of its
   work in view as a cheap one. `compact_at_percent` and `--compact-at` are unchanged.

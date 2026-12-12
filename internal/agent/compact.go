@@ -52,6 +52,7 @@ type readyPatch struct {
 	fallback bool    // mechanical patch used instead of the model's
 	snapLive int     // live thread tokens, as sent, when the snapshot was taken
 	manual   bool    // a person's /compact: the session announces it to the hooks, not the agent
+	step     string  // the plan steps a step fold folds ("" for any other compaction)
 	// req is the id of the compactor request this patch answers (its model.request "req", "<agent>.c<n>"),
 	// the last one when an effort recovery retried it; "" when no compactor was asked (mask and emergency
 	// compactions). The compact.patch and compact.commit events carry it so the RL pipeline links a commit to
@@ -124,6 +125,17 @@ func (a *Agent) boundary(ctx context.Context) {
 		st = a.plannerStateLocked()
 		a.mu.Unlock()
 	}
+	if a.stepFold(ctx, st) {
+		if a.cfg.BlockingCompaction && ctx.Err() == nil && a.life.Err() == nil {
+			a.mu.Lock()
+			rp, st = a.comp.ready, a.plannerStateLocked()
+			a.mu.Unlock()
+			if rp != nil {
+				a.considerCompaction(ctx, rp, st)
+			}
+		}
+		return
+	}
 	d := a.cfg.Planner.ShouldStart(st)
 	// A model compaction needs something to fold: at least two units beyond the
 	// ones that always stay verbatim. Masking only needs one.
@@ -173,6 +185,11 @@ func (a *Agent) considerCompaction(ctx context.Context, rp *readyPatch, st kv.St
 	hit := a.hitShareLocked()
 	a.mu.Unlock()
 	d := a.cfg.Planner.ShouldCommit(st, o)
+	if !d.Yes && rp.step != "" && kv.Shrinks(st, o) {
+		// A step fold is the agent's own milestone: it commits at the boundary after it is ready, the cost of the rewrite included,
+		// rather than waiting for a moment that pays (by then the next step has grown on top of it).
+		d = kv.Decision{Yes: true, NetITE: d.NetITE, Reason: "a finished step is folded at the next boundary"}
+	}
 	a.emit(events.TypeCompactPlan, map[string]any{
 		"decision": "commit?", "yes": d.Yes, "net_ite": d.NetITE, "reason": d.Reason, "warm": st.Warm,
 		"thread_tokens": st.ThreadTokens, "snap_tokens": o.SnapTokens, "tail_tokens": o.TailTokens,
@@ -328,6 +345,12 @@ func (a *Agent) outcomeLocked(rp *readyPatch) kv.Outcome {
 // deliberately survives a run that ends normally: an interactive agent's Run returns
 // after every answer and the patch is committed at a later boundary.
 func (a *Agent) startCompaction(ctx context.Context, reason string) {
+	a.startCompactionWith(ctx, reason, "", "")
+}
+
+// startCompactionWith is startCompaction with a line for the compactor's brief (brief, "" for none) and the plan steps the
+// compaction folds (step, "" for a compaction the planner started), which its patch and its commit event carry.
+func (a *Agent) startCompactionWith(ctx context.Context, reason, brief, step string) {
 	a.mu.Lock()
 	if a.closed || a.comp.running || a.comp.ready != nil || ctx.Err() != nil {
 		a.mu.Unlock()
@@ -360,7 +383,10 @@ func (a *Agent) startCompaction(ctx context.Context, reason string) {
 					a.emit("agent.panic", map[string]any{"id": a.cfg.ID, "where": "compactor", "panic": fmt.Sprint(r), "stack": string(debug.Stack())})
 				}
 			}()
-			rp, err = a.propose(jobCtx, snap, reason)
+			rp, err = a.proposeWith(jobCtx, snap, reason, brief)
+			if rp != nil {
+				rp.step = step
+			}
 		}()
 		cancelled := err != nil && errors.Is(jobCtx.Err(), context.Canceled) // the safety net or the run's end stopped it: no failure of the compactor
 		a.mu.Lock()
@@ -429,14 +455,23 @@ func compactorParams(p core.Params, m cost.Model, byCompactor bool) core.Params 
 
 // compactor, unlike text the agent found in tool output.
 func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus string) (*readyPatch, error) {
+	line := ""
+	if focus = strings.TrimSpace(focus); focus != "" {
+		// The person's own words, so they may steer the compactor; still one escaped,
+		// bounded line, so they cannot close the brief either.
+		line = "\nThe user asked for this compaction and says what matters most: " + kv.EscapeLine(focus, 400) + "\n"
+	}
+	return a.proposeWith(ctx, snap, reason, line)
+}
+
+// proposeWith asks the compactor for a patch with line added to the end of its brief ("" for none); line is the harness's own
+// text, already escaped.
+func (a *Agent) proposeWith(ctx context.Context, snap kv.Stack, reason, line string) (*readyPatch, error) {
 	prov, model, byCompactor, gen := a.compactorFor(snap)
 	prof := prov.Profile()
 	pol := a.applyPolicy()
 	instr := kv.Instruction(&snap, a.est, pol)
-	if focus = strings.TrimSpace(focus); focus != "" {
-		// The person's own words, so they may steer the compactor; still one escaped,
-		// bounded line, so they cannot close the brief either.
-		line := "\nThe user asked for this compaction and says what matters most: " + kv.EscapeLine(focus, 400) + "\n"
+	if line != "" {
 		instr = strings.Replace(instr, "</compactor-task>", line+"</compactor-task>", 1)
 	}
 	p := kv.ForkPrompt(&snap, kv.RenderOpts{
@@ -685,7 +720,7 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		"notes_changed": res.NotesChanged, "notes_tokens": res.NotesAfter, "notes_evicted": res.NotesEvicted,
 		"notes_over_budget": res.NotesOverBudget, "notices_dropped": res.NoticesDropped,
 		"user_text_cut": res.UserTextCut, "proposals": len(res.Proposals),
-		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary,
+		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary, "step": rp.step,
 		"held_ms": a.cfg.Now().Sub(rp.at).Milliseconds(),
 		// Always present, "" when no compactor was asked: a reader tells a commit without a compactor call
 		// from one written before commits named their request.

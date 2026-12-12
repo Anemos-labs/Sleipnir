@@ -113,6 +113,10 @@ var docPathRe = regexp.MustCompile(`(?i)(\.(md|markdown|txt|rst|adoc)|(^|/)(docs
 // test command executing. It does not establish that tests passed or covered the edit.
 func (g *testGuard) unverified() bool { return g.edited && !g.ranSince }
 
+// checked reports whether the run's code is checked as far as the guard can tell: no code edit since the last test run, and that
+// run did not fail. A run that changed no code is checked. It does not establish that the tests cover the edit.
+func (g *testGuard) checked() bool { return !g.failed && !g.unverified() }
+
 // observe uses aligned tool results to track executed tests and successful edits.
 // Refused, invalid, failed, or missing tool results leave the state unchanged;
 // an executed command with a nonzero exit still counts as a failing test run.

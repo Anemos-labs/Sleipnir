@@ -56,3 +56,12 @@ func TestAFoldShowsTheCompactorsSummary(t *testing.T) {
 		t.Errorf("no summary, %d lines", n)
 	}
 }
+
+// A step fold names the finished plan step on its line, as the web page's row does.
+func TestAStepFoldNamesItsStep(t *testing.T) {
+	k := newChatLook(Look{Theme: widget.DefaultTheme(), Palette: widget.DefaultPalette(), Unicode: true})
+	lines := k.foldRecord(state.Compaction{Before: 9000, After: 1000, Step: "write the parser"}, "", 200)
+	if !strings.Contains(lines[0].Plain(), "step done: write the parser") {
+		t.Errorf("fold line %q", lines[0].Plain())
+	}
+}

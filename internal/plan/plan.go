@@ -227,6 +227,20 @@ func Open(items []Item) int {
 	return n
 }
 
+// DoneSteps are the texts of the steps that are done, in order.
+func DoneSteps(items []Item) []string {
+	var out []string
+	for _, it := range items {
+		if it.Status == Done {
+			out = append(out, it.Step)
+		}
+	}
+	return out
+}
+
+// DoneSteps are the texts of the agent's done steps.
+func (s *Store) DoneSteps(agent string) []string { return DoneSteps(s.Get(agent)) }
+
 // Lines renders a plan as the model reads it: "[x] done step", "[>] the step in hand", "[ ] a step to come".
 func Lines(items []Item) string {
 	var b strings.Builder

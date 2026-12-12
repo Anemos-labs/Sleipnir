@@ -1259,7 +1259,7 @@ func (s *Session) build(ctx context.Context) error {
 				}
 				return out
 			},
-			PlanOpen: plans.Open, VerifyHint: s.testCommand(), BeforeAnswer: before,
+			PlanOpen: plans.Open, DoneSteps: plans.DoneSteps, VerifyHint: s.testCommand(), BeforeAnswer: before,
 			Guard: guard, Snap: snap, Handles: handles, Perm: s.agentPerm(),
 			Sink: sink, Workdir: dir, Root: root, Tmp: s.tmp, Limits: limits,
 			Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,

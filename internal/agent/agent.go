@@ -176,6 +176,9 @@ type Config struct {
 	VerifyHint string
 	// PlanOpen says how many steps of the agent's plan are not done (nil: there is no plan tool). A run that would end with some is sent back once.
 	PlanOpen func(agent string) int
+	// DoneSteps are the steps of the agent's plan that are done (nil: there is no plan tool); a step that becomes done in a tool
+	// batch, its work checked, is folded at the next boundary (stepfold.go).
+	DoneSteps func(agent string) []string
 	// BeforeAnswer, when set, is asked before a run ends with an answer; a non-empty note sends the agent back to work with it
 	// (a bounded number of times in a run). The agent tree uses it for children still working or reports not yet read.
 	BeforeAnswer func(agent string) string
@@ -428,6 +431,7 @@ type Agent struct {
 	rep                     repeatGuard       // the run's failed calls (see repeat.go); used by run only
 	loops                   answerRepeatGuard // the run's repeated answers (see repeats.go); used by run only
 	tests                   testGuard         // a failing test run followed by edits to tests only (see testguard.go); used by run only
+	steps                   stepFolds         // plan steps done in this agent's runs, folded once checked (see stepfold.go); under mu
 	win                     stepWindow        // the run's step windows (see steps.go); used by run only
 	runStart                time.Time         // when the current Run began, for the meter's elapsed time; set by run only
 
@@ -1069,6 +1073,7 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, step, left in
 			a.beginPending(calls)
 		}
 	}
+	doneBefore := a.doneSteps()
 	results, exitFailed, unchanged := a.runTools(ctx, calls)
 	blocks := results
 	if extra := a.takeInbox(); len(extra) > 0 {
@@ -1084,6 +1089,7 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, step, left in
 		a.emit(events.TypeAgentStuck, map[string]any{"phase": "nudge", "guard": guard, "note": note})
 	}
 	a.win.observe(calls, results)
+	a.noteDoneSteps(doneBefore)
 	if stuck == nil {
 		blocks = a.wrapUp(blocks, left)
 		withMeter(blocks, a.meter(step, step+left))
