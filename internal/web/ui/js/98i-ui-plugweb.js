@@ -15,7 +15,8 @@
   'use strict';
   if (typeof document === 'undefined') return;
   const U = SL.u, esc = U.esc;
-  const PW = SL.plugweb = { parts: {}, frames: {}, hidden: {}, SLOTS: ['panel', 'band', 'avatar'] };
+  const dict = () => Object.create(null);   /* keyed by plugin id: an id such as constructor must not meet Object.prototype */
+  const PW = SL.plugweb = { parts: dict(), frames: dict(), hidden: dict(), SLOTS: ['panel', 'band', 'avatar'] };
   /* each id: { part, wrap (the slot's element), cur (the frame that runs), next (a new version's frame, until it has run), logs (to send) } */
   const live = PW.frames;
   const theme = () => { const cs = getComputedStyle(document.documentElement), v = {}; ['--bg', '--bg2', '--panel', '--panel2', '--raise', '--well', '--line', '--line2', '--fg', '--fg2', '--dim', '--faint', '--bright', '--accent', '--accent-a', '--on-accent', '--ok', '--warm', '--err', '--info', '--f-ui', '--f-num', '--r', '--r-lg'].forEach(n => { v[n] = cs.getPropertyValue(n).trim(); }); v.scheme = cs.getPropertyValue('color-scheme').trim(); return v; };
@@ -71,7 +72,8 @@
     if (had && had.part.slot !== part.slot) remove(part.id);
     let x = live[part.id];
     if (!x) { const wrap = wrapFor(part); if (!wrap) return; x = live[part.id] = { part, wrap, cur: null, next: null, logs: [], timer: 0 }; }
-    x.part = part; PW.parts[part.id] = part;
+    if (x.part !== part && x.part.version !== part.version) { clearTimeout(pending[part.id]); delete pending[part.id]; flush(part.id); }   /* the lines of the old version go out under its name */
+    x.part = part; PW.parts[part.id] = part; touched[part.id] = ++seq;
     x.wrap.querySelector('.pw-t').firstChild.textContent = part.title || part.id;
     const body = x.wrap.querySelector('.pw-b'), old = body.querySelector('.pw-err'); if (old) old.remove();
     if (part.error) {
@@ -83,7 +85,10 @@
       const f = newFrame(part); x.next = f;
       if (x.cur) f.classList.add('pw-pending');
       body.appendChild(f);
-      clearTimeout(x.timer); x.timer = setTimeout(() => promote(part.id, f), 3000);   /* a frame that never says it ran takes the place all the same */
+      /* a frame says it has run once its script has (a script that throws has run too: its error is reported), so only a frame that never
+       * loads or whose script never returns gets here; the version on disk then takes the place, so the page does not go on showing code
+       * the files no longer hold, and an inspection reports it as not mounted */
+      clearTimeout(x.timer); x.timer = setTimeout(() => promote(part.id, f), 3000);
     }
     x.wrap.hidden = !!PW.hidden[part.id]; paintSlots(); bump();
   }
@@ -95,14 +100,19 @@
     if (x.asked) { const req = x.asked; x.asked = null; send(f, { snap: req }); }   /* an inspection waited for this version */
   }
   function remove(id) {
+    touched[id] = ++seq;
     const x = live[id]; if (!x) return;
     clearTimeout(x.timer); flush(id); x.wrap.remove(); delete live[id]; delete PW.parts[id]; paintSlots(); bump();
   }
-  /** Replace every part with the server's list. */
-  function setAll(parts) {
-    const want = {}; (Array.isArray(parts) ? parts : []).forEach(p => { if (p && p.id) { want[p.id] = true; put(p); } });
-    Object.keys(live).forEach(id => { if (!want[id]) remove(id); });
+  /** Replace every part with the server's list. since, when given, is the seq at which the list was asked for: a part a stream frame
+   *  put or removed after that is newer than the list and is left as the frame made it. */
+  function setAll(parts, since) {
+    const fresh = id => since === undefined || !(touched[id] > since);
+    const want = dict(); (Array.isArray(parts) ? parts : []).forEach(p => { if (p && typeof p.id === 'string') { want[p.id] = true; if (fresh(p.id)) put(p); } });
+    Object.keys(live).forEach(id => { if (!want[id] && fresh(id)) remove(id); });
   }
+  /* seq counts puts and removals; touched[id] is the seq of the part's last one */
+  let seq = 0; const touched = dict();
   const bump = () => { if (SL.bus) SL.bus.emit('plugweb-changed'); };
   const frameOf = src => { for (const id in live) { const x = live[id]; if (x.cur && x.cur.contentWindow === src) return { x, f: x.cur }; if (x.next && x.next.contentWindow === src) return { x, f: x.next }; } return null; };
   const send = (f, m) => { try { m.sl = 'plugweb'; f.contentWindow.postMessage(m, '*'); } catch (e) { /* not loaded yet */ } };
@@ -124,7 +134,7 @@
     if (typeof d.snap === 'string' && d.data && typeof d.data === 'object') answer(x, f, d.snap, d.data);
   });
   /* console lines and errors go to the server in batches, so that an inspection of the part reads them */
-  const pending = {};
+  const pending = dict();
   function schedule(id) { if (pending[id]) return; pending[id] = setTimeout(() => { delete pending[id]; flush(id); }, 300); }
   function flush(id) {
     const x = live[id]; if (!x || !x.logs.length) return;
@@ -138,7 +148,8 @@
     if (state !== undefined) snap.state = state;
     /* the lines not sent yet go with the answer, so that the inspection that asked for it reads them */
     clearTimeout(pending[x.part.id]); delete pending[x.part.id];
-    SL.api.post('/api/plugweb/report', { id: x.part.id, version: f.dataset.ver, req, snap, logs: x.logs.splice(0) });
+    if (f.dataset.ver !== x.part.version) flush(x.part.id);   /* the buffered lines are the newest version's, not this frame's */
+    SL.api.post('/api/plugweb/report', { id: x.part.id, version: f.dataset.ver, req, snap, logs: f.dataset.ver === x.part.version ? x.logs.splice(0) : [] });
   }
   /** The server asks what the part id drew: the frame that runs its newest version answers (one that is still starting answers once it
    *  has run); a part that does not run answers that it is not mounted. */
@@ -170,12 +181,13 @@
     /* whether a turn runs is kept with no part shown too, so that a part that arrives in the middle of a turn starts knowing it */
     if (ev.k === 'turn') { if (ev.s === 'start') feed.setBusy(true); else if (ev.s === 'end') feed.setBusy(false); return; }
     if (ev.k === 'final') { feed.setBusy(false); return; }
+    /* the main agent's message is kept with no part shown too, so that a part that mounts in the middle of it gets the rest */
+    if (ev.k === 'say' && ev.who === 'main' && typeof ev.text === 'string') S._pwMid = ev.mid || null;
     if (!Object.keys(live).length) return;
     switch (ev.k) {
       case 'say':
         if (ev.who !== 'main' || typeof ev.text !== 'string') return;
         each({ ev: { type: 'text', text: ev.text.slice(0, 16384), mid: String(ev.mid || '') } }); feed.speak(ev.text.length, ev.rate);
-        if (!ev.mid) S._pwMid = null; else S._pwMid = ev.mid;
         return;
       case 'more':
         if (typeof ev.text !== 'string' || !ev.text || !ev.mid || ev.mid !== S._pwMid) return;
@@ -194,8 +206,8 @@
 
   /* ---------------------------------------------------------------- boot ---------------------------------------------------------------- */
   /** Fetch the parts (at boot and when the stream comes back: a frame may have been missed meanwhile). */
-  PW.load = async function () { const r = await SL.api.get('/api/plugweb'); if (r.ok && r.data) setAll(r.data.parts); return r; };
-  PW.put = put; PW.remove = remove; PW.setAll = setAll; PW.inspect = inspect;
+  PW.load = async function () { const since = seq, r = await SL.api.get('/api/plugweb'); if (r.ok && r.data) setAll(r.data.parts, since); return r; };
+  PW.put = put; PW.remove = remove; PW.setAll = setAll; PW.inspect = inspect; PW.seq = () => seq;
   PW.mount = function (sc) {
     slotEl('band'); slotEl('avatar'); const panels = slotEl('panel');
     if (panels && !panels.querySelector('.pw-empty')) panels.insertAdjacentHTML('afterbegin', '<p class="pw-empty dim">No plugin shows a panel.</p>');

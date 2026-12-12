@@ -80,6 +80,8 @@ type Part struct {
 	Script  string `json:"script,omitempty"`
 	Style   string `json:"style,omitempty"`
 	Error   string `json:"error,omitempty"`
+
+	files []string // the declared script and style sheet, relative to the plugin directory, watched by name
 }
 
 // Op is the data of a "plugweb" frame: put (a part to show, new or changed), remove (a part that is gone, by ID) or inspect (a request
@@ -292,9 +294,15 @@ func (s *Service) Scan() int {
 	var frames []wire.Frame
 	for _, src := range srcs {
 		want[src.ID] = true
-		sig := signature(src.Dir)
 		s.mu.Lock()
 		e := s.parts[src.ID]
+		var files []string
+		if e != nil {
+			files = e.part.files
+		}
+		s.mu.Unlock()
+		sig := signature(src.Dir, files...)
+		s.mu.Lock()
 		same := e != nil && e.sig == sig && e.src == src
 		s.mu.Unlock()
 		if same {
@@ -342,8 +350,9 @@ func removeFrame(id string) wire.Frame {
 }
 
 // signature names the state of a plugin directory's files that a part is made of: the manifest and the web directory's files, by
-// size and time of change. It changes when any of them does; it is cheap enough to compute on every look.
-func signature(dir string) string {
+// size and time of change. It changes when any of them does; it is cheap enough to compute on every look. files are the part's declared
+// script and style sheet, relative to dir: they are looked at first, so that a web directory too full to walk whole still tracks them.
+func signature(dir string, files ...string) string {
 	var b strings.Builder
 	stat := func(p string) {
 		fi, err := os.Stat(p)
@@ -355,6 +364,9 @@ func signature(dir string) string {
 	}
 	stat(filepath.Join(dir, plugin.ManifestFile))
 	stat(filepath.Join(dir, ".claude-plugin", plugin.ManifestFile))
+	for _, f := range files {
+		stat(filepath.Join(dir, filepath.FromSlash(f)))
+	}
 	var walk func(d string, depth int)
 	walk = func(d string, depth int) {
 		ents, err := os.ReadDir(d)
@@ -377,14 +389,14 @@ func signature(dir string) string {
 	return b.String()
 }
 
-// read loads the part of src. ok is false for an installed plugin that has no web part; a source an agent loaded always gives a part,
-// with Error set when it cannot run, so that the agent sees why.
+// read loads the part of src. ok is false only for an installed plugin that declares no web part; any other source gives a part, with
+// Error set when it cannot run, so that the page shows why and an agent's inspect says so.
 func read(src Source) (Part, bool) {
 	p := Part{ID: src.ID, Title: src.ID, Slot: plugin.SlotPanel, Dev: src.Dev}
 	fail := func(format string, args ...any) (Part, bool) {
 		p.Error = fmt.Sprintf(format, args...)
 		p.Version = version(p.Error)
-		return p, src.Dev
+		return p, true
 	}
 	m, err := plugin.LoadDir(src.Dir)
 	if err != nil {
@@ -394,6 +406,9 @@ func read(src Source) (Part, bool) {
 		return fail("the plugin's id is %q now, not %q: load it again", m.ID, src.ID)
 	}
 	if m.Web == nil {
+		if !src.Dev {
+			return p, false
+		}
 		if m.API < plugin.WebAPIVersion {
 			return fail(`the plugin says plugin API %d; "web" is read from API %d on: write "api": %d`, m.API, plugin.WebAPIVersion, plugin.WebAPIVersion)
 		}
@@ -401,6 +416,10 @@ func read(src Source) (Part, bool) {
 	}
 	w := m.Web
 	p.Title, p.Slot, p.Height = w.Title, w.Slot, w.Height
+	p.files = []string{w.Script}
+	if w.Style != "" {
+		p.files = append(p.files, w.Style)
+	}
 	script, err := plugin.WebFile(src.Dir, w.Script)
 	if err != nil {
 		return fail("the script %s: %v", w.Script, err)

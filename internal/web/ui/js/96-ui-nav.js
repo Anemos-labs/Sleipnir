@@ -155,7 +155,7 @@
       const m = S && S.m, c = S && ui.ws && ui.ws.counts ? ui.ws.counts(S) || {} : {}, act = m ? calc.active(m) : 0, kids = m ? calc.children(m).length : 0;
       const badge = { agents: act ? String(act) : kids ? String(kids) : '', changes: c.changed ? String(c.changed) : '', checkpoints: c.ckpts ? String(c.ckpts) : '' };
       if (P.tab === 'panels' && !shownTabs().some(t => t[0] === 'panels')) P.tab = 'agents';
-      const h = shownTabs().map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="panelBody">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
+      const h = shownTabs().map(([id, label]) => '<button type="button" role="tab" class="ptab" data-ptab="' + id + '" aria-selected="' + (P.tab === id) + '" aria-controls="' + (id === 'panels' ? 'pwPanels' : 'panelBody') + '">' + label + (badge[id] ? '<span class="pn">' + badge[id] + '</span>' : '') + '</button>').join('');
       if (tabsEl._h !== h) { tabsEl._h = h; tabsEl.innerHTML = h; }
       const pb = $('#panelBadge'), n = act; pb.hidden = !n || open(); pb.textContent = n ? String(n) : '';
     }

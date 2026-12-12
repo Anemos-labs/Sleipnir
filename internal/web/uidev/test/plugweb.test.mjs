@@ -66,7 +66,8 @@ test('a new version is swapped in place: the old frame runs until the new one ha
   assert.equal(L.windows().length, 1);
   await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v2') });
   assert.equal(L.windows().length, 1, 'the same version again changes nothing');
-  /* a version that never says it ran takes the place all the same */
+  /* a frame says it has run once its script has, even one that throws; a frame that never loads, or whose script never returns,
+   * gives way to the version on disk after 3 s, so the page does not keep showing code the files no longer hold */
   await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v3') });
   L.advance(3100); await L.settle();
   assert.deepEqual(L.windows().map(f => f.dataset.ver), ['v3']);
@@ -142,4 +143,75 @@ test("the frames get the open session's text, speaking, turns and tools, and not
   assert.deepEqual(evs().filter(e => e.type === 'speaking').pop(), { type: 'speaking', on: false }, 'speaking ends when the text is written out');
   await L.event('turn', { s: 'end' });
   assert.deepEqual(evs().pop(), { type: 'busy', on: false });
+});
+
+test('a plugin id that names an Object property is a part like any other', async () => {
+  const L = await open([part('constructor', 'avatar', 'v1'), part('__proto__', 'band', 'b1'), part('hasOwnProperty', 'panel', 'h1')]);
+  assert.deepEqual(L.windows().map(f => f.dataset.pw).sort(), ['__proto__', 'constructor', 'hasOwnProperty']);
+  await L.say(frame(L, 'constructor').contentWindow, { log: { level: 'error', text: 'x' } });
+  L.advance(400); await L.settle();
+  assert.equal(L.posts.filter(p => p.path === '/api/plugweb/report' && p.body.id === 'constructor').length, 1);
+});
+
+test("a version's buffered lines are sent under its own version when the next one arrives", async () => {
+  const L = await open([part('face', 'avatar', 'v1')]);
+  await L.say(frame(L, 'face').contentWindow, { log: { level: 'uncaught', text: 'v1 broke' } });
+  await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v2') });
+  L.advance(400); await L.settle();
+  const rep = L.posts.filter(p => p.path === '/api/plugweb/report');
+  assert.deepEqual(rep.map(r => [r.body.version, r.body.logs.map(l => l.text)]), [['v1', ['v1 broke']]]);
+});
+
+test('a list asked for before a stream frame does not undo that frame', async () => {
+  const L = await open([]);
+  const since = L.SL.plugweb.seq();
+  await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v2') });
+  L.SL.plugweb.setAll([], since); await L.settle();
+  assert.equal(L.windows().length, 1, 'the part the stream put stays');
+  L.SL.plugweb.setAll([part('face', 'avatar', 'v1')], since); await L.settle();
+  assert.deepEqual(L.windows().map(f => f.dataset.ver), ['v2'], 'and keeps its newer version');
+  L.SL.plugweb.setAll([]); await L.settle();
+  assert.equal(L.windows().length, 0, 'a list asked for later is the truth');
+});
+
+test('a part that mounts in the middle of a message gets the rest of it', async () => {
+  const L = await open([]);
+  await L.event('say', { who: 'main', text: 'Hello', stream: true, rate: 70, mid: 'm1' });
+  await L.frame('plugweb', { op: 'put', part: part('face', 'avatar', 'v1') });
+  const f = frame(L, 'face') || pending(L, 'face');
+  await L.event('more', { mid: 'm1', text: ' there.' });
+  assert.deepEqual(f.sent.filter(m => m.ev && m.ev.type === 'text').map(m => m.ev.text), [' there.']);
+});
+
+/** The example avatar's script (docs/examples/plugins/talking-avatar) run against a stub of its frame: what it reads aloud. */
+async function avatar() {
+  const fs = await import('node:fs'), vm = await import('node:vm'), path = await import('node:path'), url = await import('node:url');
+  const src = fs.readFileSync(path.join(path.dirname(url.fileURLToPath(import.meta.url)), '../../../../docs/examples/plugins/talking-avatar/web/avatar.js'), 'utf8');
+  const el = () => { const e = { on: {}, classList: { add() {}, remove() {}, toggle() {} }, setAttribute() {}, appendChild() {}, addEventListener(t, f) { e.on[t] = f; }, querySelector: () => { const k = el(); kids.push(k); return k; }, querySelectorAll: () => [] }; return e; };
+  const kids = [];
+  const handlers = {}, said = [], A = { spoken: said, cancelled: 0 };
+  const sb = {
+    sleipnir: { root: el(), state: { speaking: false, busy: false }, on: (t, f) => { handlers[t] = f; }, report() {} },
+    document: { createElement: el }, window: {}, console: { info() {}, warn() {} },
+    requestAnimationFrame() {}, setTimeout() { return 0; }, clearTimeout() {}, setInterval() {},
+    speechSynthesis: { speak: u => said.push(u.text), cancel: () => { A.cancelled++; } },
+    SpeechSynthesisUtterance: function (t) { this.text = t; }
+  };
+  vm.runInNewContext(src, sb);
+  const voice = kids.find(k => k.on.click); voice.on.click();
+  A.ev = (t, e) => handlers[t](e);
+  return A;
+}
+
+test('the example avatar reads a sentence once it ends, whatever chunks its text came in, and stops at a session change', async () => {
+  const one = await avatar();
+  one.ev('text', { text: 'Value 3.14 is pi. Next' });
+  const split = await avatar();
+  split.ev('text', { text: 'Value 3.' }); split.ev('text', { text: '14 is pi. ' }); split.ev('text', { text: 'Next' });
+  assert.deepEqual(one.spoken, ['Value 3.14 is pi.']);
+  assert.deepEqual(split.spoken, one.spoken, 'a chunk that ends on a stop is not a sentence yet');
+  split.ev('speaking', { on: false });
+  assert.deepEqual(split.spoken, ['Value 3.14 is pi.', 'Next'], 'the rest is said when the message stops');
+  split.ev('session', { busy: false });
+  assert.ok(split.cancelled > 0, 'a session change silences what was queued');
 });

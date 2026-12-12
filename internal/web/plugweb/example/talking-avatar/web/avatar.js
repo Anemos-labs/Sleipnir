@@ -66,7 +66,9 @@
   function sentences(text) {
     sentence += text;
     var m;
-    while ((m = /^([\s\S]*?[.!?](?:\s|$)|[\s\S]*?\n)/.exec(sentence))) { speak(m[1]); sentence = sentence.slice(m[1].length); }
+    /* a stop ends a sentence only when space follows it: a chunk that ends on "3." may go on with "14"; the rest is said when the
+     * message stops */
+    while ((m = /^([\s\S]*?[.!?]\s|[\s\S]*?\n)/.exec(sentence))) { speak(m[1]); sentence = sentence.slice(m[1].length); }
   }
 
   function report() {
@@ -88,7 +90,7 @@
     toolEl.classList.add('on'); clearTimeout(toolTimer);
     toolTimer = setTimeout(function () { toolEl.classList.remove('on'); }, 2500);
   });
-  sleipnir.on('session', function (e) { queue = ''; sentence = ''; box.classList.toggle('busy', !!e.busy); box.classList.remove('speaking'); report(); });
+  sleipnir.on('session', function (e) { if (canSpeak) speechSynthesis.cancel(); queue = ''; sentence = ''; box.classList.toggle('busy', !!e.busy); box.classList.remove('speaking'); report(); });
   box.classList.toggle('busy', sleipnir.state.busy);
   report();
   console.info('talking avatar ready');

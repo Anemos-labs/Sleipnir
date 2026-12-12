@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"unicode/utf8"
 )
 
 // A plugin of API 2 or later may carry a web part: a script (and a style sheet) that `sleipnir web` runs in a sandboxed frame in
@@ -88,7 +89,11 @@ func (w *WebPart) normalize() error {
 	}
 	w.Title = strings.Join(strings.Fields(w.Title), " ")
 	if len(w.Title) > 80 {
-		w.Title = w.Title[:80]
+		cut := 80
+		for cut > 0 && !utf8.RuneStart(w.Title[cut]) {
+			cut--
+		}
+		w.Title = w.Title[:cut]
 	}
 	return nil
 }

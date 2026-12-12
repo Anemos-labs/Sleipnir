@@ -2,6 +2,7 @@ package plugweb
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -107,6 +108,54 @@ func TestScanPushesWhatChanged(t *testing.T) {
 	}
 	if len(s.Parts()) != 0 {
 		t.Fatal("the part is still listed")
+	}
+}
+
+// TestScanSeesTheDeclaredFilesInAFullDirectory: the declared script is watched by name, so an edit of it is seen even when the web
+// directory holds more files than the walk looks at and the script sorts after them.
+func TestScanSeesTheDeclaredFilesInAFullDirectory(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "face", "sleipnir.root.textContent = 'one';")
+	for i := 0; i < 210; i++ {
+		write(t, filepath.Join(dir, "web", fmt.Sprintf("a%03d.txt", i)), "x")
+	}
+	fr := &frames{}
+	s := New(Options{Publish: fr.publish, Sources: func() []Source { return []Source{{ID: "face", Dir: dir}} }})
+	s.Scan()
+	s.Scan() // the second look learns the declared files' signature
+	fr.take()
+	write(t, filepath.Join(dir, "web", "face.js"), "sleipnir.root.textContent = 'two, longer';")
+	s.Scan()
+	if got := fr.take(); len(got) != 1 || got[0].Op != "put" || !strings.Contains(got[0].Part.Script, "two") {
+		t.Fatalf("a script edit in a full web directory: %+v", got)
+	}
+}
+
+// TestInstalledPartThatBreaksShowsWhy: an installed part whose script goes missing stays on the page as an error, and comes back when
+// the script does; one whose manifest no longer declares a web part is removed.
+func TestInstalledPartThatBreaksShowsWhy(t *testing.T) {
+	dir := t.TempDir()
+	writePlugin(t, dir, "face", "sleipnir.root.textContent = 'one';")
+	fr := &frames{}
+	s := New(Options{Publish: fr.publish, Sources: func() []Source { return []Source{{ID: "face", Dir: dir}} }})
+	s.Scan()
+	fr.take()
+	if err := os.Remove(filepath.Join(dir, "web", "face.js")); err != nil {
+		t.Fatal(err)
+	}
+	s.Scan()
+	if got := fr.take(); len(got) != 1 || got[0].Op != "put" || !strings.Contains(got[0].Part.Error, "face.js") {
+		t.Fatalf("a missing script: %+v", got)
+	}
+	write(t, filepath.Join(dir, "web", "face.js"), "sleipnir.root.textContent = 'back';")
+	s.Scan()
+	if got := fr.take(); len(got) != 1 || got[0].Op != "put" || got[0].Part.Error != "" || !strings.Contains(got[0].Part.Script, "back") {
+		t.Fatalf("the script restored: %+v", got)
+	}
+	write(t, filepath.Join(dir, "plugin.json"), `{"id":"face","api":2}`)
+	s.Scan()
+	if got := fr.take(); len(got) != 1 || got[0].Op != "remove" {
+		t.Fatalf("the web part taken out of the manifest: %+v", got)
 	}
 }
 

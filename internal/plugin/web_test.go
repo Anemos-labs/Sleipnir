@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // TestWebPartRules: the web field is read from plugin API 2 on (an API 1 plugin loads without it, and Check says why), its slot is
@@ -32,6 +33,11 @@ func TestWebPartRules(t *testing.T) {
 	}
 	if c := m.Contributes; len(c) != 1 || c[0] != (Contribution{KindWebPart, SlotPanel}) {
 		t.Errorf("contributions: %v", c)
+	}
+	long := strings.Repeat("a", 79) + "é"
+	m, _, err = load(`{"id":"t","api":2,"web":{"script":"web/a.js","title":"` + long + `"}}`)
+	if err != nil || m.Web == nil || m.Web.Title != strings.Repeat("a", 79) || !utf8.ValidString(m.Web.Title) {
+		t.Errorf("a long title is cut at a whole character: %q %v", m.Web.Title, err)
 	}
 	for _, bad := range []string{
 		`{"id":"b","api":2,"web":{"script":"web/a.js","slot":"sidebar"}}`,
