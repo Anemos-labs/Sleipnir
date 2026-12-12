@@ -179,10 +179,11 @@ func (t *Translator) noticeAt(uid, level, msg string, ts float64, at int64, from
 // compact is compact.commit: an agent's thread folded, in tokens before and after.
 func (t *Translator) compact(e events.Event, ts float64, at int64) {
 	var p struct {
-		RemovedTokens  int `json:"removed_tokens"`
-		RetainedTokens int `json:"retained_tokens"`
-		SnapTokens     int `json:"snap_tokens"`
-		SpineAdded     int `json:"spine_added"`
+		RemovedTokens  int    `json:"removed_tokens"`
+		RetainedTokens int    `json:"retained_tokens"`
+		SnapTokens     int    `json:"snap_tokens"`
+		SpineAdded     int    `json:"spine_added"`
+		Summary        string `json:"summary"`
 	}
 	if json.Unmarshal(e.Data, &p) != nil || nonAgent(e.Agent) {
 		return
@@ -197,7 +198,7 @@ func (t *Translator) compact(e events.Event, ts float64, at int64) {
 		pct = int(roundHalfAway(float64(to-from) / float64(from) * 100))
 	}
 	moment, mode, fallback, hitWorth := t.compactFacts(e)
-	x := &CompactX{Compact: wire.Compact{ID: uiID(e.Agent), From: from, To: to, Pct: pct}, Moment: moment, Mode: mode, Fallback: fallback}
+	x := &CompactX{Compact: wire.Compact{ID: uiID(e.Agent), From: from, To: to, Pct: pct, Summary: line(p.Summary, 900)}, Moment: moment, Mode: mode, Fallback: fallback}
 	if moment == "cold" && !hitWorth {
 		f := false
 		x.HitWorth = &f

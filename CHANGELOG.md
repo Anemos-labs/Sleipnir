@@ -7,6 +7,16 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- The compaction start no longer falls with the price of cached tokens: on a large window it stops at 96,000 tokens for every
+  model (it fell to 48,000 for a model whose cached input costs as much as fresh input), so an expensive model keeps as much of its
+  work in view as a cheap one. `compact_at_percent` and `--compact-at` are unchanged.
+- A compactor's patch carries a `summary`: a few plain sentences on what the folded turns did, where the work stands and what comes
+  next. The harness keeps it in a notes section of its own, `progress`, which each compaction with a summary replaces, and shows it
+  under the compaction's line in the chat of both interfaces (`compact.commit` carries `summary`, the web's `compact` event too).
+  The plan tool keeps the finished steps a new list leaves out, and `/goal clear-plan` (the web plan's *Clear the plan*) empties the
+  plan, logged as `plan.clear`. Prompt cache: a one-time change of the stable layers: the constitution's progress-update rule (the
+  agent no longer recaps between tool calls), the plan tool's description, and the compactor's brief (a `summary` field and its
+  rule). The notes layer changes only at a compaction, which rewrites it anyway.
 - The command reviewer is gone: `permissions.review`, its Settings › Permissions & trust card and `GET`/`POST /api/review`. The
   permission rules alone decide, as they did before it, and bypass refuses every question again. A configuration that still sets
   `permissions.review` loads with a warning that the key is ignored; remove it to silence the warning.

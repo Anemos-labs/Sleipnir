@@ -235,7 +235,9 @@ type ApplyResult struct {
 	NoticesDropped int
 	Mechanical     int // spine lines the harness wrote itself
 	Proposals      []Promotion
-	Warnings       []string
+	// Summary is the compactor's summary as the notes keep it (summaryText; "" for a patch without one, a mechanical one included).
+	Summary  string
+	Warnings []string
 }
 
 // Apply validates p against the stack's thread snapshot and computes the
@@ -367,6 +369,7 @@ func Apply(s *Stack, p *Patch, est core.Estimator, pol ApplyPolicy) (*ApplyResul
 	res.NotesBefore = s.Notes.Tokens(est)
 	notes, changed, over, evicts, warns, cuts := applyNotes(s, p, turns, units[:keepIdx], est, pol)
 	res.Notes, res.NotesChanged, res.NotesOverBudget, res.NotesEvicted = notes, changed, over, evicts
+	res.Summary = summaryText(p.Summary)
 	res.NotesAfter = res.Notes.Tokens(est)
 	res.Warnings = append(res.Warnings, warns...)
 	res.UserTextCut = cuts
@@ -592,6 +595,7 @@ func firstArg(in json.RawMessage) string {
 var notesDefaults = map[string]Volatility{
 	"assignment":   VolFrozen,
 	ReadsKey:       VolSlow,
+	ProgressKey:    VolFast,
 	"instructions": VolEpoch,
 	"constraints":  VolSlow,
 	"decisions":    VolSlow,
@@ -607,7 +611,7 @@ var notesDefaults = map[string]Volatility{
 // and the assignment. A model-written patch (steerable by whatever the agent
 // read) must not be able to replace them.
 func harnessKeys(pol ApplyPolicy) map[string]bool {
-	m := map[string]bool{"assignment": true, ReadsKey: true}
+	m := map[string]bool{"assignment": true, ReadsKey: true, ProgressKey: true}
 	if k := strings.ToLower(strings.TrimSpace(pol.UserInstructionKey)); k != "" {
 		m[k] = true
 	}
@@ -789,6 +793,14 @@ func applyNotes(s *Stack, p *Patch, turns []core.Turn, old []Unit, est core.Esti
 		sg := get(ReadsKey)
 		if text := mergeReads(sg.Text, reads, est, pol.MaxReadsTokens); text != sg.Text {
 			sg.Text = text
+			changed = true
+		}
+	}
+	// The compactor's summary of where the work stands replaces the last one (ProgressKey): defused like any text a model wrote,
+	// and bounded, as it rides in the pinned notes on every request until the next compaction.
+	if sum := summaryText(p.Summary); sum != "" {
+		if sg := get(ProgressKey); sg.Text != sum {
+			sg.Text = sum
 			changed = true
 		}
 	}
@@ -1284,6 +1296,22 @@ func MaskOnly(s *Stack, est core.Estimator, pol ApplyPolicy) (*ApplyResult, erro
 // ReadsKey is the notes section that holds the ledger of reads: the files an agent read with the read tool and the pages it fetched
 // with web_fetch, each once, with the turn of its newest read and the size of what it got. Only the harness writes it.
 const ReadsKey = "reads"
+
+// ProgressKey is the notes section that holds the compactor's latest summary of the work (Patch.Summary). The harness writes it
+// from the summary; a compactor's note ops cannot.
+const ProgressKey = "progress"
+
+// MaxSummaryRunes bounds a compactor's summary.
+const MaxSummaryRunes = 900
+
+// summaryText is a compactor's summary as the notes and the chat keep it: one paragraph, defused, at most MaxSummaryRunes.
+func summaryText(s string) string {
+	t := strings.TrimSpace(EscapeUntrusted(strings.Join(strings.Fields(s), " ")))
+	if utf8.RuneCountInString(t) > MaxSummaryRunes {
+		t = strings.TrimSpace(EscapeUntrusted(cutRunes(t, MaxSummaryRunes)))
+	}
+	return t
+}
 
 // readsHead is the first line of the ledger: what it is, and where the text of what it lists is.
 const readsHead = "Read before these notes (the text is in the archive: recall tN finds it; read a file again only if it may have changed):"

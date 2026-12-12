@@ -249,6 +249,20 @@ export const SETTING_MAP = [
   [/^do:(ag-add|agx-add|agx-reg|agents-save|agents-revert)$|^id:agentsSave$/, { scope: 'config', keys: ['agents.models'], flag: 'agent-model' }],
   [/^do:agents-stage$/, { scope: 'state', note: 'the delegation policy of the session\'s next start (PATCH .../launch), not configuration' }],
   [/^do:(agents|git)-restart$/, { scope: 'view' }],
+  // Agents & running: the open session's own start settings, staged (PATCH .../launch) and applied at once by a start again with its conversation
+  [/^id:lnOn$/, { scope: 'flag', flag: 'no-agents' }],
+  [/^id:ln-maxConcurrent$/, { scope: 'flag', flag: 'agents-max' }],
+  [/^id:ln-maxDepth$/, { scope: 'flag', flag: 'agents-depth' }],
+  [/^id:ln-max(Total|Children)$/, { scope: 'config', keys: ['agents.max_total', 'agents.max_children'], note: 'for the open session only (PATCH .../launch); the terminal sets these keys and starts again (/restart)' }],
+  [/^id:lnReview$/, { scope: 'flag', flag: 'review' }],
+  [/^id:lnCompact$/, { scope: 'flag', flag: 'compact-at' }],
+  [/^id:lnMemory$/, { scope: 'flag', flag: 'no-memory' }],
+  [/^id:lnSandbox$/, { scope: 'flag', flag: 'sandbox' }],
+  [/^id:lnNet$/, { scope: 'flag', flag: 'sandbox-network' }],
+  [/^id:lnFrontier$/, { scope: 'flag', flag: 'frontier' }],
+  [/^id:lnFrAccess$/, { scope: 'flag', flag: 'frontier-access' }],
+  [/^id:lnFrCalls$/, { scope: 'flag', flag: 'frontier-calls' }],
+  [/^do:launch-(agents|run)$/, { scope: 'view' }],
   // Budget
   [/^id:bIn$|^do:budget(-off)?$/, { scope: 'state', note: 'the running session\'s budget (/budget, POST .../budget), applied at once; no configuration key' }],
   // Permissions & trust

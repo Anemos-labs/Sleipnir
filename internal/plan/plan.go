@@ -185,6 +185,37 @@ func normalize(in []Item, oneDoing bool) ([]Item, error) {
 	return out, nil
 }
 
+// KeepDone is next with the finished steps of prev that it leaves out put back in front, in their order: a plan keeps what was
+// done, so an agent that rewrites its plan cannot drop the record of finished work (a person clears a plan instead). A step of next
+// with the same words as a finished one, whatever its status (an agent may reopen a step), counts as that step. kept is how many were
+// put back.
+func KeepDone(prev, next []Item) (merged []Item, kept int) {
+	has := make(map[string]bool, len(next))
+	for _, it := range next {
+		has[stepKey(it.Step)] = true
+	}
+	var back []Item
+	for _, it := range prev {
+		if k := stepKey(it.Step); it.Status == Done && !has[k] {
+			has[k] = true
+			back = append(back, it)
+		}
+	}
+	if len(back) == 0 {
+		return next, 0
+	}
+	if len(back)+len(next) > MaxSteps {
+		back = back[len(back)+len(next)-MaxSteps:] // the ceiling keeps the newest of what was done
+		if len(back) == 0 {
+			return next, 0
+		}
+	}
+	return append(back, next...), len(back)
+}
+
+// stepKey is a step's words as KeepDone compares them: case and spacing aside.
+func stepKey(s string) string { return strings.ToLower(cleanStep(s)) }
+
 // Open is how many steps are not done.
 func Open(items []Item) int {
 	n := 0

@@ -40,7 +40,7 @@ const schema = `{"type":"object","properties":{"items":{"type":"array","descript
 func (*Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name: "plan",
-		Description: "Your plan for the task: send the whole list each time you change it. For any task of three steps or more, make the plan first: concrete steps, " +
+		Description: "Your plan for the task: send the whole list each time you change it; finished steps stay in it even when the list leaves them out. For any task of three steps or more, make the plan first: concrete steps, " +
 			"the last one always checking the result (run the tests, run the program). Mark the step you are on doing and finished steps done; one step doing at a time. " +
 			"The plan is shown to you again at the end of every request, so you keep to it; a task is not finished while a step is open. " +
 			"Give each step an effort estimate in hours and, for a goal with milestones, the milestone it serves: progress is weighed by the estimates, so cover all of the work, split a step of more than a few hours, " +
@@ -94,6 +94,14 @@ func takeEffort(it *plan.Item) {
 	}
 }
 
+// pick is one when cond holds, else other.
+func pick(cond bool, one, other string) string {
+	if cond {
+		return one
+	}
+	return other
+}
+
 // Run implements tools.Tool.
 func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	var in struct {
@@ -111,13 +119,18 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	if err != nil {
 		return tools.Errorf("%v", err), nil
 	}
-	if len(items) > 0 && slices.Equal(items, t.store.Get(c.Env.Agent)) {
+	prev := t.store.Get(c.Env.Agent)
+	items, kept := plan.KeepDone(prev, items)
+	if len(items) > 0 && slices.Equal(items, prev) {
 		// Advice about a plan (the check's) was given when it was saved; given again for the same plan, it has a model send the
 		// plan over and over instead of doing the work.
 		return &tools.Result{Text: "this is the plan you already have (" + plan.Summary(items, nil) + "): nothing changed. Go on with the work, and send the plan again when a step's status changes."}, nil
 	}
 	t.store.Set(c.Env.Agent, items)
 	text := fmt.Sprintf("plan saved (%s):\n%s", plan.Summary(items, nil), plan.Lines(items))
+	if kept > 0 {
+		text += fmt.Sprintf("Your list left out %d finished %s; %s kept: finished steps stay in the plan as the record of what was done.\n", kept, pick(kept == 1, "step", "steps"), pick(kept == 1, "it is", "they are"))
+	}
 	if t.check != nil {
 		if note := t.check(c.Env.Agent, items); note != "" {
 			text += "\n" + note

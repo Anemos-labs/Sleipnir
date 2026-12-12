@@ -147,7 +147,7 @@ func TestLimitsForAWindow(t *testing.T) {
 		{"window not known: token limits", d, 0, 20_000, 60_000, 0.6},
 		{"negative share: token limits", share(-1), 1_000_000, 20_000, 60_000, 0.6},
 	} {
-		l := c.p.LimitsFor(c.window, 0.1)
+		l := c.p.LimitsFor(c.window)
 		if l.Soft != c.soft || l.Hard != c.hard || l.Prompt < c.prompt-1e-9 || l.Prompt > c.prompt+1e-9 {
 			t.Errorf("%s: soft %d hard %d prompt %.3f, want %d %d %.3f", c.name, l.Soft, l.Hard, l.Prompt, c.soft, c.hard, c.prompt)
 		}
@@ -211,16 +211,21 @@ func TestASeparateCompactorIsPricedAsUncachedInput(t *testing.T) {
 	}
 }
 
-// Where cached tokens cost much, the thread is compacted sooner; a share the person chose is not changed by the price.
-func TestExpensiveCachedTokensLowerTheCap(t *testing.T) {
+// What a model costs does not move the compaction start: an expensive model, cached or not, folds at the default cap as a cheap one
+// does (the reading a compaction makes the agent do again costs as much more as the tokens it saves); a share the person chose holds.
+func TestThePriceOfAModelDoesNotMoveTheCompactionStart(t *testing.T) {
 	d := DefaultPlanner()
-	for read, want := range map[float64]int{0: 96_000, 0.1: 96_000, 0.2: 96_000, 0.5: 60_715, 0.8: 48_000, 1: 48_000} {
-		if got := d.LimitsFor(1_000_000, read).Soft; got != want {
-			t.Errorf("cached at %.1f of a fresh token: soft limit %d, want %d", read, got, want)
+	if got := d.LimitsFor(1_000_000).Soft; got != DefaultMaxSoftTokens {
+		t.Errorf("soft limit on a 1M window %d, want %d", got, DefaultMaxSoftTokens)
+	}
+	for _, read := range []float64{0, 0.1, 0.5, 1} {
+		s := State{ContextWindow: 1_000_000, ThreadTokens: 60_000, PromptTokens: 80_000, Warm: true, W: cost.Weights{Read: read, Write5m: 1.25, Output: 5}}
+		if dec := d.ShouldStart(s); dec.Yes {
+			t.Errorf("cached at %.1f of a fresh token: a 60k thread on a 1M window compacts (%s)", read, dec.Reason)
 		}
 	}
 	d.MaxSoftTokens = -1
-	if got := d.LimitsFor(1_000_000, 1).Soft; got != 250_000 {
+	if got := d.LimitsFor(1_000_000).Soft; got != 250_000 {
 		t.Errorf("a chosen share: %d", got)
 	}
 }

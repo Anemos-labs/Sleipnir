@@ -2,5 +2,5 @@
 # (Session.build: kv.NewLayer("const", kv.KindConst, 1, one frozen segment holding the text); the layer trims trailing newlines)
 # columns: variant, what, byte count, tokens at 4 bytes per token, sha256
 # regenerate: go test ./internal/agent -run TestGoldenConstitution -update   (read docs/BUILDING.md, "Changing prompt bytes", first)
-solo	text	20053	5014	0d7907ee4effecd5298829d2ea3449bb881df8c2e96d081fb5da9b3e2f4874c9
-solo	layer	20052	5013	4922a9cbc84fe7e518a4c26481f4bdd14819e5a01267c4ac9522650c70240833
+solo	text	20224	5056	2eb07421c8bfcd77638aa1e1980fd6cbc27d021b27d133c230a6bf99fab3fe1f
+solo	layer	20223	5056	69981dfaa55e8d15d4c45a47f5e38a9c40bb1ec9794d0be060702a59093dffc9

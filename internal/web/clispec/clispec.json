@@ -962,7 +962,7 @@
 ],
 "chatSlash":[
 {"cmd":"/delivery","args":"[mode]","desc":"stands until changed: fix | merge | both | off | resume","group":"conversation","paletteArgs":"[fix|merge|both|off|resume]","paletteDesc":"GitHub automation that stands until changed"},
-{"cmd":"/goal","args":"TEXT","desc":"work until it is met, judged on evidence (/goal: status)","group":"conversation","paletteArgs":"[text|pause|resume|clear]","paletteDesc":"keep working until a goal is met, judged on evidence (--research=DEPTH researches first)"},
+{"cmd":"/goal","args":"TEXT","desc":"work until it is met, judged on evidence (/goal: status)","group":"conversation","paletteArgs":"[text|pause|resume|clear|clear-plan]","paletteDesc":"keep working until a goal is met, judged on evidence (--research=DEPTH researches first)"},
 {"cmd":"/research","args":"[d] Q","desc":"research Q on the web into a wiki (/research: the runs)","group":"conversation","paletteArgs":"[quick|standard|deep] QUESTION","paletteDesc":"the agents research the question on the web and publish a wiki; alone, the runs; status|build|open|export RUN"},
 {"cmd":"/scan","args":"[d] [DIR]","desc":"map and hunt the repo, report what it proves (/scan: list)","group":"conversation","paletteArgs":"[survey|standard|deep] [DIR]","paletteDesc":"the agents map the repository at HEAD, hunt it for holes and report what they proved; alone, the scans; status|report|rerun|compare SCAN"},
 {"cmd":"/pentest","args":"[d] T","desc":"attack a live target, report what it confirmed","group":"conversation","paletteArgs":"[quick|standard|deep] TARGET [GOAL]","paletteDesc":"the agents attack a live target over the network, record every exchange and report what they confirmed; alone, the runs; status|report|check|coverage|close RUN"},

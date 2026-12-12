@@ -2027,6 +2027,95 @@
    ]
   },
   {
+   "id": "launch",
+   "title": "Agents & running",
+   "group": "session",
+   "summary": "How many child agents this session runs and how deep, and how it runs: compaction, the global memory, the sandbox of its commands and frontier help; a change applies at once.",
+   "controls": [
+    {
+     "id": "do:launch-agents",
+     "scope": "view"
+    },
+    {
+     "id": "do:launch-run",
+     "scope": "view"
+    },
+    {
+     "id": "id:ln-maxChildren",
+     "scope": "config",
+     "keys": [
+      "agents.max_total",
+      "agents.max_children"
+     ],
+     "note": "for the open session only (PATCH .../launch); the terminal sets these keys and starts again (/restart)"
+    },
+    {
+     "id": "id:ln-maxConcurrent",
+     "scope": "flag",
+     "flag": "agents-max"
+    },
+    {
+     "id": "id:ln-maxDepth",
+     "scope": "flag",
+     "flag": "agents-depth"
+    },
+    {
+     "id": "id:ln-maxTotal",
+     "scope": "config",
+     "keys": [
+      "agents.max_total",
+      "agents.max_children"
+     ],
+     "note": "for the open session only (PATCH .../launch); the terminal sets these keys and starts again (/restart)"
+    },
+    {
+     "id": "id:lnCompact",
+     "scope": "flag",
+     "flag": "compact-at"
+    },
+    {
+     "id": "id:lnFrAccess",
+     "scope": "flag",
+     "flag": "frontier-access"
+    },
+    {
+     "id": "id:lnFrCalls",
+     "scope": "flag",
+     "flag": "frontier-calls"
+    },
+    {
+     "id": "id:lnFrontier",
+     "scope": "flag",
+     "flag": "frontier"
+    },
+    {
+     "id": "id:lnMemory",
+     "scope": "flag",
+     "flag": "no-memory"
+    },
+    {
+     "id": "id:lnNet",
+     "scope": "flag",
+     "flag": "sandbox-network"
+    },
+    {
+     "id": "id:lnOn",
+     "scope": "flag",
+     "flag": "no-agents"
+    },
+    {
+     "id": "id:lnReview",
+     "scope": "flag",
+     "flag": "review"
+    },
+    {
+     "id": "id:lnSandbox",
+     "scope": "flag",
+     "flag": "sandbox"
+    }
+   ]
+  },
+  {
    "id": "permissions",
    "title": "Permissions & trust",
    "group": "session",

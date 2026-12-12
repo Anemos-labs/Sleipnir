@@ -25,7 +25,9 @@ read-only, supports batched record reads, and is bounded by the session budget,
 model context budget and 24 retrieval requests per judgment; an exhausted
 inspection limit pauses the goal without certifying completion. A judge answer
 that is neither an evidence request nor a verdict is asked for again, twice at
-most; a third pauses the goal. `/goal` shows its state and plan.
+most; a third pauses the goal. `/goal` shows its state and plan. The plan keeps what was done: a list the agent sends without
+its finished steps keeps them, in front. The person empties it with `/goal clear-plan` (the web plan's *Clear the plan*, which
+asks first); `/goal clear` drops the goal and its plan.
 
 The judge runs on the session's model unless the `judge` role names one
 (`--role-model judge=provider/model`, `models.roles.judge`, or `/roles
@@ -182,7 +184,7 @@ right that opens when it is wanted.
   before them, where they were, as long as the page holds them (the newest 4,000 events of a resumed session's history; Replay of
   the recorded session has all of it). A conversation that follows its end keeps its last 220 rows.
 - **Under the conversation** come, when they apply: the goal plan (its steps weighed by their estimates, the step in hand drawn as an
-  outline, with the judge's verdict) and the notices of the session's start, each one collapsed line; a question that waits for an
+  outline, with the judge's verdict and, opened, *Clear the plan*) and the notices of the session's start, each one collapsed line; a question that waits for an
   answer (what the agent wants, its scope and the reason it asks under a label column, then its answers as full-width rows, the first
   one filled, and the rule answer 2 would remember); what runs now (`Working · 2 child agents at work`, with `Stop all` and
   `Interrupt`); and the message box. The message box queues a line while a turn runs (each
@@ -296,15 +298,15 @@ says that the agents open pages with their browser tool; with the plugin off, th
 
 The `Settings & tools` menu opens with the split between scopes: `This session's settings` (the model, budget and permissions of the
 open session only) and `Settings for every session` (saved in the user's configuration file). In Settings, the pages stand in three
-groups, and the head of every page says which it changes: **This session only** (Models, Budget, Permissions & trust; the
+groups, and the head of every page says which it changes: **This session only** (Models, Budget, Agents & running, Permissions & trust; the
 `Default` buttons of Models are the exception and say the file they write), **Every session** with the file it writes (Defaults,
 Agents, Connections, Skills & extensions, Configuration), or **This browser only** (Appearance). `Defaults` holds what a new session
 starts with: the model (`models.default`), the permission mode (`permissions.mode`: any mode, each described in plain words; bypass
 and yolo are kept once the person confirms them, the page says what they still guard, and a session started in the kept mode asks no
 further confirmation) and GitHub access (`permissions.git`); New session starts from them, and a running session keeps what it runs with,
 also when it starts again. A change to the open session's own settings on these pages (its GitHub access on Permissions & trust, a model, its delegation
-policy, `Start without tool servers`, `Use this project’s own files`, a tool server approved or revoked) applies at once: it is saved for
-the session (`PATCH .../launch`) and the session starts again with its conversation and goes on with its work, as a model switch does. The Agents page
+policy and the caps of its agent tree on Agents & running, `Start without tool servers`, `Use this project’s own files`, a tool server approved or revoked) applies at once: it is saved for
+the session (`PATCH .../launch`) and the session starts again with its conversation and goes on with its work, as a model switch does. Agents & running also changes how the open session runs, saved for the session the same way (only what changed) and applied at once: the compaction share (`--compact-at`), the global memory (`--no-memory`), the sandbox of its commands (`--sandbox`, `--sandbox-network`) and frontier help (`--frontier`, `--frontier-access`, `--frontier-calls`); the terminal does the same with `/restart` and those flags. The Agents page
 warns when the review mode is cross-family and no model of another family is listed, as the New session dialog does. The page that
 lists every sleipnir command is `Commands`; the agents' own tools are under Plugins. The list of every live and recorded session is reached from the
 sidebar's `All sessions…`, which is always there. A session row in the sidebar names its folder (with the folder above it when two
@@ -340,7 +342,7 @@ plugin is off is left out (docs/PLUGINS.md).
 
 | Page | What it is for |
 |---|---|
-| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
+| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Agents & running (child-agent caps, compaction share, memory, sandbox, frontier help), Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
 | Plugins | every plugin by category with a switch, its state, what it adds and its settings |
 | Commands | every `sleipnir` command line, with a form built from its real flags; the runner, Doctor and Schedule |
 | Memory | the agents' notes, the project's notes, the lessons, the lore and the instruction files, and how a memory search ranks what it finds (`memory.semantic`: by meaning with an embedder and a reranker, or by keyword) |

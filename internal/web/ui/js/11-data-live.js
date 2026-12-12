@@ -208,7 +208,7 @@
 
   /** The caches a page reads (loaded when the page opens, then every 30 s while it is open). */
   const PAGES = {
-    models: ['models'], roles: ['models'], agents: ['agents', 'models', 'frontier'], budget: [], permissions: ['permissions'], trust: ['trust', 'projects'], mcp: ['mcp'],
+    models: ['models'], roles: ['models'], agents: ['agents', 'models', 'frontier'], launch: ['agents', 'frontier'], budget: [], permissions: ['permissions'], trust: ['trust', 'projects'], mcp: ['mcp'],
     skills: ['skills'], providers: ['providers'], config: ['config'], look: [], machine: ['machine'],
     settings: ['models', 'agents', 'providers', 'permissions', 'trust', 'mcp', 'skills', 'config'],
     tools: ['cli', 'schedule', 'doctor', 'runs'], runner: ['cli', 'runs'], doctor: ['doctor', 'models'], schedule: ['schedule', 'projects', 'models'], sessions: ['recorded'],

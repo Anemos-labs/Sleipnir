@@ -75,3 +75,30 @@ func TestAPatchThatKeepsTooMuchIsCutFurther(t *testing.T) {
 		t.Fatal("no compaction ran")
 	}
 }
+
+// The compactor's summary reaches the compact.commit event, which is what the terminal and the web page show under a fold.
+func TestACommitCarriesTheCompactorsSummary(t *testing.T) {
+	withSummary := func(c *mock.Call) string {
+		return strings.Replace(compactorPatch(3)(c), `{"keep_from"`, `{"summary":"Built the project; the build is green. Next: the tests.","keep_from"`, 1)
+	}
+	pl := tokenPlanner()
+	pl.SoftThreadTokens, pl.MinThreadTokens = 6500, 2000
+	r := newRig(t, rigOpts{planner: pl, mock: mock.Config{Engine: mock.EngineConfig{BlockTokens: 16, MinCacheTokens: 64}}}, builder(30, withSummary))
+	if _, err := r.agent.Run(context.Background(), "build it"); err != nil {
+		t.Fatal(err)
+	}
+	commits := r.log.OfType(events.TypeCompactCommit)
+	if len(commits) == 0 {
+		t.Fatal("no compaction ran")
+	}
+	for _, e := range commits {
+		var d struct {
+			Fallback bool   `json:"fallback"`
+			Summary  string `json:"summary"`
+		}
+		_ = json.Unmarshal(e.Data, &d)
+		if !d.Fallback && d.Summary != "Built the project; the build is green. Next: the tests." {
+			t.Errorf("commit without the summary: %s", e.Data)
+		}
+	}
+}

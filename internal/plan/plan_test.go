@@ -155,3 +155,16 @@ func TestProgressWeighsTheWork(t *testing.T) {
 		t.Errorf("summary: %q", s)
 	}
 }
+
+// A rewritten plan keeps the finished steps it leaves out, in front and in their order; a step with the same words counts as kept,
+// reopened or not, and a pending step left out is gone.
+func TestKeepDoneKeepsWhatWasDone(t *testing.T) {
+	prev := []Item{{Step: "read the spec", Status: Done}, {Step: "write the parser", Status: Done}, {Step: "wire it in", Status: Pending}}
+	got, kept := KeepDone(prev, []Item{{Step: "Write  the parser", Status: Pending}, {Step: "release", Status: Pending}})
+	if kept != 1 || Lines(got) != "[x] 1. read the spec\n[ ] 2. Write  the parser\n[ ] 3. release\n" {
+		t.Errorf("kept %d:\n%s", kept, Lines(got))
+	}
+	if got, kept := KeepDone(nil, prev); kept != 0 || len(got) != 3 {
+		t.Errorf("no plan before: %d %v", kept, got)
+	}
+}

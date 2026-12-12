@@ -109,3 +109,43 @@ func TestAReplayRestoresALegacyPlanWithAStepOverTheCeiling(t *testing.T) {
 		t.Fatalf("restored a step of %d runes: %.40q", len([]rune(got[0].Step)), got[0].Step)
 	}
 }
+
+// A resumed plan keeps the finished steps a later call left out, as the plan tool did, until the person cleared the plan.
+func TestAResumedPlanKeepsFinishedStepsUntilCleared(t *testing.T) {
+	dir := t.TempDir()
+	l, err := events.Open(dir, "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(items ...map[string]any) {
+		if _, err := l.Emit("main", events.TypeToolCall, map[string]any{"id": "c", "name": "plan", "input": map[string]any{"items": items}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	call(map[string]any{"step": "read", "status": "done"}, map[string]any{"step": "write", "status": "doing"})
+	call(map[string]any{"step": "test", "status": "doing"})
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "events.jsonl")
+	store := plan.NewStore()
+	restorePlans(path, store)
+	if got := plan.Lines(store.Get("main")); got != "[x] 1. read\n[>] 2. test\n" {
+		t.Errorf("before the clear:\n%s", got)
+	}
+	if l, err = events.Open(dir, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.Emit("main", TypePlanClear, map[string]any{}); err != nil {
+		t.Fatal(err)
+	}
+	call(map[string]any{"step": "anew", "status": "doing"})
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store = plan.NewStore()
+	restorePlans(path, store)
+	if got := plan.Lines(store.Get("main")); got != "[>] 1. anew\n" {
+		t.Errorf("after the clear:\n%s", got)
+	}
+}

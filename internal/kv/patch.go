@@ -31,6 +31,10 @@ type Patch struct {
 	Keep []MaskRef `json:"-"`
 	// Notes edits the agent's tenured notes (layer G3).
 	Notes []NoteOp `json:"-"`
+	// Summary is a few plain sentences on what the folded turns achieved, where the work stands and what comes next: for the
+	// person following the work (the compaction's row in the chat) and for the agent, as the harness-owned notes section
+	// ProgressKey, which each compaction with a summary replaces. "" keeps the section as it was.
+	Summary string `json:"-"`
 	// Promote proposes facts for the shared or role layer. Proposals are queued
 	// for the curator; they never edit shared layers directly.
 	Promote []Promotion `json:"-"`
@@ -86,6 +90,7 @@ type rawPatch struct {
 	Mask    []string    `json:"mask"`
 	Keep    []string    `json:"keep"`
 	Notes   []NoteOp    `json:"notes"`
+	Summary string      `json:"summary"`
 	Promote []Promotion `json:"promote"`
 }
 

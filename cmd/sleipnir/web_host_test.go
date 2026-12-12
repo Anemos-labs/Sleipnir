@@ -930,6 +930,22 @@ func TestWebHostSessionSettings(t *testing.T) {
 	if a := snap.Meta.Agents; a == nil || a.MaxConcurrent != 4 || len(a.Models) != 1 || a.Models[0].Model != "mock/mock-1" {
 		t.Errorf("staged delegation policy in meta: %+v", a)
 	}
+	// How it runs: staged as the flags of the next start, checked first.
+	forty, docker, read, calls, off := 40, "docker", "read", 3, false
+	r.json("PATCH", path+"/launch", wire.LaunchPatch{CompactAt: &forty, NoMemory: &on, Sandbox: &docker, SandboxNetwork: &off, Frontier: &on, FrontierAccess: &read, FrontierCalls: &calls}, 200, nil)
+	r.json("GET", path+"/snapshot", nil, 200, &snap)
+	for _, want := range []string{"--compact-at=40", "--no-memory=true", "--sandbox=docker", "--sandbox-network=false", "--frontier=true", "--frontier-access=read", "--frontier-calls=3"} {
+		if snap.Meta.Launch == nil || !strings.Contains(*snap.Meta.Launch, want) {
+			t.Errorf("staged %s missing from the launch line: %v", want, snap.Meta.Launch)
+		}
+	}
+	if _, err := parseChatFlags(strings.Fields(strings.TrimPrefix(*snap.Meta.Launch, "sleipnir chat "))); err != nil {
+		t.Errorf("the staged launch line does not parse: %v", err)
+	}
+	ninety5, podman, ask, minus := 95, "podman", "all", -1
+	for _, bad := range []wire.LaunchPatch{{CompactAt: &ninety5}, {Sandbox: &podman}, {FrontierAccess: &ask}, {FrontierCalls: &minus}} {
+		r.json("PATCH", path+"/launch", bad, 400, nil)
+	}
 	var slash struct{ Slash []wire.SlashEntry }
 	r.json("GET", path+"/slash", nil, 200, &slash)
 	if len(slash.Slash) < 30 || slash.Slash[0].Group == "" {

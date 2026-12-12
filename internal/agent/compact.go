@@ -532,7 +532,7 @@ func (a *Agent) proposeFocus(ctx context.Context, snap kv.Stack, reason, focus s
 	a.emit(events.TypeCompactPatch, map[string]any{
 		"stage": "ready", "req": label, "keep_from": res.KeepFrom, "removed_tokens": res.RemovedTokens, "retained_tokens": res.RetainedTokens,
 		"snap_tokens": res.SnapTokens, "spine_added": res.SpineAdded, "masked": res.MaskedResults, "mechanical_lines": res.Mechanical,
-		"fallback": rp.fallback, "warnings": res.Warnings, "cost_ite": rp.itc,
+		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary, "cost_ite": rp.itc,
 	})
 	return rp, nil
 }
@@ -685,7 +685,7 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		"notes_changed": res.NotesChanged, "notes_tokens": res.NotesAfter, "notes_evicted": res.NotesEvicted,
 		"notes_over_budget": res.NotesOverBudget, "notices_dropped": res.NoticesDropped,
 		"user_text_cut": res.UserTextCut, "proposals": len(res.Proposals),
-		"fallback": rp.fallback, "warnings": res.Warnings,
+		"fallback": rp.fallback, "warnings": res.Warnings, "summary": res.Summary,
 		"held_ms": a.cfg.Now().Sub(rp.at).Milliseconds(),
 		// Always present, "" when no compactor was asked: a reader tells a commit without a compactor call
 		// from one written before commits named their request.

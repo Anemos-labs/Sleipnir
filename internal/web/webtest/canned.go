@@ -161,7 +161,7 @@ func Shop() *Scenario {
 	h.at(22.0, &wire.Stream{ID: "tests", Text: "List sorts in place; I will test it with a copy so the caller's slice is not reordered.", Rate: 240, Mid: "@tests"})
 	h.at(22.5, &wire.More{Mid: "@tests", End: true})
 	h.at(24.0, &wire.Refuse{ID: "tests", Name: "Bash", Arg: "rm -rf build", Reason: "needs approval and nobody can answer: headless run"})
-	h.at(29.0, &wire.Compact{ID: "main", From: 41000, To: 12000, Pct: -71})
+	h.at(29.0, &wire.Compact{ID: "main", From: 41000, To: 12000, Pct: -71, Summary: "The catalogue endpoint lists products with paging and its tests pass; the cart handler is half written. Next: finish the cart and its tests."})
 	h.at(30.0, &wire.Steer{To: "catalogue", Text: "keep the page size under 50"})
 	h.at(33.0, &wire.Ask{Q: ShopQuestion()})
 	h.at(33.0, &wire.State{ID: "cart", S: "ask", Doing: "wants to run `npm install --save-dev vitest`"})

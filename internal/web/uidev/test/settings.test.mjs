@@ -168,10 +168,10 @@ test('model changes wait to be applied together: only the ones that differ from 
   assert.deepEqual(plain(SL.toolkit.settings.targetsOf().map(t => t[0])), ['default', 'compactor', 'judge', 'fallback', 'embedder', 'reranker', 'vision'], 'the session\'s model and the six service roles');
 });
 
-test('nine pages with plain names, grouped by scope; every id of the pages before still opens the page that has its sections', () => {
+test('ten pages with plain names, grouped by scope; every id of the pages before still opens the page that has its sections', () => {
   const { SL } = page({ modules: ['83-ui-page.js'].concat(WITH_SHEETS) }), T = SL.toolkit.settings;
-  assert.deepEqual(plain(T.PAGES.map(p => p[1])), ['Models', 'Budget', 'Permissions & trust', 'Defaults', 'Agents', 'Connections', 'Skills & extensions', 'Configuration', 'Appearance']);
-  assert.deepEqual(plain(T.PAGES.map(p => p[2])), ['session', 'session', 'session', 'shared', 'shared', 'shared', 'shared', 'shared', 'browser'], 'the pages of one scope stand together');
+  assert.deepEqual(plain(T.PAGES.map(p => p[1])), ['Models', 'Budget', 'Agents & running', 'Permissions & trust', 'Defaults', 'Agents', 'Connections', 'Skills & extensions', 'Configuration', 'Appearance']);
+  assert.deepEqual(plain(T.PAGES.map(p => p[2])), ['session', 'session', 'session', 'session', 'shared', 'shared', 'shared', 'shared', 'shared', 'browser'], 'the pages of one scope stand together');
   const opens = { models: 'models', roles: 'models', agents: 'agents', run: 'agents', budget: 'budget', permissions: 'permissions', trust: 'permissions', providers: 'providers', mcp: 'providers', skills: 'skills', config: 'config', look: 'look' };
   for (const [old, now] of Object.entries(opens)) assert.equal(T.pageOf(old), now, 'ui.settingsPage(\'' + old + '\') opens ' + now);
   for (const p of T.PAGES) {

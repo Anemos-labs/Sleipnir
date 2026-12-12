@@ -121,3 +121,17 @@ func TestAStatusInTheTextCounts(t *testing.T) {
 		t.Errorf("the broken tail stays: %q", got[5].Step)
 	}
 }
+
+// An agent that sends a plan without its finished steps keeps them, and is told so.
+func TestThePlanToolKeepsFinishedSteps(t *testing.T) {
+	st := plan.NewStore()
+	tool := New(st)
+	run(t, tool, "a1", `{"items":[{"step":"read the spec","status":"done"},{"step":"write it","status":"doing"}]}`)
+	r := run(t, tool, "a1", `{"items":[{"step":"something else","status":"doing"}]}`)
+	if r.IsError || !strings.Contains(r.Text, "left out 1 finished step") || !strings.Contains(r.Text, "[x] 1. read the spec") {
+		t.Fatalf("%+v", r)
+	}
+	if got := plan.Lines(st.Get("a1")); got != "[x] 1. read the spec\n[>] 2. something else\n" {
+		t.Errorf("stored:\n%s", got)
+	}
+}

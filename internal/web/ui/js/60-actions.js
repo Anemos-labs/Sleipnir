@@ -93,6 +93,9 @@
   act('setAgents', (policy, sid) => { const S = ses(sid); if (S) return launch(S, { agents: policy }); });
   /** The git mode of the session's next start (--git: local, fork, github). */
   act('setGit', (mode, sid) => { const S = ses(sid); if (S && OK(mode, ['local', 'fork', 'github'])) return launch(S, { git: mode }); });
+  /** How the session runs from its next start (wire.LaunchPatch): compactAt, noMemory, sandbox, sandboxNetwork, frontier, frontierAccess, frontierCalls. */
+  act('setLaunch', (patch, sid) => { const S = ses(sid), keys = ['compactAt', 'noMemory', 'sandbox', 'sandboxNetwork', 'frontier', 'frontierAccess', 'frontierCalls'];
+    if (!S || !patch || !Object.keys(patch).length || Object.keys(patch).some(k => !keys.includes(k))) return { ok: false, why: 'nothing to apply' }; return launch(S, patch); });
   act('setFlag', (flag, on, sid) => { const S = ses(sid); if (S && OK(flag, ['noMcp', 'trustProject'])) return launch(S, { [flag]: !!on }); });
   /* rules: effect allow | deny | ask; the origin is shown on the Permissions page */
   act('allowRule', (rule, origin, sid) => addRule(ses(sid), 'allow', rule, origin || 'this session'));
@@ -120,6 +123,7 @@
   });
   act('pauseGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'active') return { ok: false, why: 'no active goal to pause' }; return goal(S, { action: 'pause' }); });
   act('resumeGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; if (S.wm.goal.state !== 'paused') return { ok: false, why: 'the goal is not paused' }; return goal(S, { action: 'resume' }); });
+  act('clearPlan', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; return goal(S, { action: 'clear-plan' }); });
   act('clearGoal', sid => { const S = ses(sid); if (!S || why(S)) return S ? refuse(S) : { ok: false }; return goal(S, { action: 'clear' }); });
 
   /* the question: the quiet-period rule lives in 85-ui-approvals.js; the server enforces its own floor (409 too_soon), after which the answer is sent again */

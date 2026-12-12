@@ -29,6 +29,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/mcp"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/provider"
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
 	"github.com/anemos-labs/sleipnir/internal/session"
 	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/trust"
@@ -1044,6 +1045,9 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 			res.Output = out.String()
 			return res, nil
 		case "pause", "resume", "clear":
+		case "clear-plan":
+			res.Output = clearPlan(s)
+			return res, nil
 		default:
 			req = wire.GoalRequest{Action: "set", Text: arg}
 		}
@@ -1600,6 +1604,10 @@ func (t *webTab) goalActionShown(ctx context.Context, s *session.Session, req wi
 			t.turn(ctx, s, start, "", false)
 		}})
 		return err == nil, err
+	case "clear-plan":
+		webAction(s, "goal", "clear-plan")
+		t.emit(&wire.Say{Who: "sys", Glyph: "◇", Text: clearPlan(s)})
+		return false, nil
 	case "pause", "clear":
 		g := t.goals.State()
 		switch {
@@ -2036,8 +2044,26 @@ func (t *webTab) compact(ctx context.Context, s *session.Session, focus string) 
 	return rep, nil
 }
 
-// StageLaunch stages settings for the next start of the session: --no-mcp, --trust-project and the delegation policy.
+// StageLaunch stages settings for the next start of the session: --no-mcp, --trust-project, --git, the delegation policy, and
+// --compact-at, --no-memory, --sandbox, --sandbox-network and --frontier* (a field the patch leaves out keeps what was staged).
 func (t *webTab) StageLaunch(ctx context.Context, p wire.LaunchPatch) error {
+	if p.CompactAt != nil && *p.CompactAt != 0 && (*p.CompactAt < 10 || *p.CompactAt > 90) {
+		return werr(http.StatusBadRequest, "bad_flags", "compactAt is from 10 to 90, or 0 for the configuration's")
+	}
+	if p.Sandbox != nil {
+		sp, err := sandbox.Parse(*p.Sandbox)
+		if err != nil {
+			return werr(http.StatusBadRequest, "bad_flags", clip(err.Error(), 400))
+		}
+		v := sp.String()
+		p.Sandbox = &v
+	}
+	if p.FrontierAccess != nil && *p.FrontierAccess != "" && *p.FrontierAccess != tree.AccessQuestion && *p.FrontierAccess != tree.AccessRead {
+		return werr(http.StatusBadRequest, "bad_flags", "frontierAccess is question or read")
+	}
+	if p.FrontierCalls != nil && *p.FrontierCalls < 0 {
+		return werr(http.StatusBadRequest, "bad_flags", "frontierCalls must not be negative")
+	}
 	if p.Agents != nil {
 		if err := treePolicyOf(*p.Agents).Validate(); err != nil {
 			return werr(http.StatusBadRequest, "bad_agents", clip(err.Error(), 400))
@@ -2065,6 +2091,24 @@ func (t *webTab) StageLaunch(ctx context.Context, p wire.LaunchPatch) error {
 		g := *p.Git
 		t.staged.Git = &g
 	}
+	for _, pair := range []struct{ from, to **bool }{{&p.NoMemory, &t.staged.NoMemory}, {&p.SandboxNetwork, &t.staged.SandboxNetwork}, {&p.Frontier, &t.staged.Frontier}} {
+		if *pair.from != nil {
+			v := **pair.from
+			*pair.to = &v
+		}
+	}
+	for _, pair := range []struct{ from, to **int }{{&p.CompactAt, &t.staged.CompactAt}, {&p.FrontierCalls, &t.staged.FrontierCalls}} {
+		if *pair.from != nil {
+			v := **pair.from
+			*pair.to = &v
+		}
+	}
+	for _, pair := range []struct{ from, to **string }{{&p.Sandbox, &t.staged.Sandbox}, {&p.FrontierAccess, &t.staged.FrontierAccess}} {
+		if *pair.from != nil {
+			v := **pair.from
+			*pair.to = &v
+		}
+	}
 	s := t.s
 	t.mu.Unlock()
 	onOff := func(b bool) string {
@@ -2082,6 +2126,10 @@ func (t *webTab) StageLaunch(ctx context.Context, p wire.LaunchPatch) error {
 		t.sys("◇", "delegation policy: "+clip(policyLine(treePolicyOf(*p.Agents)), 600)+" (applies when the session starts again)")
 	case p.Git != nil:
 		t.sys("◇", "--git "+*p.Git+" (applies when the session starts again)")
+	default:
+		if f := launchPatchFlags(p); len(f) > 0 {
+			t.sys("◇", strings.Join(f, " ")+" (applies when the session starts again)")
+		}
 	}
 	webAction(s, "launch", "staged")
 	t.publishMeta()
@@ -2103,6 +2151,34 @@ func (t *webTab) stagedFlags() []string {
 	}
 	if st.Git != nil {
 		f = append(f, "--git="+*st.Git)
+	}
+	return append(f, launchPatchFlags(st)...)
+}
+
+// launchPatchFlags are the chat flags of the run settings of p that are not --no-mcp, --trust-project, --git or the delegation
+// policy: --compact-at, --no-memory, --sandbox, --sandbox-network, --frontier, --frontier-access and --frontier-calls, in that order.
+func launchPatchFlags(p wire.LaunchPatch) []string {
+	var f []string
+	if p.CompactAt != nil {
+		f = append(f, "--compact-at="+strconv.Itoa(*p.CompactAt))
+	}
+	if p.NoMemory != nil {
+		f = append(f, "--no-memory="+strconv.FormatBool(*p.NoMemory))
+	}
+	if p.Sandbox != nil {
+		f = append(f, "--sandbox="+*p.Sandbox)
+	}
+	if p.SandboxNetwork != nil {
+		f = append(f, "--sandbox-network="+strconv.FormatBool(*p.SandboxNetwork))
+	}
+	if p.Frontier != nil {
+		f = append(f, "--frontier="+strconv.FormatBool(*p.Frontier))
+	}
+	if p.FrontierAccess != nil {
+		f = append(f, "--frontier-access="+*p.FrontierAccess)
+	}
+	if p.FrontierCalls != nil {
+		f = append(f, "--frontier-calls="+strconv.Itoa(*p.FrontierCalls))
 	}
 	return f
 }
@@ -2456,6 +2532,10 @@ func (t *webTab) meta() wire.MetaPatch {
 	m.TrustProject = ptr(o.TrustProject)
 	m.NoMcp = ptr(o.NoMCP)
 	m.NoMemory = ptr(o.NoMemory)
+	m.CompactAt = ptr(o.CompactAtPercent)
+	m.Sandbox, m.SandboxNetwork = ptr(o.Sandbox.String()), ptr(o.Sandbox.Network)
+	m.Frontier = &wire.AgentFrontier{Enabled: pol.Frontier.On, Agents: slices.Clone(pol.Frontier.Agents), Access: pol.Frontier.Access,
+		MaxCalls: pol.Frontier.MaxCalls, Guidance: pol.Frontier.Guidance}
 	gm := o.Git // the git mode the session runs with (a staged one applies at its next start)
 	if s != nil {
 		gm = s.Perm.GitMode()

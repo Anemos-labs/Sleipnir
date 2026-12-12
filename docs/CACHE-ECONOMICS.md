@@ -27,13 +27,13 @@ Provider with an automatic prefix cache (reads 0.25x, no write premium, 3 engine
 
 ```
 scenario              naive  naive+sum   sleipnir  vs naive  vs n+sum  ctx n/s wall n/s
-typical               33.1M      28.4M      27.2M      -18%       -4%  68/66 k  99/81 m
+typical               33.1M      28.4M      27.6M      -16%       -3%  68/68 k  99/81 m
 short tasks            9.7M       9.7M       6.1M      -37%      -37%  38/41 k  48/26 m
-long tasks           143.8M      68.5M      85.4M      -41%      +25% 135/78 k 210/199m
-cold launches         33.0M      28.4M      26.4M      -20%       -7%  68/66 k 201/178m
-small repo            21.6M      20.5M      25.4M      +18%      +24%  51/62 k  85/81 m
-bloated pins          33.1M      28.4M      41.9M      +27%      +47%  68/108k  99/81 m
-huge exploration      67.6M      39.8M      30.8M      -54%      -23% 106/74 k 128/81 m
+long tasks           143.8M      68.5M      88.3M      -39%      +29% 135/82 k 210/199m
+cold launches         33.0M      28.4M      26.7M      -19%       -6%  68/67 k 201/178m
+small repo            21.6M      20.5M      25.8M      +19%      +26%  51/63 k  85/81 m
+bloated pins          33.1M      28.4M      42.3M      +28%      +49%  68/109k  99/81 m
+huge exploration      67.6M      39.8M      31.8M      -53%      -20% 106/78 k 128/81 m
 ```
 
 Columns: `ctx` is the average context per request in thousands of tokens and `wall` the simulated duration in minutes,

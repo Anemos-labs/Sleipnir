@@ -36,3 +36,23 @@ func TestAFoldRecordSaysTheHarnessFoldedIt(t *testing.T) {
 		t.Errorf("the safety net, which asks no compactor: %q", line)
 	}
 }
+
+// The compactor's summary follows the fold's line, wrapped to the width and indented under it, as the web page shows it.
+func TestAFoldShowsTheCompactorsSummary(t *testing.T) {
+	k := newChatLook(Look{Theme: widget.DefaultTheme(), Palette: widget.DefaultPalette(), Unicode: true})
+	sum := "Added limit and offset to the users endpoint; the ordering test still fails. Next: sort by id and run the tests again."
+	lines := k.foldRecord(state.Compaction{Before: 9000, After: 1000, Summary: sum}, "", 40)
+	var rest []string
+	for _, l := range lines[1:] {
+		if !strings.HasPrefix(l.Plain(), "  ") || l.Width() > 40 {
+			t.Errorf("summary line %q", l.Plain())
+		}
+		rest = append(rest, strings.TrimSpace(l.Plain()))
+	}
+	if len(lines) < 3 || strings.Join(rest, " ") != sum {
+		t.Errorf("summary under the fold: %q", rest)
+	}
+	if n := len(k.foldRecord(state.Compaction{Before: 9000, After: 1000}, "", 40)); n != 1 {
+		t.Errorf("no summary, %d lines", n)
+	}
+}

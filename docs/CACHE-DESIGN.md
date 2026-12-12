@@ -84,6 +84,11 @@ a placeholder that `recall` restores) and results to `keep`, which stay
 verbatim where the harness would otherwise mask old bulky results by age. The
 mechanical fallback keeps the same budget, never more than half the thread.
 
+A patch also carries a `summary`, two to four plain sentences on what the folded turns did, where the work stands and what comes
+next. The harness keeps it in the notes section `progress` (escaped like any text a model wrote, at most 900 characters), which the
+next summary replaces and a compactor's note ops cannot write, and the chat shows it under the compaction's line. Since an agent is
+compacted every so often, these summaries are the account of the work that agents were once asked to write between tool calls.
+
 The harness keeps a ledger of reads in the notes (section `reads`): every file the folded turns read with the `read` tool and every
 page they fetched with `web_fetch`, once each, with the turn that holds what its newest read returned and the number of lines; a
 failed read is not listed. An entry ends with the target, so any name reads back whole; a target longer than 160 characters is cut

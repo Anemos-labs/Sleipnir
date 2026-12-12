@@ -385,6 +385,8 @@ type Compaction struct {
 	SqueezedTokens int   `json:"squeezed_tokens,omitempty"`
 	HeldMs         int64 `json:"held_ms,omitempty"`
 	Fallback       bool  `json:"fallback,omitempty"` // the harness's mechanical patch was used instead of the model's
+	// Summary is the compactor's summary of what the folded turns did and where the work stands ("" when it wrote none).
+	Summary string `json:"summary,omitempty"`
 	// Moment says whether the cache was cold when the planner decided ("cold": the rewrite that follows costs nothing extra, the
 	// entry had expired anyway; "warm": it is a declared, priced rebase), or "unknown" (an emergency compaction has no plan).
 	Moment string `json:"moment"`

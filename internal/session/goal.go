@@ -32,6 +32,23 @@ func (s *Session) GoalPlan() []plan.Item {
 	return s.plans.Get(a.ID())
 }
 
+// TypePlanClear is the event of a plan the person cleared (ClearPlan): a replay of the log (restorePlans, the web page) starts the
+// main agent's plan over there, finished steps included.
+const TypePlanClear = "plan.clear"
+
+// ClearPlan is the person's clearing of the main agent's plan, finished steps included (the plan tool keeps those against the agent):
+// the store forgets it and the log says so, so a resumed session and the web page start it over at the same point.
+func (s *Session) ClearPlan() {
+	a := s.Main()
+	if a == nil || s.plans == nil {
+		return
+	}
+	s.plans.Set(a.ID(), nil)
+	if s.Log != nil {
+		_, _ = s.Log.Emit(a.ID(), TypePlanClear, map[string]any{})
+	}
+}
+
 // ClearGoalPlan empties the plan of the agent the person talks to: a new goal starts with none, so that the steps of the one before are not shown
 // as its requirements (to the judge, to the agent, and in /goal).
 func (s *Session) ClearGoalPlan() {
@@ -793,7 +810,7 @@ func restorePlans(log string, store *plan.Store) {
 		prev []plan.Item
 	}
 	last := map[string]applied{}
-	_ = events.ScanFilter(log, events.Types(events.TypeToolResult, "goal.start", events.TypeToolCall), func(e events.Event) error {
+	_ = events.ScanFilter(log, events.Types(events.TypeToolResult, "goal.start", TypePlanClear, events.TypeToolCall), func(e events.Event) error {
 		switch e.Type {
 		case events.TypeToolResult:
 			var r struct {
@@ -811,6 +828,9 @@ func restorePlans(log string, store *plan.Store) {
 				store.Set(id, nil)
 				delete(last, id)
 			}
+		case TypePlanClear:
+			store.Set(e.Agent, nil)
+			delete(last, e.Agent)
 		case events.TypeToolCall:
 			var c struct {
 				ID    string          `json:"id"`
@@ -827,9 +847,11 @@ func restorePlans(log string, store *plan.Store) {
 			if json.Unmarshal(c.Input, &in) != nil {
 				return nil
 			}
-			// As the plan tool judged it.
+			// As the plan tool judged it, finished steps the list left out kept.
 			if items, err := plan.NormalizeSaved(in.Items, false); err == nil {
-				last[e.Agent] = applied{id: c.ID, prev: store.Get(e.Agent)}
+				prev := store.Get(e.Agent)
+				items, _ = plan.KeepDone(prev, items)
+				last[e.Agent] = applied{id: c.ID, prev: prev}
 				store.Set(e.Agent, items)
 			}
 		}
