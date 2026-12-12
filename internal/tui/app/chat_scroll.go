@@ -194,6 +194,9 @@ func (k *chatLook) foldRecord(c state.Compaction, who string, width int) []cell.
 		r.add(k.st.dim, fmt.Sprintf("  %s%d%%", minusSign(k), (2*(c.Before-c.After)*100+c.Before)/(2*c.Before)))
 	}
 	var bits []string
+	if c.Step != "" {
+		bits = append(bits, "step done: "+c.Step)
+	}
 	if c.SpineAdded > 0 {
 		bits = append(bits, "spine +1 resume")
 	}

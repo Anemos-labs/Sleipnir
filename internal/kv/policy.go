@@ -439,6 +439,12 @@ func commitEconomics(s State, o Outcome) (penalty, shrink float64) {
 	return penalty, shrink
 }
 
+// Shrinks reports whether a patch makes the prompt smaller (a commit of one that does not only rewrites the cache).
+func Shrinks(s State, o Outcome) bool {
+	_, shrink := commitEconomics(s, o)
+	return shrink > 0
+}
+
 // ShouldCommit decides whether to apply a ready patch now or hold it for a
 // cheaper moment. s describes the agent NOW (live thread, tail included); o the
 // patch as computed against its snapshot.

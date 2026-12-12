@@ -31,3 +31,10 @@ test('a compaction row shows the compactor summary under it', async () => {
   await L.event('compact', { id: 'main', from: 30000, to: 9000, pct: -70 }); await L.step(0.2);
   assert.equal(L.doc.querySelectorAll('.msg.compact').at(-1).querySelector('.csum'), null, 'no summary, no paragraph');
 });
+
+test('a step fold names its finished step on the compaction row', async () => {
+  const L = await boot();
+  await L.event('compact', { id: 'main', from: 40000, to: 9000, pct: -78, step: 'write the parser' }); await L.step(0.2);
+  assert.match(L.doc.querySelectorAll('.msg.compact').at(-1).textContent, /step done: write the parser/);
+  assert.deepEqual(L.errors, []);
+});
