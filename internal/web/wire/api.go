@@ -218,6 +218,15 @@ type MetaPatch struct {
 	NextGit *string `json:"nextGit,omitempty"`
 	// NoMemory says the session was started without the global memory (--no-memory).
 	NoMemory *bool `json:"noMemory,omitempty"`
+	// CompactAt is the share of each model's context window, in percent, at which the session's compaction starts as it was asked for
+	// (--compact-at); 0 leaves it to the configuration.
+	CompactAt *int `json:"compactAt,omitempty"`
+	// Sandbox is where the session's commands run (--sandbox: docker or docker=IMAGE; "" on the host), and SandboxNetwork whether
+	// they may use the network there (--sandbox-network).
+	Sandbox        *string `json:"sandbox,omitempty"`
+	SandboxNetwork *bool   `json:"sandboxNetwork,omitempty"`
+	// Frontier is the session's frontier help: whether its agents may ask a frontier agent, what it sees and how many questions.
+	Frontier *AgentFrontier `json:"frontier,omitempty"`
 	// RoleModels are the models of the session's service roles (compactor, judge, fallback, embedder, reranker, vision) by role, and
 	// "default" for the session's own model.
 	RoleModels  *map[string]string `json:"roleModels,omitempty"`
@@ -650,6 +659,17 @@ type LaunchPatch struct {
 	TrustProject *bool        `json:"trustProject,omitempty"`
 	Agents       *AgentPolicy `json:"agents,omitempty"`
 	Git          *string      `json:"git,omitempty"`
+	// CompactAt is --compact-at (10 to 90; 0 the configuration's), NoMemory --no-memory, Sandbox --sandbox ("" the host, docker or
+	// docker=IMAGE) and SandboxNetwork --sandbox-network.
+	CompactAt      *int    `json:"compactAt,omitempty"`
+	NoMemory       *bool   `json:"noMemory,omitempty"`
+	Sandbox        *string `json:"sandbox,omitempty"`
+	SandboxNetwork *bool   `json:"sandboxNetwork,omitempty"`
+	// Frontier, FrontierAccess (question or read) and FrontierCalls are --frontier, --frontier-access and --frontier-calls: frontier
+	// help for the session on top of what the configuration turns on.
+	Frontier       *bool   `json:"frontier,omitempty"`
+	FrontierAccess *string `json:"frontierAccess,omitempty"`
+	FrontierCalls  *int    `json:"frontierCalls,omitempty"`
 }
 
 // RuleRequest adds (Effect allow, deny, ask) or removes a session rule; "tests" stands for the tests preset.

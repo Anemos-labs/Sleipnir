@@ -350,9 +350,13 @@ func TestParityChatFlagsAreTheCodes(t *testing.T) {
 
 	// Run settings: a control that sets a flag is a field the host stages for the next start (wire.LaunchPatch); the delegation
 	// flags are staged as the policy they make (LaunchPatch.Agents)
-	staged := map[string]bool{"no-mcp": true, "trust-project": true, "git": true}
+	staged := map[string]bool{}
+	for _, f := range launchPatchFlags(wire.LaunchPatch{CompactAt: new(int), NoMemory: new(bool), Sandbox: new(string), SandboxNetwork: new(bool), Frontier: new(bool), FrontierAccess: new(string), FrontierCalls: new(int)}) {
+		staged[strings.TrimPrefix(strings.SplitN(f, "=", 2)[0], "--")] = true
+	}
+	staged["no-mcp"], staged["trust-project"], staged["git"] = true, true, true
 	var patch map[string]json.RawMessage
-	b, _ := json.Marshal(wire.LaunchPatch{NoMcp: new(bool), TrustProject: new(bool), Git: new(string)})
+	b, _ := json.Marshal(wire.LaunchPatch{NoMcp: new(bool), TrustProject: new(bool), Git: new(string), CompactAt: new(int), NoMemory: new(bool), Sandbox: new(string), SandboxNetwork: new(bool), Frontier: new(bool), FrontierAccess: new(string), FrontierCalls: new(int)})
 	_ = json.Unmarshal(b, &patch)
 	camel := func(flag string) string {
 		parts := strings.Split(flag, "-")

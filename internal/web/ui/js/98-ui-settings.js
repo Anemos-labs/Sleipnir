@@ -25,6 +25,7 @@
   const PAGES = [
     ['models', 'Models', 'session', 'Choose the model the session runs on, the models of its service roles, and how hard they think.', ['models', 'roles'], 'session model, service roles'],
     ['budget', 'Budget', 'session', 'What this session has spent, by agent, and the most it may spend.', ['budget'], 'spend and its limit'],
+    ['launch', 'Agents & running', 'session', 'How many child agents this session runs and how deep, and how it runs: compaction, the global memory, the sandbox of its commands and frontier help; a change applies at once.', ['launch'], 'child agents, sandbox'],
     ['permissions', 'Permissions & trust', 'session', 'What the agents may do without asking you, and whether this project’s own files are used.', ['permissions', 'trust'], 'what runs without asking'],
     ['defaults', 'Defaults', 'shared', 'What every new session starts with: its model, its permission mode, its GitHub access and the share of the machine its agents’ commands use. New session starts from these.', ['defaults'], 'model, mode, GitHub, machine'],
     ['agents', 'Agents', 'shared', 'Which models child agents may run on, for which kinds of work, and how large the agent tree may grow.', ['agents'], 'delegation and its limits'],
@@ -304,6 +305,31 @@
         card('settings.agents.external', 'External agents', '<span class="dim mono">acp:NAME</span>', '<p class="stubnote">An agent of another program that speaks the Agent Client Protocol, started with its command when a child is given to it. Its command runs on this machine: keeping a new or changed one asks you to confirm it.</p><div class="agx">' + (f.external.length ? f.external.map((x, i) => '<div class="agx-row" data-agx="' + i + '"><label>Name <input type="text" data-agxf="name" value="' + esc(x.name) + '" placeholder="claude" spellcheck="false" autocomplete="off"></label><label>Command <input type="text" class="mono" data-agxf="command" value="' + esc(x.command) + '" placeholder="as the ACP registry names it" spellcheck="false" autocomplete="off"></label><label>Arguments <input type="text" class="mono" data-agxf="args" value="' + esc(x.args) + '" placeholder="--acp" spellcheck="false" autocomplete="off"></label><span class="agm-work" role="group" aria-label="Kinds of work of ' + esc(x.name || 'this agent') + ' (none checked: any)">' + kinds.map(k => '<label class="agm-k"><input type="checkbox" data-agxk="' + esc(k) + '"' + (x.work.includes(k) ? ' checked' : '') + '> ' + esc(k) + '</label>').join('') + '</span><button type="button" class="btn sm" data-agxrm aria-label="Remove ' + esc(x.name || 'this external agent') + '">Remove</button></div>').join('') : '<p class="agm-none dim">No external agent.</p>') + '</div><button type="button" class="btn sm" data-do="agx-add">+ Add by its command</button> <button type="button" class="btn sm" data-do="agx-reg">Choose from the ACP registry…</button>' + (ext.length ? '<p class="stubnote warm">Saving will ask you to confirm the command' + (ext.length === 1 ? '' : 's') + ' of ' + ext.map(m => '<span class="mono">' + esc(m.model) + '</span>').join(', ') + ': ' + ext.map(m => '<span class="mono">' + esc(m.command ? [m.command].concat(arr(m.args)).join(' ') : 'as the ACP registry names it') + '</span>').join(' · ') + '.</p>' : '')) +
         frontierCard() +
         card('settings.agents.session', 'This session', S && S.meta && !S.placeholder ? '<span class="dim">' + esc(S.name) + '</span>' : '', V.session ? (policyWords(withCaps(V.session, defs), defs) === policyWords(withCaps(V.saved, defs), defs) ? '<p class="stubnote">It runs with the policy above.</p>' : '<p class="stubnote warm">It runs with a policy that differs from the one above: it started before a change, or with its own flags or its project’s file. It runs with:</p>') + '<p class="agpol">' + esc(policyWords(V.session, defs)) + '</p>' + (V.project && Object.keys(V.project).length ? '<p class="stubnote">Its project sets ' + Object.keys(V.project).sort().map(k => '<span class="mono">' + esc(k) + '</span> in <span class="mono">' + esc(V.project[k]) + '</span>').join(', ') + ' for the sessions in that folder.</p>' : '') + (S && S.id && !S.recorded && !S.placeholder ? '<div class="row2"><button class="btn sm" type="button" data-do="agents-stage" title="the policy of the form above, for this session, at once (PATCH launch, then a start again with its conversation)">Use the form for this session</button></div><p class="stubnote">The session starts again at once with the policy, keeps its conversation and goes on with its work.</p>' : '') : empty('No session is open.', 'The policy of a running session shows here.'));
+    };
+    /** Agents & running: the open session's own start settings. The delegation caps are its policy (PATCH launch), the rest the flags of a
+     *  start again with its conversation (--compact-at, --no-memory, --sandbox, --sandbox-network, --frontier*); either applies at once. */
+    B.launch = (S) => {
+      const m = S.meta || {}, pol = m.agents || {}, defs = (D.agents && D.agents.defaults) || {}, live = S && S.id && !S.recorded && !S.placeholder;
+      const fr = m.frontier || {}, frCfg = !!(D.frontier && D.frontier.saved && D.frontier.saved.enabled), net = !!m.sandboxNetwork;
+      const num = (id, v, ph, label, min, max) => '<input id="' + id + '" type="number" min="' + min + '"' + (max ? ' max="' + max + '"' : '') + ' step="1" value="' + (v > 0 ? v : '') + '" placeholder="' + esc(ph) + '" aria-label="' + esc(label) + '" style="width:110px">';
+      const tg = (id, on, label, dis) => '<label class="tgl"><input type="checkbox" role="switch" id="' + id + '"' + (on ? ' checked' : '') + (dis ? ' disabled title="' + esc(dis) + '"' : '') + ' aria-label="' + esc(label) + '"><span class="trk"></span></label>';
+      const models = arr(pol.models), mline = models.length ? models.map(x => x.model + (arr(x.work).length ? ' for ' + x.work.join(', ') : '')).join('; ') : 'every child on the session’s own model';
+      const apply = (k, t) => live ? '<div class="row2"><button class="btn pri sm" type="button" data-do="' + k + '" title="the session starts again at once with these settings and keeps its conversation">' + t + '</button></div>' : '<p class="stubnote">Open a running session to change these.</p>';
+      const agents = card('settings.launch.agents', 'Child agents', '<span class="dim mono">/restart --agents-max</span>',
+        row('Delegation', tg('lnOn', !pol.off, 'Delegation on'), 'off: the main agent starts no child agent', 'lnOn', '--no-agents') +
+        AG_CAPS.map(([k, l, h, flag]) => row(l, num('ln-' + k, pol[k] || 0, defs[k] ? String(defs[k]) + ' (default)' : 'default', l, 1), h, 'ln-' + k, flag || '')).join('') +
+        row('Review', '<select id="lnReview" aria-label="Review">' + AG_REVIEW.map(([v, l]) => '<option value="' + v + '"' + ((pol.review || 'cross-family') === v ? ' selected' : '') + '>' + esc(l) + '</option>').join('') + '</select>', AG_REVIEW_HELP, 'lnReview', '--review') +
+        '<p class="stubnote">Models: ' + esc(mline) + '. Which models child agents may run on is in <button type="button" class="lnk" data-setgo="agents">Agents</button> (“Use the form for this session”).</p>' + apply('launch-agents', 'Apply to this session'));
+      const run = card('settings.launch.run', 'How it runs', '<span class="dim mono">/restart</span>',
+        row('Compact at', num('lnCompact', m.compactAt || 0, 'config (25)', 'Compact at percent', 10, 90) + ' %', 'compaction starts when an agent’s conversation fills this share of its model’s window, 10 to 90; empty: the configuration’s', 'lnCompact', '--compact-at') +
+        row('Global memory', tg('lnMemory', !m.noMemory, 'Global memory'), 'off: the notes in ~/.sleipnir/MEMORY.md are neither shown to the agents nor saved', 'lnMemory', '--no-memory') +
+        row('Sandbox', '<input id="lnSandbox" type="text" value="' + esc(m.sandbox || '') + '" placeholder="the host" aria-label="Sandbox" style="width:220px">', 'where commands run: empty on this machine, <span class="mono">docker</span> in a container of the project’s language, <span class="mono">docker=IMAGE</span> in one of IMAGE', 'lnSandbox', '--sandbox') +
+        row('Sandbox network', tg('lnNet', net, 'Sandbox network'), 'the sandbox’s commands may use the network', 'lnNet', '--sandbox-network') +
+        row('Frontier help', tg('lnFrontier', !!fr.enabled, 'Frontier help', frCfg ? 'on for every session in Agents › Frontier help' : ''), 'the agents may ask an external frontier agent one question at a time' + (frCfg ? '; on for every session (<button type="button" class="lnk" data-setgo="agents">Agents</button>)' : ''), 'lnFrontier', '--frontier') +
+        row('What it sees', '<select id="lnFrAccess" aria-label="What a frontier agent sees"><option value="question"' + (fr.access !== 'read' ? ' selected' : '') + '>the question</option><option value="read"' + (fr.access === 'read' ? ' selected' : '') + '>question + read files</option></select>', 'read: it may read the asking agent’s folder, never change it', 'lnFrAccess', '--frontier-access') +
+        row('Questions', num('lnFrCalls', fr.maxCalls || 0, '5', 'Frontier questions per session', 1), 'the most questions this session asks', 'lnFrCalls', '--frontier-calls') +
+        apply('launch-run', 'Apply to this session'));
+      return agents + run;
     };
     B.budget = (S, ST) => {
       const c = calc.totals(S.wm); return card('settings.budget.budget', 'This session’s budget', '', '<div class="bigrow"><div><div class="big num" id="budSpent">' + U.fmtSpend(c, 4) + '</div><small id="budSpentLbl">' + esc(budLabel(c)) + '</small></div><div><div class="big num dimv">' + (S.meta.budget ? fmtUsd(S.meta.budget, 2) : 'off') + '</div><small>budget</small></div><div class="gaugecol"><div class="gauge wide' + (c.plan ? ' plan' : '') + '"><i id="budBar" style="width:' + U.budgetPct(c, S.meta.budget) + '%"></i></div><small id="budPct">' + esc(budNote(c, S.meta.budget)) + '</small></div></div>' +
@@ -678,6 +704,23 @@
     }
     /** A setting of S was saved for its start (PATCH launch): S starts again now with it, keeps its conversation and goes on with what it
      *  was doing (a turn or a goal carries over), so a change of the session's settings applies at once, never "at the next start". */
+    /** The words a change of How it runs is named by in the toast. */
+    const LAUNCH_WORDS = { compactAt: 'compact at', noMemory: 'global memory', sandbox: 'sandbox', sandboxNetwork: 'sandbox network', frontier: 'frontier help', frontierAccess: 'what frontier help sees', frontierCalls: 'frontier questions' };
+    /** The fields of How it runs that differ from what S runs with (wire.LaunchPatch), or why the form cannot be applied. */
+    function launchPatch(S) {
+      const m = S.meta || {}, fr = m.frontier || {}, p = {}, v = id => $('#' + id, page), n = id => { const x = String(v(id).value).trim(); return x === '' ? 0 : Number(x); };
+      const ca = n('lnCompact'); if (!Number.isInteger(ca) || (ca !== 0 && (ca < 10 || ca > 90))) return 'compact at: a whole number from 10 to 90, or empty';
+      if (ca !== (m.compactAt || 0)) p.compactAt = ca;
+      if (v('lnMemory').checked === !!m.noMemory) p.noMemory = !v('lnMemory').checked;
+      const sb = v('lnSandbox').value.trim(); if (sb && !/^(docker|none|off)(=\S+)?$/.test(sb)) return 'sandbox: empty, docker or docker=IMAGE';
+      if (sb !== (m.sandbox || '')) p.sandbox = sb;
+      if (v('lnNet').checked !== !!m.sandboxNetwork) p.sandboxNetwork = v('lnNet').checked;
+      if (!v('lnFrontier').disabled && v('lnFrontier').checked !== !!fr.enabled) p.frontier = v('lnFrontier').checked;
+      const acc = v('lnFrAccess').value || 'question'; if (acc !== (fr.access || 'question')) p.frontierAccess = acc;
+      const fc = n('lnFrCalls'); if (!Number.isInteger(fc) || fc < 0) return 'questions: a whole number, or empty';
+      if (fc && fc !== (fr.maxCalls || 0)) p.frontierCalls = fc;
+      return p;
+    }
     function applyNow(S, what) {
       if (!S || S.placeholder || S.recorded) { paint(true); return; }
       acted(SL.act.restart([], S.id), () => toast(what + ': applied; the session starts again with its conversation and goes on', 'ok')).then(() => paint(true));
@@ -763,6 +806,11 @@
       else if (k === 'ag-add') { ST.ag.form.models.push({ model: '', work: [], maxConcurrent: 0 }); ST.ag.msg = ''; paint(true); const ins = $$('#agRows .agm-model', page); if (ins.length) ins[ins.length - 1].focus(); }
       else if (k === 'agx-add') { ST.ag.form.external.push({ name: '', command: '', args: '', work: [], maxConcurrent: 0 }); ST.ag.msg = ''; paint(true); const ins = $$('.agx-row [data-agxf="name"]', page); if (ins.length) ins[ins.length - 1].focus(); }
       else if (k === 'agx-reg') pickExternal();
+      else if (k === 'launch-agents') { const pol = Object.assign({}, S.meta.agents || {}, { off: !$('#lnOn', page).checked, review: $('#lnReview', page).value || 'cross-family' });
+        AG_CAPS.forEach(([c]) => { const v = capOf($('#ln-' + c, page).value); if (v) pol[c] = v; else delete pol[c]; }); if (!pol.off) delete pol.off; if (pol.review === 'cross-family') delete pol.review; pol.models = arr(pol.models);
+        acted(A.setAgents(pol), () => applyNow(S, 'child agents')); }
+      else if (k === 'launch-run') { const p = launchPatch(S); if (typeof p === 'string') { toast(p, 'warm'); return; } const ks = Object.keys(p); if (!ks.length) { toast('no change to apply', 'warm'); return; }
+        acted(A.setLaunch(p), () => applyNow(S, ks.map(x => LAUNCH_WORDS[x]).join(', '))); }
       else if (k === 'agents-stage') { const why = agentProblem(ST.ag.form); if (why) { toast(why, 'err'); return; } acted(A.setAgents(agentPolicy(ST.ag.form)), () => applyNow(S, 'the delegation policy')); }
       else if (k === 'refresh-models') loadModels({ all: ST.models.all, refresh: true });
       else if (k === 'forget-all') forgetAll();

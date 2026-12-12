@@ -298,15 +298,15 @@ says that the agents open pages with their browser tool; with the plugin off, th
 
 The `Settings & tools` menu opens with the split between scopes: `This session's settings` (the model, budget and permissions of the
 open session only) and `Settings for every session` (saved in the user's configuration file). In Settings, the pages stand in three
-groups, and the head of every page says which it changes: **This session only** (Models, Budget, Permissions & trust; the
+groups, and the head of every page says which it changes: **This session only** (Models, Budget, Agents & running, Permissions & trust; the
 `Default` buttons of Models are the exception and say the file they write), **Every session** with the file it writes (Defaults,
 Agents, Connections, Skills & extensions, Configuration), or **This browser only** (Appearance). `Defaults` holds what a new session
 starts with: the model (`models.default`), the permission mode (`permissions.mode`: any mode, each described in plain words; bypass
 and yolo are kept once the person confirms them, the page says what they still guard, and a session started in the kept mode asks no
 further confirmation) and GitHub access (`permissions.git`); New session starts from them, and a running session keeps what it runs with,
 also when it starts again. A change to the open session's own settings on these pages (its GitHub access on Permissions & trust, a model, its delegation
-policy, `Start without tool servers`, `Use this project’s own files`, a tool server approved or revoked) applies at once: it is saved for
-the session (`PATCH .../launch`) and the session starts again with its conversation and goes on with its work, as a model switch does. The Agents page
+policy and the caps of its agent tree on Agents & running, `Start without tool servers`, `Use this project’s own files`, a tool server approved or revoked) applies at once: it is saved for
+the session (`PATCH .../launch`) and the session starts again with its conversation and goes on with its work, as a model switch does. Agents & running also changes how the open session runs, saved for the session the same way (only what changed) and applied at once: the compaction share (`--compact-at`), the global memory (`--no-memory`), the sandbox of its commands (`--sandbox`, `--sandbox-network`) and frontier help (`--frontier`, `--frontier-access`, `--frontier-calls`); the terminal does the same with `/restart` and those flags. The Agents page
 warns when the review mode is cross-family and no model of another family is listed, as the New session dialog does. The page that
 lists every sleipnir command is `Commands`; the agents' own tools are under Plugins. The list of every live and recorded session is reached from the
 sidebar's `All sessions…`, which is always there. A session row in the sidebar names its folder (with the folder above it when two
@@ -342,7 +342,7 @@ plugin is off is left out (docs/PLUGINS.md).
 
 | Page | What it is for |
 |---|---|
-| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
+| Settings | this session: Models (the session's model, the service roles: compactor, judge, fallback, embedder, reranker, vision; effort), Budget, Agents & running (child-agent caps, compaction share, memory, sandbox, frontier help), Permissions & trust (the mode, the session's GitHub access now and when it starts again, the rules); every session: Defaults (model, permission mode, GitHub access, the machine and the agents' share of it), Agents (delegation, frontier help), Connections (providers, tool servers), Skills & extensions, Configuration; this browser: Appearance (theme, motion, density, cache detail, tab title, notifications, keys) |
 | Plugins | every plugin by category with a switch, its state, what it adds and its settings |
 | Commands | every `sleipnir` command line, with a form built from its real flags; the runner, Doctor and Schedule |
 | Memory | the agents' notes, the project's notes, the lessons, the lore and the instruction files, and how a memory search ranks what it finds (`memory.semantic`: by meaning with an embedder and a reranker, or by keyword) |

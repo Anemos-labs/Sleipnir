@@ -93,6 +93,9 @@
   act('setAgents', (policy, sid) => { const S = ses(sid); if (S) return launch(S, { agents: policy }); });
   /** The git mode of the session's next start (--git: local, fork, github). */
   act('setGit', (mode, sid) => { const S = ses(sid); if (S && OK(mode, ['local', 'fork', 'github'])) return launch(S, { git: mode }); });
+  /** How the session runs from its next start (wire.LaunchPatch): compactAt, noMemory, sandbox, sandboxNetwork, frontier, frontierAccess, frontierCalls. */
+  act('setLaunch', (patch, sid) => { const S = ses(sid), keys = ['compactAt', 'noMemory', 'sandbox', 'sandboxNetwork', 'frontier', 'frontierAccess', 'frontierCalls'];
+    if (!S || !patch || !Object.keys(patch).length || Object.keys(patch).some(k => !keys.includes(k))) return { ok: false, why: 'nothing to apply' }; return launch(S, patch); });
   act('setFlag', (flag, on, sid) => { const S = ses(sid); if (S && OK(flag, ['noMcp', 'trustProject'])) return launch(S, { [flag]: !!on }); });
   /* rules: effect allow | deny | ask; the origin is shown on the Permissions page */
   act('allowRule', (rule, origin, sid) => addRule(ses(sid), 'allow', rule, origin || 'this session'));
