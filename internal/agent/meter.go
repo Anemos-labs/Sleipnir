@@ -23,7 +23,11 @@ func (a *Agent) meter(step, last int) string {
 		parts = append(parts, fmt.Sprintf("step %d", step))
 	}
 	if n := a.PromptTokens(); n > 0 {
-		parts = append(parts, "context "+meterTokens(n))
+		if window := a.cfg.Model.ContextTokens; window > 0 && !a.cfg.Model.WindowGuessed {
+			parts = append(parts, fmt.Sprintf("context %d/%d tokens (%.0f%%)", n, window, 100*float64(n)/float64(window)))
+		} else {
+			parts = append(parts, "context "+meterTokens(n))
+		}
 	}
 	if s := a.meterSpend(); s != "" {
 		parts = append(parts, s)
