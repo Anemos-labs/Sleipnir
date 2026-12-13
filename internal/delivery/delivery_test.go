@@ -292,6 +292,59 @@ func TestReviewUsesCurrentDescription(t *testing.T) {
 	}
 }
 
+func TestAutoFixWaitsForChangedReviewEvidence(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+	f.summary = `{"comments":[{"body":"Review limit reached"}]}`
+	ctx := context.Background()
+	d, err := c.Step(ctx)
+	if err != nil || !d.AssessReview || d.ReadOnly {
+		t.Fatalf("initial review: %+v %v", d, err)
+	}
+	if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+		t.Fatal(err)
+	}
+	d, err = c.Step(ctx)
+	if err != nil || d.Prompt != "" || d.AssessReview || d.Done || d.Wait <= 0 || d.Phase != "review blocked" {
+		t.Fatalf("unchanged blocker: %+v %v", d, err)
+	}
+	f.summary = `{"comments":[{"body":"Review complete"}]}`
+	d, err = c.Step(ctx)
+	if err != nil || !d.AssessReview || d.ReadOnly {
+		t.Fatalf("changed evidence: %+v %v", d, err)
+	}
+}
+
+func TestBlockedReviewTracksThreadsAndFailures(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+	f.summary = `{"comments":[{"body":"Review"}]}`
+	check := func(want bool) {
+		t.Helper()
+		d, err := c.Step(context.Background())
+		if err != nil || d.AssessReview != want || d.Done || (!want && d.Prompt != "") {
+			t.Fatalf("want assessment %t, got %s: %v", want, d.Phase, err)
+		}
+		if want {
+			if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	check(true)
+	if err := json.Unmarshal([]byte(`[{"name":"CI","conclusion":"FAILURE"},{"context":"lint","state":"ERROR"}]`), &f.pr.StatusCheckRollup); err != nil {
+		t.Fatal(err)
+	}
+	check(true)
+	slices.Reverse(f.pr.StatusCheckRollup)
+	check(false)
+	f.pr.StatusCheckRollup[0].Context = "build"
+	check(true)
+	for _, id := range []string{"A", "B"} {
+		f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"` + strings.Repeat("x", 25000) + `"},{"id":"` + id + `"}],"pageInfo":{"hasNextPage":false}}}}}}`
+		check(true)
+		check(false)
+	}
+}
+
 func TestReportedReviewBlockerPreventsMerge(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.summary = `{"comments":[{"body":"Possible regression"}]}`

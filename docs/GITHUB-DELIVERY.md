@@ -54,6 +54,9 @@ comments; a long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks.
 The agent must explicitly clear review summaries; a blocked or missing verdict
 prevents auto-merge even when GitHub reports no open review thread.
+After an explicit blocker, delivery keeps checking GitHub but does not repeat
+the same review, even with auto-fix enabled. A new head, changed review summary,
+unresolved thread list or failed checks can trigger another assessment.
 Conflicts are resolved by merging
 the base into the working branch, without force-pushing.
 

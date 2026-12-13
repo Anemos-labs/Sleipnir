@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -228,7 +229,7 @@ type pull struct {
 	HeadRepositoryOwner                                                                *struct{ Login string }
 	IsDraft                                                                            bool
 	MergeCommit                                                                        struct{ Oid string }
-	StatusCheckRollup                                                                  []struct{ Name, Status, Conclusion, State string }
+	StatusCheckRollup                                                                  []struct{ Name, Context, Status, Conclusion, State string }
 }
 
 // Step evaluates current remote evidence. Remote mutations are limited to merge
@@ -354,7 +355,11 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		switch result {
 		case "SUCCESS", "NEUTRAL", "SKIPPED":
 		case "FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE":
-			failures = append(failures, check.Name+": "+result)
+			name := check.Name
+			if name == "" {
+				name = check.Context
+			}
+			failures = append(failures, name+": "+result)
 		default:
 			pending = true
 		}
@@ -370,6 +375,13 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	if err != nil {
 		return d, err
 	}
+	// A blocked review can become actionable without a new top-level comment.
+	if summary != "" && (findings != "" || len(failures) != 0) {
+		slices.Sort(failures)
+		evidence, _ := json.Marshal([]any{stamp, findings, failures})
+		stamp = fmt.Sprintf("%x", sha256.Sum256(evidence))
+	}
+	findings = clip(findings, 24000)
 	if summary != "" && stamp != c.State.ReviewStamp {
 		c.State.ReviewStamp = stamp
 		c.State.ReviewVerdict = "pending"
@@ -379,7 +391,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		if err := c.disableMerge(ctx); err != nil {
 			return d, err
 		}
-		if c.State.ReviewVerdict == "pending" || c.State.AutoFix {
+		if c.State.ReviewVerdict == "pending" {
 			d.AssessReview, d.ReadOnly = true, !c.State.AutoFix
 			d.Phase = "reviewing"
 			authority := "Auto-fix is disabled; inspect and report blockers without changing code or resolving findings."
@@ -540,7 +552,7 @@ func (c *Controller) reviews(ctx context.Context, number int) (string, error) {
 			return "", fmt.Errorf("review evidence exceeds bounded capture; inspect directly")
 		}
 		if !*threads.PageInfo.HasNextPage {
-			return clip(out.String(), 24000), nil
+			return out.String(), nil
 		}
 		cursor := threads.PageInfo.EndCursor
 		if strings.TrimSpace(cursor) == "" || len(cursor) > 4096 || seen[cursor] {
