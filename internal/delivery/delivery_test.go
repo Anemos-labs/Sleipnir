@@ -194,6 +194,13 @@ func TestMergeCompletionWaitsForMainAndRelease(t *testing.T) {
 			t.Fatalf("accepted unverified response %q: %+v %v", response, d, err)
 		}
 	}
+	if err := c.RecordRelease(`{"delivery_release":"blocked","commit":"merged-sha","evidence":"GitHub access refused"}`); err == nil || !strings.Contains(err.Error(), "release verification blocked") {
+		t.Fatalf("blocked verification should stop the retry loop: %v", err)
+	}
+	d, err = c.Step(context.Background())
+	if err != nil || d.Done || !d.AssessRelease || !strings.Contains(d.Prompt, "blocked") {
+		t.Fatalf("resume must still require verification: %+v %v", d, err)
+	}
 	if err := c.RecordRelease(`{"delivery_release":"verified","commit":"merged-sha","evidence":"CI succeeded; release tag matches merge; artifacts downloaded and checksums passed"}`); err != nil {
 		t.Fatal(err)
 	}

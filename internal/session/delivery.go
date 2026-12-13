@@ -161,17 +161,21 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		}
 		s.delivery = nil // subsequent objectives require fresh authorization or explicit resume
 	}()
-	prompt := objective + fmt.Sprintf("\n[GitHub delivery for this objective: auto-fix=%t, auto-merge=%t. Implement and verify the work, then directly commit, push and create or reuse its pull request. Inspect CI and reviews including CodeRabbit. Preserve the objective and repair existing tasks. The harness handles waiting and merging; do not enable auto-merge or merge through tools yourself.]", o.AutoFix, o.AutoMerge)
-	if o.AutoFix {
-		prompt += reviewGuide
-	}
-	result, err := s.runTurn(ctx, prompt+delivery.WorktreeHint)
-	if err != nil {
-		return result, err
-	}
-	if result != nil {
-		if err := c.RecordWorktree(ctx, result.Text); err != nil {
+	var result *Result
+	// A post-merge checkpoint needs verification, not a second implementation or PR.
+	if c.State.ReleaseCommit == "" {
+		prompt := objective + fmt.Sprintf("\n[GitHub delivery for this objective: auto-fix=%t, auto-merge=%t. Implement and verify the work, then directly commit, push and create or reuse its pull request. Inspect CI and reviews including CodeRabbit. Preserve the objective and repair existing tasks. The harness handles waiting and merging; do not enable auto-merge or merge through tools yourself.]", o.AutoFix, o.AutoMerge)
+		if o.AutoFix {
+			prompt += reviewGuide
+		}
+		result, err = s.runTurn(ctx, prompt+delivery.WorktreeHint)
+		if err != nil {
 			return result, err
+		}
+		if result != nil {
+			if err := c.RecordWorktree(ctx, result.Text); err != nil {
+				return result, err
+			}
 		}
 	}
 	for {
@@ -193,6 +197,9 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		}
 		if d.Done {
 			completed = true
+			if result == nil {
+				result = &Result{Text: "Delivery complete: " + c.State.PR}
+			}
 			return result, nil
 		}
 		if d.Prompt != "" {

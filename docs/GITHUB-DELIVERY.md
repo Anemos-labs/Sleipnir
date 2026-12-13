@@ -63,7 +63,9 @@ requested changes, unresolved threads and merge conflicts prevent the merge requ
 After merge, it waits for base-branch workflows and asks the agent to verify any
 release, its tag commit and published artifacts. Completion requires an explicit
 verification response naming the observed merge commit and concrete evidence;
-missing or pending verification cannot complete delivery. A changed workflow
+missing or pending verification cannot complete delivery. If the verifier reports
+that permissions block inspection, delivery stops with the refusal. Resume after
+restoring access to check the release again. A changed workflow
 snapshot invalidates the previous release verification. Repository requirements remain the
 source of truth; GitHub can decline a merge after an earlier readiness snapshot.
 

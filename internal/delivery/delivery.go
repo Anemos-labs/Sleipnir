@@ -693,7 +693,7 @@ func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error)
 	if c.State.ReleaseEvidence == "" {
 		d.AssessRelease = true
 		d.Phase = "verifying release"
-		d.Prompt = "The PR is merged at " + pr.MergeCommit.Oid + ". Verify the base-branch CI and any release triggered by this merge. Inspect release workflow status, tag commit, and published artifacts; report the concrete evidence. Do not change repository protections or use paid services. If release publication was intentionally skipped, report its recorded reason. Finish with one JSON line: {\"delivery_release\":\"verified|pending\",\"commit\":\"" + pr.MergeCommit.Oid + "\",\"evidence\":\"CI links, tag and artifact checks, or concrete evidence that no release applies\"}. Use verified only after inspecting these sources; a missing or pending release is not success."
+		d.Prompt = "The PR is merged at " + pr.MergeCommit.Oid + ". Verify the base-branch CI and any release triggered by this merge. Inspect release workflow status, tag commit, and published artifacts; report the concrete evidence. Do not change repository protections or use paid services. If release publication was intentionally skipped, report its recorded reason. Finish with one JSON line: {\"delivery_release\":\"verified|pending|blocked\",\"commit\":\"" + pr.MergeCommit.Oid + "\",\"evidence\":\"CI links, tag and artifact checks, or concrete evidence that no release applies\"}. Use verified only after inspecting these sources; a missing or pending release is not success. Use blocked with the concrete refusal if permissions prevent inspection. Do not retry denied operations. Use pending for work still in progress."
 		return c.finish(d)
 	}
 	d.Done = true
@@ -715,9 +715,17 @@ func (c *Controller) RecordRelease(response string) error {
 		Evidence string `json:"evidence"`
 	}
 	c.State.ReleaseEvidence = ""
-	if json.Unmarshal([]byte(lines[len(lines)-1]), &v) == nil && v.Verdict == "verified" &&
+	if json.Unmarshal([]byte(lines[len(lines)-1]), &v) == nil &&
 		v.Commit != "" && v.Commit == c.State.ReleaseCommit && strings.TrimSpace(v.Evidence) != "" {
-		c.State.ReleaseEvidence = clip(v.Evidence, 6000)
+		switch v.Verdict {
+		case "verified":
+			c.State.ReleaseEvidence = clip(v.Evidence, 6000)
+		case "blocked":
+			if err := c.Save(); err != nil {
+				return err
+			}
+			return fmt.Errorf("release verification blocked; resume after restoring access: %q", clip(v.Evidence, 500))
+		}
 	}
 	return c.Save()
 }
