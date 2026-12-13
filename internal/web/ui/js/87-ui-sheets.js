@@ -85,15 +85,57 @@
     ui.modal({ title: 'Rename the session', kicker: 'rename', color: 'var(--accent)', focus: '#rnIn', body: '<div class="field-row">' + inp('rnIn', S.name, 'aria-label="Session name"') + '<button class="btn pri" type="button" id="rnGo">Rename</button></div>', onMount(b, sc, close) { const go = () => { const v = $('#rnIn', b).value.trim(); if (!v) return; const r = SL.act.renameSession(S.id, v); close(); if (refused(r)) return; if (r && r.done) r.done.then(x => { if (x.ok) ui.toast('renamed to ' + v, 'ok'); }); }; sc.listen($('#rnGo', b), 'click', go); sc.listen($('#rnIn', b), 'keydown', e => { if (e.key === 'Enter') go(); }); } });
   };
   const ageTxt = SL.u.fmtAge;
+  dialogs.filterRecorded = function (list, query) {
+    const terms = query.toLowerCase().match(/\S+/g);
+    if (!terms) return list;
+    return list.filter(r => {
+      const text = [r.name, r.id, r.first, r.cwd, r.model, r.provider].join(' ').toLowerCase();
+      return terms.every(word => text.includes(word));
+    });
+  };
+  function resumeRow(r) {
+    const id = esc(r.id), name = esc(r.name || r.id), n = r.agents | 0;
+    const pin = r.pinned ? '<span class="pinmk" title="Pinned" role="img" aria-label="Pinned">' + ui.pinIcon + '</span>' : '';
+    const status = !r.resumable ? 'Unavailable' : r.interrupted ? 'Interrupted' : '';
+    const meta = [r.cwd, r.model, n + (n === 1 ? ' agent' : ' agents'), U.fmtSpend(r, 2), r.plan ? 'plan' : ''].filter(Boolean).map(esc).join(' · ');
+    return '<li class="resume-row"><div class="resume-info"><div class="resume-name">' + pin +
+      '<strong title="' + id + '">' + name + '</strong>' + (status ? '<span class="warm">' + status + '</span>' : '') +
+      '<span class="dim">' + ageTxt(r.ageS || 0) + '</span></div>' +
+      (r.first ? '<div class="resume-prompt" title="' + esc(r.first) + '">' + esc(r.first) + '</div>' : '') +
+      '<div class="resume-meta dim" title="' + meta + '">' + meta + '</div></div>' +
+      (r.resumable ? '<div class="resume-actions"><button class="btn pri" type="button" data-r="' + id + '" aria-label="Resume ' + name + '">Resume</button>' +
+        '<button class="btn" type="button" data-rs="' + id + '" aria-label="Resume ' + name + ' with settings">With settings…</button></div>' : '') + '</li>';
+  }
   dialogs.resume = function () {
-    function body() { const list = SL.sessions.recorded; return '<div class="row2" style="margin:0 0 10px"><button class="btn pri" type="button" data-r="latest">--continue: the latest session in this directory</button></div><table class="tbl"><thead><tr><th></th><th>session</th><th>first prompt</th><th class="r">agents</th><th class="r">cost</th><th>age</th></tr></thead><tbody>' + list.map(r => '<tr><td>' + (r.resumable ? '<span class="res" title="resumable">↺</span>' : '<span class="dim" title="too old to resume">·</span>') + '</td><td class="mono dim"' + (r.name ? ' title="' + esc(r.name) + '"' : '') + '>' + esc(r.name || r.id) + (r.pinned ? ' <span class="pinmk" title="pinned: sleipnir web reopens it when it starts, unless it needs your confirmation">' + ui.pinIcon + '</span>' : '') + '</td><td class="bright" title="' + esc(r.model ? 'model ' + r.model : '') + '">' + esc(r.first) + (r.interrupted ? ' <span class="warm">⚠ interrupted</span>' : '') + '</td><td class="r">' + (r.agents | 0) + '</td><td class="r">' + U.fmtUsd(r.cost || 0, 2) + '</td><td>' + ageTxt(r.ageS || 0) + '</td><td class="r nowrap"><button class="btn sm pri" type="button" data-r="' + esc(r.id) + '"' + (r.resumable ? '' : ' disabled') + '>↺ Resume</button> <button class="btn sm" type="button" data-rs="' + esc(r.id) + '"' + (r.resumable ? '' : ' disabled') + ' title="open New session with this session\'s model, then resume it">↺ with settings…</button></td></tr>').join('') + (list.length ? '' : '<tr><td colspan="7" class="dim">no recorded session yet: every session you start is recorded on disk, and appears here to continue</td></tr>') + '</tbody></table><p class="stubnote" style="margin-top:10px">Equivalent: <span class="mono">sleipnir chat --resume ID</span> or <span class="mono">--continue</span>. Sessions older than 30 days may have been pruned of their checkpoints.</p>'; }
-    ui.modal({ title: 'Resume a session', kicker: '↺ /resume', desc: 'pick an earlier session from a menu, and continue it', wide: true, color: 'var(--accent)', body: body(), onMount(b, sc, close, rec) {
-      sc.on('recorded-changed', () => { rec.body.innerHTML = body(); });
+    let empty = SL.data ? 'Loading sessions…' : 'No recorded sessions yet.';
+    const rows = list => list.map(resumeRow).join('') || '<li class="resume-empty dim">' +
+      (SL.sessions.recorded.length ? 'No matches. Try a different name, folder or prompt.' : empty) + '</li>';
+    let rendered = rows(SL.sessions.recorded);
+    const body = '<div class="resume-tools"><input type="search" id="resumeFind" aria-label="Search recorded sessions" placeholder="Search recorded sessions" autocomplete="off">' +
+      '<button class="btn" type="button" data-r="latest">Continue latest in this folder</button></div>' +
+      '<div class="resume-count dim" role="status"></div><ul class="resume-list">' + rendered + '</ul>' +
+      '<p class="stubnote">Terminal: <span class="mono">sleipnir chat --resume ID</span> or <span class="mono">--continue</span>. Checkpoints older than 30 days may have been pruned.</p>';
+    ui.modal({ title: 'Resume a session', kicker: '/resume', wide: true, cls: 'resume-sheet', body,
+      focus: window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? null : '#resumeFind', onMount(b, sc, close) {
+      const search = $('#resumeFind', b), results = $('.resume-list', b), count = $('.resume-count', b);
+      function refresh() {
+        const all = SL.sessions.recorded, list = dialogs.filterRecorded(all, search.value);
+        count.textContent = (list.length === all.length ? '' : list.length + ' of ') + all.length + (all.length === 1 ? ' session' : ' sessions');
+        const html = rows(list);
+        if (rendered !== html) results.innerHTML = rendered = html;
+      }
+      refresh();
+      sc.listen(search, 'input', () => { refresh(); results.scrollTop = 0; });
+      sc.on('recorded-changed', refresh);
       sc.listen(b, 'click', e => {
         const w = e.target.closest('[data-rs]'); if (w) { const r = SL.sessions.recorded.find(x => x.id === w.dataset.rs); if (r) { close(); const res = SL.act.resumeSession(r.id, { settings: true }); if (res && res.ok === false) ui.toast(res.why, 'warm'); } return; }
         const x = e.target.closest('[data-r]'); if (!x) return; const r = SL.act.resumeSession(x.dataset.r); if (refused(r)) return; close(); if (r.done) r.done.then(res => { if (res.ok) ui.toast('resumed', 'ok'); });
       });
-      if (SL.data) SL.data.load('recorded'); } });
+      if (SL.data) SL.data.load('recorded').then(ok => {
+        empty = ok === false ? 'Could not load sessions. Reopen Resume to try again.' : 'No recorded sessions yet.';
+        if (!SL.sessions.recorded.length) refresh();
+      });
+    } });
   };
   /** The permission mode of a new session: all five modes with one plain line each. bypass and yolo are drawn as dangerous and need no typed confirmation here: the warning under the list is the confirmation. */
   const modePick = cur => '<div class="nsmodes" id="nsModes" role="radiogroup" aria-label="Permission mode">' + D.modes.map(mo => '<button type="button" class="nsmode' + (mo.danger ? ' dng' : '') + '" role="radio" data-nsmode="' + mo.id + '" aria-checked="' + (mo.id === cur) + '" tabindex="' + (mo.id === cur ? 0 : -1) + '"><span class="nm">' + (mo.danger ? '<i aria-hidden="true">⚠</i> ' : '') + mo.id + '</span><span class="nd">' + esc(mo.desc) + '</span></button>').join('') + '</div><p class="nsmd" id="nsModeDesc" aria-hidden="true"></p><div class="nswarn" id="nsWarn" role="status" hidden></div>';

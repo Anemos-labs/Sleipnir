@@ -5,10 +5,44 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { page, EVIL, hasMarkup, scriptAttrs } from './pages-harness.mjs';
+import { boot } from './pagedom.mjs';
 
 const plain = x => JSON.parse(JSON.stringify(x));
 const rec = (id, o) => Object.assign({ id, first: 'a prompt', model: 'a/m', cost: 0.5, mb: 1.25, ageS: 90000, agents: 3, resumable: true, lastWritten: 1 }, o || {});
 const d16 = v => createHash('sha256').update(JSON.stringify(v)).digest('hex').slice(0, 16);
+
+test('Resume searches across session fields and keeps matching rows in recorded order', async () => {
+  const { SL } = await boot();
+  const list = [
+    { id: 'z-17', name: 'Atlas release', first: 'Check pagination', cwd: '/projects/Portal', model: 'Swift', provider: 'North' },
+    { id: 'b-02', first: 'Atlas notes' },
+    { id: 'a-03', name: 'Portal', first: 'Review the atlas' }
+  ];
+  const ids = query => Array.from(SL.ui.dialogs.filterRecorded(list, query), row => row.id);
+  assert.deepEqual(ids('  ATLAS \t porTal '), ['z-17', 'a-03']);
+  assert.deepEqual(ids('north SWIFT 17 pagination'), ['z-17']);
+  assert.deepEqual(ids('notes portal'), []);
+  assert.deepEqual(ids('  \t '), ['z-17', 'b-02', 'a-03']);
+});
+
+test('Resume keeps a search across refresh and sends the selected ID with settings', async () => {
+  const { SL, $, press, doc } = await boot();
+  const selected = rec('x1', { name: 'Quartz', plan: true, list: 1 });
+  SL.sessions.reg.recorded = [selected, rec('other')];
+  SL.data.load = async () => true;
+  let action;
+  SL.act.resumeSession = (id, opts) => { action = [id, opts.settings]; return { ok: true }; };
+  SL.ui.dialogs.resume();
+  const field = $('#resumeFind');
+  field.focus(); press('q');
+  SL.data.map.recorded({ recorded: [rec('new'), selected] });
+  assert.equal(doc.activeElement, field);
+  assert.equal($('.resume-count').textContent, '1 of 2 sessions');
+  assert.match($('.resume-meta').textContent, /1\.50.*plan/);
+  assert.equal($('[data-r="new"]'), null);
+  $('[data-rs="x1"]').click();
+  assert.deepEqual(action, ['x1', true]);
+});
 
 test('which recorded sessions can be deleted from the page, and why not', () => {
   const { SL } = page({ modules: ['91-views-b.js'] }), S = SL.toolkit.sessions;
