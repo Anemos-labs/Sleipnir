@@ -545,6 +545,53 @@ func TestDiscoveryNumericBranchUsesResolvedURL(t *testing.T) {
 	}
 }
 
+func TestWorktreeDiscovery(t *testing.T) {
+	for _, scenario := range []string{"matched", "not checked out", "different PR branch", "different PR commit", "local branch moved"} {
+		t.Run(scenario, func(t *testing.T) {
+			ctx := context.Background()
+			c, f := setup(t, Options{AutoMerge: true})
+			f.pr.HeadRefName = "topic"
+			if scenario == "different PR branch" {
+				f.pr.HeadRefName = "other"
+			}
+			if scenario == "different PR commit" {
+				f.pr.HeadRefOid = "other"
+			}
+			c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+				switch {
+				case args[0] == "check-ref-format":
+					return nil, nil
+				case args[0] == "for-each-ref" && strings.Contains(args[1], "worktreepath"):
+					path := "topic directory"
+					if scenario == "not checked out" {
+						path = ""
+					}
+					return []byte("refs/heads/topic\x00head-a\x00" + path + "\n"), nil
+				case args[0] == "rev-parse":
+					if args[1] != "refs/heads/topic" || scenario == "local branch moved" {
+						return []byte("other"), nil
+					}
+					return []byte("head-a"), nil
+				case args[0] == "pr" && args[1] == "list" && !slices.Contains(args, "topic"):
+					return nil, nil
+				}
+				return f.exec(ctx, name, args...)
+			}
+			err := c.RecordWorktree(ctx, `{"delivery_worktree":"topic","head":"head-a"}`)
+			if err == nil {
+				_, err = c.Step(ctx)
+			}
+			if scenario == "matched" {
+				if err != nil || c.State.PR != f.pr.URL {
+					t.Fatalf("worktree PR not discovered: %+v %v", c.State, err)
+				}
+			} else if err == nil || c.State.PR != "" {
+				t.Fatalf("expected refusal before binding: %+v %v", c.State, err)
+			}
+		})
+	}
+}
+
 func TestDiscoveryWithoutPRRequestsOpening(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -557,7 +604,7 @@ func TestDiscoveryWithoutPRRequestsOpening(t *testing.T) {
 		return f.exec(ctx, name, args...)
 	}
 	d, err := c.Step(context.Background())
-	if err != nil || d.Phase != "opening" || d.Prompt == "" {
+	if err != nil || d.Phase != "opening" || !strings.Contains(d.Prompt, "codex/delivery-fix") || !strings.Contains(d.Prompt, "delivery_worktree") {
 		t.Fatalf("missing PR: %+v %v", d, err)
 	}
 }

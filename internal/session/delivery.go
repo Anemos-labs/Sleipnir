@@ -164,9 +164,14 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	if o.AutoFix {
 		prompt += reviewGuide
 	}
-	result, err := s.runTurn(ctx, prompt)
+	result, err := s.runTurn(ctx, prompt+delivery.WorktreeHint)
 	if err != nil {
 		return result, err
+	}
+	if result != nil {
+		if err := c.RecordWorktree(ctx, result.Text); err != nil {
+			return result, err
+		}
 	}
 	for {
 		if ctx.Err() != nil {
@@ -198,6 +203,11 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 			}
 			if err != nil {
 				return result, err
+			}
+			if d.Phase == "opening" && result != nil {
+				if err := c.RecordWorktree(ctx, result.Text); err != nil {
+					return result, err
+				}
 			}
 			if d.AssessRelease && result != nil {
 				if err := c.RecordRelease(result.Text); err != nil {

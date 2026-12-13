@@ -56,9 +56,10 @@ type Exec func(context.Context, string, ...string) ([]byte, error)
 
 // Controller owns one objective's remote lifecycle; its host serializes calls.
 type Controller struct {
-	State State
-	Path  string
-	Exec  Exec
+	State                        State
+	Path                         string
+	Exec                         Exec
+	worktreeBranch, worktreeHead string
 }
 
 // Command returns an executor with no shell interpolation. Output is bounded
@@ -129,6 +130,7 @@ func (c *Controller) Start(objective string, o Options) error {
 		return fmt.Errorf("pause the previous delivery before starting another objective")
 	}
 	c.State = State{Options: o, Objective: objective, Phase: "implementing"}
+	c.worktreeBranch, c.worktreeHead = "", ""
 	return c.Save()
 }
 
@@ -146,16 +148,52 @@ type Directive struct {
 	Phase    string
 }
 
+// WorktreeHint describes the explicit handoff for a PR opened outside the session checkout.
+const WorktreeHint = ` If the objective's PR is on a separate Git worktree, keep it checked out and end with one JSON line {"delivery_worktree":"branch-name","head":"full commit SHA"} using its actual branch and HEAD. Never switch a dirty checkout or include unrelated changes.`
+
+// RecordWorktree accepts a branch hint only before discovery. Git must independently
+// confirm the exact local ref, checked-out worktree and commit before any PR lookup.
+func (c *Controller) RecordWorktree(ctx context.Context, response string) error {
+	if c.State.PR != "" {
+		return nil
+	}
+	text := strings.TrimSpace(response)
+	var hint struct {
+		Branch string `json:"delivery_worktree"`
+		Head   string `json:"head"`
+	}
+	if json.Unmarshal([]byte(text[strings.LastIndexByte(text, '\n')+1:]), &hint) != nil || hint.Branch == "" {
+		return nil
+	}
+	ref := "refs/heads/" + hint.Branch
+	if _, err := c.Exec(ctx, "git", "check-ref-format", ref); err != nil {
+		return fmt.Errorf("invalid delivery worktree branch: %w", err)
+	}
+	out, err := c.Exec(ctx, "git", "for-each-ref", "--format=%(refname)%00%(objectname)%00%(worktreepath)", ref)
+	if err != nil {
+		return fmt.Errorf("verify delivery worktree: %w", err)
+	}
+	fields := strings.Split(strings.TrimSuffix(string(out), "\n"), "\x00")
+	if len(fields) != 3 || fields[0] != ref || fields[1] != hint.Head || fields[2] == "" {
+		return fmt.Errorf("delivery worktree %q must be checked out at the reported commit", hint.Branch)
+	}
+	c.worktreeBranch, c.worktreeHead = hint.Branch, hint.Head
+	return nil
+}
+
 // checkoutIdentity derives authorization from Git configuration, never PR text.
 // gh also uses branch.<name>.gh-merge-base when creating a nondefault-base PR.
-func (c *Controller) checkoutIdentity(ctx context.Context) (string, string, error) {
+func (c *Controller) checkoutIdentity(ctx context.Context, branch string) (string, string, error) {
 	read := func(name string, args ...string) (string, error) {
 		b, err := c.Exec(ctx, name, args...)
 		return strings.TrimSpace(string(b)), err
 	}
-	branch, err := read("git", "symbolic-ref", "--quiet", "--short", "HEAD")
-	if err != nil || branch == "" {
-		return "", "", fmt.Errorf("cannot establish delivery checkout branch: %v", err)
+	if branch == "" {
+		var err error
+		branch, err = read("git", "symbolic-ref", "--quiet", "--short", "HEAD")
+		if err != nil || branch == "" {
+			return "", "", fmt.Errorf("cannot establish delivery checkout branch: %v", err)
+		}
 	}
 	remote, err := read("git", "for-each-ref", "--format=%(push:remotename)", "refs/heads/"+branch)
 	if err != nil || remote == "" || remote == "." || len(strings.Fields(remote)) != 1 {
@@ -212,6 +250,9 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 			return d, fmt.Errorf("discover delivery branch: %w", err)
 		}
 		branch := strings.TrimSpace(string(b))
+		if c.worktreeBranch != "" {
+			branch = c.worktreeBranch
+		}
 		if branch == "" {
 			return d, fmt.Errorf("delivery requires a working branch")
 		}
@@ -226,6 +267,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 				return d, fmt.Errorf("discovery found no open pull request on branch %q %d rounds in a row; the checkout HEAD and the pull request's branch must agree. Open the pull request (or check out its branch) and resume with /delivery resume", branch, c.State.OpenAttempts)
 			}
 			d.Prompt = "Create a pull request for this completed objective on its working branch. Commit and push the assembled verified work; reuse an existing matching PR. Give it a title in the repository's commit convention (Conventional Commits when it has none) and a description of what the change does, why, and how it was verified, for a reader who never saw the agents at work: no agent names, ids or talk between agents, no quotes or paraphrases of the person's request, no names of people and no machine paths. Do this directly without starting a child agent merely to open the PR."
+			d.Prompt += fmt.Sprintf(" Discovery found no open PR on branch %q (attempt %d of %d).", branch, c.State.OpenAttempts, maxOpenAttempts) + WorktreeHint
 			d.Phase = "opening"
 			return c.finish(d)
 		}
@@ -250,7 +292,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	}
 	pushRepo, base := c.State.PushRepo, c.State.Base
 	if pushRepo == "" || base == "" {
-		pushRepo, base, err = c.checkoutIdentity(ctx)
+		pushRepo, base, err = c.checkoutIdentity(ctx, c.worktreeBranch)
 		if err != nil {
 			return d, err
 		}
@@ -269,7 +311,14 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		return d, fmt.Errorf("PR does not match intended push repository %s and base branch %s; configure the checkout push remote and branch.<name>.gh-merge-base for a nondefault base, then restart delivery", pushRepo, base)
 	}
 	if c.State.PR == "" {
-		b, err = c.Exec(ctx, "git", "rev-parse", "HEAD")
+		ref := "HEAD"
+		if c.worktreeBranch != "" {
+			if pr.HeadRefName != c.worktreeBranch || pr.HeadRefOid != c.worktreeHead {
+				return d, fmt.Errorf("discovered PR does not match the reported worktree branch and commit")
+			}
+			ref = "refs/heads/" + c.worktreeBranch
+		}
+		b, err = c.Exec(ctx, "git", "rev-parse", ref)
 		if err != nil {
 			return d, fmt.Errorf("discover delivery checkout head: %w", err)
 		}
