@@ -1708,6 +1708,11 @@ func (t *webTab) SetMode(ctx context.Context, req wire.ModeRequest) error {
 		}
 	}
 	s.SetMode(m)
+	_ = session.UpdateMeta(s.Dir, func(meta *session.Meta) {
+		if meta.Launch != nil {
+			meta.Launch.Mode = string(s.Perm.Mode())
+		}
+	})
 	webAction(s, "mode", string(m))
 	g, text := modeText(m)
 	t.sys(g, text)
@@ -1843,6 +1848,7 @@ func (t *webTab) switchOp(ref string) func(context.Context, *session.Session) {
 			}
 			unpriced = shown.InputPerM == 0 && shown.OutputPerM == 0
 			t.refreshView(s)
+			t.recordLaunch(s)
 		}
 		t.sessMu.Unlock()
 		if err != nil {
@@ -1968,6 +1974,7 @@ func (t *webTab) setBudget(ctx context.Context, usd float64) (bool, error) {
 	err := s.SetBudget(usd)
 	if err == nil {
 		t.refreshView(s)
+		t.recordLaunch(s)
 	}
 	spent := s.Cost()
 	t.sessMu.Unlock()

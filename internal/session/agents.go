@@ -149,6 +149,10 @@ func (s *Session) agentPolicy() tree.Policy {
 		frontier := p.Frontier
 		p = *s.opts.Agents
 		p.Frontier = frontier
+		// A saved policy cannot undo a decision to disable delegation since the last run.
+		if s.opts.Resume != "" && s.cfg.Agents.Off {
+			p.Off = true
+		}
 	}
 	p = s.opts.AgentLimits.Apply(p)
 	if !s.pluginOn(plugin.Agents) {

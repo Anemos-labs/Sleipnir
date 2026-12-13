@@ -95,6 +95,41 @@ func TestAPinnedSessionReopensWhenTheServerStarts(t *testing.T) {
 	}
 }
 
+func TestPinnedSessionKeepsItsSettingsAcrossServerRestart(t *testing.T) {
+	project := webWorld(t)
+	_, base := newWebModel(t, sayScript("ok"))
+	d := soloDefaults(project)
+	d.BudgetUSD, d.CompactAtPercent, d.NoMemory = 2, 40, true
+	r := newWebRig(t, d, base)
+	tab := r.ready("")
+	path := "/api/sessions/" + tab.ID
+	r.json("POST", path+"/messages", wire.MessageRequest{Text: "one"}, 200, nil)
+	r.waitEv(tab.ID, "final", nil)
+	r.json("PUT", path+"/pin", map[string]bool{"pinned": true}, 200, nil)
+	r.json("POST", path+"/budget", wire.BudgetRequest{USD: 5}, 200, nil)
+	r.json("POST", path+"/mode", wire.ModeRequest{Mode: "plan"}, 200, nil)
+	r.stop()
+
+	fresh := soloDefaults(project)
+	fresh.BudgetUSD, fresh.CompactAtPercent = 8, 60
+	r2 := newWebRig(t, fresh, base)
+	tabs := r2.waitTabs(2)
+	if tabs[0].SID != tab.SID || !tabs[0].Pinned || tabs[1].Pinned || tabs[1].SID == tab.SID {
+		t.Fatalf("want the pinned session followed by a fresh tab, got %+v", tabs)
+	}
+	check := func(tab wire.TabSummary, budget float64, compact int, noMemory bool, mode string) {
+		t.Helper()
+		s := r2.h.tab(tab.ID).session()
+		o := s.Options()
+		if got := r2.mode(tab.ID); s.Budget() != budget || o.CompactAtPercent != compact || o.NoMemory != noMemory || got != mode {
+			t.Errorf("pinned=%t: budget, compact-at, no-memory, mode = %g, %d, %t, %s; want %g, %d, %t, %s",
+				tab.Pinned, s.Budget(), o.CompactAtPercent, o.NoMemory, got, budget, compact, noMemory, mode)
+		}
+	}
+	check(tabs[0], 5, 40, true, "plan")
+	check(tabs[1], 8, 60, false, "accept-edits")
+}
+
 // A pin of a session that is no longer recorded is dropped when the server starts; the pins of recorded sessions stay.
 func TestAPinOfASessionNoLongerRecordedIsDropped(t *testing.T) {
 	project := webWorld(t)

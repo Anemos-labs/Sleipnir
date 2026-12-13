@@ -2064,6 +2064,7 @@ func (s *Session) Close() error {
 	}
 	s.mu.Unlock()
 	s.stopSheets()
+	s.refreshWebLaunch()
 	if s.Tree != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute+time.Duration(len(s.Tree.Snapshot()))*time.Second)
 		if kept := s.Tree.Shutdown(ctx); len(kept) > 0 {
