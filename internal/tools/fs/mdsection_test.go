@@ -107,6 +107,9 @@ func TestReadSectionOfCodeStartsAtTheName(t *testing.T) {
 	out := mustOK(t, run(t, Read{}, env, map[string]any{"path": "app.py", "section": "LOGIN_PAGE"}))
 	contains(t, out, "LOGIN_PAGE = 'x'", "last = 1", "read from line 4")
 	notContains(t, out, "import os")
+	out = mustOK(t, run(t, Read{}, env, map[string]any{"path": "app.py", "section": "LOGIN_PAGE", "offset": 3, "limit": 1}))
+	contains(t, out, "import os", "read from line 3", "first appears on line 4")
+	notContains(t, out, "LOGIN_PAGE = 'x'", "read from line 4")
 	out = mustOK(t, run(t, Read{}, env, map[string]any{"path": "app.py", "section": "nowhere"}))
 	contains(t, out, "import os", "no Markdown headings")
 }

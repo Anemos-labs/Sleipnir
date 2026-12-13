@@ -181,10 +181,10 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		// had models send the same call again.
 		note = fmt.Sprintf("\n[%s has no Markdown headings, so section names no part of it]", disp)
 		if n := lineOf(body, a.Section); n > 0 {
-			note = fmt.Sprintf("\n[%s has no Markdown headings: read from line %d, where %q first stands]", disp, n, displayLine([]byte(a.Section)))
 			if !a.Offset.Set {
 				offset = n
 			}
+			note = fmt.Sprintf("\n[%s has no Markdown headings: read from line %d; %q first appears on line %d]", disp, offset, displayLine([]byte(a.Section)), n)
 		}
 		a.Section = ""
 	} else if a.Section != "" {
