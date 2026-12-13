@@ -206,7 +206,11 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	out := renderLines(body, offset, limit, k.outputBudget())
 	text := out.text
 	if out.last < end {
-		text += fmt.Sprintf("\n[showing lines %d-%d of %d; continue with offset=%d]", out.first, out.last, end, out.last+1)
+		boundary := ""
+		if end < total {
+			boundary = fmt.Sprintf("; section ends at line %d", end)
+		}
+		text += fmt.Sprintf("\n[showing lines %d-%d of %d%s; continue with offset=%d]", out.first, out.last, total, boundary, out.last+1)
 	}
 	res2 := k.ok(text + note)
 	res2.Meta = map[string]any{"path": disp, "lines": total, "from": out.first, "to": out.last}
