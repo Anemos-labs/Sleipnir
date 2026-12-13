@@ -68,6 +68,10 @@ func TestModelCompactRejectsGrowth(t *testing.T) {
 	}
 	a.boundary(context.Background())
 	rejects := log.OfType(events.TypeCompactReject)
+	turns := a.thread.Snapshot().Turns
+	if !strings.Contains(turns[len(turns)-1].PlainText(), "No compaction committed") {
+		t.Error("missing rejection receipt")
+	}
 	if a.comp.count != 0 || len(rejects) != 1 || !strings.Contains(string(rejects[0].Data), "summary would not shrink") {
 		t.Fatalf("commits=%d rejects=%v", a.comp.count, log.OfType(events.TypeCompactReject))
 	}
@@ -115,7 +119,10 @@ func TestModelCompactAtBoundary(t *testing.T) {
 	a.thread.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("theme=blue")}})
 	a.boundary(context.Background())
 	turns := a.thread.Snapshot().Turns
-	if forks != 1 || len(log.OfType(events.TypeCompactCommit)) != 1 || len(turns) >= 21 || turns[len(turns)-1].PlainText() != "theme=blue" {
+	if len(turns) < 2 || !strings.Contains(turns[len(turns)-1].PlainText(), "Compaction committed") {
+		t.Fatal("missing commit receipt")
+	}
+	if forks != 1 || len(log.OfType(events.TypeCompactCommit)) != 1 || len(turns) >= 21 || turns[len(turns)-2].PlainText() != "theme=blue" {
 		t.Fatalf("forks=%d commits=%d turns=%d", forks, a.comp.count, len(turns))
 	}
 	if a.env().RequestCompact() == nil {

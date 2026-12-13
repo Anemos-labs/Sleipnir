@@ -77,6 +77,7 @@ func (a *Agent) boundary(ctx context.Context) {
 	st := a.plannerStateLocked()
 	// Only consume requests after the entire tool batch is in the thread.
 	requested := a.comp.requested
+	before := a.comp.count
 	a.comp.requested = false
 	a.comp.breakEven = a.breakEvenLocked(st)
 	hit := a.hitShareLocked()
@@ -88,6 +89,10 @@ func (a *Agent) boundary(ctx context.Context) {
 		held = a.reqN - rp.atReq
 	}
 	a.mu.Unlock()
+
+	if requested {
+		defer a.reportCompactRequest(ctx, before)
+	}
 
 	// Append-only growth is preserved by commit. Use a beneficial ready patch
 	// before considering staleness; discarding it first can starve compaction on
@@ -909,6 +914,22 @@ type CompactReport struct {
 	FoldedTurns  int
 	TokensBefore int
 	TokensAfter  int
+}
+
+// reportCompactRequest tells the next request what actually happened, including
+// an overflow fold that took precedence over the queued request.
+func (a *Agent) reportCompactRequest(ctx context.Context, before int) {
+	if ctx.Err() != nil || a.life.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	committed := a.comp.count > before
+	a.mu.Unlock()
+	text := "No compaction committed after the compact request. Continue with the existing context."
+	if committed {
+		text = "Compaction committed after the compact request. Earlier meter readings predate the fold."
+	}
+	a.push(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("[harness] " + text)}})
 }
 
 // requestCompact reserves one optional fold per run. The boundary owns the
