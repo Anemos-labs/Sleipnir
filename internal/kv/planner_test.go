@@ -40,6 +40,16 @@ func TestPlannerBreakEven(t *testing.T) {
 	}
 }
 
+func TestSeparateCompactorInstructionRate(t *testing.T) {
+	s := priced()
+	s.ForkIn = 0.1
+	// The prompt rate matches the warm read rate, but instructions now
+	// cost 150 rather than 1500. Nine requests cover the reduced fork.
+	if n, ok := (Planner{}).BreakEven(s); !ok || n != 9 {
+		t.Fatalf("separate compactor payback = %d, %v; want 9, true", n, ok)
+	}
+}
+
 func TestPlannerBreakEvenBounds(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -251,7 +261,7 @@ func TestASeparateCompactorIsPricedAsUncachedInput(t *testing.T) {
 	own := pl.estimatedNet(s)
 	s.ForkIn, s.ForkOut = 0.5, 2 // half the agent's input price per token, uncached
 	other := pl.estimatedNet(s)
-	if want := own - (0.5-s.W.Read)*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+s.ThreadTokens) - (2-s.W.Output)*float64(pl.ForkOutputTokens); math.Abs(other-want) > 1 {
+	if want := own - (0.5-s.W.Read)*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+s.ThreadTokens) + 0.5*float64(pl.ForkInstrTokens) - (2-s.W.Output)*float64(pl.ForkOutputTokens); math.Abs(other-want) > 1 {
 		t.Errorf("net with a separate compactor %.0f, want %.0f (own fork %.0f)", other, want, own)
 	}
 }

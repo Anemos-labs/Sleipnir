@@ -417,14 +417,14 @@ func (p Planner) estimate(s State) (penalty, shrink, fork float64) {
 	if out == 0 {
 		out = 5
 	}
-	in := s.W.Read
+	in, instr := s.W.Read, 1.0
 	if s.ForkIn > 0 {
-		in = s.ForkIn
+		in, instr = s.ForkIn, s.ForkIn
 	}
 	if s.ForkOut > 0 {
 		out = s.ForkOut
 	}
-	fork = in*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
+	fork = in*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + instr*float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
 	return penalty, shrink, fork
 }
 
