@@ -559,6 +559,8 @@ func TestWorktreeDiscovery(t *testing.T) {
 			}
 			c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
 				switch {
+				case args[0] == "symbolic-ref":
+					return nil, errors.New("detached session HEAD")
 				case args[0] == "check-ref-format":
 					return nil, nil
 				case args[0] == "for-each-ref" && strings.Contains(args[1], "worktreepath"):

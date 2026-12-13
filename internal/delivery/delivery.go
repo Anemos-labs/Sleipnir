@@ -245,18 +245,18 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	selector := c.State.PR
 	if selector == "" {
 		// With --repo, gh requires an explicit selector even inside a checkout.
-		b, err := c.Exec(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
-		if err != nil {
-			return d, fmt.Errorf("discover delivery branch: %w", err)
-		}
-		branch := strings.TrimSpace(string(b))
-		if c.worktreeBranch != "" {
-			branch = c.worktreeBranch
+		branch := c.worktreeBranch
+		if branch == "" {
+			b, err := c.Exec(ctx, "git", "symbolic-ref", "--quiet", "--short", "HEAD")
+			if err != nil {
+				return d, fmt.Errorf("discover delivery branch: %w", err)
+			}
+			branch = strings.TrimSpace(string(b))
 		}
 		if branch == "" {
 			return d, fmt.Errorf("delivery requires a working branch")
 		}
-		b, err = c.Exec(ctx, "gh", "pr", "list", "--repo", c.State.Repo, "--head", branch, "--state", "open", "--limit", "2", "--json", "url", "--jq", ".[].url")
+		b, err := c.Exec(ctx, "gh", "pr", "list", "--repo", c.State.Repo, "--head", branch, "--state", "open", "--limit", "2", "--json", "url", "--jq", ".[].url")
 		if err != nil {
 			return d, err
 		}
