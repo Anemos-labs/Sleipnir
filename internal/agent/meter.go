@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
+	"github.com/anemos-labs/sleipnir/internal/cost"
 )
 
 // meter is the footer of every batch of tool results (withMeter): where the run stands, never what to do about it. A model plans
@@ -24,6 +25,7 @@ func (a *Agent) meter(step, last int) string {
 	}
 	a.mu.Lock()
 	n, window := a.promptTokens, a.cfg.Model.ContextTokens
+	share, model := a.hitShareLocked(), a.cfg.Model
 	inferred := a.cfg.Model.WindowGuessed || (a.truncated && window == a.truncWindow)
 	a.mu.Unlock()
 	if n > 0 {
@@ -33,11 +35,49 @@ func (a *Agent) meter(step, last int) string {
 			parts = append(parts, "context "+meterTokens(n))
 		}
 	}
+	if share > 0 {
+		parts = append(parts, fmt.Sprintf("last input cached %.1f%%", 100*share))
+	} else if share == 0 {
+		// A provider that previously reported hits may omit the counter entirely.
+		parts = append(parts, "last input: no cache reads reported")
+	}
+	if rates := meterRates(model); rates != "" {
+		parts = append(parts, rates)
+	}
 	if s := a.meterSpend(); s != "" {
 		parts = append(parts, s)
 	}
 	parts = append(parts, meterElapsed(a.cfg.Now().Sub(a.runStart))+" elapsed")
 	return "[meter] " + strings.Join(parts, " · ")
+}
+
+// meterRates shows estimated unit costs, not a bill. Omit placeholder prices,
+// absent rates and explicit cache writes on automatically cached routes.
+func meterRates(m cost.Model) string {
+	if m.Provider == "unknown" || m.Plan {
+		return ""
+	}
+	var rates []string
+	add := func(label string, price float64) {
+		if price > 0 {
+			rates = append(rates, fmt.Sprintf("%s %g", label, price))
+		}
+	}
+	p := m.Price
+	add("input", p.InputPerM)
+	// Gateway catalogues substitute the input rate for an unpublished read rate.
+	if p.CacheReadPerM != p.InputPerM {
+		add("read", p.CacheReadPerM)
+	}
+	add("output", p.OutputPerM)
+	if m.Cache.Explicit {
+		add("write5m", p.CacheWrite5mPerM)
+		add("write1h", p.CacheWrite1hPerM)
+	}
+	if len(rates) == 0 {
+		return ""
+	}
+	return "est USD/M tokens: " + strings.Join(rates, ", ")
 }
 
 // withMeter puts the meter line at the end of the batch's last tool result, as one more text part of its content. The turn keeps
