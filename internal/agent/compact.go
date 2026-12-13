@@ -18,12 +18,13 @@ import (
 // compactionState tracks one agent's background compaction. At most one job
 // runs at a time, and at most one finished patch waits for a commit moment.
 type compactionState struct {
-	breakEven int // estimated requests at the last boundary; zero when unavailable
-	running   bool
-	ready     *readyPatch
-	count     int
-	failures  int
-	failedAt  time.Time
+	requested, usedRequest bool // pending and already accepted in this run
+	breakEven              int  // estimated requests at the last boundary; zero when unavailable
+	running                bool
+	ready                  *readyPatch
+	count                  int
+	failures               int
+	failedAt               time.Time
 	// cancel ends the job in flight (nil when none): Close and the interruption of a
 	// run call it.
 	cancel context.CancelFunc
@@ -74,6 +75,9 @@ func (a *Agent) boundary(ctx context.Context) {
 	}
 	a.mu.Lock()
 	st := a.plannerStateLocked()
+	// Only consume requests after the entire tool batch is in the thread.
+	requested := a.comp.requested
+	a.comp.requested = false
 	a.comp.breakEven = a.breakEvenLocked(st)
 	hit := a.hitShareLocked()
 	rp := a.comp.ready
@@ -126,6 +130,15 @@ func (a *Agent) boundary(ctx context.Context) {
 		a.mu.Lock()
 		st = a.plannerStateLocked()
 		a.mu.Unlock()
+	} else if requested {
+		job, cancel := context.WithTimeout(ctx, compactionJobTimeout)
+		defer cancel()
+		stop := context.AfterFunc(a.life, cancel)
+		defer stop()
+		if _, err := a.compactNow(job, "", "model request", false); err != nil {
+			a.emit(events.TypeCompactReject, map[string]any{"stage": "model request", "reason": err.Error()})
+		}
+		return
 	}
 	if a.stepFold(ctx, st) {
 		if a.cfg.BlockingCompaction && ctx.Err() == nil && a.life.Err() == nil {
@@ -898,12 +911,38 @@ type CompactReport struct {
 	TokensAfter  int
 }
 
+// requestCompact reserves one optional fold per run. The boundary owns the
+// rewrite so a tool call can never be separated from its result.
+func (a *Agent) requestCompact() error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case a.cfg.NoCompaction:
+		return errors.New("compaction is disabled")
+	case a.comp.usedRequest:
+		return errors.New("compaction already requested in this run; continue working")
+	case a.comp.running || a.comp.ready != nil:
+		return errors.New("automatic compaction already in progress")
+	case !a.comp.failedAt.IsZero() && a.cfg.Now().Sub(a.comp.failedAt) < compactionCooldown:
+		return errors.New("compaction temporarily unavailable after a failed attempt")
+	case a.foldableUnits() < 1:
+		return errors.New("not enough older history to compact; continue working")
+	}
+	a.comp.requested, a.comp.usedRequest = true, true
+	return nil
+}
+
 // CompactNow folds the thread now, at the user's request, and waits for it. It
 // takes the same path as the background compaction (propose, then commit), so it
 // is a declared, priced rebase like any other: the user chose the moment, and the
 // planner's economics do not get a vote. With focus, the compactor is told what
 // the user cares about. Call it between runs.
 func (a *Agent) CompactNow(ctx context.Context, focus string) (CompactReport, error) {
+	return a.compactNow(ctx, focus, "manual /compact", true)
+}
+
+// compactNow shares the synchronous fold but only manual commands have session-owned hooks.
+func (a *Agent) compactNow(ctx context.Context, focus, reason string, manual bool) (CompactReport, error) {
 	a.mu.Lock()
 	if a.comp.running {
 		a.mu.Unlock()
@@ -924,15 +963,29 @@ func (a *Agent) CompactNow(ctx context.Context, focus string) (CompactReport, er
 	rep := CompactReport{Mode: "none", TokensBefore: z.Turns(snap.Thread.Turns)}
 	switch {
 	case a.foldableUnits() >= 2:
-		rp, err := a.proposeFocus(ctx, snap, "manual /compact", focus)
+		rp, err := a.proposeFocus(ctx, snap, reason, focus)
 		if errors.Is(err, kv.ErrNothingToCompact) {
 			return rep, nil
 		}
 		if err != nil {
 			return rep, err
 		}
-		rp.manual = true
-		if err := a.commit(ctx, rp, "manual /compact"); err != nil {
+		if !manual {
+			if err := ctx.Err(); err != nil {
+				return rep, err
+			}
+			if a.life.Err() != nil {
+				return rep, ErrClosed
+			}
+			a.mu.Lock()
+			shrinks := kv.Shrinks(a.plannerStateLocked(), a.outcomeLocked(rp))
+			a.mu.Unlock()
+			if !shrinks {
+				return rep, errors.New("summary would not shrink the prompt")
+			}
+		}
+		rp.manual = manual
+		if err := a.commit(ctx, rp, reason); err != nil {
 			return rep, err
 		}
 		rep.Mode = "model"
@@ -941,7 +994,7 @@ func (a *Agent) CompactNow(ctx context.Context, focus string) (CompactReport, er
 		}
 		rep.FoldedTurns = rp.res.RemovedTurns
 	case a.foldableUnits() >= 1:
-		if err := a.maskCommit(ctx, "manual /compact", true); err != nil {
+		if err := a.maskCommit(ctx, reason, manual); err != nil {
 			if errors.Is(err, kv.ErrNothingToMask) {
 				return rep, nil
 			}

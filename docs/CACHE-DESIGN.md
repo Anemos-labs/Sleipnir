@@ -89,6 +89,13 @@ next. The harness keeps it in the notes section `progress` (escaped like any tex
 next summary replaces and a compactor's note ops cannot write, and the chat shows it under the compaction's line. Since an agent is
 compacted every so often, these summaries are the account of the work that agents were once asked to write between tool calls.
 
+**Agent requests.** Each agent can call `compact` with no arguments to request a fold of its own history once per run.
+The tool is always visible. It can decline if compaction is disabled, a compactor is busy or too little history can
+be folded. A successful call queues a request but does not guarantee a fold. Sleipnir handles it at the next step
+boundary, after recording the entire batch of tool results. Automatic overflow protection still takes priority.
+When the meter shows a break-even estimate, compare it with the number of cached requests likely to follow. A short
+task may end before the savings cover the compactor call and cache rewrite.
+
 **Step folds.** An agent working through a plan also compacts at its own milestones. When a tool batch marks a plan step done and the
 step's work is checked (the last test command after the last code edit passed, or the run changed no code), the next boundary starts
 a compaction whose brief names the step and asks for its turns to fold into two to four spine lines. It commits at the next boundary
