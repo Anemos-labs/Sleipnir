@@ -22,7 +22,7 @@ func TestReadSection(t *testing.T) {
 		{"path anchor", map[string]any{"path": "doc.md#setup"},
 			"     5\t## Setup\n     6\t\n     7\tstep one\n     8\t\n     9\t### Details\n    10\t\n    11\tfine print\n    12\t\n    13\t```sh\n    14\t# not a heading\n    15\t```\n    16\t"},
 		{"paged inside the section", map[string]any{"path": "doc.md", "section": "Setup", "limit": 2},
-			"     5\t## Setup\n     6\t\n[showing lines 5-6 of 16; continue with offset=7]"},
+			"     5\t## Setup\n     6\t\n[showing lines 5-6 of 19; section ends at line 16; continue with offset=7]"},
 		{"offset inside the section", map[string]any{"path": "doc.md", "section": "Setup", "offset": 15},
 			"    15\t```\n    16\t"},
 	}
