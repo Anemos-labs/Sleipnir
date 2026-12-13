@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/anemos-labs/sleipnir/internal/session"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 	"github.com/anemos-labs/sleipnir/internal/web/wire"
 )
 
@@ -20,6 +21,7 @@ func TestWebHostResumeRerunsTheRecordedSession(t *testing.T) {
 	tab := r.ready("")
 	// the session runs with an effort and a message, then closes: it is recorded with both
 	r.json("POST", "/api/sessions/"+tab.ID+"/effort", wire.EffortRequest{Level: "high"}, 200, nil)
+	r.json("POST", "/api/sessions/"+tab.ID+"/budget", wire.BudgetRequest{USD: 3}, 200, nil)
 	r.json("POST", "/api/sessions/"+tab.ID+"/messages", wire.MessageRequest{Text: "remember this"}, 200, nil)
 	r.waitEv(tab.ID, "final", nil)
 	sid := r.h.tab(tab.ID).session().ID
@@ -50,6 +52,9 @@ func TestWebHostResumeRerunsTheRecordedSession(t *testing.T) {
 	if want, _ := s.Effort(); want != "high" {
 		t.Errorf("the resumed session runs with effort %q, want high", want)
 	}
+	if s.Budget() != 3 {
+		t.Errorf("resumed budget = %g, want 3", s.Budget())
+	}
 	if s.Model.ID != "mock-1" {
 		t.Errorf("the resumed session runs on model %q, want mock-1", s.Model.ID)
 	}
@@ -57,6 +62,19 @@ func TestWebHostResumeRerunsTheRecordedSession(t *testing.T) {
 		t.Errorf("the resumed summary cwd = %s", got.Cwd)
 	}
 	_ = m
+}
+
+func TestResumeKeepsServerRestrictions(t *testing.T) {
+	h := &webHostImpl{d: webDefaults{BudgetUSD: 2, NoMemory: true, NoMCP: true}}
+	for _, mode := range []string{"default", "yolo", "bypass", "accept-edits"} {
+		d := h.resumeDefaults(&session.WebLaunch{Mode: mode, Budget: 5}, t.TempDir())
+		if d.Mode != "" || d.BudgetUSD != 2 || !d.NoMemory || !d.NoMCP {
+			t.Errorf("saved mode %s overrode configuration or limits: %+v", mode, d)
+		}
+	}
+	if webPolicy(&tree.Policy{Models: []tree.ModelRule{{Ref: " acp:local "}}}) != nil {
+		t.Fatal("metadata restored an external agent")
+	}
 }
 
 // A recorded session whose folder is gone cannot be resumed: the route says not_resumable, and the page falls back to the New

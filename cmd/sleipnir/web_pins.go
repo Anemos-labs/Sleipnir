@@ -176,21 +176,23 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
 		return "another process is using it"
 	}
 	cwd := h.d.Cwd
-	if sum := session.Summarize(eventsPath(dir)); sum.Cwd != "" {
-		if fi, err := os.Stat(sum.Cwd); err == nil && fi.IsDir() {
-			cwd = sum.Cwd
+	meta := recordedLaunch(dir)
+	if saved := meta.Launch.Cwd; saved != "" {
+		if fi, err := os.Stat(saved); err == nil && fi.IsDir() {
+			cwd = saved
+		} else {
+			return "its folder is unavailable: resume it in another folder from the New session dialog"
 		}
 	}
 	if _, err := session.ResolveResume(home, rootOf(cwd), p.ID); err != nil {
 		return clip(err.Error(), 300)
 	}
-	d := h.d
-	d.Cwd = cwd
+	d := h.resumeDefaults(meta.Launch, cwd)
 	if d.TrustProject && cleanDir(cwd) != cleanDir(h.d.Cwd) {
 		// --trust-project is for the server's folder: in another one the session goes by what the person remembered trusting
 		d.TrustProject = false
 	}
-	args := chatArgsOf(d, p.ID)
+	args := resumeArgs(d, p.ID, meta.Launch)
 	f, err := parseChatFlags(args)
 	if err != nil {
 		return clip(err.Error(), 300)
@@ -207,8 +209,11 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
 	if err != nil {
 		return clip(err.Error(), 300)
 	}
+	t.mu.Lock()
+	t.agents = webPolicy(meta.Launch.Agents)
+	t.mu.Unlock()
 	h.track(func() {
-		if err := t.startGen(startSpec{args: args, note: "reopened because this session is pinned"}); err != nil && h.ctx.Err() == nil {
+		if err := t.startGen(startSpec{args: args, effort: meta.Effort, note: "reopened because this session is pinned"}); err != nil && h.ctx.Err() == nil {
 			h.logf("pinned session %s did not start: %s", p.ID, clip(err.Error(), 300))
 		}
 	})

@@ -712,31 +712,12 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, werr(http.StatusConflict, "locked", "another process is using that session"))
 		return
 	}
-	// The effort the session last ran with goes back into the request: a resume runs the session as it last ran, its reasoning
-	// effort included (afterStart applies it once the session has started). The log's own record wins over a request that names
-	// none: session.New restores it from the log for a resume, and the request's effort is the one the person chose.
-	if effort, err := recordedEffort(dir); err == nil && effort != "" && body.Effort == "" {
-		body.Effort = effort
-	}
-	// The model the session ran with goes back into the request too, when the request names none and the server can still
-	// resolve it: a resume runs the session as it last ran, its model included, on the provider it ran on (the session.start
-	// and the model.switch events carry both; a bare id alone would route to the default provider). A model that cannot be
-	// served now is left to the server's default rather than breaking the start. The decision is made only against the
-	// configuration of the folder being resumed (resumeModelUsable): a live tab in another folder must not decide it, for
-	// that tab's own configuration would judge a reference this session never sees.
-	if body.Model == "" {
-		if sum := session.Summarize(eventsPath(dir)); sum.Model != "" {
-			ref := sum.Model
-			if sum.Provider != "" && !strings.Contains(ref, "/") {
-				ref = sum.Provider + "/" + ref
-			}
-			if len(ref) <= 300 && h.resumeModelUsable(ref, dir) {
-				body.Model = ref
-			}
-		}
+	meta := recordedLaunch(dir)
+	if body.Effort == "" {
+		body.Effort = meta.Effort
 	}
 	if body.Cwd == "" {
-		if sum := session.Summarize(eventsPath(dir)); sum.Cwd != "" {
+		if sum := meta.Launch; sum.Cwd != "" {
 			if fi, err := os.Stat(sum.Cwd); err == nil && fi.IsDir() {
 				cwd = sum.Cwd
 			} else {
@@ -747,12 +728,11 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	d := h.d
-	d.Cwd = cwd
+	d := h.resumeDefaults(meta.Launch, cwd)
 	if body.Model != "" {
 		d.Model = body.Model
 	}
-	args := chatArgsOf(d, sid)
+	args := resumeArgs(d, sid, meta.Launch)
 	f, err := parseChatFlags(args)
 	if err != nil {
 		writeErr(w, werr(http.StatusBadRequest, "bad_flags", clip(err.Error(), 400)))
@@ -768,21 +748,14 @@ func (h *webHostImpl) resume(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
+	t.mu.Lock()
+	t.agents = webPolicy(meta.Launch.Agents)
+	t.mu.Unlock()
 	spec := startSpec{args: args, name: strings.TrimSpace(body.Name), effort: body.Effort, note: note, trusted: trusted}
 	h.track(func() { _ = t.startGen(spec) })
 	res := map[string]any{"tab": t.Summary()}
 	h.idemDone(key, true, http.StatusCreated, res)
 	_ = web.WriteJSON(w, http.StatusCreated, res)
-}
-
-// recordedEffort reads the reasoning effort a recorded session last ran with from its sidecar (web.json): "" when it ran with
-// none or the sidecar cannot be read. A resume carries it so the session runs back as it last ran.
-func recordedEffort(dir string) (string, error) {
-	m, err := session.LoadMeta(dir)
-	if err != nil {
-		return "", err
-	}
-	return m.Effort, nil
 }
 
 // serverBaseline is what the server's own command line grants a session: its mode (without --mode, the default mode of the person's

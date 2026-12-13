@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/anemos-labs/sleipnir/internal/sandbox"
+	"github.com/anemos-labs/sleipnir/internal/tree"
 )
 
 // The web sidecar of a session directory: web.json, beside events.jsonl. It holds what the web interface keeps about a session that
@@ -35,7 +38,43 @@ type Meta struct {
 	Reviewed map[string]string `json:"reviewed,omitempty"`
 	// Effort is the normalized reasoning effort the session last ran with (session.SetEffort): "" is none. A resume reads it back
 	// and runs the session as it last ran.
-	Effort string `json:"effort,omitempty"`
+	Effort string     `json:"effort,omitempty"`
+	Launch *WebLaunch `json:"launch,omitempty"`
+}
+
+// WebLaunch keeps the last successful web start and live edits. Never replay raw
+// flags, trust decisions, allow lists or delivery authorization from this file.
+type WebLaunch struct {
+	Cwd           string            `json:"cwd"`
+	Model         string            `json:"model,omitempty"`
+	Mode          string            `json:"mode,omitempty"`
+	Budget        float64           `json:"budget"`
+	CompactAt     int               `json:"compactAt"`
+	NoMemory      bool              `json:"noMemory,omitempty"`
+	NoMCP         bool              `json:"noMcp,omitempty"`
+	Roles         map[string]string `json:"roles,omitempty"`
+	Agents        *tree.Policy      `json:"agents,omitempty"`
+	MaxConcurrent int               `json:"maxConcurrent,omitempty"`
+	MaxDepth      int               `json:"maxDepth,omitempty"`
+	NoAgents      bool              `json:"noAgents,omitempty"`
+	Sandbox       sandbox.Spec      `json:"sandbox"`
+}
+
+// refreshWebLaunch keeps the last model and mode current after a terminal
+// resume. A terminal-only session needs no web metadata.
+func (s *Session) refreshWebLaunch() {
+	if s.opts.Resume == "" || s.opts.Delegated || s.Perm == nil {
+		return
+	}
+	if m, err := LoadMeta(s.Dir); err != nil || m.Launch == nil {
+		return
+	}
+	_ = UpdateMeta(s.Dir, func(m *Meta) {
+		if l := m.Launch; l != nil {
+			l.Model, l.Mode, l.Cwd = s.ModelRef(), string(s.Perm.Mode()), s.Cwd()
+			m.Effort, _ = s.Effort()
+		}
+	})
 }
 
 // metaLocks serialises the writers of one directory's sidecar in this process.
