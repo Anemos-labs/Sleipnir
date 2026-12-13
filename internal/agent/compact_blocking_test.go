@@ -54,6 +54,22 @@ func newBlockingAgent(t *testing.T, p blockingProvider) (*Agent, *events.MemLog)
 	return a, log
 }
 
+func TestModelCompactExplainsShortHistory(t *testing.T) {
+	a, _ := newBlockingAgent(t, blockingProvider{})
+	a.thread = kv.NewThread()
+	a.cfg.ApplyPolicy.MinKeepUnits = 1
+	a.thread.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginUser, Blocks: []core.Block{core.Text("hello")}})
+	a.thread.Append(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.Text("ok")}})
+	if err := a.requestCompact(); err != nil {
+		t.Fatal(err)
+	}
+	a.boundary(context.Background())
+	turns := a.thread.Snapshot().Turns
+	if got := turns[len(turns)-1].PlainText(); !strings.Contains(got, "No older content was eligible") {
+		t.Fatalf("missing reason: %s", got)
+	}
+}
+
 func TestModelCompactRejectsGrowth(t *testing.T) {
 	a, log := newBlockingAgent(t, blockingProvider{do: func(context.Context, *provider.Request) (*provider.Response, error) {
 		return blockingReply(`{"keep_from":"t5","spine":[{"turns":"t1-t4","line":"` + strings.Repeat("verbose detail ", 17) + `"}]}`), nil
@@ -69,8 +85,8 @@ func TestModelCompactRejectsGrowth(t *testing.T) {
 	a.boundary(context.Background())
 	rejects := log.OfType(events.TypeCompactReject)
 	turns := a.thread.Snapshot().Turns
-	if !strings.Contains(turns[len(turns)-1].PlainText(), "No compaction committed") {
-		t.Error("missing rejection receipt")
+	if got := turns[len(turns)-1].PlainText(); !strings.Contains(got, "No compaction committed") || strings.Contains(got, "No older content was eligible") {
+		t.Errorf("unexpected growth rejection receipt: %s", got)
 	}
 	if a.comp.count != 0 || len(rejects) != 1 || !strings.Contains(string(rejects[0].Data), "summary would not shrink") {
 		t.Fatalf("commits=%d rejects=%v", a.comp.count, log.OfType(events.TypeCompactReject))
