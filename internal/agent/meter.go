@@ -26,6 +26,8 @@ func (a *Agent) meter(step, last int) string {
 	a.mu.Lock()
 	n, window := a.promptTokens, a.cfg.Model.ContextTokens
 	share, model := a.hitShareLocked(), a.cfg.Model
+	payback := a.comp.breakEven
+	pending := a.comp.running || a.comp.ready != nil
 	inferred := a.cfg.Model.WindowGuessed || (a.truncated && window == a.truncWindow)
 	a.mu.Unlock()
 	if n > 0 {
@@ -43,6 +45,9 @@ func (a *Agent) meter(step, last int) string {
 	}
 	if rates := meterRates(model); rates != "" {
 		parts = append(parts, rates)
+		if payback > 0 && !pending && share > 0 {
+			parts = append(parts, fmt.Sprintf("est compaction break-even: %d cached requests", payback))
+		}
 	}
 	if s := a.meterSpend(); s != "" {
 		parts = append(parts, s)

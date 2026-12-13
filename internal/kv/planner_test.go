@@ -21,6 +21,51 @@ func priced() State {
 		Warm: true, W: cost.Weights{Read: 0.1, Write5m: 1.25, Output: 5}, Write: 1.25, Explicit: true}
 }
 
+func TestPlannerBreakEven(t *testing.T) {
+	// The explicit rewrite costs 6692.5 ITE and the fork 10380. Saving
+	// 1875 per request, the tenth request is the first to repay both.
+	s := priced()
+	n, ok := (Planner{}).BreakEven(s)
+	if !ok || n != 10 {
+		t.Fatalf("break-even = %d, %v; want 10, true", n, ok)
+	}
+	p := tokenPlanner()
+	s.Remaining = float64(n - 1)
+	if d := p.ShouldStart(s); d.NetITE >= 0 || d.Yes {
+		t.Errorf("before break-even: %+v", d)
+	}
+	s.Remaining++
+	if d := p.ShouldStart(s); d.NetITE <= 0 || !d.Yes {
+		t.Errorf("after break-even: %+v", d)
+	}
+}
+
+func TestPlannerBreakEvenBounds(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*Planner, *State)
+	}{
+		{"unpriced", func(_ *Planner, s *State) { s.W.Read = 0 }},
+		{"no shrink", func(p *Planner, _ *State) { p.EstRetainedFrac = 0.97 }},
+		{"empty", func(_ *Planner, s *State) { s.ThreadTokens = 0 }},
+		{"invalid fork", func(_ *Planner, s *State) { s.ForkOut = math.NaN() }},
+		{"overflow", func(_ *Planner, s *State) { s.PrefixTokens = math.MaxInt }},
+		{"unrepresentable", func(_ *Planner, s *State) { s.W.Read = math.SmallestNonzeroFloat64 }},
+	} {
+		p, s := DefaultPlanner(), priced()
+		tc.set(&p, &s)
+		if n, ok := p.BreakEven(s); ok {
+			t.Errorf("%s: unexpected estimate %d", tc.name, n)
+		}
+	}
+	// A cheap separate compactor can repay itself on the rewrite alone.
+	s := priced()
+	s.W.Read, s.ForkIn, s.ForkOut = 0.9, 0.01, 0.01
+	if n, ok := (Planner{}).BreakEven(s); !ok || n != 0 {
+		t.Errorf("immediate payback = %d, %v; want 0, true", n, ok)
+	}
+}
+
 func TestPlannerStartMatrix(t *testing.T) {
 	pl := tokenPlanner()
 	for _, c := range []struct {
