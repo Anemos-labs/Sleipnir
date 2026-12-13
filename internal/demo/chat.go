@@ -340,7 +340,8 @@ func (c *ChatScenario) UserConfig(url string) map[string]any {
 	return map[string]any{
 		"providers": map[string]any{"mock": map[string]any{"base_url": url}},
 		"models":    map[string]any{"default": "mock/mock-1"},
-		"cache":     map[string]any{"thread_soft_limit_tokens": 600, "compact_threshold_tokens": 1100},
+		// Force the first fold, but keep the shorter cancellation turn below the threshold.
+		"cache": map[string]any{"thread_soft_limit_tokens": 600, "compact_threshold_tokens": 1250},
 	}
 }
 

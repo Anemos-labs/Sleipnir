@@ -22,8 +22,16 @@ func (a *Agent) meter(step, last int) string {
 	} else {
 		parts = append(parts, fmt.Sprintf("step %d", step))
 	}
-	if n := a.PromptTokens(); n > 0 {
-		parts = append(parts, "context "+meterTokens(n))
+	a.mu.Lock()
+	n, window := a.promptTokens, a.cfg.Model.ContextTokens
+	inferred := a.cfg.Model.WindowGuessed || (a.truncated && window == a.truncWindow)
+	a.mu.Unlock()
+	if n > 0 {
+		if window > 0 && !inferred {
+			parts = append(parts, fmt.Sprintf("context %d/%d tokens (%.0f%%)", n, window, 100*float64(n)/float64(window)))
+		} else {
+			parts = append(parts, "context "+meterTokens(n))
+		}
 	}
 	if s := a.meterSpend(); s != "" {
 		parts = append(parts, s)

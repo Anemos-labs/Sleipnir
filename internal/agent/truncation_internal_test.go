@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/events"
@@ -29,6 +30,11 @@ func TestAWindowGuessThatTheServerReadsPastIsWithdrawn(t *testing.T) {
 	a := &Agent{cfg: Config{ID: "be-1", Model: cost.Model{ContextTokens: 200_000}, Sink: sink, Events: events.Discard{}}}
 	a.noteTruncation(100_000, 35_999)
 	a.noteTruncation(106_000, 36_343)
+	a.cfg.Now = time.Now
+	a.promptTokens = 36_343
+	if got := a.meter(1, 0); !strings.Contains(got, "context 36k tokens ·") {
+		t.Errorf("meter exposed inferred capacity: %s", got)
+	}
 	if got := a.cfg.Model.ContextTokens; got != 36_352 {
 		t.Fatalf("after the wobble the window is %d, want the 36352 guessed", got)
 	}
@@ -37,6 +43,10 @@ func TestAWindowGuessThatTheServerReadsPastIsWithdrawn(t *testing.T) {
 		t.Fatalf("a prompt inside the guess changed the window to %d", got)
 	}
 	a.noteTruncation(140_000, 47_987)
+	a.promptTokens = 47_987
+	if got := a.meter(2, 0); !strings.Contains(got, "context 47987/200000 tokens") {
+		t.Errorf("meter did not restore capacity: %s", got)
+	}
 	if got := a.cfg.Model.ContextTokens; got != 200_000 {
 		t.Fatalf("after a prompt read past the guess the window is %d, want the 200000 it replaced", got)
 	}

@@ -1,9 +1,30 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestMeterContextCapacity(t *testing.T) {
+	a := &Agent{promptTokens: 32_000}
+	a.cfg.Now = time.Now
+	for _, tc := range []struct {
+		window  int
+		guessed bool
+		want    string
+	}{
+		{128_000, false, "context 32000/128000 tokens (25%)"},
+		{200_000, true, "context 32k tokens"},
+		{0, false, "context 32k tokens"},
+	} {
+		a.cfg.Model.ContextTokens = tc.window
+		a.cfg.Model.WindowGuessed = tc.guessed
+		if got := a.meter(1, 0); !strings.Contains(got, tc.want+" · ") {
+			t.Errorf("meter %q, want %q", got, tc.want)
+		}
+	}
+}
 
 func TestMeterFormats(t *testing.T) {
 	for n, want := range map[int]string{850: "850 tokens", 48_400: "48k tokens", 1_234_000: "1.2M tokens"} {
