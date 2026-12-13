@@ -6,11 +6,33 @@ import (
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/cost"
+	"github.com/anemos-labs/sleipnir/internal/kv"
+	"github.com/anemos-labs/sleipnir/internal/provider"
 )
+
+func TestMeterPaybackEligibility(t *testing.T) {
+	a := &Agent{}
+	a.cfg.Model = cost.Model{Price: cost.Price{InputPerM: 2, OutputPerM: 10, CacheReadPerM: .2}}
+	st := kv.State{ThreadTokens: 20_000, W: a.cfg.Model.Price.Weights(), Write: 1}
+	if n := a.breakEvenLocked(st); n <= 0 {
+		t.Fatal("missing estimate for priced automatic cache")
+	}
+	st.Explicit = true
+	if a.breakEvenLocked(st) != 0 {
+		t.Fatal("missing effective write rate")
+	}
+	st.Explicit = false
+	a.cfg.Compactor = struct{ provider.Provider }{}
+	a.cfg.CompactorModel = cost.Fallback("unlisted")
+	if a.breakEvenLocked(st) != 0 {
+		t.Fatal("placeholder compactor price exposed as payback")
+	}
+}
 
 func TestMeterCacheEconomics(t *testing.T) {
 	a := &Agent{promptTokens: 1000, reportsCache: true, lastReadRatio: .825}
 	a.cfg.Now = time.Now
+	a.comp.breakEven = 37
 	a.cfg.Model = cost.Model{Provider: "anthropic", Cache: cost.CacheModel{Explicit: true}, Price: cost.Price{
 		InputPerM: 2, CacheReadPerM: .2, OutputPerM: 10, CacheWrite5mPerM: 2.5, CacheWrite1hPerM: 4,
 	}}
@@ -20,7 +42,18 @@ func TestMeterCacheEconomics(t *testing.T) {
 			t.Errorf("meter %q missing %q", got, want)
 		}
 	}
+	if !strings.Contains(got, "est compaction break-even: 37 cached requests") {
+		t.Errorf("missing planner estimate: %q", got)
+	}
+	a.comp.running = true
+	if strings.Contains(a.meter(2, 0), "break-even") {
+		t.Error("estimated a second compaction while one is running")
+	}
+	a.comp.running = false
 	a.lastReadRatio = 0
+	if strings.Contains(a.meter(2, 0), "break-even") {
+		t.Error("estimated warm payback without cache hits")
+	}
 	a.cfg.Model = cost.Fallback("unlisted")
 	if got := a.meter(3, 0); !strings.Contains(got, "no cache reads reported") || strings.Contains(got, "USD/M") {
 		t.Errorf("expected no reported reads without fallback prices: %q", got)

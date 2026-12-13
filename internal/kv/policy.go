@@ -2,6 +2,7 @@ package kv
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/cost"
@@ -360,30 +361,71 @@ func (p Planner) ShouldStart(s State) Decision {
 // patch exists: the saving over the remaining turns, less the commit's rewrite
 // and the compactor call itself (a fork that reads the whole prompt).
 func (p Planner) estimatedNet(s State) float64 {
+	penalty, shrink, fork := p.estimate(s)
+	n := s.Remaining
+	if n == 0 {
+		n = p.HorizonTurns
+	}
+	return n*s.W.Read*shrink - penalty - fork
+}
+
+// BreakEven estimates how many further warm requests would repay a typical
+// compaction, independent of pressure and remaining work. It reports false
+// when no finite saving or representable request count can be estimated.
+func (p Planner) BreakEven(s State) (int, bool) {
+	p.fill()
+	if !s.priced() || s.ThreadTokens <= 0 || p.ForkInstrTokens < 0 || p.ForkOutputTokens < 0 {
+		return 0, false
+	}
+	total := s.ThreadTokens
+	for _, count := range [...]int{s.PrefixTokens, s.NotesTokens, s.SpineTokens} {
+		if count < 0 || count > math.MaxInt-total {
+			return 0, false
+		}
+		total += count
+	}
+	for _, v := range [...]float64{s.Write, s.W.Write5m, s.W.Output, s.ForkIn, s.ForkOut, p.EstRetainedFrac, p.EstSpineFrac} {
+		if v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+			return 0, false
+		}
+	}
+	if p.EstRetainedFrac+p.EstSpineFrac >= 1 {
+		return 0, false
+	}
+	penalty, shrink, fork := p.estimate(s)
+	saving := s.W.Read * shrink
+	if saving <= 0 || math.IsInf(saving, 0) || math.IsInf(penalty, 0) {
+		return 0, false
+	}
+	n := math.Ceil(max(0, penalty+fork) / saving)
+	if math.IsNaN(n) || n >= -float64(math.MinInt) {
+		return 0, false
+	}
+	return int(n), true
+}
+
+// estimate prices the rewrite, token reduction and fork for a typical patch.
+func (p Planner) estimate(s State) (penalty, shrink, fork float64) {
 	T := s.ThreadTokens
 	o := Outcome{
 		SnapTokens:     T,
 		SpineAdded:     int(p.EstSpineFrac * float64(T)),
 		RetainedTokens: int(p.EstRetainedFrac * float64(T)),
 	}
-	penalty, shrink := commitEconomics(s, o)
-	n := s.Remaining
-	if n == 0 {
-		n = p.HorizonTurns
-	}
+	penalty, shrink = commitEconomics(s, o)
 	out := s.W.Output
 	if out == 0 {
 		out = 5
 	}
-	in := s.W.Read
+	in, instr := s.W.Read, 1.0
 	if s.ForkIn > 0 {
-		in = s.ForkIn
+		in, instr = s.ForkIn, s.ForkIn
 	}
 	if s.ForkOut > 0 {
 		out = s.ForkOut
 	}
-	fork := in*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
-	return n*s.W.Read*shrink - penalty - fork
+	fork = in*float64(s.PrefixTokens+s.NotesTokens+s.SpineTokens+T) + instr*float64(p.ForkInstrTokens) + out*float64(p.ForkOutputTokens)
+	return penalty, shrink, fork
 }
 
 // commitEconomics prices a commit in input-token equivalents.

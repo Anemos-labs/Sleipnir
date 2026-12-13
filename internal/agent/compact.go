@@ -18,11 +18,12 @@ import (
 // compactionState tracks one agent's background compaction. At most one job
 // runs at a time, and at most one finished patch waits for a commit moment.
 type compactionState struct {
-	running  bool
-	ready    *readyPatch
-	count    int
-	failures int
-	failedAt time.Time
+	breakEven int // estimated requests at the last boundary; zero when unavailable
+	running   bool
+	ready     *readyPatch
+	count     int
+	failures  int
+	failedAt  time.Time
 	// cancel ends the job in flight (nil when none): Close and the interruption of a
 	// run call it.
 	cancel context.CancelFunc
@@ -73,6 +74,7 @@ func (a *Agent) boundary(ctx context.Context) {
 	}
 	a.mu.Lock()
 	st := a.plannerStateLocked()
+	a.comp.breakEven = a.breakEvenLocked(st)
 	hit := a.hitShareLocked()
 	rp := a.comp.ready
 	running := a.comp.running
@@ -309,6 +311,33 @@ func (a *Agent) plannerStateLocked() kv.State {
 		Remaining: remaining, W: w, Write: write, Explicit: explicit,
 		MaskableTokens: kv.MaskableTokens(&s, a.est, pol), SinceMask: a.reqN - a.lastMaskReq,
 	}
+}
+
+// breakEvenLocked omits tiny threads and routes whose pricing is uncertain.
+// A benched compactor can still receive a probe, so skip those boundaries too.
+func (a *Agent) breakEvenLocked(st kv.State) int {
+	minimum := a.cfg.Planner.MinThreadTokens
+	if minimum == 0 {
+		minimum = kv.DefaultPlanner().MinThreadTokens
+	}
+	m := a.cfg.Model
+	p := m.Price
+	if st.ThreadTokens < minimum || m.Plan || m.Provider == "unknown" || p.InputPerM <= 0 || p.OutputPerM <= 0 || p.CacheReadPerM <= 0 || p.CacheReadPerM >= p.InputPerM || (st.Explicit && p.CacheWrite5mPerM <= 0) {
+		return 0
+	}
+	if a.cfg.Compactor != nil {
+		cp := a.cfg.CompactorModel
+		if cp.Provider == "unknown" || cp.Plan || cp.Price.InputPerM <= 0 || cp.Price.OutputPerM <= 0 || a.cfg.CompactorHealth.Benched() {
+			return 0
+		}
+		snap := a.stack
+		snap.Thread = a.thread.Snapshot()
+		if a.compactorFits(snap) != (st.ForkIn > 0) {
+			return 0
+		}
+	}
+	n, _ := a.cfg.Planner.BreakEven(st)
+	return n
 }
 
 // outcomeLocked prices a ready patch against the agent as it is now: what it
@@ -609,6 +638,13 @@ func (a *Agent) applyModelPatch(snap *kv.Stack, patch *kv.Patch, pol kv.ApplyPol
 	return res, nil
 }
 
+// compactorFits checks the configured compactor's window without consuming a health probe.
+func (a *Agent) compactorFits(snap kv.Stack) bool {
+	z := kv.Sizer{Est: a.est, Caps: a.caps(a.cfg.Compactor.Profile())}
+	w := a.cfg.CompactorModel.ContextTokens
+	return w > 0 && z.Turns(snap.Thread.Turns)+a.stackPrefixTokens(snap) < w*3/4
+}
+
 // compactorFor picks who writes the patch for snap: the session's compactor model while the thread fits its
 // window with room for the answer and the compactor is trusted (CompactorHealth), else the agent's own. byCompactor
 // says which, and gen the compactor's standing it was asked under.
@@ -617,8 +653,7 @@ func (a *Agent) compactorFor(snap kv.Stack) (prov provider.Provider, model cost.
 	if c == nil {
 		return a.cfg.Provider, a.cfg.Model, false, 0
 	}
-	z := kv.Sizer{Est: a.est, Caps: a.caps(c.Profile())}
-	if w := a.cfg.CompactorModel.ContextTokens; w > 0 && z.Turns(snap.Thread.Turns)+a.stackPrefixTokens(snap) < w*3/4 {
+	if a.compactorFits(snap) {
 		if ask, g := a.cfg.CompactorHealth.use(); ask {
 			return c, a.cfg.CompactorModel, true, g
 		}
@@ -702,6 +737,7 @@ func (a *Agent) applyCommit(rp *readyPatch, why string) error {
 		return fmt.Errorf("commit rejected: %w", err)
 	}
 	a.stack.Spine = res.Spine
+	a.comp.breakEven = 0
 	if res.NotesChanged {
 		a.stack.Notes = res.Notes
 	}
