@@ -198,7 +198,12 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 		if d.Done {
 			completed = true
 			if result == nil {
-				result = &Result{Text: "Delivery complete: " + c.State.PR}
+				result, _ = s.result(nil, nil)
+				if s.Agent != nil {
+					result.Usage, _ = s.Agent.Usage()
+					result.CostUSD = s.Cost()
+				}
+				result.Text = "Delivery complete: " + c.State.PR
 			}
 			return result, nil
 		}
