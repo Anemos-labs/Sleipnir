@@ -72,6 +72,17 @@ func open(ctx context.Context, s settings, path string) (*Repo, error) {
 	}
 
 	if root, ok := findWorkTreeRoot(start); ok {
+		// A bare clone has no .git entry. Ask Git at the requested path
+		// before pinning operations to a possible enclosing checkout.
+		if start != root {
+			inner, err := s.revParse(ctx, start, "")
+			if err != nil {
+				return nil, err
+			}
+			if inner.bare {
+				return &Repo{s: s, root: inner.gitDir, gitDir: inner.gitDir, commonDir: inner.commonDir, bare: true}, nil
+			}
+		}
 		info, err := s.revParse(ctx, root, root)
 		if err != nil {
 			return nil, err
@@ -83,7 +94,7 @@ func open(ctx context.Context, s settings, path string) (*Repo, error) {
 		}
 		return &Repo{s: s, root: root, gitDir: info.gitDir, commonDir: info.commonDir}, nil
 	}
-	// No .git on the way up: a bare repository is the one remaining shape.
+	// Git must confirm the bare repository before we use it.
 	info, err := s.revParse(ctx, start, "")
 	if err != nil {
 		return nil, err

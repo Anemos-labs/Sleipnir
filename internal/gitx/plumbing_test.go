@@ -214,9 +214,13 @@ func TestSparseCheckoutAndRefreshIndex(t *testing.T) {
 		t.Fatalf("RefreshIndex: %v", err)
 	}
 	// bare repositories have no work tree for either
-	bare := filepath.Join(t.TempDir(), "b.git")
+	bare := filepath.Join(dir, "b.git")
 	rawGit(t, dir, "clone", "-q", "--bare", ".", bare)
-	if err := openRepo(t, bare).SparseCheckoutSet(ctx, []string{"sub"}); !errors.Is(err, ErrNotARepo) {
+	b := openRepo(t, bare)
+	if !b.IsBare() || b.Root() != filepath.Join(r.Root(), "b.git") {
+		t.Fatalf("nested bare repository opened as %q (bare=%v)", b.Root(), b.IsBare())
+	}
+	if err := b.SparseCheckoutSet(ctx, []string{"sub"}); !errors.Is(err, ErrNotARepo) {
 		t.Fatalf("bare: %v", err)
 	}
 }

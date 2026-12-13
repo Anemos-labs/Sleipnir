@@ -10,7 +10,27 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/delivery"
 	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/perm"
 )
+
+func TestDeliveryReviewIsNotAPersonMessage(t *testing.T) {
+	s := switchSession(t)
+	ctx := context.Background()
+	const request = "keep the preferred language available when the next visit begins"
+	const url = "https://github.com/example/project/pull/123"
+	if _, err := s.runTurn(ctx, request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.runPlanTurn(ctx, "Inspect PR "+url+" at the current head"); err != nil {
+		t.Fatal(err)
+	}
+	if why := s.publishCheck(perm.Publish{Program: "gh", Args: []string{"pr", "merge", url, "--auto"}}); why != "" {
+		t.Fatalf("generated review URL counted as human input: %s", why)
+	}
+	if why := s.publishCheck(perm.Publish{Program: "gh", Args: []string{"pr", "comment", url, "--body", request}}); why == "" {
+		t.Fatal("original request lost its protection")
+	}
+}
 
 // The opening bound counts discovery failures inside one run. A workflow that paused on the bound and is explicitly
 // resumed earns a fresh budget: the resumed run asks for the pull request again instead of pausing on its first

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/delivery"
 	"github.com/anemos-labs/sleipnir/internal/perm"
 	"github.com/anemos-labs/sleipnir/internal/skills/mdfile"
@@ -164,9 +165,14 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 	if o.AutoFix {
 		prompt += reviewGuide
 	}
-	result, err := s.runTurn(ctx, prompt)
+	result, err := s.runTurn(ctx, prompt+delivery.WorktreeHint)
 	if err != nil {
 		return result, err
+	}
+	if result != nil {
+		if err := c.RecordWorktree(ctx, result.Text); err != nil {
+			return result, err
+		}
 	}
 	for {
 		if ctx.Err() != nil {
@@ -194,10 +200,15 @@ func (s *Session) Run(ctx context.Context, objective string) (*Result, error) {
 				// remote review text steers this turn: with auto-fix off it holds no authority to change code
 				result, err = s.runPlanTurn(ctx, d.Prompt)
 			} else {
-				result, err = s.runTurn(ctx, d.Prompt)
+				result, err = s.runTurnWith(ctx, d.Prompt, "", core.OriginTask)
 			}
 			if err != nil {
 				return result, err
+			}
+			if d.Phase == "opening" && result != nil {
+				if err := c.RecordWorktree(ctx, result.Text); err != nil {
+					return result, err
+				}
 			}
 			if d.AssessRelease && result != nil {
 				if err := c.RecordRelease(result.Text); err != nil {
@@ -317,5 +328,5 @@ func (s *Session) runPlanTurn(ctx context.Context, goal string) (*Result, error)
 	if s.Perm != nil {
 		defer s.Perm.HoldReadOnly()()
 	}
-	return s.runTurn(perm.ReadOnly(ctx), goal)
+	return s.runTurnWith(perm.ReadOnly(ctx), goal, "", core.OriginTask)
 }
