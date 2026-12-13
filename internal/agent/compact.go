@@ -919,6 +919,7 @@ type CompactReport struct {
 // reportCompactRequest tells the next request what actually happened, including
 // an overflow fold that took precedence over the queued request.
 func (a *Agent) reportCompactRequest(ctx context.Context, before int) {
+	defer a.flushDeferredHot()
 	if ctx.Err() != nil || a.life.Err() != nil {
 		return
 	}

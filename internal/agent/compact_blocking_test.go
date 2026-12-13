@@ -77,6 +77,92 @@ func TestModelCompactRejectsGrowth(t *testing.T) {
 	}
 }
 
+type scopedBlockingProvider struct{ blockingProvider }
+
+func (p scopedBlockingProvider) Profile() provider.Profile {
+	return provider.Profile{Name: "test", Dialect: "anthropic", TurnScopedSystem: true, Cache: cost.AnthropicCacheModel(512)}
+}
+
+func TestModelCompactStepLimitKeepsScopedViewOnResume(t *testing.T) {
+	var a *Agent
+	var resumed *core.Prompt
+	calls := 0
+	p := blockingProvider{do: func(_ context.Context, req *provider.Request) (*provider.Response, error) {
+		calls++
+		if calls == 1 {
+			if err := a.requestCompact(); err != nil {
+				return nil, err
+			}
+			return &provider.Response{Turn: core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.ToolUse("c", "compact", []byte(`{}`))}}, Stop: core.StopToolUse}, nil
+		}
+		resumed = req.Prompt
+		return blockingReply("done"), nil
+	}}
+	a, _ = newBlockingAgent(t, p)
+	a.cfg.Planner = kv.DefaultPlanner()
+	a.cfg.MaxSteps = 1
+	a.cfg.Provider = scopedBlockingProvider{p}
+	a.cfg.HotMode = kv.HotTurnScoped
+	a.cfg.Hot = func(string) []core.Block { return []core.Block{core.Text("<live>current plan</live>")} }
+	if _, err := a.Run(context.Background(), "compact"); !errors.Is(err, ErrStepLimit) {
+		t.Fatalf("expected step limit, got %v", err)
+	}
+	if _, err := a.Run(context.Background(), ""); err != nil {
+		t.Fatal(err)
+	}
+	last := resumed.Messages[len(resumed.Messages)-1]
+	if last.Role != core.RoleSystem || last.ClearAt != kv.ClearAtNextUser || !strings.Contains(last.Blocks[0].Text, "current plan") {
+		t.Fatal("empty-input resume lost the tool batch's scoped plan")
+	}
+}
+
+func TestModelCompactRejectedReceiptKeepsScopedLiveView(t *testing.T) {
+	ctx := context.Background()
+	var prompts []*core.Prompt
+	p := blockingProvider{do: func(_ context.Context, req *provider.Request) (*provider.Response, error) {
+		prompts = append(prompts, req.Prompt)
+		return blockingReply(`{"keep_from":"t5","spine":[{"turns":"t1-t4","line":"` + strings.Repeat("verbose detail ", 17) + `"}]}`), nil
+	}}
+	a, _ := newBlockingAgent(t, p)
+	a.cfg.Provider = scopedBlockingProvider{p}
+	a.cfg.HotMode = kv.HotTurnScoped
+	live := "<live>old plan</live>"
+	a.cfg.Hot = func(string) []core.Block { return []core.Block{core.Text(live)} }
+	a.thread = kv.NewThread()
+	for range 10 {
+		a.push(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("ok")}})
+		a.push(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.Text("ok")}})
+	}
+	a.pushUser(core.OriginUser, []core.Block{core.Text("compact")})
+	a.push(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.ToolUse("c", "compact", []byte(`{}`))}})
+	if err := a.requestCompact(); err != nil {
+		t.Fatal(err)
+	}
+	a.pushUser(core.OriginTool, []core.Block{core.ToolResult("c", false, core.Text("queued"))})
+	a.boundary(ctx)
+	for i := range 2 {
+		if _, _, err := a.request(ctx); err != nil {
+			t.Fatal(err)
+		}
+		msgs := prompts[len(prompts)-1].Messages
+		n := len(msgs) - 1 - 3*i
+		if n < 1 || msgs[n].Role != core.RoleSystem || msgs[n].ClearAt != kv.ClearAtNextUser || len(msgs[n].Blocks) != 1 || !strings.Contains(msgs[n].Blocks[0].Text, "old plan") {
+			t.Fatalf("request %d lost scoped plan after receipt", i)
+		}
+		b := msgs[n-1].Blocks
+		if msgs[n-1].Role != core.RoleUser || len(b) != 2 || b[0].ToolID != "c" || !strings.Contains(b[1].Text, "No compaction committed") {
+			t.Fatalf("expected tool result then rejection receipt, got %v", b)
+		}
+		if i == 0 {
+			a.push(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.Text("done")}})
+			live = "<live>new plan</live>"
+			a.pushUser(core.OriginUser, []core.Block{core.Text("continue")})
+		} else if msgs[n+1].Role != core.RoleAssistant || msgs[n+2].Role != core.RoleUser || msgs[n+3].ClearAt != kv.ClearAtNextUser || !strings.Contains(msgs[n+3].Blocks[0].Text, "new plan") {
+			t.Fatal("following user turn did not get its own scoped plan")
+		}
+	}
+}
+
 func TestModelCompactRejectsLateResult(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

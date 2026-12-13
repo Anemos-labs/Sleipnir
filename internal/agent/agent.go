@@ -436,8 +436,9 @@ type Agent struct {
 	runStart                time.Time         // when the current Run began, for the meter's elapsed time; set by run only
 
 	// Hot tail persistence (kv.HotPersist).
-	hotFP  string // fingerprint of the newest persisted notice ("" when none)
-	hotAge int    // main requests since it was written
+	deferredHot []core.Block // run loop only: turn-scoped view awaiting a compaction receipt
+	hotFP       string       // fingerprint of the newest persisted notice ("" when none)
+	hotAge      int          // main requests since it was written
 	// enforcing is set once the route has rejected a replayed thinking block: it
 	// binds signatures whatever the model table says, so the hot view must stop
 	// rewriting earlier bytes (see caps).
@@ -806,7 +807,8 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 	if a.life.Err() != nil {
 		return res, ErrClosed
 	}
-	defer a.saveSnapshot() // however Run ends: a resumed session continues from here
+	defer a.saveSnapshot()     // however Run ends: a resumed session continues from here
+	defer a.flushDeferredHot() // cancellation or step exhaustion can skip the receipt
 	// Interrupting this run interrupts the compaction job that is in flight (it is
 	// working for a run that will not continue), while a run that ends normally leaves
 	// its job to finish: an interactive agent's Run returns after every answer.
@@ -1425,9 +1427,28 @@ func (a *Agent) pushUser(origin core.Origin, blocks []core.Block) core.Turn {
 	}
 	t := a.push(core.Turn{Role: core.RoleUser, Origin: origin, Blocks: blocks})
 	if mode == kv.HotTurnScoped && len(hot) > 0 {
+		// A receipt extends the same user message. A scoped system message
+		// between two user turns would lose its clear_at on the wire.
+		if origin == core.OriginTool {
+			a.mu.Lock()
+			pending := a.comp.requested
+			a.mu.Unlock()
+			if pending {
+				a.deferredHot = hot
+				return t
+			}
+		}
 		a.push(core.Turn{Role: core.RoleSystem, Origin: core.OriginSystem, Blocks: hot})
 	}
 	return t
+}
+
+// flushDeferredHot finishes the pending tool batch before the next request or snapshot.
+func (a *Agent) flushDeferredHot() {
+	if hot := a.deferredHot; len(hot) != 0 {
+		a.deferredHot = nil
+		a.push(core.Turn{Role: core.RoleSystem, Origin: core.OriginSystem, Blocks: hot})
+	}
 }
 
 // liveNothing is the persisted view of an agent with nothing to show (no plan, no open child agents) after a view that showed
