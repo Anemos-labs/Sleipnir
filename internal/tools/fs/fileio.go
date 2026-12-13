@@ -268,14 +268,11 @@ func (k *call) unread(canon, disp string) *tools.Result {
 		return nil // not there, not a file, or too big to read: the tool says which, as it always did
 	}
 	if !k.mayPreview(canon, disp) {
-		return k.fail("%s", tools.NotReadMessage(disp)) // content-free: reading it may be refused or need a question
+		return k.fail("%s. If reading is not possible, save the replacement to a new file instead", tools.NotReadMessage(disp))
 	}
 	current, err := os.ReadFile(canon)
 	if err != nil {
 		return k.fail("%s", tools.NotReadMessage(disp))
-	}
-	if bytes.IndexByte(current, 0) >= 0 && !(imageTypes[strings.ToLower(filepath.Ext(canon))] && sniffImage(current) != "") {
-		return k.fail("%s is binary or contains NUL bytes; read cannot show it as text. Save the replacement to a new file instead", disp)
 	}
 	return k.refuseWithContent(canon, disp, tools.NotReadMessage(disp), current)
 }
@@ -305,7 +302,11 @@ func (k *call) mayPreview(canon, disp string) bool {
 // current, and rewrites the path in its message to the display spelling.
 func (k *call) freshness(path, disp string, current []byte, requireRead bool) *tools.Result {
 	if err := k.env.Files.CheckFresh(k.env.Agent, path, current, requireRead); err != nil {
-		return k.refuseWithContent(path, disp, strings.Replace(err.Error(), path, disp, 1), current)
+		msg := strings.Replace(err.Error(), path, disp, 1)
+		if !k.mayPreview(path, disp) {
+			return k.fail("%s. If reading is not possible, save the replacement to a new file instead", msg)
+		}
+		return k.refuseWithContent(path, disp, msg, current)
 	}
 	return nil
 }
@@ -313,10 +314,16 @@ func (k *call) freshness(path, disp string, current []byte, requireRead bool) *t
 // refuseWithContent refuses a change to a file the agent has not seen as it is now, and shows it the file instead of sending it
 // back for a read: the result carries the current content, line-numbered as read shows it, and the file counts as read, so the
 // change can be made again at once against what is really there. That saves the request a read would cost and keeps the rule
-// (nothing is changed unseen). A file too long to show whole, or one that is not text, gets the bare refusal: read it.
+// (nothing is changed unseen). For binary data that read cannot show, suggest a separate file.
 func (k *call) refuseWithContent(canon, disp, msg string, current []byte) *tools.Result {
+	if bytes.IndexByte(current, 0) >= 0 {
+		if imageTypes[strings.ToLower(filepath.Ext(canon))] && sniffImage(current) != "" {
+			return k.fail("%s", msg)
+		}
+		return k.fail("%s is binary or contains NUL bytes; read cannot show it as text. Save the replacement to a new file instead", disp)
+	}
 	_, body := splitBOM(current)
-	if len(body) == 0 || len(current) > maxShownOnRefusal || bytes.IndexByte(current, 0) >= 0 {
+	if len(body) == 0 || len(current) > maxShownOnRefusal {
 		return k.fail("%s", msg)
 	}
 	total := countLines(body)

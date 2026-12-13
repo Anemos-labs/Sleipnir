@@ -146,7 +146,7 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if i := bytes.IndexByte(data, 0); i >= 0 {
 		hint := "use the shell (xxd, file, strings) to inspect it"
 		if bytes.HasPrefix(data, []byte{0xFF, 0xFE}) || bytes.HasPrefix(data, []byte{0xFE, 0xFF}) {
-			hint = "it looks like UTF-16 text; convert it to UTF-8 first"
+			hint = "it looks like UTF-16 text; convert it to UTF-8 in a new file first"
 		}
 		return k.fail("%s is a binary file (%s, NUL byte at offset %d); %s", disp, humanBytes(int64(len(data))), i, hint), nil
 	}
