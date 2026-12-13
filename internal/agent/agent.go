@@ -849,6 +849,9 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 		}
 	}()
 	a.win.reset()
+	a.mu.Lock()
+	a.comp.requested, a.comp.usedRequest = false, false
+	a.mu.Unlock()
 	limit := a.cfg.MaxSteps // the step at which the current window ends (steps.go)
 	for step := 0; step < limit || a.nextWindow(step, &limit); step++ {
 		if err := ctx.Err(); err != nil {

@@ -1152,6 +1152,7 @@ func (s *Session) build(ctx context.Context) error {
 	// the policy lets anyone delegate (a refusal says so).
 	treeTool := &tree.Tool{}
 	reg.Register(treeTool)
+	reg.Register(compactTool{})
 	// The specialised tools are held aside and load on demand through the tools catalog tool (internal/toolgroups),
 	// the way MCP tools past their budget do (internal/mcp/deferred.go). A group the configuration turns off
 	// (tools.groups.off) is never offered; a group it names (tools.groups.load) is loaded now, so the session starts

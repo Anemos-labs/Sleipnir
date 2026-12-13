@@ -33,7 +33,7 @@ func TestDefaultToolListIsSmallAndGroupsLoadOnDemand(t *testing.T) {
 	}
 	defer s.Close()
 	names := specNames(s)
-	for _, want := range []string{"read", "write", "edit", "apply_patch", "glob", "grep", "ls", "bash", "bash_output", "bash_kill", "agent", "recall", "plan", "memory", "skill", "tools"} {
+	for _, want := range []string{"read", "write", "edit", "apply_patch", "glob", "grep", "ls", "bash", "bash_output", "bash_kill", "agent", "recall", "plan", "memory", "skill", "tools", "compact"} {
 		if !slices.Contains(names, want) {
 			t.Errorf("the default list lacks %s: %v", want, names)
 		}

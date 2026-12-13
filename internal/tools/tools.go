@@ -144,6 +144,9 @@ type Env struct {
 	Emit    events.Emitter
 	Handles *Handles
 
+	// RequestCompact queues a fold of the calling agent's context after the current tool batch.
+	RequestCompact func() error
+
 	// Blind says the agent's model takes text only and no other model describes pictures for it: an image a tool returns is
 	// replaced by a note, so a tool that can answer in words (the browser's page view) does so instead.
 	Blind bool

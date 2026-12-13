@@ -54,6 +54,75 @@ func newBlockingAgent(t *testing.T, p blockingProvider) (*Agent, *events.MemLog)
 	return a, log
 }
 
+func TestModelCompactRejectsGrowth(t *testing.T) {
+	a, log := newBlockingAgent(t, blockingProvider{do: func(context.Context, *provider.Request) (*provider.Response, error) {
+		return blockingReply(`{"keep_from":"t5","spine":[{"turns":"t1-t4","line":"` + strings.Repeat("verbose detail ", 17) + `"}]}`), nil
+	}})
+	a.thread = kv.NewThread()
+	for i := 0; i < 10; i++ {
+		a.thread.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("ok")}})
+		a.thread.Append(core.Turn{Role: core.RoleAssistant, Origin: core.OriginModel, Blocks: []core.Block{core.Text("ok")}})
+	}
+	if err := a.requestCompact(); err != nil {
+		t.Fatal(err)
+	}
+	a.boundary(context.Background())
+	rejects := log.OfType(events.TypeCompactReject)
+	if a.comp.count != 0 || len(rejects) != 1 || !strings.Contains(string(rejects[0].Data), "summary would not shrink") {
+		t.Fatalf("commits=%d rejects=%v", a.comp.count, log.OfType(events.TypeCompactReject))
+	}
+}
+
+func TestModelCompactRejectsLateResult(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	called := false
+	a, _ := newBlockingAgent(t, blockingProvider{do: func(job context.Context, _ *provider.Request) (*provider.Response, error) {
+		called = true
+		if _, ok := job.Deadline(); !ok {
+			t.Error("unbounded compaction request")
+		}
+		cancel()
+		return blockingReply(`{"keep_from":"t17","spine":[{"turns":"t1-t16","line":"Inspected implementation files and tests."}]}`), nil
+	}})
+	if err := a.requestCompact(); err != nil {
+		t.Fatal(err)
+	}
+	a.boundary(ctx)
+	if !called || a.comp.count != 0 || a.comp.running {
+		t.Fatal("cancelled request must leave history intact and release its slot")
+	}
+}
+
+func TestModelCompactAtBoundary(t *testing.T) {
+	forks := 0
+	a, log := newBlockingAgent(t, blockingProvider{do: func(_ context.Context, req *provider.Request) (*provider.Response, error) {
+		forks++
+		return blockingReply(`{"keep_from":"t17","spine":[{"turns":"t1-t16","line":"Inspected implementation files and tests."}]}`), nil
+	}})
+	a.cfg.Planner = kv.DefaultPlanner()
+	a.cfg.NoCompaction = true
+	if a.env().RequestCompact() == nil {
+		t.Fatal("requested despite disabled compaction")
+	}
+	a.cfg.NoCompaction = false
+	if err := a.env().RequestCompact(); err != nil {
+		t.Fatal(err)
+	}
+	if forks != 0 || a.comp.count != 0 {
+		t.Fatal("compacted inside the tool batch")
+	}
+	a.thread.Append(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("theme=blue")}})
+	a.boundary(context.Background())
+	turns := a.thread.Snapshot().Turns
+	if forks != 1 || len(log.OfType(events.TypeCompactCommit)) != 1 || len(turns) >= 21 || turns[len(turns)-1].PlainText() != "theme=blue" {
+		t.Fatalf("forks=%d commits=%d turns=%d", forks, a.comp.count, len(turns))
+	}
+	if a.env().RequestCompact() == nil {
+		t.Fatal("allowed a second paid request in one run")
+	}
+}
+
 func TestBlockingCompactionCommitsBeforeForegroundRequest(t *testing.T) {
 	for _, response := range []string{"valid", "malformed", "error"} {
 		t.Run(response, func(t *testing.T) {
