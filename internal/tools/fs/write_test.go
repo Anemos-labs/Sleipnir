@@ -59,6 +59,41 @@ func TestWriteEmptyAndRequiredContent(t *testing.T) {
 	}
 }
 
+func TestWriteAfterBinaryReadSuggestsNewFile(t *testing.T) {
+	for _, outside := range []bool{false, true} {
+		env := testEnv(t)
+		p := filepath.Join(env.Cwd, "data.bin")
+		if outside {
+			p = filepath.Join(t.TempDir(), "data.bin")
+		}
+		writeFile(t, p, "a\x00b")
+		mustErr(t, run(t, Read{}, env, map[string]any{"path": p}))
+		text := mustErr(t, run(t, Write{}, env, map[string]any{"path": p, "content": "replacement"}))
+		contains(t, text, "binary", "new file")
+		if readFileT(t, p) != "a\x00b" {
+			t.Fatal("overwrote unseen binary data")
+		}
+	}
+}
+
+func TestFailedReadDoesNotPermitOverwrite(t *testing.T) {
+	for _, args := range []map[string]any{
+		{"path": "notes.md", "offset": 99},
+		{"path": "notes.md", "section": "Missing"},
+	} {
+		env := testEnv(t)
+		p := filepath.Join(env.Cwd, "notes.md")
+		const original = "# Notes\nKeep this.\n"
+		writeFile(t, p, original)
+		mustErr(t, run(t, Read{}, env, args))
+		text := mustErr(t, run(t, Write{}, env, map[string]any{"path": "notes.md", "content": "new\n"}))
+		contains(t, text, "has not been read")
+		if got := readFileT(t, p); got != original {
+			t.Fatalf("after failed read %v, file changed to %q", args, got)
+		}
+	}
+}
+
 func TestWriteOverwriteRequiresRead(t *testing.T) {
 	env := testEnv(t)
 	p := filepath.Join(env.Cwd, "f.txt")
@@ -107,6 +142,8 @@ func TestWriteDetectsExternalChange(t *testing.T) {
 	writeFile(t, p, "v1\n")
 	mustOK(t, run(t, Read{}, env, map[string]any{"path": "f.txt"}))
 	writeFile(t, p, "changed behind our back\n")
+	// A failed reread must not make the external change count as seen.
+	mustErr(t, run(t, Read{}, env, map[string]any{"path": "f.txt", "offset": 99}))
 	contains(t, mustErr(t, run(t, Write{}, env, map[string]any{"path": "f.txt", "content": "mine\n"})), "another process")
 }
 
@@ -493,6 +530,7 @@ func TestARefusedChangeDoesNotShowAFileReadingWouldRefuse(t *testing.T) {
 	writeFile(t, filepath.Join(a.Cwd, "secret.txt"), "hunter2\n")
 	writeFile(t, filepath.Join(a.Cwd, "open.txt"), "visible\n")
 	text := mustErr(t, run(t, Write{}, a, map[string]any{"path": "secret.txt", "content": "x\n"}))
+	contains(t, text, "new file")
 	if strings.Contains(text, "hunter2") || strings.Contains(text, "now counts as read") {
 		t.Errorf("a file read would refuse was shown: %q", text)
 	}

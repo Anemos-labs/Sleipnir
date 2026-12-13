@@ -455,7 +455,7 @@ func TestEditFileErrors(t *testing.T) {
 	writeFile(t, filepath.Join(env.Cwd, "src", "main.go"), "package main\n")
 	writeFile(t, filepath.Join(env.Cwd, "bin.dat"), "a\x00b")
 	os.Mkdir(filepath.Join(env.Cwd, "dir"), 0o755)
-	run(t, Read{}, env, map[string]any{"path": "bin.dat"}) // reports "binary" but counts as read
+	mustErr(t, run(t, Read{}, env, map[string]any{"path": "bin.dat"}))
 	tests := []struct {
 		name  string
 		input any
