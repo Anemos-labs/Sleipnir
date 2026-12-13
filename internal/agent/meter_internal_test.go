@@ -4,7 +4,37 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/anemos-labs/sleipnir/internal/cost"
 )
+
+func TestMeterCacheEconomics(t *testing.T) {
+	a := &Agent{promptTokens: 1000, reportsCache: true, lastReadRatio: .825}
+	a.cfg.Now = time.Now
+	a.cfg.Model = cost.Model{Provider: "anthropic", Cache: cost.CacheModel{Explicit: true}, Price: cost.Price{
+		InputPerM: 2, CacheReadPerM: .2, OutputPerM: 10, CacheWrite5mPerM: 2.5, CacheWrite1hPerM: 4,
+	}}
+	got := a.meter(2, 0)
+	for _, want := range []string{"last input cached 82.5%", "est USD/M tokens: input 2, read 0.2, output 10, write5m 2.5, write1h 4"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("meter %q missing %q", got, want)
+		}
+	}
+	a.lastReadRatio = 0
+	a.cfg.Model = cost.Fallback("unlisted")
+	if got := a.meter(3, 0); !strings.Contains(got, "no cache reads reported") || strings.Contains(got, "USD/M") {
+		t.Errorf("expected no reported reads without fallback prices: %q", got)
+	}
+	a.lastReadRatio = -1
+	a.cfg.Model = cost.Model{Price: cost.Price{InputPerM: .5, OutputPerM: 2}}
+	if got := a.meter(4, 0); strings.Contains(got, "cached") || strings.Contains(got, "read ") || !strings.Contains(got, "input 0.5, output 2") {
+		t.Errorf("missing usage or cache rates must not look like zero: %q", got)
+	}
+	a.cfg.Model.Price.CacheReadPerM = .5
+	if got := a.meter(5, 0); strings.Contains(got, "read ") {
+		t.Errorf("gateway input-rate fallback presented as a published read rate: %q", got)
+	}
+}
 
 func TestMeterContextCapacity(t *testing.T) {
 	a := &Agent{promptTokens: 32_000}
