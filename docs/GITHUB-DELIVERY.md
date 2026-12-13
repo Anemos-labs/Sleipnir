@@ -57,6 +57,9 @@ prevents auto-merge even when GitHub reports no open review thread.
 After an explicit blocker, delivery keeps checking GitHub but does not repeat
 the same review, even with auto-fix enabled. A new head, changed review summary,
 unresolved thread list or failed checks can trigger another assessment.
+Auto-fix applies the same rule to failed checks without review comments.
+A missing or malformed repair verdict blocks repeated repairs. Even a clear
+verdict cannot override a failed check or an unresolved thread.
 Conflicts are resolved by merging
 the base into the working branch, without force-pushing.
 
