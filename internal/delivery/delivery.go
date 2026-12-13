@@ -676,11 +676,12 @@ func (c *Controller) RecordRelease(response string) error {
 // reviewSummary observes top-level reviews and comments, including bot summaries.
 // A changed body or new review is revisited even when the PR head is unchanged.
 func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, string, error) {
-	b, err := c.Exec(ctx, "gh", "pr", "view", pr, "--repo", c.State.Repo, "--json", "comments,reviews")
+	b, err := c.Exec(ctx, "gh", "pr", "view", pr, "--repo", c.State.Repo, "--json", "comments,reviews,body")
 	if err != nil {
 		return "", "", err
 	}
 	var v struct {
+		Body     string
 		Comments []struct{ Body, URL string }
 		Reviews  []struct{ Body, State, SubmittedAt string }
 	}
@@ -700,7 +701,15 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 			fmt.Fprintf(&comments, "%s\n%s\n", r.URL, body)
 		}
 	}
-	return joinShares(reviews.String(), comments.String(), 24000), fmt.Sprintf("%x", sha256.Sum256(b)), nil
+	// A description can answer a finding without a new commit. Include it in
+	// the snapshot, but never start a review for a description alone.
+	summary := joinShares(reviews.String(), comments.String(), 24000)
+	if summary != "" {
+		if body := reviewText(v.Body, 4000); body != "" {
+			summary = "Current PR description:\n" + body + "\nReviews and comments:\n" + summary
+		}
+	}
+	return summary, fmt.Sprintf("%x", sha256.Sum256(b)), nil
 }
 
 // joinShares joins the reviews and the comments in at most about n runes. Each part gets half; a part that needs less

@@ -266,6 +266,25 @@ func TestNewObjectiveCannotDiscardPendingMerge(t *testing.T) {
 	}
 }
 
+func TestReviewUsesCurrentDescription(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.summary = `{"body":"Initial description"}`
+	d, err := c.Step(context.Background())
+	if err != nil || d.AssessReview {
+		t.Fatalf("description alone triggered review: %+v %v", d, err)
+	}
+	for _, body := range []string{"Initial description", "Revised description"} {
+		f.summary = `{"body":"` + body + `","reviews":[{"body":"Missing checklist"}]}`
+		d, err = c.Step(context.Background())
+		if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, body) || !strings.Contains(d.Prompt, "Missing checklist") {
+			t.Fatalf("missing current evidence: %+v %v", d, err)
+		}
+		if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestReportedReviewBlockerPreventsMerge(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.summary = `{"comments":[{"body":"Possible regression"}]}`
