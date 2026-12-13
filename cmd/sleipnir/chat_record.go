@@ -229,7 +229,7 @@ func recordChat(ctx context.Context, w io.Writer, root string) (chatRecordStats,
 // that no longer compacts at the point the script was written for, say, would make a recording that tells another story, and that is
 // found here.
 func checkStory(raw []rawRec) error {
-	var asks, answers, commits, anomalies, turnEnds, cancels int
+	var asks, answers, starts, commits, anomalies, turnEnds, cancels int
 	var atQuestion []string // the keys pressed while the question was up
 	asked := false
 	failed, passed := false, false
@@ -254,6 +254,10 @@ func checkStory(raw []rawRec) error {
 			}
 		case app.RecEvent:
 			switch rec.Event.Type {
+			case "compact.plan":
+				if infoOf(&rec).Decision == "start" {
+					starts++
+				}
 			case "compact.commit":
 				commits++
 			case "cache.anomaly":
@@ -279,6 +283,8 @@ func checkStory(raw []rawRec) error {
 		return fmt.Errorf("the keys at the question were %q, want y (a letter, which does not answer), backspace and 1 (the number that does)", atQuestion)
 	case commits != 1:
 		return fmt.Errorf("%d compactions, want one", commits)
+	case starts != 1:
+		return fmt.Errorf("%d compaction starts, want one", starts)
 	case anomalies != 1:
 		return fmt.Errorf("%d cache breaks, want one", anomalies)
 	case turnEnds != 2 || cancels != 1:

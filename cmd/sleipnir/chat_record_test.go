@@ -36,7 +36,7 @@ func turnEndRec(err string) rawRec {
 func goodStory() []rawRec {
 	return []rawRec{
 		bashEndRec("c1", 1), askRec(), keyRec("y"), keyRec("backspace"), keyRec("1"), bashEndRec("c2", 0),
-		evRec("compact.commit", `{}`), evRec("cache.anomaly", `{}`),
+		evRec("compact.plan", `{"decision":"start"}`), evRec("compact.commit", `{}`), evRec("cache.anomaly", `{}`),
 		turnEndRec(""), turnEndRec(app.ErrTranscriptCanceled),
 	}
 }
@@ -76,6 +76,7 @@ func TestCheckStoryKnowsTheStoryTheScriptIsFor(t *testing.T) {
 		"a letter left in":      {drop(goodStory(), key("backspace")), `the keys at the question were ["y" "1"]`},
 		"no compaction":         {drop(goodStory(), event("compact.commit")), "0 compactions"},
 		"two compactions":       {append(goodStory(), evRec("compact.commit", `{}`)), "2 compactions"},
+		"extra start":           {append(goodStory(), evRec("compact.plan", `{"decision":"start"}`)), "2 compaction starts"},
 		"no cache break":        {drop(goodStory(), event("cache.anomaly")), "0 cache breaks"},
 		"nothing cancelled": {append(drop(goodStory(), func(r rawRec) bool { return r.rec.End != nil && r.rec.End.Err != "" }), turnEndRec("")),
 			"0 of them cancelled"},
