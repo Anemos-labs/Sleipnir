@@ -129,13 +129,18 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if res != nil {
 		return res, nil
 	}
-	// Record the whole file even for a partial read: the agent has seen this
-	// version of the file, and that is what the later staleness check compares.
-	k.env.Files.RecordRead(k.env.Agent, canon, data)
+	// A successful partial read counts for the whole version. A failed read
+	// must neither permit an overwrite nor refresh a previous read.
+	seen := func(result *tools.Result) *tools.Result {
+		if !result.IsError {
+			k.env.Files.RecordRead(k.env.Agent, canon, data)
+		}
+		return result
+	}
 
 	if isImageExt {
 		if mt := sniffImage(data); mt != "" {
-			return k.imageResult(disp, mt, data), nil
+			return seen(k.imageResult(disp, mt, data)), nil
 		}
 	}
 	if i := bytes.IndexByte(data, 0); i >= 0 {
@@ -151,7 +156,7 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		if a.Section != "" {
 			return k.fail("%s is empty: it has no Markdown headings", disp), nil
 		}
-		return k.ok("(file is empty)"), nil
+		return seen(k.ok("(file is empty)")), nil
 	}
 	total := countLines(body)
 	offset := a.Offset.V
@@ -208,7 +213,7 @@ func (Read) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if a.Section != "" {
 		res2.Meta["section"] = a.Section
 	}
-	return res2, nil
+	return seen(res2), nil
 }
 
 // outputBudget is how many bytes of body a paged result may use so that
