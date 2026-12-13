@@ -90,8 +90,9 @@ func (a *Agent) boundary(ctx context.Context) {
 	}
 	a.mu.Unlock()
 
+	var noEligibleContent bool
 	if requested {
-		defer a.reportCompactRequest(ctx, before)
+		defer func() { a.reportCompactRequest(ctx, before, noEligibleContent) }()
 	}
 
 	// Append-only growth is preserved by commit. Use a beneficial ready patch
@@ -140,7 +141,9 @@ func (a *Agent) boundary(ctx context.Context) {
 		defer cancel()
 		stop := context.AfterFunc(a.life, cancel)
 		defer stop()
-		if _, err := a.compactNow(job, "", "model request", false); err != nil {
+		report, err := a.compactNow(job, "", "model request", false)
+		noEligibleContent = err == nil && report.Mode == "none"
+		if err != nil {
 			a.emit(events.TypeCompactReject, map[string]any{"stage": "model request", "reason": err.Error()})
 		}
 		return
@@ -918,7 +921,7 @@ type CompactReport struct {
 
 // reportCompactRequest tells the next request what actually happened, including
 // an overflow fold that took precedence over the queued request.
-func (a *Agent) reportCompactRequest(ctx context.Context, before int) {
+func (a *Agent) reportCompactRequest(ctx context.Context, before int, noEligibleContent bool) {
 	defer a.flushDeferredHot()
 	if ctx.Err() != nil || a.life.Err() != nil {
 		return
@@ -929,6 +932,8 @@ func (a *Agent) reportCompactRequest(ctx context.Context, before int) {
 	text := "No compaction committed after the compact request. Continue with the existing context."
 	if committed {
 		text = "Compaction committed after the compact request. Earlier meter readings predate the fold."
+	} else if noEligibleContent {
+		text = "No compaction committed. No older content was eligible to fold or mask. Continue with the existing context."
 	}
 	a.push(core.Turn{Role: core.RoleUser, Origin: core.OriginSystem, Blocks: []core.Block{core.Text("[harness] " + text)}})
 }
