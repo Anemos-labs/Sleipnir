@@ -67,7 +67,11 @@ Auto-merge uses a repository-supported merge method and the current head SHA. It
 never uses administrator bypasses or changes branch protection. Pending checks,
 requested changes, unresolved threads and merge conflicts prevent the merge request.
 After merge, it waits for base-branch workflows and asks the agent to verify any
-release, its tag commit and published artifacts. Completion requires an explicit
+release, its tag commit and published artifacts. The controller supplies workflow
+results and checks the ten newest releases for published tags pointing to the
+merge commit. It includes asset names and sizes for complete listings of up to
+100 assets within the evidence size limit. A missing match or incomplete listing
+is not evidence that publication was skipped. Completion requires an explicit
 verification response naming the observed merge commit and concrete evidence;
 missing or pending verification cannot complete delivery. If the verifier reports
 that permissions block inspection, delivery stops with the refusal. Resume after

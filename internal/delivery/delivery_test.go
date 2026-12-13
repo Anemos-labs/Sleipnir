@@ -191,6 +191,52 @@ func TestFailedChecksRevokePendingMergeAndDoNotCallModelWhenFixDisabled(t *testi
 	}
 }
 
+func TestReleaseEvidenceLimitations(t *testing.T) {
+	const start = `{"data":{"repository":{"releases":{"nodes":[{"tagName":"v1","publishedAt":"today","tagCommit":{"oid":"sha"},"releaseAssets":{"totalCount":1,"nodes":[`
+	const end = `]}}]}}}}`
+	for _, tc := range []struct {
+		body string
+		err  error
+		want string
+	}{
+		{"", errors.New("delivery permission denied: private details"), "do not retry"},
+		{`{"errors":[{}]}`, nil, "lookup unavailable"},
+		{start + end, nil, "incomplete"},
+		{start + `{"name":"` + strings.Repeat("x", 16001) + `","size":3}` + end, nil, "too large"},
+		{`{"data":{"repository":{"releases":{"nodes":[]}}}}`, nil, "no matching"},
+	} {
+		c := Controller{Exec: func(context.Context, string, ...string) ([]byte, error) { return []byte(tc.body), tc.err }}
+		c.State.Repo = "owner/repo"
+		if got := c.publishedReleases(t.Context(), "sha"); !strings.Contains(got, tc.want) || strings.Contains(got, "private details") {
+			t.Errorf("want %q, got %.100s", tc.want, got)
+		}
+	}
+}
+
+func TestReleasePromptIncludesOnlyPublishedMergeAssets(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	f.runs = `[{"name":"ci","url":"ci-link","status":"completed","conclusion":"success","headSha":"merged-sha"}]`
+	c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if strings.Contains(strings.Join(args, " "), "tagCommit") {
+			return []byte(`{"data":{"repository":{"releases":{"nodes":[
+			{"tagName":"wrong","publishedAt":"today","tagCommit":{"oid":"other"},"releaseAssets":{"totalCount":1,"nodes":[{"name":"other.zip","size":42}]}},
+			{"tagName":"draft","isDraft":true,"publishedAt":"today","tagCommit":{"oid":"merged-sha"},"releaseAssets":{"totalCount":1,"nodes":[{"name":"draft.zip","size":42}]}},
+			{"tagName":"v1.2.3","publishedAt":"today","tagCommit":{"oid":"merged-sha"},"releaseAssets":{"totalCount":1,"nodes":[{"name":"app.zip","size":42}]}}
+		]}}}}`), nil
+		}
+		return f.exec(ctx, name, args...)
+	}
+	if _, err := c.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessRelease || d.Done || !strings.Contains(d.Prompt, "ci-link") || !strings.Contains(d.Prompt, "v1.2.3") || !strings.Contains(d.Prompt, "app.zip") || strings.Contains(d.Prompt, "draft.zip") || strings.Contains(d.Prompt, "other.zip") {
+		t.Fatalf("release assessment: %+v %v", d, err)
+	}
+}
+
 func TestMergeCompletionWaitsForMainAndRelease(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.pr.State = "MERGED"
