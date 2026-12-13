@@ -72,6 +72,17 @@ func open(ctx context.Context, s settings, path string) (*Repo, error) {
 	}
 
 	if root, ok := findWorkTreeRoot(start); ok {
+		// A bare clone has no .git entry. Ask Git at the requested path
+		// before pinning operations to a possible enclosing checkout.
+		if start != root {
+			inner, err := s.revParse(ctx, start, "")
+			if err != nil {
+				return nil, err
+			}
+			if inner.bare {
+				return &Repo{s: s, root: inner.gitDir, gitDir: inner.gitDir, commonDir: inner.commonDir, bare: true}, nil
+			}
+		}
 		info, err := s.revParse(ctx, root, root)
 		if err != nil {
 			return nil, err
@@ -103,21 +114,11 @@ func IsRepo(path string, opts ...Option) bool {
 }
 
 // findWorkTreeRoot walks up from dir to the first directory holding a .git entry
-// (directory, or the file worktrees and submodules use). Stop at a possible
-// bare repository so an enclosing work tree cannot receive its operations.
+// (directory, or the file worktrees and submodules use).
 func findWorkTreeRoot(dir string) (string, bool) {
 	for {
 		if _, err := os.Lstat(filepath.Join(dir, ".git")); err == nil {
 			return dir, true
-		}
-		if filepath.Base(dir) != ".git" {
-			if _, err := os.Lstat(filepath.Join(dir, "HEAD")); err == nil {
-				objects, oerr := os.Stat(filepath.Join(dir, "objects"))
-				refs, rerr := os.Stat(filepath.Join(dir, "refs"))
-				if oerr == nil && objects.IsDir() && rerr == nil && refs.IsDir() {
-					return "", false
-				}
-			}
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
