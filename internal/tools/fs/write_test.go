@@ -59,6 +59,18 @@ func TestWriteEmptyAndRequiredContent(t *testing.T) {
 	}
 }
 
+func TestWriteAfterBinaryReadSuggestsNewFile(t *testing.T) {
+	env := testEnv(t)
+	p := filepath.Join(env.Cwd, "data.bin")
+	writeFile(t, p, "a\x00b")
+	mustErr(t, run(t, Read{}, env, map[string]any{"path": "data.bin"}))
+	text := mustErr(t, run(t, Write{}, env, map[string]any{"path": "data.bin", "content": "replacement"}))
+	contains(t, text, "binary", "new file")
+	if readFileT(t, p) != "a\x00b" {
+		t.Fatal("overwrote unseen binary data")
+	}
+}
+
 func TestFailedReadDoesNotPermitOverwrite(t *testing.T) {
 	for _, args := range []map[string]any{
 		{"path": "notes.md", "offset": 99},

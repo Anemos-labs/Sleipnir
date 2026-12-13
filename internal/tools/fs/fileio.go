@@ -274,6 +274,9 @@ func (k *call) unread(canon, disp string) *tools.Result {
 	if err != nil {
 		return k.fail("%s", tools.NotReadMessage(disp))
 	}
+	if bytes.IndexByte(current, 0) >= 0 && !(imageTypes[strings.ToLower(filepath.Ext(canon))] && sniffImage(current) != "") {
+		return k.fail("%s is binary or contains NUL bytes; read cannot show it as text. Save the replacement to a new file instead", disp)
+	}
 	return k.refuseWithContent(canon, disp, tools.NotReadMessage(disp), current)
 }
 
