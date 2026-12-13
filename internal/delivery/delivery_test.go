@@ -154,6 +154,30 @@ func TestMergeMatchesHeadAndUsesAllowedMethod(t *testing.T) {
 	}
 }
 
+func TestRepairWaitsForChangedChecks(t *testing.T) {
+	for _, summary := range []string{"", `{"comments":[{"body":"Review"}]}`} {
+		c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+		f.summary = summary
+		if err := json.Unmarshal([]byte(`[{"name":"CI","conclusion":"CANCELLED"}]`), &f.pr.StatusCheckRollup); err != nil {
+			t.Fatal(err)
+		}
+		for i, verdict := range []string{"clear", "blocked", "invalid"} {
+			d, err := c.Step(context.Background())
+			if err != nil || !d.AssessReview || d.Prompt == "" || d.ReadOnly {
+				t.Fatalf("missing assessment: %+v, %v", d, err)
+			}
+			if err := c.RecordReview(`{"delivery_review":"` + verdict + `"}`); err != nil {
+				t.Fatal(err)
+			}
+			d, err = c.Step(context.Background())
+			if err != nil || d.Prompt != "" || d.Done || c.State.MergeEnabled || !c.State.SettledAt.IsZero() {
+				t.Fatalf("unchanged failure after %s: %+v, %v", verdict, d, err)
+			}
+			f.pr.StatusCheckRollup[0].Conclusion = []string{"FAILURE", "TIMED_OUT", "SUCCESS"}[i]
+		}
+	}
+}
+
 func TestFailedChecksRevokePendingMergeAndDoNotCallModelWhenFixDisabled(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	c.State.MergeEnabled = true
