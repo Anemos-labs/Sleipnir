@@ -1753,13 +1753,12 @@ const InterruptNote = "[The person interrupted your previous turn. Answer the me
 
 // runTurn gives the session one model turn without starting a GitHub controller.
 func (s *Session) runTurn(ctx context.Context, goal string) (*Result, error) {
-	return s.runTurnWith(ctx, goal, "", false)
+	return s.runTurnWith(ctx, goal, "", core.OriginUser)
 }
 
-// runTurnWith is runTurn, or with onMail a turn on mail instead of the person's goal: a message from outside the session (RunMail)
-// that the agent reads as mail, or ("" mail) what already waits in its inbox. The prompt hooks see the person's words only, so a turn
-// on mail runs none.
-func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail bool) (*Result, error) {
+// runTurnWith runs a human request, mail or a controller follow-up. Only
+// human requests go through the prompt hook and become user instructions.
+func (s *Session) runTurnWith(ctx context.Context, goal, mail string, origin core.Origin) (*Result, error) {
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
@@ -1789,7 +1788,7 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 		}
 	}()
 
-	if !onMail {
+	if origin == core.OriginUser {
 		var err error
 		goal, err = s.promptHook(ctx, first, goal)
 		if err != nil {
@@ -1841,6 +1840,10 @@ func (s *Session) runTurnWith(ctx context.Context, goal, mail string, onMail boo
 	if mail != "" {
 		s.Agent.Send(mail)
 	}
+	if origin == core.OriginTask {
+		res, err := s.Agent.RunTask(ctx, goal, "")
+		return s.result(res, err)
+	}
 	res, err := s.Agent.Run(ctx, goal)
 	return s.result(res, err)
 }
@@ -1855,7 +1858,7 @@ func (s *Session) RunMail(ctx context.Context, mail string) (*Result, error) {
 	if !strings.HasPrefix(mail, MailPrefix) {
 		return nil, errors.New("a message from another session starts with " + MailPrefix)
 	}
-	return s.runTurnWith(ctx, "", mail, true)
+	return s.runTurnWith(ctx, "", mail, core.OriginMail)
 }
 
 // PendingMail reports how many messages wait in the inbox of the agent the person talks to: mail that reached it as its run was
@@ -1873,7 +1876,7 @@ func (s *Session) RunInbox(ctx context.Context) (*Result, error) {
 	if s.PendingMail() == 0 {
 		return &Result{SessionID: s.ID, Dir: s.Dir}, nil
 	}
-	return s.runTurnWith(ctx, "", "", true)
+	return s.runTurnWith(ctx, "", "", core.OriginMail)
 }
 
 // result persists permission decisions, attempts to flush the event log, and assembles the session
