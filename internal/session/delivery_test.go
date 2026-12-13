@@ -13,6 +13,35 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/perm"
 )
 
+func TestDeliveryResumeAfterMergeSkipsImplementation(t *testing.T) {
+	s := switchSession(t)
+	saved := `{"autoMerge":true,"objective":"ship","repo":"owner/repo","pr":"7","phase":"paused","releaseCommit":"merged-sha"}`
+	if err := os.WriteFile(filepath.Join(s.Dir, "delivery.json"), []byte(saved), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine, err := perm.NewEngine(perm.Config{Root: s.opts.Cwd, Git: perm.GitHub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Perm = engine
+	stop := errors.New("PR recheck")
+	s.deliveryCommand = func(string) delivery.Exec {
+		return func(_ context.Context, name string, args ...string) ([]byte, error) {
+			if name != "gh" || len(args) < 2 || args[0] != "pr" || args[1] != "view" {
+				t.Fatalf("unexpected command: %s %v", name, args)
+			}
+			return nil, stop
+		}
+	}
+	if got := s.DeliveryCommand("resume"); !strings.Contains(got, "delivery restored") {
+		t.Fatal(got)
+	}
+	result, err := s.Run(context.Background(), "continue")
+	if !errors.Is(err, stop) || result != nil {
+		t.Fatalf("want PR recheck before any model turn, got result=%v err=%v", result != nil, err)
+	}
+}
+
 func TestDeliveryReviewIsNotAPersonMessage(t *testing.T) {
 	s := switchSession(t)
 	ctx := context.Background()
