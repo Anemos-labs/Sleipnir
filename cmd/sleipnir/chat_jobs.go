@@ -19,11 +19,19 @@ func jobsSlash(w io.Writer, s *session.Session, args []string) {
 	case len(args) == 0:
 		printJobs(w, s.Jobs(), s.Strays())
 	case len(args) == 2 && strings.EqualFold(args[0], "stop"):
-		if err := s.StopJob(args[1]); err != nil {
+		id := strings.TrimSpace(args[1])
+		label := firstText(id, 40) // Strays have no Bash job entry.
+		for _, j := range s.Jobs() {
+			if j.ID == id {
+				label = jobLabel(j)
+				break
+			}
+		}
+		if err := s.StopJob(id); err != nil {
 			fmt.Fprintln(w, "jobs:", tools.SanitizeForTerminal(err.Error()))
 			return
 		}
-		fmt.Fprintln(w, "stopped", firstText(args[1], 40))
+		fmt.Fprintln(w, "stopped", label)
 	case len(args) == 2 && strings.EqualFold(args[0], "log"):
 		printJobLog(w, s, args[1])
 	default:
@@ -57,7 +65,16 @@ func printJobLog(w io.Writer, s *session.Session, id string) {
 	fmt.Fprintln(w, tools.SanitizeForTerminal(out))
 }
 
-// printJobs writes the job list: one line per job (id, state, agent, command), its addresses below it, running jobs first; then
+// jobLabel gives the list and stop confirmation the same short Bash name.
+func jobLabel(j shell.JobInfo) string {
+	label := j.Description
+	if label == "" {
+		label = j.Command
+	}
+	return "Bash · " + firstText(label, 80)
+}
+
+// printJobs writes the job list: one line per job (id, state, agent, label), its addresses below it, running jobs first; then
 // the strays, each with its live processes.
 func printJobs(w io.Writer, js []shell.JobInfo, strays []shell.StrayInfo) {
 	if len(js) == 0 && len(strays) == 0 {
@@ -78,11 +95,7 @@ func printJobs(w io.Writer, js []shell.JobInfo, strays []shell.StrayInfo) {
 			if (j.Status == "running") != pass {
 				continue
 			}
-			label := j.Description
-			if label == "" {
-				label = j.Command
-			}
-			fmt.Fprintf(w, "  %-7s %-10s %-8s Bash · %s\n", firstText(j.ID, 12), jobState(j), firstText(j.Agent, 12), firstText(label, 80))
+			fmt.Fprintf(w, "  %-7s %-10s %-8s %s\n", firstText(j.ID, 12), jobState(j), firstText(j.Agent, 12), jobLabel(j))
 			for _, u := range j.URLs {
 				fmt.Fprintf(w, "          %s\n", firstText(u, 200))
 			}
