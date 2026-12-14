@@ -528,7 +528,7 @@
   }
 
   /** The first screen of a session with nothing said yet. */
-  const emptyHtml = S => '<div class="msg empty"><h2>' + (S && S.placeholder ? 'No session yet' : 'What should we build?') + '</h2><p>' + (S && S.placeholder ? 'Start a session with <b>New session</b> in the sidebar.' : 'Write what you want done and press Enter. <span class="mono">/</span> lists the commands, <span class="mono">@</span> completes a path, <span class="mono">/goal</span> gives the agent a goal it keeps working on.') + '</p></div>';
+  const emptyHtml = S => '<div class="msg empty"><h2>' + (S && S.placeholder ? 'No session yet' : 'What should we build?') + '</h2><p>' + (S && S.placeholder ? 'Start a session with <b>New session</b> in the sidebar.' : 'Describe a task and press Enter to start.</p><p class="shortcuts"><span><kbd>/</kbd> Commands</span><span><kbd>@</kbd> Files</span><span><kbd>/goal</kbd> Set a goal</span>') + '</p></div>';
 
   function mount(sc) {
     const talk = $('#talk'), pill = $('#newPill');

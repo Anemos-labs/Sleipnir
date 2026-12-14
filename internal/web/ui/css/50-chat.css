@@ -13,11 +13,13 @@
 
 /* ---------- rows ---------- */
 .msg{margin:6px 0;font-size:14.5px;line-height:1.62;color:var(--fg);overflow-wrap:anywhere;min-width:0}
-.msg.you{display:flex;flex-direction:column;align-items:flex-end;margin:22px 0 14px}
-.msg.you .ub{max-width:min(85%,620px);background:var(--user);border-radius:18px 18px 4px 18px;padding:9px 15px;color:var(--bright);white-space:pre-wrap}
+.msg.you{display:flex;flex-direction:column;align-items:flex-end;margin:16px 0 6px}
+.msg.you .ub{max-width:min(85%,620px);background:color-mix(in srgb,var(--user),var(--accent) 6%);border-radius:16px 16px 5px 16px;padding:11px 16px;color:var(--bright);white-space:pre-wrap}
 .msg.you .ub.code{font:400 13px/1.55 var(--f-num)}
 .msg.you time{font:400 11.5px var(--f-ui);color:var(--faint);opacity:0;transition:opacity .15s}
-.msg.you:hover time{opacity:1}
+.msg.you:hover time,.msg.you:focus-within time{opacity:1}
+.msg.you .uft:not(:has(button)){min-height:0}
+@media (hover:none){.msg.you time{opacity:1;color:var(--dim)}}
 /* under a message of the person: Rewind and Fork (shown on hover or focus; always, faintly, where there is no hover), then its time */
 .msg.you .uft{display:flex;align-items:center;gap:8px;margin-top:3px;min-height:26px}
 .msg.you .uact{display:flex;gap:2px;order:2}
@@ -33,7 +35,7 @@
 .rwopt span{color:var(--dim);font-size:13px}
 .rwopt:hover:not([disabled]),.rwopt:focus-visible{border-color:var(--rv);outline:none}
 .rwopt[disabled]{opacity:.55;cursor:not-allowed}
-.msg.say{margin:10px 0 12px}
+.msg.say{margin:6px 0 10px}
 .msg.say .who,.msg.stream .who{display:none}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
 /* a streaming message is drawn a block at a time (84-ui-chat.js liveMd): the blocks lay out as the elements they hold */
@@ -66,6 +68,8 @@
 .msg.empty{margin:auto 0;padding:40px 0;text-align:center;color:var(--dim)}
 .msg.empty h2{font:600 22px var(--f-ui);color:var(--bright);margin:0 0 8px}
 .msg.empty p{margin:0 auto;max-width:440px;font-size:14px}
+.msg.empty .shortcuts{display:flex;justify-content:center;flex-wrap:wrap;gap:10px 16px;margin-top:20px;font-size:13px;color:var(--fg2)}
+.shortcuts kbd{display:inline-block;min-width:24px;padding:3px 6px;margin-right:3px;border:1px solid var(--line2);border-radius:6px;background:var(--panel);font:500 12px var(--f-num);color:var(--accent-2)}
 .msg.foldmark{text-align:center;font-size:12px;color:var(--faint);margin:2px 0 10px}
 .msg.steer,.msg.peer{border-left:3px solid var(--line2);padding:2px 0 2px 12px;font-size:13.5px}
 .msg.steer .who,.msg.peer .who{font:500 12px var(--f-ui);color:var(--dim);margin-bottom:2px}
@@ -198,19 +202,19 @@
 @media (max-width:640px){.outage{flex-wrap:wrap}.ou-t{flex-basis:calc(100% - 34px)}.ou-a{width:100%;justify-content:flex-end}}
 
 /* ---------- the message box ---------- */
-.composer{position:relative;border:1px solid var(--line2);border-radius:var(--r-xl);background:var(--panel);box-shadow:var(--shadow);padding:10px 10px 8px 14px;display:flex;flex-direction:column;gap:6px;transition:border-color .12s,box-shadow .12s}
+.composer{position:relative;border:1px solid var(--line2);border-radius:var(--r-xl);background:var(--panel);box-shadow:var(--shadow);padding:12px;display:flex;flex-direction:column;gap:12px;transition:border-color .12s,box-shadow .12s}
 .composer:focus-within{border-color:var(--accent-b);box-shadow:var(--shadow),0 0 0 3px var(--accent-a)}
 .composer.drop{border-color:var(--accent);border-style:dashed}
 #input{width:100%;border:0;background:transparent;box-shadow:none;padding:4px 0 2px;resize:none;font:400 15px/1.5 var(--f-ui);color:var(--bright);max-height:220px;min-height:26px}
 #input:focus{box-shadow:none}
 #input:disabled{opacity:.6}
-.cbar{display:flex;align-items:center;gap:6px;min-width:0}
+.cbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-width:0}
 .mode{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:999px;font:500 12.5px var(--f-ui);color:var(--fg2);flex:none}
 .mode:hover,.mode[aria-expanded="true"]{border-color:var(--line2);color:var(--bright);background:var(--raise)}
 .mode.danger{border-color:var(--err-b);color:var(--err);background:var(--err-a)}
 .mode.on{border-color:var(--accent);color:var(--accent)}
 .mode .caret{opacity:.6}
-.delivery-controls{display:flex;align-items:center;gap:4px;min-width:0;overflow:hidden}
+.delivery-controls{display:flex;align-items:center;gap:4px;flex-wrap:wrap}
 .dchip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 10px;border:1px solid var(--line);border-radius:999px;font:400 12.5px var(--f-ui);color:var(--fg2);cursor:pointer;white-space:nowrap}
 .dchip:hover{border-color:var(--line2);color:var(--bright)}
 .dchip{position:relative}
@@ -342,12 +346,19 @@ details.tdsec summary{cursor:pointer;color:var(--dim);font-size:12.5px}
 /* a narrow message box (a wide side panel beside it, a phone): the hint goes, the GitHub switches keep a short word */
 .composer{container:composer/inline-size}
 @container composer (max-width:600px){.cbar .hint{display:none}}
-@container composer (max-width:460px){.dchip span{display:none}.dchip::after{content:attr(data-short)}.delivery-controls.off .dlv-why:has([data-dlv="git"]){display:none}}
+@container composer (max-width:540px){
+  .cbar:has(.delivery-controls:not([hidden])){display:grid;grid-template-columns:auto auto 1fr auto auto}
+  .delivery-controls{grid-area:2/1/3/4;min-width:0;gap:6px}
+  .cbar .attach{grid-area:2/4}
+  .cbar .send{grid-area:2/5}
+  .mode,.dchip{padding:0 8px;gap:4px;height:34px}
+  .cbar .mode .caret{display:none}
+}
 .tellSend[aria-disabled="true"]{opacity:.5}
-.msg.say .sft{display:flex;justify-content:flex-end;min-height:18px;margin-top:2px}
-.msg.say .msgcopy{font-size:11.5px;color:var(--faint);opacity:0;transition:opacity .12s}.msg.say:hover .msgcopy,.msg.say .msgcopy:focus-visible,.msg.say .msgcopy.ok{opacity:1}
+.msg.say .sft{display:flex;justify-content:flex-start;min-height:24px;margin-top:4px}
+.msg.say .msgcopy{font-size:12px;color:var(--dim);opacity:0;transition:opacity .12s}.msg.say:hover .msgcopy,.msg.say .msgcopy:focus-visible,.msg.say .msgcopy.ok{opacity:1}
 .msg.say .msgcopy.ok{color:var(--ok)}
-@media (hover:none){.msg.say .msgcopy{opacity:.8}}
+@media (hover:none){.msg.say .msgcopy{opacity:1;min-height:32px}}
 .msg.you .ub.clamp:not(.open){max-height:16.5em;overflow:hidden;-webkit-mask-image:linear-gradient(#000 70%,transparent);mask-image:linear-gradient(#000 70%,transparent)}
 .msg.you .ufold{display:block;margin:4px 0 0 auto;font-size:12px;color:var(--dim)}
 .msg.think{margin:2px 0;color:var(--faint);font-size:12.5px}

@@ -37,6 +37,9 @@ test('the effort chip: shown for a model that reasons, hidden for one that does 
   mm.reasoning = true;
   SL.loop.dirty = true; SL.sessions.active.touch(); L.step(2); await L.settle();
   assert.equal(btn.hidden, false, 'it shows for a model the catalogue lists as reasoning');
+  assert.match(L.$('#modeTxt').textContent, /permissions/i);
+  assert.match(L.$('#effTxt').textContent, /effort/i);
+  assert.match(L.$('#modeBtn').getAttribute('aria-label'), /permissions: default/i);
   btn.click(); await L.settle();
   const menu = L.$('.effmenu');
   assert.ok(menu, 'clicking opens the effort menu');
