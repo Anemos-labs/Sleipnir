@@ -1188,6 +1188,9 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 			u.why = unlisted
 		}
 		uses = unknownUses(withoutInlineCode(u.name, s.Args))
+		if u.name == "ssh" {
+			markSSHHostList(uses, s.Args)
+		}
 		markInterpreterScript(uses, u.name, s.Args)
 		if u.name == "git" {
 			if g, ok := gitRepoUses(s.Args); ok {
@@ -1245,6 +1248,9 @@ func (ev *evaluator) buildUnit(s shellparse.Simple, cw *cwdSet) *unit {
 			c = ev.cdTo(cw, chdir)
 		}
 		resolved := ev.resolve(use, c)
+		if use.hostList && len(resolved) == 1 && ev.rs.sshHostList(resolved[0]) {
+			resolved[0].hostList, resolved[0].write, resolved[0].tree = true, false, false
+		}
 		if use.script {
 			for j := range resolved {
 				if ev.rs.isShipped(resolved[j]) {
