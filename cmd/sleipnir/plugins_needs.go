@@ -169,6 +169,9 @@ func (p pluginCLI) setup(ctx context.Context, id, method string, yes bool, in io
 	if pick.Connect != "" {
 		fmt.Fprintf(p.out, "It %s.\n", tools.SanitizeForTerminal(pick.Connect))
 	}
+	if pick.Note != "" {
+		fmt.Fprintln(p.out, tools.SanitizeForTerminal(pick.Note))
+	}
 	if !yes {
 		fmt.Fprint(p.out, "go ahead? [y/N] ")
 		line, _ := bufio.NewReader(in).ReadString('\n')
@@ -186,7 +189,7 @@ func (p pluginCLI) setup(ctx context.Context, id, method string, yes bool, in io
 		fmt.Fprintf(p.out, "%s is ready (%s)\n", n.Title, got.Path)
 	}
 	if pick.Note != "" {
-		fmt.Fprintln(p.out, "Next:", pick.Note)
+		fmt.Fprintln(p.out, "Next:", tools.SanitizeForTerminal(pick.Note))
 	}
 	return nil
 }
