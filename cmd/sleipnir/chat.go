@@ -297,6 +297,7 @@ func turnEnd(s *session.Session, res *session.Result, err error, took time.Durat
 const chatHelp = `conversation
 /delivery [mode]   stands until changed: fix | merge | both | off | resume
 /goal TEXT         work until it is met, judged on evidence (/goal: status)
+/loop [TEXT]       keep working until stopped (/loop pause, resume or stop)
 /research [d] Q    research Q on the web into a wiki (/research: the runs)
 /scan [d] [DIR]    map and hunt the repo, report what it proves (/scan: list)
 /pentest [d] T     attack a live target, report what it confirmed

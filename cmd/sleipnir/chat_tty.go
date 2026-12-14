@@ -391,12 +391,22 @@ func (h *sessionHost) turnResult(ctx context.Context, res *session.Result, err e
 // judgeGoal is what a standing goal does after a turn (session.GoalTurn): the verdict becomes a note, and a goal that is not met the next turn.
 func (h *sessionHost) judgeGoal(ctx context.Context, err error, out *app.TurnResult) {
 	out.Note, out.Next, _ = judgeTurn(ctx, h.s, &h.goal, err) // web_goal.go, shared with the web interface
+	out.Loop = h.goal != nil && h.goal.Loop && h.goal.Paused == ""
 }
 
 // goalCommand is /goal: with text it sets the goal and starts on it; alone it says where the goal stands; pause, resume and clear are what they say.
 func (h *sessionHost) goalCommand(ctx context.Context, f []string, line string, out io.Writer) app.CommandResult {
 	arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), f[0]))
-	return app.CommandResult{Send: goalCommandTo(ctx, h.s, &h.goal, arg, out)} // web_goal.go, shared with the web interface
+	if f[0] == "/loop" {
+		if arg == "" && h.goal == nil && (h.s.Main() == nil || len(h.s.Main().Stack().Thread.Turns) == 0) {
+			fmt.Fprintln(out, "no task yet: /loop TEXT starts one")
+			return app.CommandResult{}
+		}
+		arg = loopArg(arg, h.goal)
+	}
+	send := goalCommandTo(ctx, h.s, &h.goal, arg, out)
+	active := h.goal != nil && h.goal.Loop && h.goal.Paused == ""
+	return app.CommandResult{Send: send, Loop: active, LoopResume: active && strings.EqualFold(arg, "resume")}
 }
 
 // Command runs a slash command. Both of its streams are the one the program is given, so that they come back in the order they were
@@ -441,7 +451,7 @@ func (h *sessionHost) programCommand(ctx context.Context, line string, out io.Wr
 	case "/delivery":
 		fmt.Fprintln(out, h.s.DeliveryCommand(strings.TrimSpace(strings.TrimPrefix(line, "/delivery"))))
 		return app.CommandResult{}, true
-	case "/goal":
+	case "/goal", "/loop":
 		return h.goalCommand(ctx, f, line, out), true
 	case "/research":
 		goalText, msg := h.s.ResearchCommand(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/research")))
@@ -608,6 +618,7 @@ var chatCommands = []chatCommand{
 	{"help", "", "this text (and your custom commands and skills)"},
 	{"delivery", "[fix|merge|both|off|resume]", "GitHub automation that stands until changed"},
 	{"goal", "[text|pause|resume|clear|clear-plan]", "keep working until a goal is met, judged on evidence (--research=DEPTH researches first)"},
+	{"loop", "[text|pause|resume|stop]", "keep working on a task or the current goal until stopped"},
 	{"research", "[quick|standard|deep] QUESTION", "the agents research the question on the web and publish a wiki; alone, the runs; status|build|open|export RUN"},
 	{"scan", "[survey|standard|deep] [DIR]", "the agents map the repository at HEAD, hunt it for holes and report what they proved; alone, the scans; status|report|rerun|compare SCAN"},
 	{"pentest", "[quick|standard|deep] TARGET [GOAL]", "the agents attack a live target over the network, record every exchange and report what they confirmed; alone, the runs; status|report|check|coverage|close RUN"},

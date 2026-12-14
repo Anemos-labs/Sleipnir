@@ -15,6 +15,18 @@
 
   /* ---------- slash commands: name -> handler(arg) ---------- */
   const H = {
+    '/loop': a => {
+      const S = S_(), g = S.wm.goal, control = a.toLowerCase();
+      if (control === 'status') return ui.sheets.goal();
+      if (['stop', 'clear', 'pause', 'resume'].includes(control)) {
+        if (!g.loop && (g.state === 'active' || g.state === 'paused')) { const why = 'Use /goal to control an ordinary goal.'; ui.toast(why, 'warm'); return { ok: false, why }; }
+        return H['/goal'](control === 'stop' ? 'clear' : control);
+      }
+      if (!a && g.loop) return g.state === 'paused' ? SL.act.resumeGoal() : ui.sheets.goal();
+      const current = g.state === 'active' || g.state === 'paused' ? S.meta.goalText || g.objective : '';
+      if (!a && !current) return serverLine('/loop'); // only the host knows whether a task exists
+      return H['/goal']('loop forever: ' + (a || current));
+    },
     '/goal': a => { if (a && a !== 'status') { const w = a.split(/\s+/)[0]; if (w === 'pause') return SL.act.pauseGoal(); if (w === 'resume') return SL.act.resumeGoal(); if (w === 'clear') return SL.act.clearGoal(); const r = SL.act.setGoal(a); if (r && r.ok === false) { if (r.why && !r.fixture) ui.toast(r.why, 'warm'); return r; } if (r && r.done) r.done.then(x => { if (x && x.ok) ui.sheets.goal(a.trim()); }); else ui.sheets.goal(a.trim()); return r; } ui.sheets.goal(); },
     '/new': () => newChat(), '/clear': () => newChat(),
     '/resume': a => { if (a) { const r = SL.act.resumeSession(a); if (r && r.ok === false) ui.toast(r.why, 'warm'); } else ui.dialogs.resume(); },

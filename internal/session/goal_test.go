@@ -86,6 +86,52 @@ func TestAGoalIsJudgedOnEvidenceAndSentOnWithWhatIsMissing(t *testing.T) {
 	}
 }
 
+func TestLoopContinuesPastCompletedWorkAndTheTurnLimit(t *testing.T) {
+	client, model := startMock(t, func(c *mock.Call) mock.Reply {
+		return mock.Reply{Text: `{"verdict":"done","reason":"released"}`}
+	})
+	ctx := context.Background()
+	s, err := session.New(ctx, opts(t, newRepo(t), client, model))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	g := goal.New("loop forever: improve the UI")
+	s.SaveGoal(g)
+	if _, err := s.Run(ctx, goal.Start(g)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= goal.MaxTurns+1; i++ {
+		note, next, j := s.GoalJudged(ctx, g, nil)
+		if j.Judged || j.Err != nil || g.Done || g.Paused != "" || g.Turns != i || !strings.Contains(next, g.Objective) || strings.Contains(next, "of at most") {
+			t.Fatalf("cycle %d: note %q next %q judgment %+v", i, note, next, j)
+		}
+	}
+	stopped, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, next := s.GoalTurn(stopped, g, nil); g.Paused == "" || next != "" {
+		t.Fatal("an interrupt between turns failed to pause the loop")
+	}
+	if _, next, j := s.GoalResume(ctx, g); g.Paused != "" || next == "" || j.Judged || j.Err != nil {
+		t.Fatalf("resume: next %q judgment %+v", next, j)
+	}
+	outage := &provider.Error{Kind: provider.ErrRateLimit, Status: 429, Message: "no capacity"}
+	for range goal.MaxOutageTurns {
+		if _, next := s.GoalTurn(ctx, g, outage); next == "" {
+			t.Fatal("a transient outage stopped the loop")
+		}
+	}
+	if _, next := s.GoalTurn(ctx, g, outage); next != "" || g.Paused == "" {
+		t.Fatal("loop retried past the outage limit")
+	}
+	if err := s.SetBudget(s.Cost()); err != nil {
+		t.Fatal(err)
+	}
+	if _, next, _ := s.GoalResume(ctx, g); next != "" || !strings.Contains(g.Paused, "budget") {
+		t.Fatalf("resume past budget: next %q paused %q", next, g.Paused)
+	}
+}
+
 // A turn that was interrupted pauses the goal, and one that is paused does nothing until the person goes on.
 func TestAnInterruptedTurnPausesTheGoal(t *testing.T) {
 	repo := newRepo(t)
@@ -196,6 +242,10 @@ func TestAGoalComesBackPausedWhenTheSessionIsResumed(t *testing.T) {
 	got := resume(nil)
 	if got == nil || got.Objective != "ship it" || got.Turns != 3 || got.Paused == "" {
 		t.Fatalf("the goal after a restart: %+v", got)
+	}
+	resume(func(s *session.Session) { s.SaveGoal(goal.New("loop forever: improve the UI")) })
+	if got := resume(nil); got == nil || !got.Loop || got.Paused == "" || got.Unjudged {
+		t.Fatalf("the loop after a restart: %+v", got)
 	}
 	resume(func(s *session.Session) { s.SaveGoal(nil) })
 	if got := resume(nil); got != nil {

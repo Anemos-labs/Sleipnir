@@ -81,8 +81,8 @@ func Builtin() []Manifest {
 
 		{ID: Agents, Title: "Child agents", Description: "agents may start child agents for parts of a job (internal/tree)", Category: CatAgents,
 			Contributes: []Contribution{{KindTool, "agent"}, {KindRole, "*"}, {KindSlash, "agents"}}},
-		{ID: Goal, Title: "Standing goals", Description: "/goal: work until a goal is met, judged on evidence", Category: CatAgents,
-			Contributes: []Contribution{{KindSlash, "goal"}, {KindEvent, "goal"}}},
+		{ID: Goal, Title: "Standing goals", Description: "/goal: work until a goal is met; /loop: keep working until stopped", Category: CatAgents,
+			Contributes: []Contribution{{KindSlash, "goal"}, {KindSlash, "loop"}, {KindEvent, "goal"}}},
 		{ID: Lessons, Title: "Lesson memory", Description: "what earlier goals taught, recalled at a goal's start by keyword, and by meaning with an embedder model (--role-model embedder=M)", Category: CatAgents,
 			Requires: []string{Goal}, Contributes: []Contribution{{KindPrompt, "lessons"}}},
 		{ID: Delivery, Title: "GitHub delivery", Description: "Auto-fix CI & reviews and Auto-merge for each objective (needs gh)", Category: CatAgents,

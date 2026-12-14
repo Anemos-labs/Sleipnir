@@ -65,6 +65,8 @@ type TurnResult struct {
 	// turn of a goal that is not met. It is not echoed as a goal; the note says why it is sent.
 	Note string
 	Next string
+	// Loop keeps Next pending across queued commands that do not send another turn.
+	Loop bool
 }
 
 // CommandResult is what a slash command asked for: to end the chat, or to send a prompt (a custom command or a skill expanded into
@@ -72,6 +74,10 @@ type TurnResult struct {
 type CommandResult struct {
 	Quit bool
 	Send string
+	// Loop marks a continuous goal started or resumed by this command.
+	Loop bool
+	// LoopResume distinguishes an automatic continuation from a new objective.
+	LoopResume bool
 	// Model, when set, is the model the session runs on now (after /model), for the footer.
 	Model string
 	// Verbose and Anim are "on" or "off" to change what the program shows (/verbose, /anim); "" leaves it.

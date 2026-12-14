@@ -285,7 +285,7 @@ case 'tool': {
         break;
       }
       case 'diff': if (typeof ev.file === 'string' && !(ev.file in Object.prototype)) m.diff[ev.file] = ev; break;
-      case 'goal': m.goal = { state: ev.s, objective: ev.objective || '', turns: ev.turns || 0, max: ev.max || 0, paused: ev.paused || '', reason: ev.reason || '', spec: ev.spec || '', rubric: ev.rubric || '', milestones: Array.isArray(ev.milestones) ? ev.milestones.map(x => ({ id: x.id || '', text: x.text || '', met: !!x.met, evidence: x.evidence || '' })) : [] }; break;   /* the whole goal: what it omits is empty */
+      case 'goal': m.goal = { state: ev.s, loop: !!ev.loop, objective: ev.objective || '', turns: ev.turns || 0, max: ev.max || 0, paused: ev.paused || '', reason: ev.reason || '', spec: ev.spec || '', rubric: ev.rubric || '', milestones: Array.isArray(ev.milestones) ? ev.milestones.map(x => ({ id: x.id || '', text: x.text || '', met: !!x.met, evidence: x.evidence || '' })) : [] }; break;   /* the whole goal: what it omits is empty */
       case 'final': {   /* the turn's own line: how long it ran (when its start is known) and the tool calls of every agent (steps), since its start or the turn before */
         /* the spend is the session's when the turn ended, as the terminal's line says it: drawn later (a reload, a scroll back) from the
            totals of then, not of now; a stream that sends the figures after its turns (a history) leaves it out, for the totals of now */

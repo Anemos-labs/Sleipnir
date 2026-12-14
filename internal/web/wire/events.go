@@ -418,12 +418,13 @@ type Diff struct {
 }
 
 // Goal is the standing goal's state: S is active, paused, met or cleared. Objective is the goal's text, Turns the continuation turns
-// used out of Max, Paused why it is paused and Reason the judge's last reason. Spec is the spec file the goal names, Rubric the project's
+// used out of Max (unbounded for Loop), Paused why it is paused and Reason the judge's last reason. Spec is the spec file the goal names, Rubric the project's
 // rubric file the judge also holds it to, and Milestones the checkpoints the judge rules on one by one, with its last ruling.
 type Goal struct {
 	Base
 	S          string          `json:"s"`
 	Objective  string          `json:"objective,omitempty"`
+	Loop       bool            `json:"loop,omitempty"`
 	Turns      int             `json:"turns,omitempty"`
 	Max        int             `json:"max,omitempty"`
 	Paused     string          `json:"paused,omitempty"`

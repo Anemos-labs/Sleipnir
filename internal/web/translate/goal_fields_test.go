@@ -5,6 +5,18 @@ import (
 	"time"
 )
 
+func TestLoopModeSurvivesGoalReplay(t *testing.T) {
+	h := newHarness(t, Config{Root: "/work", StartedAt: t0})
+	b := newLog(t0)
+	for _, loop := range []bool{false, true} {
+		h.feed(b.add(time.Second, "", "goal.state", map[string]any{"goal": map[string]any{"Objective": "Improve search", "Loop": loop}}))
+	}
+	goals := ofKind(h.decoded(), "goal")
+	if len(goals) != 2 || goals[0]["loop"] != nil || goals[1]["loop"] != true {
+		t.Fatalf("loop mode changes lost: %v", goals)
+	}
+}
+
 // A goal that has run continuation turns, or that the judge has given a reason for, sends both: the page reads each of them and
 // every field of a goal event is omitted when empty.
 func TestAGoalCarriesItsTurnsAndReason(t *testing.T) {

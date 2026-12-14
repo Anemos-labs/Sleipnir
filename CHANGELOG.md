@@ -7,6 +7,8 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- `/loop TEXT` and explicit `loop forever:` requests repeat the task after successful turns until stopped.
+  Each continuation adds a user message, without a completion judge call or a change to the shared prompt prefix.
 - The always-visible `compact` tool lets each agent request a fold of its own history once per run. Prompt cache:
   adding the tool changes the shared tool list once. Each accepted request can cost a compactor call and, if the fold
   commits, a rewrite of the calling agent's private prefix on its next request.

@@ -133,6 +133,9 @@ func fullScenario(tb testing.TB) *harness {
 func everyKindCorpus(tb testing.TB) []map[string]any {
 	tb.Helper()
 	out := fullScenario(tb).decoded()
+	loop := newHarness(tb, Config{Root: "/work", StartedAt: t0})
+	loop.feed(newLog(t0).add(time.Second, "", "goal.state", map[string]any{"goal": map[string]any{"Objective": "Improve search", "Loop": true}}))
+	out = append(out, loop.decoded()...)
 	out = append(out, translateLog(tb, shopEvents(tb), "/work/shop", false).decoded()...)
 	out = append(out, translateLog(tb, shopEvents(tb), "/work/shop", true).decoded()...)
 	out = append(out, translateLog(tb, statetest.DemoEvents(), "/work/handbook", true).decoded()...)

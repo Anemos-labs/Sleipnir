@@ -15,6 +15,18 @@ answer during work.
 
 ## Goals and interruption
 
+In interactive terminal chat and on the web, `/loop TEXT` repeats a task until
+you stop it. For example, `/loop improve search and test each change` starts a
+new cycle after each successful turn, including after GitHub delivery. You can
+also start a message with `loop forever: ` followed by the task. There is no
+completion judge or continuation limit. Each cycle can spend more of your
+session budget and uses the current permissions and delivery settings.
+
+Use `/loop` to continue the current task or convert a standing goal. Esc or
+`/loop pause` pauses work. `/loop resume` continues it. `/loop stop` clears
+the loop and its plan. A restarted chat restores the loop paused. A spent
+budget or a failed turn after retries also pauses it.
+
 `/goal TEXT` starts a standing goal. The completion judge checks evidence after
 each turn and can request another pass. It searches the durable session log for
 the tool evidence of every agent across earlier turns and compaction. Results are

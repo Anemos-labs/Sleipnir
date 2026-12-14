@@ -69,6 +69,7 @@ type queued struct {
 	// delivery is the composer's switches when a message from the page was sent: a named switch sets its value, a nil one keeps the
 	// state it has; nil itself when the line carries no switch state (a command, an action, a send that names neither).
 	delivery *[2]*bool
+	loop     *goal.State // an explicit request from the composer, never a steer or a peer message
 	id       string
 	text     string // what meta.queued shows
 	prompt   string // a message: what reaches the agent
@@ -85,6 +86,7 @@ type webTab struct {
 	createdAt int64
 	order     int
 	base      session.Options // what a restart keeps that flags cannot say (an injected provider of the fixture backend)
+	loopNext  string          // turn goroutine only: a continuation deferred behind queued commands
 
 	mu         sync.Mutex
 	cond       *sync.Cond // signalled when an item ends, an exclusive section ends or a restart ends
@@ -380,6 +382,9 @@ func (t *webTab) loop() {
 		}
 		t.run(ctx, it)
 		t.mu.Lock()
+		if ctx.Err() != nil {
+			t.loopNext = ""
+		}
 		if t.cancel != nil {
 			t.cancel() // the item's context ends with it
 		}
@@ -403,9 +408,19 @@ func (t *webTab) next() (queued, context.Context, bool) {
 			t.mu.Unlock()
 			return queued{}, nil, false
 		}
-		if !t.active && t.excl == 0 && t.s != nil && !t.restarting && !t.starting && len(t.queue) > 0 {
-			it := t.queue[0]
-			t.queue = t.queue[1:]
+		if !t.active && t.excl == 0 && t.s != nil && !t.restarting && !t.starting && (len(t.queue) > 0 || t.loopNext != "") {
+			var it queued
+			if len(t.queue) > 0 {
+				it, t.queue = t.queue[0], t.queue[1:]
+			} else {
+				prompt := t.loopNext
+				t.loopNext = ""
+				it.op = func(ctx context.Context, s *session.Session) {
+					if g := t.goals.State(); g != nil && g.Loop && g.Paused == "" {
+						t.turn(ctx, s, prompt, "", false)
+					}
+				}
+			}
 			ctx, cancel := context.WithCancel(t.ctx)
 			t.active, t.cancel = true, cancel
 			t.mu.Unlock()
@@ -489,6 +504,16 @@ func (t *webTab) run(ctx context.Context, it queued) {
 			// show the old one while the message runs
 			t.publishMeta()
 		}
+		if it.loop != nil {
+			start, err := t.goals.Set(ctx, s, it.loop)
+			if err != nil {
+				t.note("⚠", err.Error())
+				return
+			}
+			webAction(s, "goal", "set")
+			t.emit(goalWire(t.goals.State()))
+			it.prompt = start
+		}
 		t.turn(ctx, s, it.prompt, it.display, it.echo)
 	}
 }
@@ -497,6 +522,7 @@ func (t *webTab) run(ctx context.Context, it queued) {
 // person's row, turn start, the run's events and the goal's verdicts; final and turn end are left to the loop, which sends them when the
 // tab is idle (t.ends).
 func (t *webTab) turn(ctx context.Context, s *session.Session, prompt, display string, echo bool) {
+	t.loopNext = ""
 	if echo {
 		t.emit(&wire.Say{Who: "you", Text: clip(display, 16<<10), Point: logPoint(s)})
 		t.addHist(display)
@@ -511,6 +537,8 @@ func (t *webTab) turn(ctx context.Context, s *session.Session, prompt, display s
 	t.publishMeta()
 	err := t.goals.Turn(ctx, s, prompt, func(e goalEvent) {
 		switch e.Kind {
+		case "deferred":
+			t.loopNext = e.Prompt
 		case "ran": // no run reads a steer while the judge rules: a message then waits, and the goal yields to it
 			t.mu.Lock()
 			t.goalTurn = false
@@ -646,6 +674,7 @@ func goalWire(g *goal.State) *wire.Goal {
 		return &wire.Goal{S: "cleared"}
 	}
 	ev := &wire.Goal{S: "active", Objective: clip(g.Objective, maxGoalLen), Turns: g.Turns, Max: g.Max, Paused: clip(g.Paused, 300), Reason: clip(g.Reason, 300), Spec: clip(g.Spec, 300), Rubric: clip(g.Rubric, 300)}
+	ev.Loop = g.Loop
 	for _, m := range g.Milestones {
 		ev.Milestones = append(ev.Milestones, wire.GoalMilestone{ID: m.ID, Text: m.Text, Met: m.Met, Evidence: m.Evidence})
 	}
@@ -672,14 +701,31 @@ func (t *webTab) Send(ctx context.Context, req wire.MessageRequest) (wire.SendRe
 	if t.startFailed() {
 		return wire.SendResult{}, t.noSession() // nothing would ever run it: the tab has no session until it starts again
 	}
-	if t.steersContinuation(ctx, req) {
+	var loop *goal.State
+	if goal.IsLoop(display) && goal.IsLoop(req.Text) {
+		s := t.readySession(ctx)
+		if s == nil {
+			return wire.SendResult{}, t.noSession()
+		}
+		if msg, off := s.SlashOff("/loop"); off {
+			return wire.SendResult{}, werr(http.StatusConflict, "plugin_off", msg)
+		}
+		if utf8.RuneCountInString(req.Text) > maxGoalLen {
+			return wire.SendResult{}, werr(http.StatusBadRequest, "bad_goal", "the goal is longer than 32,000 characters")
+		}
+		var err error
+		loop, err = goal.Prepare(req.Text, s.Cwd(), s.Root())
+		if err != nil {
+			return wire.SendResult{}, werr(http.StatusBadRequest, "bad_goal", err.Error())
+		}
+	} else if t.steersContinuation(ctx, req) {
 		return wire.SendResult{Steered: true}, nil
 	}
 	var dlv *[2]*bool
 	if req.AutoFix != nil || req.AutoMerge != nil {
 		dlv = &[2]*bool{req.AutoFix, req.AutoMerge} // each switch is named or left out: a left-out one keeps the state it has
 	}
-	it := queued{delivery: dlv, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
+	it := queued{loop: loop, delivery: dlv, text: oneLineCLI(display, 200), prompt: req.Text, display: display, echo: true}
 	id, pos, now, err := t.enqueue(it)
 	if err != nil {
 		return wire.SendResult{}, err
@@ -811,7 +857,7 @@ func (t *webTab) SendQueuedNow(ctx context.Context, id string) (wire.QueuedDrop,
 	if it.delivery != nil {
 		steerReq.AutoFix, steerReq.AutoMerge = it.delivery[0], it.delivery[1]
 	}
-	if running && !t.deliveryChanges(steerReq) {
+	if running && it.loop == nil && !t.deliveryChanges(steerReq) {
 		serr := t.Steer(ctx, it.prompt)
 		if serr == nil {
 			res.Steered = true
@@ -934,7 +980,7 @@ func (t *webTab) Command(ctx context.Context, req wire.CommandRequest) (wire.Com
 // first, as in the terminal chat); it never waits behind the turn, where it would interrupt itself.
 func isGoalStop(line string) bool {
 	f := strings.Fields(strings.ToLower(line))
-	return len(f) == 2 && f[0] == "/goal" && (f[1] == "pause" || f[1] == "clear")
+	return len(f) == 2 && ((f[0] == "/goal" || f[0] == "/loop") && (f[1] == "pause" || f[1] == "clear") || f[0] == "/loop" && f[1] == "stop")
 }
 
 // isImmediateLine reports whether a slash line acts at once, beside a running turn, instead of waiting for it: a mode it names (as the
@@ -1036,7 +1082,15 @@ func (t *webTab) runCommand(ctx context.Context, s *session.Session, line string
 	case "/delivery":
 		res.Output = s.DeliveryCommand(strings.TrimSpace(strings.TrimPrefix(line, "/delivery")))
 		return res, nil
-	case "/goal":
+	case "/goal", "/loop":
+		if f[0] == "/loop" {
+			g := t.goals.State()
+			if arg == "" && g == nil && (s.Main() == nil || len(s.Main().Stack().Thread.Turns) == 0) {
+				res.Output = "no task yet: /loop TEXT starts one"
+				return res, nil
+			}
+			arg = loopArg(arg, g)
+		}
 		act := strings.ToLower(arg)
 		req := wire.GoalRequest{Action: act}
 		switch act {

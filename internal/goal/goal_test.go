@@ -7,6 +7,24 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/plan"
 )
 
+func TestLoopRequiresALeadingDirective(t *testing.T) {
+	for _, text := range []string{"loop forever", "  Please LOop forever improving the UI", "loop forever: check status?", "Loop forever, until interrupted"} {
+		g := New(text)
+		if !IsLoop(text) || !g.Loop || Plain(Start(g)) != strings.TrimSpace(text) || strings.Contains(Start(g), "judge") {
+			t.Errorf("missing loop start for %q: %q", text, Start(g))
+		}
+	}
+	for _, text := range []string{
+		"loop forever?", "Loop forever until done?", "Please don't loop forever", "Do not loop forever",
+		"What does loop forever mean?", "`loop forever`", "loop forever is not a command", "loop forevermore",
+		"The program may loop forever", "Loop forever causes a hang", "Loop forever can exhaust the budget",
+	} {
+		if IsLoop(text) || New(text).Loop || New(text).Max != MaxTurns {
+			t.Errorf("expected a finite goal for %q", text)
+		}
+	}
+}
+
 func TestParseVerdictReadsWhatAJudgeWrites(t *testing.T) {
 	for _, c := range []struct {
 		in   string
@@ -96,6 +114,11 @@ func TestPlainIsWhatThePersonTyped(t *testing.T) {
 	g.Turns = 1
 	if got := Plain(Continuation(g, nil, Verdict{Kind: Continue, Reason: "no test ran", Left: []string{"run them"}})); got != "make the tests pass (goal, going on)" {
 		t.Errorf("a continuation: %q", got)
+	}
+	loop := New("loop forever: check the build")
+	loop.Turns = 1
+	if got := Plain(Continuation(loop, nil, Verdict{})); got != "loop forever: check the build (goal, going on)" {
+		t.Errorf("a loop continuation: %q", got)
 	}
 	if got := Plain("fix the bug"); got != "fix the bug" {
 		t.Errorf("an ordinary message: %q", got)
