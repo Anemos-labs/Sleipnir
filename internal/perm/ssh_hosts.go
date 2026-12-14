@@ -1,7 +1,6 @@
 package perm
 
 import (
-	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -81,11 +80,5 @@ func (rs *resolver) sshHostList(a access) bool {
 	if a.invalid != "" || a.dynamic || a.lex == "" || path.Dir(a.lex) != rs.home+"/.ssh" || a.real != rs.homeReal+"/.ssh/"+path.Base(a.lex) || !hostListName.MatchString(path.Base(a.lex)) {
 		return false
 	}
-	dir, err := os.OpenRoot(rs.home + "/.ssh")
-	if err != nil {
-		return false
-	}
-	defer dir.Close()
-	fi, err := dir.Lstat(path.Base(a.lex))
-	return err == nil && fi.Mode().IsRegular()
+	return regularHostList(rs.home+"/.ssh", path.Base(a.lex))
 }

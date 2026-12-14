@@ -3,8 +3,27 @@ package perm
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+func TestSSHHostListDirectoryModes(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires non-root Unix permissions")
+	}
+	f := newFixture(t)
+	dir := filepath.Join(f.home, ".ssh")
+	if err := os.WriteFile(filepath.Join(dir, "cloud-known-hosts"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0700)
+	for _, mode := range []os.FileMode{0700, 0300} {
+		if err := os.Chmod(dir, mode); err != nil {
+			t.Fatal(err)
+		}
+		runCases(t, f, []tc{{name: mode.String(), mode: ModeBypass, req: bash("ssh -o UserKnownHostsFile=~/.ssh/cloud-known-hosts example.invalid true"), want: "allow"}})
+	}
+}
 
 func TestSSHHostListUseOnly(t *testing.T) {
 	f := newFixture(t)
