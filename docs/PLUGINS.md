@@ -131,7 +131,7 @@ sleipnir plugins forget blender
   `~/.sleipnir/config.json`, pinned to the version it installed; it starts with your next session.
 
 **Configured** means the tool server has a configuration entry, not that Blender is running. If the add-on is
-installed but disabled, close Blender and choose **Enable installed add-on and save Blender preferences** or run
+installed but disabled, close Blender and choose **Enable Blender add-on** or run
 `sleipnir plugins setup blender-mcp enable`. This saves Blender preferences without replacing the MCP entry.
 Reopen Blender and ask for `get_addon_status` to check the connection.
 
