@@ -100,6 +100,19 @@ func TestJobNameFromLogBeforeSink(t *testing.T) {
 	}
 }
 
+func TestBackgroundJobInvisibleDescription(t *testing.T) {
+	h := newHarness(t, Config{StartedAt: t0})
+	s := h.tr.Sink()
+	c := call("start", "bash", map[string]any{"command": "make lint", "run_in_background": true, "description": " \x00\u200b "})
+	s.ToolStart("main", c)
+	s.ToolEnd("main", c, &tools.Result{Text: "job job_70 started", Meta: map[string]any{"job": "job_70"}}, 0)
+	h.drain()
+	rows := ofKind(h.decoded(), "tool")
+	if len(rows) != 2 || rows[0]["arg"] != "make lint" || rows[1]["arg"] != "make lint" {
+		t.Fatalf("expected command on start and completion: %v", rows)
+	}
+}
+
 func TestBackgroundJobRows(t *testing.T) {
 	h := newHarness(t, Config{StartedAt: t0})
 	s := h.tr.Sink()

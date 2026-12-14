@@ -270,8 +270,10 @@ func (s *sink) ToolEnd(agentID string, call core.Block, res *tools.Result, took 
 
 // rowArg names a background command in chat without replacing the command in tool details.
 func rowArg(root, tool string, in *callInput, spawned string) string {
-	if tool == "bash" && in.Background && strings.TrimSpace(in.Description) != "" {
-		return strings.TrimSpace(in.Description)
+	if tool == "bash" && in.Background {
+		if desc := strings.TrimSpace(tools.SanitizeForTerminal(in.Description)); desc != "" {
+			return desc
+		}
 	}
 	return argOf(root, tool, in, spawned)
 }

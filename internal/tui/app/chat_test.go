@@ -157,11 +157,11 @@ func TestChatBackgroundJobLabels(t *testing.T) {
 		r.sink.ToolStart("main", output)
 		r.sink.ToolEnd("main", output, okResult("no errors", nil), time.Second)
 		r.sink.ToolStart("main", stop)
-		r.sink.ToolEnd("main", stop, okResult("stopped", nil), time.Millisecond)
+		r.sink.ToolEnd("main", stop, okResult("job job_70 killed (exit code 143)", map[string]any{"job": "job_70", "exit_code": 143}), time.Millisecond)
 		return TurnResult{Steps: 1}
 	}
 	r.submit("check")
-	s := r.shows("stopped")
+	s := r.shows("⎿ killed (exit code 143)")
 	for _, want := range []string{"Bash Check formatting", "make lint", "Bash output Check formatting", "Bash kill Check formatting", "no errors"} {
 		if !strings.Contains(s, want) || strings.Contains(s, "job_70") {
 			t.Fatalf("expected the job description instead of its id, including %q:\n%s", want, s)
