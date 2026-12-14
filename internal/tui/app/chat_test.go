@@ -146,6 +146,43 @@ func TestChatAToolCallIsALineWithItsResult(t *testing.T) {
 	}
 }
 
+func TestChatBackgroundJobInvisibleDescription(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 96, rows: 40})
+	call := toolCall("c1", "bash", map[string]any{"command": "make lint", "run_in_background": true, "description": "\u200b"})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		r.sink.ToolStart("main", call)
+		r.sink.ToolEnd("main", call, okResult("job job_70 started", map[string]any{"job": "job_70"}), time.Millisecond)
+		return TurnResult{Steps: 1}
+	}
+	r.submit("check")
+	if s := r.shows("in the background"); !strings.Contains(s, "Bash make lint") {
+		t.Fatalf("expected command as the job name:\n%s", s)
+	}
+}
+
+func TestChatBackgroundJobLabels(t *testing.T) {
+	r := startChat(t, rigOpts{cols: 96, rows: 40})
+	start := toolCall("c1", "bash", map[string]any{"command": "make lint", "run_in_background": true, "description": "Check formatting"})
+	output := toolCall("c2", "bash_output", map[string]any{"id": "job_70"})
+	stop := toolCall("c3", "bash_kill", map[string]any{"id": "job_70"})
+	r.host.turn = func(ctx context.Context, goal string) TurnResult {
+		r.sink.ToolStart("main", start)
+		r.sink.ToolEnd("main", start, okResult("job job_70 started", map[string]any{"job": "job_70"}), time.Millisecond)
+		r.sink.ToolStart("main", output)
+		r.sink.ToolEnd("main", output, okResult("no errors", nil), time.Second)
+		r.sink.ToolStart("main", stop)
+		r.sink.ToolEnd("main", stop, okResult("job job_70 killed (exit code 143)", map[string]any{"job": "job_70", "exit_code": 143}), time.Millisecond)
+		return TurnResult{Steps: 1}
+	}
+	r.submit("check")
+	s := r.shows("⎿ killed (exit code 143)")
+	for _, want := range []string{"Bash Check formatting", "make lint", "Bash output Check formatting", "Bash kill Check formatting", "no errors"} {
+		if !strings.Contains(s, want) || strings.Contains(s, "job_70") {
+			t.Fatalf("expected the job description instead of its id, including %q:\n%s", want, s)
+		}
+	}
+}
+
 func TestChatAFailedCommandIsMarkedAndSaysHowItEnded(t *testing.T) {
 	r := startChat(t, rigOpts{})
 	call := toolCall("c1", "bash", map[string]any{"command": "go vet ./..."})

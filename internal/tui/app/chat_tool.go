@@ -11,6 +11,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/plan"
+	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
 	"github.com/anemos-labs/sleipnir/internal/tui/widget"
 )
@@ -75,6 +76,18 @@ func toolTitle(name string) string {
 // summaryKeys are the arguments that say what a call is about, in the order they are looked for.
 var summaryKeys = []string{"command", "pattern", "path", "file_path", "url", "query", "title", "action", "name", "id"}
 
+// callSummary names output and stop requests after the command they refer to, including
+// after it exits. A missing start (e.g. a partial replay) leaves the original id visible.
+func (m *chatModel) callSummary(name string, input json.RawMessage) string {
+	if name == "bash_output" || name == "bash_kill" {
+		id, _ := stringField(input, "id")
+		if label := m.jobs.Lookup(id); label != "" {
+			return label
+		}
+	}
+	return toolSummary(name, input, m.info.Cwd)
+}
+
 // toolSummary is what a call was asked to do, on one line: the command, the path, the pattern. Paths under cwd are shown relative to
 // it.
 func toolSummary(name string, input json.RawMessage, cwd string) string {
@@ -106,6 +119,10 @@ func toolSummary(name string, input json.RawMessage, cwd string) string {
 		case "command":
 			if kindOf(name) == kindCommand {
 				if bg, _ := in["run_in_background"].(bool); bg {
+					desc, _ := in["description"].(string)
+					if label := strings.TrimSpace(tools.SanitizeForTerminal(desc)); label != "" {
+						v = label
+					}
 					v += "  (in the background)"
 				}
 			}
@@ -259,11 +276,12 @@ const expandLimit = 2000
 
 // doneTool is a finished tool call as the scrollback shows it.
 type doneTool struct {
-	agent string
-	call  core.Block
-	res   toolResult
-	took  time.Duration
-	cwd   string
+	summary string
+	agent   string
+	call    core.Block
+	res     toolResult
+	took    time.Duration
+	cwd     string
 	// child is true for a child agent (not the one whose words are the answer): its line stands behind its id, without output.
 	child bool
 }
@@ -276,7 +294,9 @@ func (k *chatLook) toolLines(t doneTool, width int) (lines []cell.Line, exp *exp
 	if name == "agent" && agentAction(t.call.Input) != "wait" {
 		kind = kindLook // starting, messaging or closing a child is one line; a wait's reports are collapsed under it
 	}
-	summary := toolSummary(name, t.call.Input, t.cwd)
+	if t.summary == "" {
+		t.summary = toolSummary(name, t.call.Input, t.cwd)
+	}
 	failed := t.res.Failed
 	bulletSt, mark := k.st.good, k.g.ok
 	if failed {
@@ -299,8 +319,8 @@ func (k *chatLook) toolLines(t doneTool, width int) (lines []cell.Line, exp *exp
 		tail += "  " + extra
 	}
 	room := width - head.w - 1 - cell.StringWidth(tail)
-	if summary != "" && room > 3 {
-		head.add(cell.Style{}, " ").add(cell.Style{}, cutCells(summary, room, k.g.ellipsis))
+	if t.summary != "" && room > 3 {
+		head.add(cell.Style{}, " ").add(cell.Style{}, cutCells(t.summary, room, k.g.ellipsis))
 	}
 	head.add(k.statusStyle(failed), "  "+status)
 	if extra != "" {
@@ -474,7 +494,7 @@ func (k *chatLook) outputLines(t doneTool, kind toolKind, width int, failed bool
 		if len(full) > expandLimit {
 			full = full[:expandLimit]
 		}
-		exp = &expandable{title: toolTitle(t.call.ToolName) + " " + toolSummary(t.call.ToolName, t.call.Input, t.cwd), lines: full}
+		exp = &expandable{title: toolTitle(t.call.ToolName) + " " + t.summary, lines: full}
 	}
 	textSt := cell.Style{}
 	if failed && t.res.IsError {

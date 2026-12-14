@@ -78,7 +78,11 @@ func printJobs(w io.Writer, js []shell.JobInfo, strays []shell.StrayInfo) {
 			if (j.Status == "running") != pass {
 				continue
 			}
-			fmt.Fprintf(w, "  %-7s %-10s %-8s %s\n", firstText(j.ID, 12), jobState(j), firstText(j.Agent, 12), firstText(j.Command, 80))
+			label := j.Description
+			if label == "" {
+				label = j.Command
+			}
+			fmt.Fprintf(w, "  %-7s %-10s %-8s Bash · %s\n", firstText(j.ID, 12), jobState(j), firstText(j.Agent, 12), firstText(label, 80))
 			for _, u := range j.URLs {
 				fmt.Fprintf(w, "          %s\n", firstText(u, 200))
 			}
@@ -114,7 +118,7 @@ func jobState(j shell.JobInfo) string {
 func webJobs(s *session.Session) []wire.Job {
 	out := []wire.Job{}
 	for _, j := range s.Jobs() {
-		out = append(out, wire.Job{ID: j.ID, Agent: j.Agent, Command: j.Command, Status: j.Status, Exit: j.Exit, Started: j.Started.UnixMilli(), URLs: j.URLs})
+		out = append(out, wire.Job{ID: j.ID, Agent: j.Agent, Command: j.Command, Description: j.Description, Status: j.Status, Exit: j.Exit, Started: j.Started.UnixMilli(), URLs: j.URLs})
 	}
 	for _, st := range s.Strays() {
 		wj := wire.Job{ID: st.ID, Agent: st.Agent, Command: st.Command, Status: "running", Started: st.Started.UnixMilli(), Kind: "stray"}

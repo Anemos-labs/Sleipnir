@@ -86,7 +86,8 @@ type Translator struct {
 	started time.Time
 	j       *journal
 	st      *state.State
-	chA     []string // the agents the log event being applied touched (state.OnChange)
+	jobs    state.JobLabels // live receipts can precede the corresponding log events
+	chA     []string        // the agents the log event being applied touched (state.OnChange)
 
 	d deriveState
 }

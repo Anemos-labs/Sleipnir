@@ -44,6 +44,7 @@ type sinkItem struct {
 	// a tool call
 	tid, tool string
 	summary   string // state.ToolSummary of the call
+	job       string // job created or referenced by the call
 	arg       string // the row's argument, raw
 	file      string // the file of a write, edit or apply_patch, project-relative
 	files     []string
@@ -87,7 +88,7 @@ func newSinkQueue(maxItems, maxBytes int, wake chan struct{}) *sinkQueue {
 
 // itemBytes is what an item counts against the byte bound.
 func itemBytes(it *sinkItem) int {
-	n := len(it.text) + len(it.out) + len(it.reason) + len(it.arg) + len(it.summary) + 64
+	n := len(it.text) + len(it.out) + len(it.reason) + len(it.arg) + len(it.summary) + len(it.job) + 64
 	if it.content != nil {
 		n += len(*it.content)
 	}
@@ -225,7 +226,10 @@ func (s *sink) ToolStart(agentID string, call core.Block) {
 	in := decodeInput(call.Input)
 	root := s.t.cfg.Root
 	it.summary = state.ToolSummary(call.ToolName, call.Input)
-	it.arg = argOf(root, call.ToolName, &in, "")
+	it.arg = rowArg(root, call.ToolName, &in, "")
+	if call.ToolName == "bash_output" || call.ToolName == "bash_kill" {
+		it.job = firstNonEmpty(in.ID, in.Job, in.Shell)
+	}
 	switch call.ToolName {
 	case "write":
 		it.file = pathOf(root, &in)
@@ -259,13 +263,26 @@ func (s *sink) ToolEnd(agentID string, call core.Block, res *tools.Result, took 
 	if call.ToolName == "agent" && !it.isErr {
 		it.spawned = str(meta["id"]) // the child an agent tool's spawn started (internal/tree Tool)
 	}
-	it.arg = argOf(root, call.ToolName, &in, it.spawned)
+	it.arg = rowArg(root, call.ToolName, &in, it.spawned)
 	resultDetails(&it, root, call.ToolName, &in, txt, meta)
 	s.t.sq.push(it)
 }
 
+// rowArg names a background command in chat without replacing the command in tool details.
+func rowArg(root, tool string, in *callInput, spawned string) string {
+	if tool == "bash" && in.Background {
+		if desc := strings.TrimSpace(tools.SanitizeForTerminal(in.Description)); desc != "" {
+			return desc
+		}
+	}
+	return argOf(root, tool, in, spawned)
+}
+
 // resultDetails fills a tool item from the call and its result: the output line, the refusal, the file and its counts.
 func resultDetails(it *sinkItem, root, tool string, in *callInput, txt string, meta map[string]any) {
+	if tool == "bash_output" || tool == "bash_kill" {
+		it.job = firstNonEmpty(in.ID, in.Job, in.Shell)
+	}
 	kind, _ := meta["error_kind"].(string)
 	if it.isErr {
 		switch {
@@ -279,6 +296,11 @@ func resultDetails(it *sinkItem, root, tool string, in *callInput, txt string, m
 		it.reason = cutBytes(txt, 2*capReason+64)
 	}
 	switch n := countLines(txt); {
+	case tool == "bash" && in.Background && !it.isErr && str(meta["job"]) != "":
+		it.job = str(meta["job"])
+		it.out = "started in background"
+	case tool == "bash_kill" && !it.isErr:
+		it.out = strings.TrimPrefix(txt, "job "+firstNonEmpty(in.ID, in.Job, in.Shell)+" ")
 	case n > 1 && !it.isErr:
 		it.out = itoa(n) + " lines"
 	default:

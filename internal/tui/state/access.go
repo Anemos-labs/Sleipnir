@@ -251,3 +251,10 @@ func ToolStatusOf(name string, input json.RawMessage) Status {
 	_ = json.Unmarshal(input, &in) // a malformed input only loses the action
 	return toolStatus(name, in.Action)
 }
+
+// JobLabel returns the recent background job description or command, if known.
+func (s *State) JobLabel(id string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.jobs.Lookup(id)
+}

@@ -608,7 +608,9 @@ func TestKilledJobOutputPattern(t *testing.T) {
 func TestBackgroundJobServingAndStop(t *testing.T) {
 	h := newHarness(t, Options{KillGrace: 500 * time.Millisecond})
 	env := h.env("fe-1")
-	if res := h.bash(env, "echo '  Local:   http://localhost:5173/'; echo 'Network: http://10.0.0.2:5173/'; sleep 30", map[string]any{"run_in_background": true}); res.IsError {
+	if res := h.bash(env, "echo '  Local:   http://localhost:5173/'; echo 'Network: http://10.0.0.2:5173/'; sleep 30", map[string]any{
+		"run_in_background": true, "description": "\n \x1b[32mPreview UI\x1b[0m \rsecond line",
+	}); res.IsError {
 		t.Fatalf("start: %+v", res)
 	}
 	waitFor(t, "the serving event", 10*time.Second, func() bool {
@@ -633,6 +635,14 @@ func TestBackgroundJobServingAndStop(t *testing.T) {
 	js = h.m.Jobs()
 	if js[0].Status != "killed" || js[0].Exit == nil {
 		t.Fatalf("after stop: %+v", js[0])
+	}
+	if js[0].Description != "Preview UI" || !strings.HasPrefix(js[0].Command, "echo ") {
+		t.Errorf("job lost its description or command: %+v", js[0])
+	}
+	for _, e := range jobEvents(h) {
+		if e.Description != "Preview UI" {
+			t.Errorf("%s description = %q", e.Status, e.Description)
+		}
 	}
 	if err := h.m.StopJob("job_1"); err != nil {
 		t.Fatalf("stopping an ended job: %v", err)

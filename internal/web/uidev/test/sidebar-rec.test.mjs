@@ -6,6 +6,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './pagedom.mjs';
 
+test('background jobs show escaped Bash descriptions but keep control ids', async () => {
+  const L = await boot(); await L.step(3); await L.settle();
+  const jobs = [{ id: 'job_70', status: 'running', agent: 'main', description: 'Check <cart>', command: 'make check' },
+    { id: 'job_71', status: 'exited', agent: 'main', command: 'npm test' }];
+  const html = L.SL.ui.jobs.html({ meta: { jobs } });
+  assert.match(html, /Bash · Check &lt;cart&gt;/);
+  assert.match(html, /Bash · npm test/);
+  assert.match(html, /data-joblog="job_71"/);
+  assert.match(html, /data-stopjob="job_70"/);
+});
+
 const rec = (id, o) => Object.assign({ id, first: 'a first prompt', model: 'a/m', cost: 0.5, mb: 1.25, ageS: 90000, agents: 3, resumable: true, lastWritten: 1 }, o || {});
 
 test('the Recent list: a recorded row shows its name, else its first prompt, never the raw id', async () => {

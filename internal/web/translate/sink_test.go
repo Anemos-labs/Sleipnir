@@ -89,6 +89,55 @@ func TestSinkMapping(t *testing.T) {
 	}
 }
 
+func TestJobNameFromLogBeforeSink(t *testing.T) {
+	h := newHarness(t, Config{StartedAt: t0})
+	h.feed(ev(1, t0, "main", "tool.job", map[string]any{"id": "job_70", "command": "make check", "status": "started"}))
+	h.tr.Sink().ToolStart("main", call("read", "bash_output", map[string]string{"id": "job_70"}))
+	h.drain()
+	rows := ofKind(h.decoded(), "tool")
+	if len(rows) != 1 || rows[0]["arg"] != "Output · make check" {
+		t.Fatal(rows)
+	}
+}
+
+func TestBackgroundJobInvisibleDescription(t *testing.T) {
+	h := newHarness(t, Config{StartedAt: t0})
+	s := h.tr.Sink()
+	c := call("start", "bash", map[string]any{"command": "make lint", "run_in_background": true, "description": " \x00\u200b "})
+	s.ToolStart("main", c)
+	s.ToolEnd("main", c, &tools.Result{Text: "job job_70 started", Meta: map[string]any{"job": "job_70"}}, 0)
+	h.drain()
+	rows := ofKind(h.decoded(), "tool")
+	if len(rows) != 2 || rows[0]["arg"] != "make lint" || rows[1]["arg"] != "make lint" {
+		t.Fatalf("expected command on start and completion: %v", rows)
+	}
+}
+
+func TestBackgroundJobRows(t *testing.T) {
+	h := newHarness(t, Config{StartedAt: t0})
+	s := h.tr.Sink()
+	start := call("start", "bash", map[string]any{"command": "make check", "description": "Check checkout", "run_in_background": true})
+	s.ToolStart("main", start)
+	h.drain()
+	// The sink can drain before the start event reaches the log follower.
+	s.ToolEnd("main", start, &tools.Result{Text: "job job_70 started", Meta: map[string]any{"job": "job_70"}}, 0)
+	for _, name := range []string{"bash_output", "bash_kill"} {
+		c := call(name, name, map[string]string{"id": "job_70"})
+		s.ToolStart("other", c)
+		s.ToolEnd("other", c, &tools.Result{Text: "ok"}, 0)
+	}
+	h.drain()
+	rows := ofKind(h.decoded(), "tool")
+	if len(rows) != 6 {
+		t.Fatal(rows)
+	}
+	for i, row := range rows {
+		if row["name"] != "Bash" || !strings.Contains(fmt.Sprint(row["arg"]), "Check checkout") || strings.Contains(fmt.Sprint(row), "job_70") {
+			t.Errorf("row %d: %v", i, row)
+		}
+	}
+}
+
 // jsNum writes a JSON number as an integer.
 func jsNum(v any) string {
 	f, _ := v.(float64)

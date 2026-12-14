@@ -41,6 +41,7 @@ type State struct {
 	gov      govState
 	perms    permState
 	feed     ring[FeedLine]
+	jobs     JobLabels
 	models   map[string]*modelState
 	prefixes map[string]*prefixState
 	anoms    ring[Anomaly]
@@ -75,6 +76,7 @@ func (s *State) init() {
 	s.gov = govState{}
 	s.perms = permState{recent: newRing[PermDecision](PermLog)}
 	s.feed = newRing[FeedLine](FeedCap)
+	s.jobs = JobLabels{}
 	s.models = map[string]*modelState{}
 	s.prefixes = map[string]*prefixState{}
 	s.anoms = newRing[Anomaly](AnomalyLog)

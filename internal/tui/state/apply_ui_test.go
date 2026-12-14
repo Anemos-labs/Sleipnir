@@ -7,6 +7,42 @@ import (
 	"testing"
 )
 
+func TestJobLabelsInFeed(t *testing.T) {
+	b, st := newB(), New()
+	job := map[string]any{"id": "job_70", "command": "make lint", "description": "Check formatting", "status": "started"}
+	apply(t, st, b.Emit("w", "tool.job", job))
+	job["status"], job["urls"] = "serving", []string{"http://localhost:1234"}
+	apply(t, st, b.Emit("w", "tool.job", job))
+	job["status"], job["exit"] = "exited", 2
+	apply(t, st, b.Emit("w", "tool.job", job))
+	apply(t, st, b.Call("main", "c", "bash_output", map[string]any{"id": "job_70"}))
+	apply(t, st, b.Result("main", "c", "bash_output", false, 1))
+	feed := st.Snapshot().Feed
+	if len(feed) != 3 || !strings.Contains(feed[0].Text, "http://localhost:1234") || !strings.Contains(feed[1].Text, "exited 2") || feed[1].Glyph != GlyphFail {
+		t.Fatalf("job activity lost: %+v", feed)
+	}
+	for _, line := range feed {
+		if !strings.Contains(line.Text, "Check formatting") || strings.Contains(line.Text, "job_70") || !strings.Contains(strings.ToLower(line.Text), "bash") {
+			t.Errorf("job activity needs a tool and description, got %+v", line)
+		}
+	}
+}
+
+func TestJobLabelsFromOlderEvents(t *testing.T) {
+	b, st := newB(), New()
+	apply(t, st, b.Emit("main", "tool.job", map[string]any{"id": "job_1", "command": "make lint", "status": "started"}))
+	apply(t, st, b.Emit("main", "tool.job", map[string]any{"id": "job_2", "command": "make test", "status": "started"}))
+	apply(t, st, b.Call("main", "c", "bash_kill", map[string]any{"id": "job_1"}))
+	if got := agentOf(t, st.Snapshot(), "main").ToolSummary; got != "make lint" {
+		t.Fatalf("job without a description should use its own command, got %q", got)
+	}
+	st.Reset()
+	apply(t, st, b.Call("main", "c", "bash_output", map[string]any{"id": "job_1"}))
+	if got := agentOf(t, st.Snapshot(), "main").ToolSummary; got != "job_1" {
+		t.Fatalf("job from another session should not supply a label, got %q", got)
+	}
+}
+
 func TestFeedIsABoundedRingOfShortCleanLines(t *testing.T) {
 	b := newB()
 	st := New()

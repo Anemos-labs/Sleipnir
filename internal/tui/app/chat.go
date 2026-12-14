@@ -247,6 +247,7 @@ type chatModel struct {
 	said          map[string]*strings.Builder // what each child agent has said of the message in progress (chat_feed.go)
 	thought       map[string]*strings.Builder // the reasoning of each agent since its last words or tool call (chat_feed.go)
 	tools         map[string]*toolRun
+	jobs          state.JobLabels
 	toolSeq       []string
 	calls         int // the tool calls every agent has started, as the sink told them: a turn's record counts its own
 	dialogs       []*dialog
@@ -1244,7 +1245,7 @@ func (m *chatModel) liveView(tail []cell.Line) liveView {
 	v.status = m.statusView(sn)
 	for _, key := range m.toolSeq {
 		if t := m.tools[key]; t != nil {
-			v.tools = append(v.tools, toolView{agent: t.agent, title: toolTitle(t.name), summary: toolSummary(t.name, t.input, m.info.Cwd),
+			v.tools = append(v.tools, toolView{agent: t.agent, title: toolTitle(t.name), summary: m.callSummary(t.name, t.input),
 				elapsed: m.since(t.since), asking: t.asking, child: !m.isMain(t.agent)})
 		}
 	}

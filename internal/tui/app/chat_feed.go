@@ -254,12 +254,30 @@ func (m *chatModel) toolEnd(x chatMsg) {
 			}
 		}
 	}
+	// The chat sink can arrive before the job event. Read the id from the result metadata,
+	// never from command output, and change only the chat's copy of the receipt.
+	if id, _ := x.res.Meta["job"].(string); id != "" && !x.res.IsError {
+		switch x.call.ToolName {
+		case "bash":
+			desc, _ := stringField(x.call.Input, "description")
+			cmd, _ := stringField(x.call.Input, "command")
+			m.jobs.Remember(id, desc, cmd)
+			receipt := "started"
+			if strings.TrimSpace(desc) != "" {
+				receipt += ": " + oneLineOf(cmd)
+			}
+			x.res.Text = strings.Replace(x.res.Text, "job "+id+" started", receipt, 1)
+		case "bash_kill":
+			x.res.Text = strings.TrimPrefix(x.res.Text, "job "+id+" ")
+		}
+	}
 	m.printTool(doneTool{agent: x.agent, call: x.call, res: x.res, took: x.took, cwd: m.info.Cwd, child: !m.isMain(x.agent)})
 }
 
 // printTool writes a finished call into the scrollback.
 func (m *chatModel) printTool(t doneTool) {
 	m.syncStream()
+	t.summary = m.callSummary(t.call.ToolName, t.call.Input)
 	lines, exp := m.k.toolLines(t, m.cols)
 	if exp != nil {
 		m.expand = pushExpandable(m.expand, exp)
