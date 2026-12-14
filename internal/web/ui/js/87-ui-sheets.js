@@ -128,10 +128,20 @@
         if (state === 'failed') count.textContent = all.length ? 'Could not refresh. Showing cached results: ' + total : 'Could not load sessions.';
         else if (state === 'loading') count.textContent = all.length ? 'Refreshing cached sessions… ' + total : 'Loading sessions…';
         else count.textContent = total;
+        const active = document.activeElement;
+        if (active === retry && state !== 'failed') search.focus();
         retry.hidden = state !== 'failed';
         results.hidden = !all.length && state !== 'ready';
         const html = rows(list);
-        if (rendered !== html) results.innerHTML = rendered = html;
+        if (rendered === html) return;
+        // A live refresh can reorder rows. Follow the same action, never its old position.
+        const restore = results.contains(active);
+        results.innerHTML = rendered = html;
+        if (restore) {
+          const key = active.dataset.rs !== undefined ? 'rs' : 'r';
+          const next = $$('button', results).find(btn => btn.dataset[key] === active.dataset[key]);
+          (next || search).focus();
+        }
       }
       refresh();
       sc.listen(search, 'input', () => { refresh(); results.scrollTop = 0; });

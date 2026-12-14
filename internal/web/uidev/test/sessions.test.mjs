@@ -44,6 +44,19 @@ test('Resume keeps a search across refresh and sends the selected ID with settin
   assert.deepEqual(action, ['x1', true]);
 });
 
+test('Resume keeps focus on the same action after reorder and returns to search if the session disappears', async () => {
+  const { SL, $, focus, doc, settle } = await boot();
+  SL.sessions.reg.recorded = [rec('one'), rec('two')];
+  SL.data.load = async () => true;
+  SL.ui.dialogs.resume();
+  await settle();
+  focus('[data-rs="two"]');
+  SL.data.map.recorded({ recorded: [rec('two'), rec('one')] });
+  assert.ok(doc.activeElement === $('[data-rs="two"]'), 'With settings on the moved session retains focus');
+  SL.data.map.recorded({ recorded: [rec('one')] });
+  assert.ok(doc.activeElement === $('#resumeFind'), 'search receives focus instead of another session');
+});
+
 test('Escape clears a Resume search before closing the dialog', async () => {
   const { SL, $, focus, press, doc, settle } = await boot();
   SL.sessions.reg.recorded = [rec('quartz'), rec('other')];
