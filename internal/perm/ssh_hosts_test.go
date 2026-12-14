@@ -20,6 +20,8 @@ func TestSSHHostListUseOnly(t *testing.T) {
 	runCases(t, f, []tc{
 		{name: "normal approval", req: bash(cmd), want: "ask"},
 		{name: "use", mode: ModeBypass, req: bash(cmd), want: "allow"},
+		{name: "option after destination", mode: ModeYolo, req: bash("ssh -o UserKnownHostsFile=" + file + " example.invalid -oStrictHostKeyChecking=accept-new"), want: "deny"},
+		{name: "remote flags", mode: ModeBypass, req: bash(cmd + " -v"), want: "allow"},
 		{name: "batch", mode: ModeBypass, req: bash("ssh -p 22 -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + file + " example.invalid true"), want: "allow"},
 		{name: "duplicate", mode: ModeYolo, req: bash(cmd + " " + file), want: "deny"},
 		{name: "missing", mode: ModeYolo, req: bash("ssh -o UserKnownHostsFile=~/.ssh/missing-known-hosts example.invalid"), want: "deny"},

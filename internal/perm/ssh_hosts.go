@@ -14,6 +14,11 @@ func markSSHHostList(uses []pathUse, args []string) {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") {
+			// OpenSSH resumes local option parsing immediately after the host.
+			// Decline that form rather than guessing where the remote command starts.
+			if i+1 < len(args) && strings.HasPrefix(args[i+1], "-") {
+				return
+			}
 			if index >= 0 && index < len(uses) {
 				uses[index].hostList = true
 			}
@@ -76,6 +81,11 @@ func (rs *resolver) sshHostList(a access) bool {
 	if a.invalid != "" || a.dynamic || a.lex == "" || path.Dir(a.lex) != rs.home+"/.ssh" || a.real != rs.homeReal+"/.ssh/"+path.Base(a.lex) || !hostListName.MatchString(path.Base(a.lex)) {
 		return false
 	}
-	fi, err := os.Lstat(a.lex)
+	dir, err := os.OpenRoot(rs.home + "/.ssh")
+	if err != nil {
+		return false
+	}
+	defer dir.Close()
+	fi, err := dir.Lstat(path.Base(a.lex))
 	return err == nil && fi.Mode().IsRegular()
 }
