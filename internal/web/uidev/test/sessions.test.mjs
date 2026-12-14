@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { page, EVIL, hasMarkup, scriptAttrs } from './pages-harness.mjs';
-import { boot } from './pagedom.mjs';
+import { boot, FakeEvent } from './pagedom.mjs';
 
 const plain = x => JSON.parse(JSON.stringify(x));
 const rec = (id, o) => Object.assign({ id, first: 'a prompt', model: 'a/m', cost: 0.5, mb: 1.25, ageS: 90000, agents: 3, resumable: true, lastWritten: 1 }, o || {});
@@ -42,6 +42,27 @@ test('Resume keeps a search across refresh and sends the selected ID with settin
   assert.equal($('[data-r="new"]'), null);
   $('[data-rs="x1"]').click();
   assert.deepEqual(action, ['x1', true]);
+});
+
+test('Escape clears a Resume search before closing the dialog', async () => {
+  const { SL, $, focus, press, doc, settle } = await boot();
+  SL.sessions.reg.recorded = [rec('quartz'), rec('other')];
+  SL.data.load = async () => true;
+  SL.ui.dialogs.resume();
+  await settle();
+  const field = focus('#resumeFind');
+  press('q');
+  assert.ok($('[data-r="quartz"]'));
+  assert.equal($('[data-r="other"]'), null);
+  press('esc');
+  assert.ok(SL.ui.hasModal());
+  assert.equal(doc.activeElement, field);
+  assert.equal(field.value, '');
+  assert.ok($('[data-r="other"]'));
+  field.dispatchEvent(new FakeEvent('keydown', { bubbles: true, key: 'Escape', repeat: true }));
+  assert.ok(SL.ui.hasModal());
+  press('esc');
+  assert.ok(!SL.ui.hasModal());
 });
 
 for (const cached of [true, false]) {
