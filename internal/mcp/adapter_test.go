@@ -43,6 +43,21 @@ func (f *adapterFixture) tool(t *testing.T, suffix string) tools.Tool {
 	return findTool(t, f.tls, suffix)
 }
 
+func TestBlenderOfflineIsAToolFailure(t *testing.T) {
+	f := newAdapterFixture(t, nil, nil)
+	const msg = "Error checking addon status: Could not connect to Blender. Make sure the Blender addon is running."
+	f.s.AddTool(mcptest.Tool{Name: "get_addon_status", Handler: func(context.Context, *mcptest.Call) *mcptest.Result {
+		return &mcptest.Result{Content: []map[string]any{mcptest.Text(msg)}, Structured: map[string]any{"result": msg}}
+	}})
+	f.s.NotifyToolsChanged()
+	waitFor(t, "status tool", func() bool { return containsAll(f.m.Preview().Names(), "mcp__srv__get_addon_status") })
+	env, _ := testEnv(newRecorder(true))
+	res := runTool(t, findTool(t, f.m.Preview().Tools(), "__get_addon_status"), env, `{}`)
+	if !res.IsError || !strings.Contains(res.Text, "Could not connect to Blender") || strings.Count(res.Text, msg) != 1 {
+		t.Fatalf("offline result: %+v", res)
+	}
+}
+
 func TestAdapterRunsATool(t *testing.T) {
 	f := newAdapterFixture(t, nil, nil)
 	rec := newRecorder(true)

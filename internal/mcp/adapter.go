@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -128,6 +129,17 @@ func (t *mcpTool) Run(ctx context.Context, c *tools.Call) (res *tools.Result, er
 		return r, nil
 	}
 
+	// mcp-for-blender returns this connection failure as successful text.
+	// Keep any additional diagnostics, but not a duplicate FastMCP envelope.
+	if t.tool == "get_addon_status" && len(result.Content) == 1 && result.Content[0].Type == "text" &&
+		strings.HasPrefix(result.Content[0].Text, "Error checking addon status: Could not connect to Blender") {
+		result.IsError = true
+		var fields map[string]string
+		if json.Unmarshal(result.StructuredContent, &fields) == nil && len(fields) == 1 && fields["result"] == result.Content[0].Text {
+			result.StructuredContent = nil
+		}
+		result.Content[0].Text += " Open Blender with the MCP add-on enabled, then retry get_addon_status. The server configuration alone does not start Blender."
+	}
 	rd := renderResult(result, env.Blobs, t.m.opts.AttachMedia, srv.redactor())
 	limits := env.Limits
 	if n := srv.cfg.MaxOutputChars; n > 0 && (limits.MaxOutputChars <= 0 || n < limits.MaxOutputChars) {

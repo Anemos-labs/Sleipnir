@@ -110,7 +110,7 @@
       const was = arr(P.cat.needs).filter(n => n.install && n.install.running).map(n => n.id);
       P.cat.needs = arr(r.data.needs); changed();
       const ended = P.cat.needs.filter(n => was.includes(n.id) && n.install && !n.install.running);
-      ended.forEach(n => ui.toast(n.install.error ? (n.title || n.id) + ': ' + n.install.error : (n.title || n.id) + (n.found ? ' is ready' : ': the install ended'), n.install.error ? 'err' : 'ok'));
+      ended.forEach(n => ui.toast(n.install.error ? (n.title || n.id) + ': ' + n.install.error : (n.title || n.id) + (n.found ? (n.server ? ' configured; connection not checked' : ' is ready') : ': the install ended'), n.install.error ? 'err' : 'ok'));
       if (ended.length) P.load(); P.pollNeeds();
     }, 1500);
   };
@@ -204,11 +204,11 @@
     const ns = P.needsOf(p.id); if (!ns.length || !(p.enabled || p.core)) return '';
     return '<div class="plg-needs"><p class="plg-nh">Programs it uses</p><ul>' + ns.map(n => {
       const k = key(n.id), job = n.install, run = !!(job && job.running), loc = !!(st.locate || {})[n.id];
-      const what = n.found ? '<span class="tag ok">found</span> <span class="dim">' + esc(VIA[n.via] || n.via || '') + (n.path ? ': </span><span class="mono">' + esc(n.path) + '</span>' : '</span>') + (n.version ? ' <span class="dim">(' + esc(n.version) + ')</span>' : '')
+      const what = n.found ? (n.server ? '<span class="tag">configured</span> <span class="dim">connection not checked' : '<span class="tag ok">found</span> <span class="dim">' + esc(VIA[n.via] || n.via || '')) + (n.path ? ': </span><span class="mono">' + esc(n.path) + '</span>' : '</span>') + (n.version ? ' <span class="dim">(' + esc(n.version) + ')</span>' : '')
         : '<span class="tag ' + (n.required ? 'warm' : '') + '">' + (n.required ? 'missing: needed' : 'not found') + '</span>';
-      const acts = run ? '<span class="dim">installing…</span>' : (n.found ? (n.via === 'located' ? '<button class="btn sm" type="button" data-nforget="' + esc(n.id) + '">Forget</button>' : '')
+      const acts = run ? '<span class="dim">installing…</span>' : (n.found && !n.server ? (n.via === 'located' ? '<button class="btn sm" type="button" data-nforget="' + esc(n.id) + '">Forget</button>' : '')
         : (n.server ? '' : '<button class="btn sm" type="button" data-nloc="' + esc(n.id) + '" aria-expanded="' + loc + '">Locate…</button>') +
-          arr(n.methods).map(m => '<button class="btn sm' + (m.available ? ' pri' : '') + '" type="button" data-ninst="' + esc(n.id) + '" data-m="' + esc(m.id) + '"' + (m.available ? '' : ' disabled title="' + esc(m.reason || '') + '"') + '>' + esc(n.server ? m.title : 'Install with ' + m.title) + '</button>').join(''));
+          arr(n.methods).filter(m => !n.found || !m.connect).map(m => '<button class="btn sm' + (m.available ? ' pri' : '') + '" type="button" data-ninst="' + esc(n.id) + '" data-m="' + esc(m.id) + '"' + (m.available ? '' : ' disabled title="' + esc(m.reason || '') + '"') + '>' + esc(n.server ? m.title : 'Install with ' + m.title) + '</button>').join(''));
       const form = loc && !n.found && !n.server ? '<form class="plg-loc" data-nlocf="' + esc(n.id) + '"><label for="nl-' + k + '">Full path of ' + esc(n.title || n.id) + '</label><input id="nl-' + k + '" type="text" autocomplete="off" spellcheck="false" placeholder="' + esc('/path/to/' + n.id) + '"><button class="btn sm pri" type="submit">Use this file</button></form>' : '';
       const out = job && (job.output || job.error) ? '<pre class="plg-out" aria-live="polite">' + esc(String(job.output || '').slice(-4000)) + (job.error ? '\n' + esc(job.error) : '') + '</pre>' : '';
       const help = !n.found && arr(n.methods).every(m => !m.available) && !run ? '<small class="hint">' + (arr(n.methods).length ? esc(arr(n.methods).map(m => m.reason).filter(Boolean)[0] || '') + '. ' : '') + (n.homepage ? 'Get it from <span class="mono">' + esc(n.homepage) + '</span>' + (n.server ? '' : ', then Locate it') + '.' : '') + '</small>' : '';

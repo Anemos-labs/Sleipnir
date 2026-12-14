@@ -130,6 +130,11 @@ sleipnir plugins forget blender
   missing says which (`needs Node.js first`). A tool server's method then adds the server to `mcp` in your
   `~/.sleipnir/config.json`, pinned to the version it installed; it starts with your next session.
 
+**Configured** means the tool server has a configuration entry, not that Blender is running. If the add-on is
+installed but disabled, close Blender and choose **Enable installed add-on and save Blender preferences** or run
+`sleipnir plugins setup blender-mcp enable`. This saves Blender preferences without replacing the MCP entry.
+Reopen Blender and ask for `get_addon_status` to check the connection.
+
 A program found outside `PATH` (located, or in its usual place) gets a small launcher in `~/.sleipnir/bin`, which every
 shell command of a session has at the front of its `PATH`, so agents call it by name (`blender --background ...`); a
 program located or installed while a session runs is on that session's `PATH` at once. A

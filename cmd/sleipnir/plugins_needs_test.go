@@ -63,7 +63,7 @@ func TestPluginsSetupShowsTheCommandAndAsksFirst(t *testing.T) {
 		t.Errorf("config = %s", b)
 	}
 	out.Reset()
-	if err := p.needs(); err != nil || !strings.Contains(out.String(), "found (config)") {
+	if err := p.needs(); err != nil || !strings.Contains(out.String(), "configured (connection not checked): ") {
 		t.Errorf("needs after setup: %v\n%s", err, out)
 	}
 }

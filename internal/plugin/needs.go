@@ -445,6 +445,11 @@ func configuredServers(home string) map[string]string {
 
 // methodStatus is a method as it can run on env, false when it is not for this operating system.
 func methodStatus(env NeedEnv, n OwnedNeed, m InstallMethod, all []OwnedNeed) (MethodStatus, bool) {
+	if n.MCP != nil && !m.Connect {
+		if _, ok := configuredServers(env.Home)[n.MCP.Name]; !ok {
+			return MethodStatus{}, false
+		}
+	}
 	if !forOS(env.goos(), m.OS) {
 		return MethodStatus{}, false
 	}
