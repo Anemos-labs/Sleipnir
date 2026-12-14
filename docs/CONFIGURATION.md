@@ -841,6 +841,11 @@ auto-allowed; only `bypass` and `yolo` let them pass.
 
 ### Built-in protections
 
+OpenSSH can use an existing regular host list such as `ssh -o UserKnownHostsFile=~/.ssh/cloud-known-hosts example.org`.
+The option must precede the destination. The file must be directly under `~/.ssh`, not a symlink, and its name must
+contain `known_hosts` or `known-hosts` as a distinct component. This does not grant a separate file read or write.
+Normal command approval and explicit read denials still apply. Options that request automatic enrollment do not qualify.
+
 Refused whatever the mode or your rules: any access to `~/.ssh` private keys (and writes to anything in `~/.ssh`),
 `~/.aws`, `~/.gnupg`, `~/.config/gcloud`, `/proc/*/environ`, `/etc/shadow`; writes to `.git/**` (change repositories
 with `git` commands, which are judged as commands); writes to `/etc`, `/usr`, `/bin` and other system directories;

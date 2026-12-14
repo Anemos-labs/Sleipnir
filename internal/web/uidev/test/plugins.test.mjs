@@ -192,6 +192,19 @@ test('the Plugins page is a page of sections: a heading that says what plugins a
   assert.deepEqual(L.errors, []);
 });
 
+test('configured Blender offers add-on repair without claiming a live connection', async () => {
+  const c = catalogue(), n = c.needs.find(x => x.id === 'blender-mcp');
+  Object.assign(n, { found: true, via: 'config', path: 'uvx' });
+  n.methods.push({ id: 'enable', title: 'Enable add-on', available: true, argv: ['blender', '--background'] });
+  const L = await page(c);
+  await show(L, 'plugins');
+  const row = L.$('[data-need="blender-mcp"]');
+  assert.match(row.textContent, /configured/);
+  assert.doesNotMatch(row.textContent, /found|is ready/);
+  assert.ok(row.querySelector('[data-m="enable"]'));
+  assert.equal(row.querySelector('[data-m="connect"]'), null);
+});
+
 test('a plugin that is on lists the programs it uses: Locate sends the typed path, Install shows the exact command and runs only on Run', async () => {
   const c = catalogue(), sent = [];
   const L = await page(c, { route(method, p, init) {

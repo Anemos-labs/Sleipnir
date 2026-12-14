@@ -10,6 +10,7 @@ import (
 
 // access is one file-system touch a request would make.
 type access struct {
+	hostList   bool   // existing OpenSSH host list used for host verification only
 	raw        string // as written, for messages
 	invalid    string // unsupported native path semantics; always refused
 	lex        string // absolute and cleaned, symlinks not followed ("" if unresolved)
@@ -101,6 +102,9 @@ var hardSystemFiles = []string{"/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/
 // link into ~/.ssh and a case-folded ".SSH" on a case-insensitive file system
 // are both caught.
 func (rs *resolver) protect(a access) protection {
+	if a.hostList && !a.write && !a.tree && !a.dynamic {
+		return protection{}
+	}
 	var best protection
 	for _, f := range uniq(fold(a.lex), fold(a.real)) {
 		if p := rs.protectForm(f, a); p.tier > best.tier {

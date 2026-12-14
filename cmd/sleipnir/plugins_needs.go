@@ -59,16 +59,21 @@ func (p pluginCLI) needs() error {
 	for _, st := range sts {
 		state := "not found"
 		switch {
+		case st.Found && st.MCP != nil:
+			state = "configured (connection not checked): " + st.Path
 		case st.Found:
 			state = "found (" + st.Via + "): " + st.Path
 		case st.Required:
 			state = "missing, needed"
 		}
 		fmt.Fprintf(p.out, "%-13s %-22s %s  [%s]\n", st.ID, st.Title, state, st.Plugin)
-		if st.Found {
+		if st.Found && st.MCP == nil {
 			continue
 		}
 		for _, m := range st.Methods {
+			if st.Found && m.Connect != "" {
+				continue
+			}
 			line := "    sleipnir plugins setup " + st.ID + " " + m.ID + "   # " + m.Title
 			if steps := append(envSteps(m.Env), joinSteps(append(append([][]string{}, m.Setup...), m.Argv))...); len(steps) > 0 {
 				line += ": " + strings.Join(steps, "; ")
@@ -164,6 +169,9 @@ func (p pluginCLI) setup(ctx context.Context, id, method string, yes bool, in io
 	if pick.Connect != "" {
 		fmt.Fprintf(p.out, "It %s.\n", tools.SanitizeForTerminal(pick.Connect))
 	}
+	if pick.Note != "" {
+		fmt.Fprintln(p.out, tools.SanitizeForTerminal(pick.Note))
+	}
 	if !yes {
 		fmt.Fprint(p.out, "go ahead? [y/N] ")
 		line, _ := bufio.NewReader(in).ReadString('\n')
@@ -175,9 +183,13 @@ func (p pluginCLI) setup(ctx context.Context, id, method string, yes bool, in io
 	if err != nil {
 		return fmt.Errorf("plugins: %w", err)
 	}
-	fmt.Fprintf(p.out, "%s is ready (%s)\n", n.Title, got.Path)
+	if n.MCP != nil {
+		fmt.Fprintf(p.out, "%s configured (%s); connection not checked\n", n.Title, got.Path)
+	} else {
+		fmt.Fprintf(p.out, "%s is ready (%s)\n", n.Title, got.Path)
+	}
 	if pick.Note != "" {
-		fmt.Fprintln(p.out, "Next:", pick.Note)
+		fmt.Fprintln(p.out, "Next:", tools.SanitizeForTerminal(pick.Note))
 	}
 	return nil
 }

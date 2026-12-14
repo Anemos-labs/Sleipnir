@@ -40,6 +40,19 @@ func writeProgram(t *testing.T, dir, name string) string {
 	return p
 }
 
+func TestBlenderEnableWarnsBeforeConfirmation(t *testing.T) {
+	p, out, bin := needsCLI(t)
+	writeProgram(t, bin, "blender")
+	if err := config.Save(p.target, map[string]any{"mcp": map[string]any{"blender": map[string]any{"command": "uvx"}}}); err != nil {
+		t.Fatal(err)
+	}
+	err := p.setup(context.Background(), "blender-mcp", "enable", false, strings.NewReader("n\n"))
+	warning, prompt := strings.Index(out.String(), "Close Blender first"), strings.Index(out.String(), "go ahead?")
+	if err == nil || warning < 0 || warning >= prompt {
+		t.Fatalf("expected warning before confirmation: %v\n%s", err, out)
+	}
+}
+
 func TestPluginsSetupShowsTheCommandAndAsksFirst(t *testing.T) {
 	p, out, bin := needsCLI(t)
 	if err := p.setup(context.Background(), "rea-mcp", "", false, strings.NewReader("y\n")); err == nil || !strings.Contains(err.Error(), "npx") {
@@ -63,7 +76,7 @@ func TestPluginsSetupShowsTheCommandAndAsksFirst(t *testing.T) {
 		t.Errorf("config = %s", b)
 	}
 	out.Reset()
-	if err := p.needs(); err != nil || !strings.Contains(out.String(), "found (config)") {
+	if err := p.needs(); err != nil || !strings.Contains(out.String(), "configured (connection not checked): ") {
 		t.Errorf("needs after setup: %v\n%s", err, out)
 	}
 }

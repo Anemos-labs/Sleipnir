@@ -45,7 +45,7 @@ var (
 			{ID: "pipx", Title: "pipx", Run: []string{"pipx", "install", "uv"}},
 		}}
 	needBlenderMCP = Need{ID: "blender-mcp", Title: "Blender tool server", Homepage: "https://github.com/ahujasid/mcp-for-blender",
-		Description: "lets agents drive a running Blender through tools (MCP); the Blender skills also work without it, through blender --background",
+		Description: "Open Blender with the MCP add-on enabled, then ask for get_addon_status to verify it.",
 		MCP:         &NeedMCP{Name: "blender", Command: "uvx", Args: []string{blenderMCPVersion}},
 		Install: []InstallMethod{
 			// The add-on's installer only looks in ~/.config/blender (and the macOS and Windows
@@ -57,6 +57,10 @@ var (
 				Run:  []string{"uvx", blenderMCPVersion, "install-addon"},
 				Note: "then in Blender enable the add-on (Edit > Preferences > Add-ons), open the BlenderMCP tab of the 3D view's sidebar and click Connect"},
 			{ID: "connect", Title: "Connect only (the add-on is already installed)", Connect: true},
+			{ID: "enable", Title: "Enable Blender add-on",
+				Run: []string{"blender", "--background", "--python-exit-code", "1", "--python-expr",
+					`import bpy, addon_utils; bpy.ops.preferences.addon_enable(module='blender_mcp'); addon_utils.check('blender_mcp') == (True, True) or exit(1); 'FINISHED' in bpy.ops.wm.save_userpref() or exit(1)`},
+				Note: "Close Blender first. This enables the installed add-on and saves Blender preferences. Reopen Blender and verify with get_addon_status."},
 		}}
 	needNode = Need{ID: "node", Title: "Node.js", Homepage: "https://nodejs.org",
 		Description: "runs REA and the npx-based tools the reverse-engineering skills use",
