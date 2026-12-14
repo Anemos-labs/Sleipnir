@@ -294,7 +294,7 @@ func (g *goalLoop) State() *goal.State {
 }
 
 // set saves the goal before publishing its copy, retaining the evidence boundary
-// assigned by SaveGoal. A nil state clears it.
+// assigned by SaveGoal. Clear publishes nil before recording the removal.
 func (g *goalLoop) set(s *session.Session, st *goal.State) {
 	if s != nil {
 		s.SaveGoal(st)
@@ -370,7 +370,12 @@ func (g *goalLoop) Clear(s *session.Session) error {
 	if g.State() == nil {
 		return errNoGoal
 	}
-	g.set(s, nil)
+	// SaveGoal emits the cleared event to live subscribers. A reader acting
+	// on that event must already see the goal gone, even during disk I/O.
+	g.mu.Lock()
+	g.goal = nil
+	g.mu.Unlock()
+	s.SaveGoal(nil)
 	s.ClearGoalPlan()
 	return nil
 }
