@@ -30,7 +30,15 @@
       if (e.key === 'Escape') {
         /* a field with a list open (a folder field) takes the key first: it closes the list, and the next one closes the dialog */
         if (t && t.hasAttribute && t.hasAttribute('data-popup-open')) return;
-        if (ui.hasModal()) { e.preventDefault(); ui.closeModal(); return; }
+        if (ui.hasModal()) {
+          e.preventDefault();
+          // Clear a dialog filter before dismissing the dialog, even in browsers without native search clearing.
+          if (t && t.type === 'search' && t.value && !t.readOnly && t.closest('[role="dialog"]')) {
+            t.value = '';
+            t.dispatchEvent(new Event('input', { bubbles: true }));
+          } else if (!e.repeat) ui.closeModal();
+          return;
+        }
         if (ui.inbox && ui.inbox.isOpen()) { ui.inbox.close(); e.preventDefault(); return; }
         if ($('.sessmenu') || $('.budpop') || $('.costpop') || $('.modemenu')) return;
         if ($('#navMenu')) return;
