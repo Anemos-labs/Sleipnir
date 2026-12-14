@@ -11,6 +11,7 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/plan"
+	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
 	"github.com/anemos-labs/sleipnir/internal/tui/widget"
 )
@@ -118,8 +119,9 @@ func toolSummary(name string, input json.RawMessage, cwd string) string {
 		case "command":
 			if kindOf(name) == kindCommand {
 				if bg, _ := in["run_in_background"].(bool); bg {
-					if desc, _ := in["description"].(string); strings.TrimSpace(desc) != "" {
-						v = strings.TrimSpace(desc)
+					desc, _ := in["description"].(string)
+					if label := strings.TrimSpace(tools.SanitizeForTerminal(desc)); label != "" {
+						v = label
 					}
 					v += "  (in the background)"
 				}
