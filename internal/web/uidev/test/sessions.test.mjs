@@ -44,6 +44,39 @@ test('Resume keeps a search across refresh and sends the selected ID with settin
   assert.deepEqual(action, ['x1', true]);
 });
 
+for (const cached of [true, false]) {
+  test(`Resume retries a failed load ${cached ? 'with' : 'without'} cached sessions and keeps the search`, async () => {
+    const { SL, $, press, settle } = await boot();
+    SL.sessions.reg.recorded = cached ? [rec('old', { name: 'Quartz' })] : [];
+    let offline = true;
+    SL.data.load = async name => {
+      assert.equal(name, 'recorded');
+      if (offline) return false;
+      await Promise.resolve();
+      SL.data.map.recorded({ recorded: [rec('fresh', { name: 'Quartz' }), rec('other')] });
+      return true;
+    };
+    SL.ui.dialogs.resume();
+    await settle();
+    $('#resumeFind').focus(); press('q');
+    assert.match($('.resume-count').textContent, cached ? /Could not refresh/ : /Could not load/);
+    if (cached) assert.ok($('[data-r="old"]'));
+    offline = false;
+    const retry = $('[data-resume-retry]');
+    assert.equal(retry.hidden, false);
+    retry.click();
+    assert.equal(retry.hidden, true);
+    assert.match($('.resume-count').textContent, cached ? /Refreshing/ : /Loading/);
+    await settle();
+    assert.equal(retry.hidden, true);
+    assert.equal($('#resumeFind').value, 'q');
+    assert.equal($('.resume-count').textContent, '1 of 2 sessions');
+    assert.ok($('[data-r="fresh"]'));
+    assert.equal($('[data-r="other"]'), null);
+    assert.equal($('[data-r="old"]'), null);
+  });
+}
+
 test('which recorded sessions can be deleted from the page, and why not', () => {
   const { SL } = page({ modules: ['91-views-b.js'] }), S = SL.toolkit.sessions;
   const hosted = new Set(['20261001-000000-aaaaaa']);
