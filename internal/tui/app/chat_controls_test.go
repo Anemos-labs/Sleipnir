@@ -108,6 +108,75 @@ func TestTypedLoopContinuesAfterQueuedStatusAndStopsDuringWork(t *testing.T) {
 	}
 }
 
+func TestLoopCommandQueuePriority(t *testing.T) {
+	for _, tc := range []struct{ line, want string }{
+		{"/loop resume", "change direction,next cycle"},
+		{"/loop check builds", "initial task,change direction,next cycle"},
+	} {
+		t.Run(tc.line, func(t *testing.T) {
+			r := startChat(t, rigOpts{})
+			started, release := make(chan struct{}), make(chan struct{})
+			r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
+				close(started)
+				select {
+				case <-release:
+				case <-ctx.Done():
+				}
+				if line == "/loop resume" {
+					return CommandResult{Send: "automatic continuation", Loop: true, LoopResume: true}
+				}
+				return CommandResult{Send: "initial task", Loop: true}
+			}
+			r.host.turn = func(_ context.Context, text string) TurnResult {
+				if text == "next cycle" {
+					return TurnResult{}
+				}
+				return TurnResult{Loop: true, Next: "next cycle"}
+			}
+			r.submit(tc.line)
+			<-started
+			r.submit("change direction")
+			close(release)
+			r.until("next cycle", func(string) bool { return strings.HasSuffix(strings.Join(r.host.seen(), ","), "next cycle") })
+			if got := strings.Join(r.host.seen(), ","); got != tc.want {
+				t.Errorf("turns: %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLoopControlsDoNotCancelNonLoopWork(t *testing.T) {
+	for _, line := range []string{"/loop stop", "/loop pause", "/loop clear"} {
+		for _, prompt := range []string{"work", "/goal finish"} {
+			t.Run(line+" during "+prompt, func(t *testing.T) {
+				r := startChat(t, rigOpts{})
+				started, release := make(chan context.Context, 1), make(chan struct{})
+				r.host.command = func(_ context.Context, line string, _ io.Writer) CommandResult {
+					if line == "/goal finish" {
+						return CommandResult{Send: "finite goal"}
+					}
+					return CommandResult{}
+				}
+				r.host.turn = func(ctx context.Context, text string) TurnResult {
+					started <- ctx
+					select {
+					case <-release:
+					case <-ctx.Done():
+					}
+					return TurnResult{}
+				}
+				r.submit(prompt)
+				ctx := <-started
+				r.submit(line)
+				if ctx.Err() != nil {
+					t.Errorf("%s interrupted %s", line, prompt)
+				}
+				close(release)
+			})
+		}
+	}
+}
+
 func TestLoopStopDuringCommandSuppressesLateStart(t *testing.T) {
 	r := startChat(t, rigOpts{})
 	started := make(chan struct{})

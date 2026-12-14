@@ -115,6 +115,11 @@ func TestPlainIsWhatThePersonTyped(t *testing.T) {
 	if got := Plain(Continuation(g, nil, Verdict{Kind: Continue, Reason: "no test ran", Left: []string{"run them"}})); got != "make the tests pass (goal, going on)" {
 		t.Errorf("a continuation: %q", got)
 	}
+	loop := New("loop forever: check the build")
+	loop.Turns = 1
+	if got := Plain(Continuation(loop, nil, Verdict{})); got != "loop forever: check the build (goal, going on)" {
+		t.Errorf("a loop continuation: %q", got)
+	}
 	if got := Plain("fix the bug"); got != "fix the bug" {
 		t.Errorf("an ordinary message: %q", got)
 	}

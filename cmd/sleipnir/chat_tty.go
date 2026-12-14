@@ -405,7 +405,8 @@ func (h *sessionHost) goalCommand(ctx context.Context, f []string, line string, 
 		arg = loopArg(arg, h.goal)
 	}
 	send := goalCommandTo(ctx, h.s, &h.goal, arg, out)
-	return app.CommandResult{Send: send, Loop: h.goal != nil && h.goal.Loop && h.goal.Paused == ""}
+	active := h.goal != nil && h.goal.Loop && h.goal.Paused == ""
+	return app.CommandResult{Send: send, Loop: active, LoopResume: active && strings.EqualFold(arg, "resume")}
 }
 
 // Command runs a slash command. Both of its streams are the one the program is given, so that they come back in the order they were

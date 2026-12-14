@@ -76,6 +76,8 @@ type CommandResult struct {
 	Send string
 	// Loop marks a continuous goal started or resumed by this command.
 	Loop bool
+	// LoopResume distinguishes an automatic continuation from a new objective.
+	LoopResume bool
 	// Model, when set, is the model the session runs on now (after /model), for the footer.
 	Model string
 	// Verbose and Anim are "on" or "off" to change what the program shows (/verbose, /anim); "" leaves it.

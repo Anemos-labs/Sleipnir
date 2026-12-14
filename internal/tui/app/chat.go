@@ -232,12 +232,13 @@ type chatModel struct {
 	menus    map[string]bool       // the commands whose first argument is chosen from a menu: typed bare, they open it
 	points   func() []input.Choice // ChatAttach.Points: `/rewind` alone opens its menu when there is anything to go back to
 
-	running   *run
-	runDone   chan runEnd
-	asideDone chan asideEnd // the output of a slash command that only looks, answered beside a turn that runs
-	queue     []queued
-	loopNext  string
-	turns     int
+	running    *run
+	runDone    chan runEnd
+	asideDone  chan asideEnd // the output of a slash command that only looks, answered beside a turn that runs
+	queue      []queued
+	loopNext   string
+	loopActive bool // the host's last turn or goal command belongs to an active loop
+	turns      int
 	// woken says that a child agent's report waits for the main agent (mWake): a turn on it starts once nothing runs or waits.
 	woken bool
 
@@ -752,6 +753,12 @@ func (m *chatModel) submit(text string) {
 		text = "/goal " + text
 	}
 	if r := m.running; r != nil && stopsGoal(text) && (r.kind == runTurn || r.label == "/goal" || r.label == "/loop" || m.loopNext != "") {
+		// A loop-only control cannot interrupt unrelated work, or displace a
+		// finite goal's next turn by entering its queue.
+		if strings.Fields(text)[0] == "/loop" && !m.loopActive {
+			m.setHint("no active loop")
+			return
+		}
 		// Stop immediately, then change goal state after Turn and its judge have
 		// returned. Calling the host concurrently would race with the judge.
 		m.queue = append([]queued{{text: text}}, m.queue...)
@@ -933,6 +940,10 @@ func (m *chatModel) startCommand(line string) {
 	}
 	ctx, cancel := context.WithCancel(m.ctx)
 	name := strings.Fields(line)[0]
+	// A stop can arrive before the host returns from setting up the loop.
+	if name == "/loop" || name == "/goal" && goal.IsLoop(strings.TrimPrefix(line, name)) {
+		m.loopActive = true
+	}
 	r := &run{kind: runCommand, cancel: cancel, started: m.clock(), label: name}
 	m.running = r
 	host := m.host
@@ -990,8 +1001,12 @@ func (m *chatModel) runEnded(e runEnd) {
 	}
 	switch r.kind {
 	case runTurn:
+		m.loopActive = e.turn.Loop
 		m.turnEnded(r, e.turn)
 	case runCommand:
+		if r.label == "/loop" || r.label == "/goal" || e.cmd.Loop {
+			m.loopActive = e.cmd.Loop || (m.loopNext != "" && e.cmd.Send == "")
+		}
 		m.commandEnded(e)
 	}
 	if m.exiting != "" {
@@ -1093,6 +1108,12 @@ func (m *chatModel) commandEnded(e runEnd) {
 		return
 	}
 	if e.cmd.Send != "" && m.exiting == "" {
+		if e.cmd.LoopResume && len(m.queue) > 0 {
+			// A resumed loop's automatic turn yields to an already queued
+			// message, just as Next does after a normal turn.
+			m.loopNext = e.cmd.Send
+			return
+		}
 		m.startTurn(e.cmd.Send) // a custom command or a skill, expanded into a prompt
 	}
 }

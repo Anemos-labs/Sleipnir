@@ -376,7 +376,10 @@ func oneLine(s string, max int) string {
 // Continuation with a mark that it is one. A message that is neither comes back as it is. A recap of a resumed chat shows this, not the harness's words.
 func Plain(msg string) string {
 	if strings.HasPrefix(msg, "[standing goal, continuation") {
-		const mark = "widen):\n"
+		mark := "widen):\n"
+		if header, _, _ := strings.Cut(msg, "\n"); strings.HasSuffix(header, ", continuous loop]") {
+			mark = "Original goal (keep this scope):\n"
+		}
 		if i := strings.Index(msg, mark); i >= 0 {
 			rest := msg[i+len(mark):]
 			if j := strings.Index(rest, "\n\n"); j >= 0 {
