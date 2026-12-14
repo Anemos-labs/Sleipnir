@@ -107,34 +107,54 @@
         '<button class="btn" type="button" data-rs="' + id + '" aria-label="Resume ' + name + ' with settings">With settings…</button></div>' : '') + '</li>';
   }
   dialogs.resume = function () {
-    let empty = SL.data ? 'Loading sessions…' : 'No recorded sessions yet.';
-    const rows = list => list.map(resumeRow).join('') || '<li class="resume-empty dim">' +
-      (SL.sessions.recorded.length ? 'No matches. Try a different name, folder or prompt.' : empty) + '</li>';
+    let state = SL.data ? 'loading' : 'ready';
+    function rows(list) {
+      if (list.length) return list.map(resumeRow).join('');
+      if (!SL.sessions.recorded.length && state !== 'ready') return '';
+      return '<li class="resume-empty dim">' + (SL.sessions.recorded.length ? 'No matches. Try a different name, folder or prompt.' : 'No recorded sessions yet.') + '</li>';
+    }
     let rendered = rows(SL.sessions.recorded);
     const body = '<div class="resume-tools"><input type="search" id="resumeFind" aria-label="Search recorded sessions" placeholder="Search recorded sessions" autocomplete="off">' +
       '<button class="btn" type="button" data-r="latest">Continue latest in this folder</button></div>' +
-      '<div class="resume-count dim" role="status"></div><ul class="resume-list">' + rendered + '</ul>' +
+      '<div class="resume-actions"><span class="resume-count dim" role="status"></span><button type="button" class="btn sm" data-resume-retry hidden>Retry</button></div><ul class="resume-list">' + rendered + '</ul>' +
       '<p class="stubnote">Terminal: <span class="mono">sleipnir chat --resume ID</span> or <span class="mono">--continue</span>. Checkpoints older than 30 days may have been pruned.</p>';
     ui.modal({ title: 'Resume a session', kicker: '/resume', wide: true, cls: 'resume-sheet', body,
       focus: window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? null : '#resumeFind', onMount(b, sc, close) {
       const search = $('#resumeFind', b), results = $('.resume-list', b), count = $('.resume-count', b);
+      const retry = $('[data-resume-retry]', b);
       function refresh() {
         const all = SL.sessions.recorded, list = dialogs.filterRecorded(all, search.value);
-        count.textContent = (list.length === all.length ? '' : list.length + ' of ') + all.length + (all.length === 1 ? ' session' : ' sessions');
+        const total = (list.length === all.length ? '' : list.length + ' of ') + all.length + (all.length === 1 ? ' session' : ' sessions');
+        if (state === 'failed') count.textContent = all.length ? 'Could not refresh. Showing cached results: ' + total : 'Could not load sessions.';
+        else if (state === 'loading') count.textContent = all.length ? 'Refreshing cached sessions… ' + total : 'Loading sessions…';
+        else count.textContent = total;
+        retry.hidden = state !== 'failed';
+        results.hidden = !all.length && state !== 'ready';
         const html = rows(list);
         if (rendered !== html) results.innerHTML = rendered = html;
       }
       refresh();
       sc.listen(search, 'input', () => { refresh(); results.scrollTop = 0; });
-      sc.on('recorded-changed', refresh);
+      sc.on('recorded-changed', () => { state = 'ready'; refresh(); });
       sc.listen(b, 'click', e => {
         const w = e.target.closest('[data-rs]'); if (w) { const r = SL.sessions.recorded.find(x => x.id === w.dataset.rs); if (r) { close(); const res = SL.act.resumeSession(r.id, { settings: true }); if (res && res.ok === false) ui.toast(res.why, 'warm'); } return; }
         const x = e.target.closest('[data-r]'); if (!x) return; const r = SL.act.resumeSession(x.dataset.r); if (refused(r)) return; close(); if (r.done) r.done.then(res => { if (res.ok) ui.toast('resumed', 'ok'); });
       });
-      if (SL.data) SL.data.load('recorded').then(ok => {
-        empty = ok === false ? 'Could not load sessions. Reopen Resume to try again.' : 'No recorded sessions yet.';
-        if (!SL.sessions.recorded.length) refresh();
+      async function load() {
+        const ok = await SL.data.load('recorded');
+        // A successful live update may have replaced the cache while this request was pending.
+        if (state !== 'loading') return;
+        state = ok === false ? 'failed' : 'ready';
+        refresh();
+      }
+      sc.listen(retry, 'click', () => {
+        if (state !== 'failed') return;
+        state = 'loading';
+        search.focus();
+        refresh();
+        load();
       });
+      if (SL.data) load();
     } });
   };
   /** The permission mode of a new session: all five modes with one plain line each. bypass and yolo are drawn as dangerous and need no typed confirmation here: the warning under the list is the confirmation. */
