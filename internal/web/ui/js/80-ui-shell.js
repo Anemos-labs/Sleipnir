@@ -288,7 +288,7 @@
     /* ---- the permission mode of the message box: a dropdown. The button only opens the menu; a mode changes when an item is picked
        (or by shift+tab in the message box, which steps default, accept-edits, plan) ---- */
     const mBtn = $('#modeBtn');
-    function paintMode(S) { const d = S.meta.mode === 'bypass' || S.meta.mode === 'yolo'; txt('mode', $('#modeTxt'), (d ? '⚠ ' : '') + S.meta.mode); mBtn.classList.toggle('danger', d); mBtn.setAttribute('aria-label', 'Permission mode: ' + S.meta.mode + (d ? ' (dangerous)' : '') + '. Opens a menu.'); mBtn.title = 'Permission mode: ' + S.meta.mode + '. Opens a menu; nothing changes until you pick one. shift+tab in the message box cycles default, accept-edits, plan.'; }
+    function paintMode(S) { const d = S.meta.mode === 'bypass' || S.meta.mode === 'yolo'; txt('mode', $('#modeTxt'), S.meta.mode === 'default' ? 'Permissions' : (d ? '⚠ ' : '') + S.meta.mode); mBtn.classList.toggle('danger', d); mBtn.setAttribute('aria-label', 'Permissions: ' + S.meta.mode + (d ? ' (dangerous)' : '') + '. Opens a menu.'); mBtn.title = 'Permissions: ' + S.meta.mode + '. Opens a menu; nothing changes until you pick one. shift+tab in the message box cycles default, accept-edits, plan.'; }
     const MODE_MENU = ['default', 'accept-edits', 'plan'];
     /** Open or close the mode menu above the button. Esc, a click outside or Tab closes it; a pick applies and closes it. */
     ui.modeMenu = {
@@ -342,7 +342,7 @@
       eBtn.hidden = !show;
       if (!show) return;
       const lv = S.meta.effort || 'default';
-      txt('eff', $('#effTxt'), lv);
+      txt('eff', $('#effTxt'), lv === 'default' ? 'Effort' : lv);
       eBtn.classList.toggle('on', lv !== 'default');
       eBtn.setAttribute('aria-label', 'Reasoning effort: ' + lv + '. Opens a menu.');
       eBtn.title = 'Reasoning effort: ' + lv + '. How long the models think before they answer; each model takes the closest level it supports. Opens a menu (/effort).';
