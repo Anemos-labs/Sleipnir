@@ -63,6 +63,88 @@ func TestGoalPauseInterruptsBeforeChangingGoalState(t *testing.T) {
 	}
 }
 
+func TestTypedLoopContinuesAfterQueuedStatusAndStopsDuringWork(t *testing.T) {
+	r := startChat(t, rigOpts{})
+	finish := make(chan struct{})
+	r.host.command = func(_ context.Context, line string, out io.Writer) CommandResult {
+		switch line {
+		case "/goal loop forever improving help":
+			return CommandResult{Send: "first cycle"}
+		case "/goal":
+			io.WriteString(out, "loop active")
+		case "/loop stop":
+			io.WriteString(out, "loop cleared")
+		default:
+			t.Errorf("unexpected command %q", line)
+		}
+		return CommandResult{}
+	}
+	r.host.turn = func(ctx context.Context, text string) TurnResult {
+		switch text {
+		case "first cycle":
+			select {
+			case <-finish:
+			case <-ctx.Done():
+			}
+			return TurnResult{Next: "next cycle", Loop: true}
+		case "next cycle":
+			<-ctx.Done()
+			return TurnResult{Next: "late continuation", Loop: true}
+		}
+		t.Errorf("unexpected turn %q", text)
+		return TurnResult{}
+	}
+	r.submit("loop forever improving help")
+	r.until("first cycle", func(string) bool { return len(r.host.seen()) == 1 })
+	r.submit("/goal")
+	r.shows("queued")
+	close(finish)
+	r.shows("loop active")
+	r.until("second cycle", func(string) bool { return len(r.host.seen()) == 2 })
+	r.submit("/loop stop")
+	r.shows("loop cleared")
+	if got := strings.Join(r.host.seen(), ","); got != "first cycle,next cycle" {
+		t.Errorf("turns: %s", got)
+	}
+}
+
+func TestLoopStopDuringCommandSuppressesLateStart(t *testing.T) {
+	r := startChat(t, rigOpts{})
+	started := make(chan struct{})
+	r.host.command = func(ctx context.Context, line string, out io.Writer) CommandResult {
+		if line == "/loop resume" {
+			close(started)
+			<-ctx.Done()
+			return CommandResult{Send: "late cycle", Loop: true}
+		}
+		io.WriteString(out, "stopped by "+line)
+		return CommandResult{}
+	}
+	r.submit("/loop resume")
+	<-started
+	r.submit("/loop stop")
+	r.shows("stopped by /loop stop")
+	if len(r.host.seen()) != 0 {
+		t.Error("loop started after stop")
+	}
+}
+
+func TestLoopEscapePausesAfterLateSuccess(t *testing.T) {
+	r := startChat(t, rigOpts{})
+	r.host.turn = func(ctx context.Context, _ string) TurnResult {
+		<-ctx.Done()
+		return TurnResult{Next: "late cycle", Loop: true}
+	}
+	r.host.command = func(_ context.Context, line string, out io.Writer) CommandResult {
+		io.WriteString(out, "host received "+line)
+		return CommandResult{}
+	}
+	r.submit("work")
+	r.until("first cycle", func(string) bool { return len(r.host.seen()) == 1 })
+	r.special(input.Esc)
+	r.shows("host received /loop pause")
+}
+
 func TestStatsPanelUpdatesAndLeavesNoTranscriptSnapshots(t *testing.T) {
 	r := startChat(t, rigOpts{cols: 100, rows: 20})
 	r.ctrl('t')

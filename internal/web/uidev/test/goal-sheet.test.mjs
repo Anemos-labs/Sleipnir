@@ -5,6 +5,50 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot, FakeEvent } from './pagedom.mjs';
 
+test('/loop starts a continuous goal with sticky delivery settings and shows how to stop', async () => {
+  const L = await boot();
+  const merge = L.$('#autoMergePR'); merge.checked = true; merge.dispatchEvent(new FakeEvent('change', { bubbles: true }));
+  await L.type('/loop improve search'); L.press('enter'); await L.settle();
+  const sent = L.posts.find(p => p.path.endsWith('/goal'));
+  assert.equal(sent?.body.text, 'loop forever: improve search');
+  assert.equal(sent.body.autoMerge, true);
+  const sheet = L.doc.querySelector('.sheet').textContent;
+  assert.match(sheet, /\/loop stop/);
+  assert.doesNotMatch(sheet, /judge|continuation limit/);
+});
+
+test('bare /loop uses the current goal; a live loop exposes controls instead of a judge or a limit', async () => {
+  const L = await boot();
+  const command = async line => { L.SL.palette.runLine(line); await L.settle(); return L.posts.at(-1).body; };
+  await L.event('goal', { s: 'active', objective: 'Improve search' }); await L.step(5);
+  assert.equal((await command('/loop')).text, 'loop forever: Improve search');
+  L.SL.ui.closeModal(true);
+  const loop = { objective: 'Improve search', loop: true, turns: 37, max: 20 };
+  await L.event('goal', { ...loop, s: 'active' }); await L.step(5);
+  L.SL.ui.sheets.goal(); await L.settle();
+  const sheet = L.doc.querySelector('.sheet');
+  assert.match(sheet.textContent, /37 continuations/);
+  assert.doesNotMatch(sheet.textContent, /judge|continuation limit/);
+  assert.equal((await command('/loop pause')).action, 'pause');
+  await L.event('goal', { ...loop, s: 'paused' }); await L.step(5);
+  assert.equal((await command('/loop resume')).action, 'resume');
+  assert.equal((await command('/loop stop')).action, 'clear');
+});
+
+test('bare /loop leaves the empty-chat check to the host', async () => {
+  const L = await boot();
+  L.SL.palette.runLine('/loop'); await L.settle();
+  assert.equal(L.posts.find(p => p.path.endsWith('/command'))?.body.line, '/loop');
+  assert.equal(L.posts.filter(p => p.path.endsWith('/goal')).length, 0);
+});
+
+test('/loop stop does not clear an ordinary goal', async () => {
+  const L = await boot();
+  await L.event('goal', { s: 'active', objective: 'Ship it' }); await L.step(5);
+  L.SL.palette.runLine('/loop stop'); await L.settle();
+  assert.equal(L.posts.filter(p => p.path.endsWith('/goal')).length, 0);
+});
+
 test('the Goal sheet opened by /goal TEXT shows the goal just set', async () => {
   const L = await boot();
   await L.type('/goal build the ledger with tests'); L.press('enter'); await L.settle();

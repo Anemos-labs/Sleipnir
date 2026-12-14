@@ -18,6 +18,35 @@ import (
 // What the chat program is given of a session (chat_tty.go): the commands it completes, the host that runs its turns and commands,
 // and what it says of the session in its banner.
 
+func TestLoopCommandStartsContinuesAndStops(t *testing.T) {
+	h := &sessionHost{s: chatSession(t, false, nil)}
+	ctx := context.Background()
+	var out strings.Builder
+	run := func(line string) string { return h.Command(ctx, line, &out).Send }
+	if send := run("/loop"); send != "" || h.goal != nil || !strings.Contains(out.String(), "/loop TEXT") {
+		t.Fatalf("empty chat needs a task, got %q, %q", send, out.String())
+	}
+	if send := run("/loop polish the editor"); !strings.Contains(send, "polish the editor") || h.goal == nil {
+		t.Fatalf("loop did not start: send=%q output=%q", send, out.String())
+	}
+	if result := h.turnResult(ctx, &session.Result{Text: "Delivery complete"}, nil); !strings.Contains(result.Next, "polish the editor") {
+		t.Fatalf("loop stopped after a successful turn: %+v", result)
+	}
+	if result := h.turnResult(ctx, nil, context.Canceled); result.Next != "" || h.goal == nil || h.goal.Paused == "" {
+		t.Fatalf("interrupt did not pause the loop: %+v", result)
+	}
+	if send := run("/loop resume"); !strings.Contains(send, "polish the editor") {
+		t.Fatalf("missing continuation on resume: %q", send)
+	}
+	if send := run("/loop stop"); send != "" || h.goal != nil {
+		t.Fatal("stopped loop persisted")
+	}
+	run("/goal update help")
+	if send := run("/loop"); !strings.Contains(send, "update help") || h.goal == nil || !h.goal.Loop {
+		t.Fatalf("bare /loop did not reuse the current goal: %q", send)
+	}
+}
+
 // The palette of the program and the help of the line chat are two lists of the same commands, kept together by this test.
 func TestChatHelpListsEveryCommandOfThePalette(t *testing.T) {
 	for _, c := range chatCommands {

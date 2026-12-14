@@ -24,6 +24,7 @@ type Goal struct {
 	Objective string `json:"objective,omitempty"`
 	Turns     int    `json:"turns,omitempty"`
 	Max       int    `json:"max,omitempty"`
+	Loop      bool   `json:"loop,omitempty"`
 	// Paused says why the goal is paused ("" while it is active); Reason is what the judge said last.
 	Paused  string `json:"paused,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -81,6 +82,7 @@ type goalWire struct {
 	Objective string
 	Turns     int
 	Max       int
+	Loop      bool
 	Paused    string
 	Reason    string
 	Repeats   int
@@ -106,7 +108,7 @@ func (s *State) onGoalState(e events.Event, t time.Time) {
 		return
 	}
 	g := Goal{Objective: clean(p.Goal.Objective, textLong), Turns: clampInt(p.Goal.Turns), Max: clampInt(p.Goal.Max), Paused: clean(p.Goal.Paused, textLine),
-		Reason: clean(p.Goal.Reason, textLong), Repeats: clampInt(p.Goal.Repeats), Done: p.Goal.Done, T: t}
+		Reason: clean(p.Goal.Reason, textLong), Repeats: clampInt(p.Goal.Repeats), Done: p.Goal.Done, Loop: p.Goal.Loop, T: t}
 	if old := sv.goal; old != nil && !old.Cleared && old.Objective == g.Objective {
 		g.Verdict, g.VerdictReason, g.Left, g.JudgedAt = old.Verdict, old.VerdictReason, old.Left, old.JudgedAt
 	}

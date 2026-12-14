@@ -465,30 +465,49 @@ type GoalJudgment struct {
 
 // GoalJudged is GoalTurn with the judgment it was based on, for a host that shows the verdict as well as the note (the web
 // interface's plan box). Judged is false when no judge was asked: no goal, a goal that is paused or met, a turn that was cancelled
-// or failed.
+// or failed, or an explicit loop that continues without a verdict.
 func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) (note, next string, j GoalJudgment) {
 	if g == nil || g.Paused != "" || g.Done {
 		return "", "", j
 	}
-	// Each of these pauses leaves the turn unjudged: resuming judges it first (GoalResume).
+	// On resume a finite goal judges an interrupted turn first; a loop just continues.
 	pause := func(why string) (string, string, GoalJudgment) {
-		g.Paused, g.Unjudged = why, true
+		g.Paused, g.Unjudged = why, !g.Loop
+		if g.Loop {
+			return "loop paused: " + why + ". /loop resume goes on, /loop stop drops it", "", j
+		}
 		return "goal paused: " + why + ". /goal resume goes on, /goal clear drops it", "", j
+	}
+	if g.Loop {
+		if ctx.Err() != nil {
+			return pause("you interrupted it")
+		}
+		if s.overBudget() {
+			return pause("session budget reached")
+		}
 	}
 	switch {
 	case errors.Is(turnErr, context.Canceled):
 		return pause("you interrupted it")
 	case turnErr != nil:
-		if pe, ok := provider.AsError(turnErr); ok && pe.Outage() != provider.NotOutage && g.Outages < goal.MaxOutageTurns && g.Turns < g.Max {
+		if pe, ok := provider.AsError(turnErr); ok && pe.Outage() != provider.NotOutage && g.Outages < goal.MaxOutageTurns && (g.Loop || g.Turns < g.Max) {
 			// The agent already waited the outage out for its patience; one more turn waits as long again, so a goal nobody
 			// watches is not left paused by an outage that ended minutes later.
 			g.Outages++
 			g.Turns++
 			why := short(tools.SanitizeForTerminal(pe.Error()), 100)
+			if g.Loop {
+				return fmt.Sprintf("loop: provider outage (%s), retry %d of %d", why, g.Outages, goal.MaxOutageTurns), s.GoalContinuation(g, goal.Verdict{}), j
+			}
 			v := goal.Verdict{Reason: "the last turn ended on a provider outage before it finished (" + why + "); go on from where it stopped"}
 			return fmt.Sprintf("the turn failed on a provider outage (%s): going on (%d of %d such retries, continuation %d of %d)", why, g.Outages, goal.MaxOutageTurns, g.Turns, g.Max), s.GoalContinuation(g, v), j
 		}
 		return pause("the turn failed")
+	}
+	if g.Loop {
+		g.Outages = 0
+		g.Turns++
+		return "", s.GoalContinuation(g, goal.Verdict{}), j
 	}
 	v, worked, err := s.JudgeGoal(ctx, g)
 	if err != nil {
@@ -539,6 +558,9 @@ func (s *Session) GoalJudged(ctx context.Context, g *goal.State, turnErr error) 
 func (s *Session) GoalResume(ctx context.Context, g *goal.State) (note, next string, j GoalJudgment) {
 	unjudged := g.Unjudged
 	g.Paused, g.Repeats, g.Unjudged, g.Outages = "", 0, false, 0
+	if g.Loop {
+		return s.GoalJudged(ctx, g, nil)
+	}
 	g.Max = g.Turns + goal.MaxTurns
 	if unjudged {
 		return s.GoalJudged(ctx, g, nil)
@@ -554,7 +576,7 @@ func (s *Session) GoalResume(ctx context.Context, g *goal.State) (note, next str
 // cannot be asked is one too (j.Err, note ""), and the goal stays as it was. Anything else is left as it is and asks no judge
 // (note "", j zero). g is changed.
 func (s *Session) GoalSettle(ctx context.Context, g *goal.State) (note string, j GoalJudgment) {
-	if g == nil || g.Done || g.Paused == "" || !g.Unjudged || !s.goalLooksMet(g) {
+	if g == nil || g.Loop || g.Done || g.Paused == "" || !g.Unjudged || !s.goalLooksMet(g) {
 		return "", j
 	}
 	v, _, err := s.JudgeGoal(ctx, g)
@@ -775,7 +797,7 @@ func (s *Session) LoadGoal() *goal.State {
 		s.noteObjective(last)
 		s.noteMarks(last)
 		if last.Paused == "" {
-			last.Paused, last.Unjudged = "the chat was restarted", true // a turn may have been cut short, and was not judged
+			last.Paused, last.Unjudged = "the chat was restarted", !last.Loop // a finite goal may have been cut short without a verdict
 		}
 		return last
 	}

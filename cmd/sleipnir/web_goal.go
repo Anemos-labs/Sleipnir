@@ -82,6 +82,36 @@ func clearPlan(s *session.Session) string {
 	return "plan cleared: the agent writes a new one when it next plans"
 }
 
+// loopArg translates /loop into a standing objective or a goal control.
+func loopArg(arg string, g *goal.State) string {
+	arg = strings.TrimSpace(arg)
+	switch strings.ToLower(arg) {
+	case "status":
+		return ""
+	case "stop", "clear":
+		if g == nil || !g.Loop {
+			return ""
+		}
+		return "clear"
+	case "pause", "resume":
+		if g == nil || !g.Loop {
+			return ""
+		}
+		return strings.ToLower(arg)
+	case "":
+		if g == nil {
+			arg = "continue the current task"
+		} else if !g.Loop {
+			arg = g.Objective
+		} else if g.Paused != "" {
+			return "resume"
+		} else {
+			return ""
+		}
+	}
+	return "loop forever: " + arg
+}
+
 // goalCommandTo is /goal ARG: with text it sets the goal and returns the message that starts on it; alone it writes where the goal
 // stands; pause, resume and clear are what they say (resume returns the continuation to send; clear drops the goal and its plan), and
 // clear-plan empties the main agent's plan and keeps the goal, with or without one. What it says goes to out, and the goal is saved
@@ -99,7 +129,11 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 		if g.Paused != "" {
 			state = "paused: " + g.Paused
 		}
-		fmt.Fprintf(out, "goal (%s): %s\ncontinuations %d of %d", state, tools.SanitizeForTerminal(g.Objective), g.Turns, g.Max)
+		if g.Loop {
+			fmt.Fprintf(out, "loop (%s): %s\ncontinuations %d · /loop stop ends it", state, tools.SanitizeForTerminal(g.Objective), g.Turns)
+		} else {
+			fmt.Fprintf(out, "goal (%s): %s\ncontinuations %d of %d", state, tools.SanitizeForTerminal(g.Objective), g.Turns, g.Max)
+		}
 		if g.Reason != "" {
 			if g.Unjudged {
 				fmt.Fprintf(out, "; the judge's last word predates your last plan change: %s", tools.SanitizeForTerminal(g.Reason))
@@ -163,7 +197,11 @@ func goalCommandTo(ctx context.Context, s *session.Session, gp **goal.State, arg
 	}
 	*gp = ng
 	s.ClearGoalPlan()
-	fmt.Fprintln(out, "goal set: checked after each turn. Esc pauses it; /goal shows where it stands")
+	if ng.Loop {
+		fmt.Fprintln(out, "loop started: Esc pauses it; /loop stop ends it")
+	} else {
+		fmt.Fprintln(out, "goal set: checked after each turn. Esc pauses it; /goal shows where it stands")
+	}
 	if len(ng.Milestones) > 0 {
 		fmt.Fprintf(out, "%d milestones, each ruled on by the judge%s\n", len(ng.Milestones), specNote(ng))
 	}
@@ -206,7 +244,7 @@ func writeMilestones(g *goal.State, out io.Writer) {
 
 // goalEvent is what the web's goal loop reports while it runs a turn: Kind "ran" (a run of the session returned: Result, Err),
 // "judging" (the judge is asked), "judged" (Note, Judgment), "state" (the goal changed: Goal, a copy whose Done says it was met,
-// or nil when there is none any more), "next" (a continuation starts: Prompt).
+// or nil when there is none any more), "next" (a continuation starts: Prompt), "deferred" (a loop yields to queued input).
 type goalEvent struct {
 	Kind     string
 	Result   *session.Result
@@ -353,7 +391,7 @@ func (g *goalLoop) Turn(ctx context.Context, s *session.Session, prompt string, 
 			emit(goalEvent{Kind: "state", Goal: cloneGoal(cur)})
 			return err
 		}
-		if err == nil && cur.Paused == "" {
+		if err == nil && cur.Paused == "" && !cur.Loop {
 			emit(goalEvent{Kind: "judging"})
 		}
 		wasPaused, prev := cur.Paused != "", cur
@@ -369,7 +407,13 @@ func (g *goalLoop) Turn(ctx context.Context, s *session.Session, prompt string, 
 			}
 			emit(goalEvent{Kind: "state", Goal: cloneGoal(shown)})
 		}
-		if next == "" || ctx.Err() != nil || (g.yield != nil && g.yield()) {
+		if next == "" || ctx.Err() != nil {
+			return err
+		}
+		if g.yield != nil && g.yield() {
+			if cur != nil && cur.Loop {
+				emit(goalEvent{Kind: "deferred", Prompt: next})
+			}
 			return err
 		}
 		prompt = next

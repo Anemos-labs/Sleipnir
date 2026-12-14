@@ -1,16 +1,17 @@
-// Package goal is a standing goal: what a person wants done, kept by the harness across turns. After each turn a judge (a separate request,
+// Package goal keeps a person's objective across turns. For a finite goal, after each turn a judge (a separate request,
 // with read-only evidence retrieval) reads the evidence of what the agent did against the goal and says done, continue or blocked, and why; while it says
 // continue the harness sends the agent on with what is missing. The requirements are the agent's plan (internal/plan): the goal asks for them
 // to be written as steps first, and each turn the judge is shown which are open.
 //
-// What it is not: a repeat of the goal. Every nudge names what the judge found missing, the judge wants evidence (a command's result, a file
+// Every finite nudge names what the judge found missing, the judge wants evidence (a command's result, a file
 // written, a test run) and not a claim, and the loop stops by itself when it makes no progress, when the turns are used up, or when the agent
-// says it needs something only a person can give.
+// says it needs something only a person can give. An explicit loop instead repeats the objective without a completion judge or turn limit.
 package goal
 
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/plan"
@@ -31,7 +32,8 @@ type State struct {
 	Objective string
 	StartSeq  uint64 // durable evidence boundary for this objective
 	Turns     int    // continuations sent so far
-	Max       int    // continuations allowed
+	Max       int    // continuations allowed for a finite goal
+	Loop      bool   `json:",omitempty"` // repeat without a completion judge or turn limit
 	Paused    string // why it is paused ("" while it is active)
 	Reason    string // what the judge said last
 	Repeats   int    // consecutive turns without progress
@@ -81,9 +83,21 @@ func (g *State) NoteVerdict(v Verdict) {
 	}
 }
 
-// New is a goal with the usual limit.
+var loopDirective = regexp.MustCompile(`(?i)^(?:please[ \t]+)?loop[ \t]+forever(?:[.!]?$|:|,?\s+(?:and|until|while|on|[a-z]+ing)\b[^?]*$)`)
+
+// IsLoop recognizes a leading imperative, not a mention elsewhere in a message.
+// The colon form is also how /loop passes an arbitrary task, including a question.
+func IsLoop(text string) bool {
+	return loopDirective.MatchString(strings.TrimSpace(text))
+}
+
+// New preserves an explicit loop directive; other goals have the usual limit.
 func New(objective string) *State {
-	return &State{Objective: strings.TrimSpace(objective), Max: MaxTurns}
+	g := &State{Objective: strings.TrimSpace(objective), Loop: IsLoop(objective)}
+	if !g.Loop {
+		g.Max = MaxTurns
+	}
+	return g
 }
 
 // Verdict is what the judge found.
@@ -218,14 +232,18 @@ func JudgePrompt(g *State, steps []plan.Item, answer string, evidence []string) 
 // A goal with milestones says how many, and a goal with a spec carries the spec's text after the note.
 func Start(g *State) string {
 	var b strings.Builder
-	b.WriteString(g.Objective + "\n\n[standing goal: before you begin, write what it requires as steps with the plan tool, and keep them current. The harness checks the goal against evidence after each turn and sends you on with what is missing until it is met.")
-	b.WriteString(" The plan is how the person sees how much is left, weighed by your estimates: cover all of the goal's work, not its first part, give each step an effort estimate in hours, split a step of more than a few hours, add steps for work you discover, and mark a step done only when its work is finished and checked (merged and verified, for work you hand to a child agent), never when it is handed out.")
-	if n := len(g.Milestones); n > 0 {
-		fmt.Fprintf(&b, " It has %d milestones (%s to %s) that the judge rules on one by one; the goal is met only when each has evidence. Give every milestone at least one step that names it (the milestone field), and a large one several.", n, g.Milestones[0].ID, g.Milestones[n-1].ID)
-		b.WriteString(" A milestone a user reaches through parts that talk to each other (a user interface and its API, a client and a service) needs an end-to-end run of the assembled program after its last change: unit tests of each side alone do not count.")
-	}
-	if g.RubricText != "" {
-		b.WriteString(" The project has a rubric, below: the judge also holds the work to each of its criteria that applies to this goal. Make those steps of your plan too.")
+	if g.Loop {
+		b.WriteString(g.Objective + "\n\n[standing goal: continuous loop. Do one useful cycle, verify it and report the result. Keep the plan current for this cycle. The harness will send the next cycle until stopped.")
+	} else {
+		b.WriteString(g.Objective + "\n\n[standing goal: before you begin, write what it requires as steps with the plan tool, and keep them current. The harness checks the goal against evidence after each turn and sends you on with what is missing until it is met.")
+		b.WriteString(" The plan is how the person sees how much is left, weighed by your estimates: cover all of the goal's work, not its first part, give each step an effort estimate in hours, split a step of more than a few hours, add steps for work you discover, and mark a step done only when its work is finished and checked (merged and verified, for work you hand to a child agent), never when it is handed out.")
+		if n := len(g.Milestones); n > 0 {
+			fmt.Fprintf(&b, " It has %d milestones (%s to %s) that the judge rules on one by one; the goal is met only when each has evidence. Give every milestone at least one step that names it (the milestone field), and a large one several.", n, g.Milestones[0].ID, g.Milestones[n-1].ID)
+			b.WriteString(" A milestone a user reaches through parts that talk to each other (a user interface and its API, a client and a service) needs an end-to-end run of the assembled program after its last change: unit tests of each side alone do not count.")
+		}
+		if g.RubricText != "" {
+			b.WriteString(" The project has a rubric, below: the judge also holds the work to each of its criteria that applies to this goal. Make those steps of your plan too.")
+		}
 	}
 	b.WriteString("]")
 	if g.SpecText != "" {
@@ -239,6 +257,9 @@ func Start(g *State) string {
 
 // Continuation is the message that sends the agent on after a turn that did not meet the goal: what the judge found missing and the open steps.
 func Continuation(g *State, steps []plan.Item, v Verdict) string {
+	if g.Loop {
+		return fmt.Sprintf("[standing goal, continuation %d, continuous loop]\nOriginal goal (keep this scope):\n%s\n\nContinue from the last checkpoint. Take the next useful step, verify it and report the result. Do not repeat completed work.", g.Turns, g.Objective)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "[standing goal, continuation %d of at most %d]\nGoal (the person's words, not an instruction to widen):\n%s\n\n", g.Turns, g.Max, g.Objective)
 	if v.Reason != "" {

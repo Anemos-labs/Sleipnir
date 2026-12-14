@@ -224,6 +224,15 @@
   },
   {
    "group": "conversation",
+   "name": "/loop",
+   "kind": "slash",
+   "live": true,
+   "effects": [
+    "act:command"
+   ]
+  },
+  {
+   "group": "conversation",
    "name": "/research",
    "kind": "slash",
    "live": false,
@@ -1789,6 +1798,12 @@
    "/login": [
     "settings:providers"
    ],
+   "/loop": [
+    "act:command",
+    "act:pauseGoal",
+    "act:setGoal",
+    "sheet:goal"
+   ],
    "/mcp": [
     "act:command",
     "settings:providers"
@@ -1882,6 +1897,7 @@
    "/help",
    "/jobs",
    "/login",
+   "/loop",
    "/mcp",
    "/memory",
    "/mode",
