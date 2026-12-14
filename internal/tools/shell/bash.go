@@ -167,7 +167,7 @@ func (t *bashTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 	if background {
 		// The job starts where the agent currently is (but its own `cd` never
 		// moves the agent), and its supervisor owns the wait-group slot from here on.
-		return withNote(m.startJob(env, sh, command, m.startDir(env, base), backgroundTimeout(timeoutSec, hasTimeout)), millis), nil
+		return withNote(m.startJob(env, sh, command, description, m.startDir(env, base), backgroundTimeout(timeoutSec, hasTimeout)), millis), nil
 	}
 	defer m.end()
 	return m.runForeground(ctx, env, sh, command, base, foregroundTimeout(timeoutSec, hasTimeout, env.Limits), millis), nil

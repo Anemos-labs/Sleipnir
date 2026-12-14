@@ -62,11 +62,11 @@ var feedCases = []feedCase{
 		"↻", "the shared prefix was re-written: a new epoch · the constitution changed", ""},
 	{"an agent that took the new prefix", "c1", "layer.commit", map[string]any{"scope": "shared-sync", "reason": "the agent took the new prefix"}, "", "", ""},
 	{"a background job that finished", "c1", "tool.job", map[string]any{"id": "j1", "agent": "c1", "command": "npm run build", "status": "finished", "exit": 0, "duration_ms": 61000},
-		"✓", "background job j1 finished: npm run build · 1m01s", "c1"},
+		"✓", "Bash · npm run build · finished · 1m01s", "c1"},
 	{"a background job that exited with an error", "c1", "tool.job", map[string]any{"id": "j2", "agent": "c1", "command": "go test ./...", "status": "finished", "exit": 2, "duration_ms": 4200},
-		"✗", "background job j2 exited 2: go test ./... · 4.2 s", "c1"},
+		"✗", "Bash · go test ./... · exited 2 · 4.2 s", "c1"},
 	{"a background job that was killed", "c1", "tool.job", map[string]any{"id": "j3", "agent": "c1", "command": "sleep 600", "status": "killed", "duration_ms": 12000},
-		"✗", "background job j3 was killed: sleep 600 · 12 s", "c1"},
+		"✗", "Bash · sleep 600 · was killed · 12 s", "c1"},
 	{"a background job that started", "c1", "tool.job", map[string]any{"id": "j4", "agent": "c1", "command": "sleep 600", "status": "started"}, "", "", ""},
 }
 

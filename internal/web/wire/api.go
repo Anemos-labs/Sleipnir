@@ -249,17 +249,18 @@ type MetaPatch struct {
 	Jobs *[]Job `json:"jobs,omitempty"`
 }
 
-// Job is a background job of a session: its id (job_1), the agent that started it, its command (the first line, clipped), its
+// Job is a background job of a session: its id (job_1), the agent that started it, its command and optional description (first lines, clipped), its
 // state (running, exited or killed) with the exit status once it has ended, the epoch milliseconds it started at, and the local
 // addresses (http://localhost:5173/) its output named, at most four.
 type Job struct {
-	ID      string   `json:"id"`
-	Agent   string   `json:"agent"`
-	Command string   `json:"command"`
-	Status  string   `json:"status"`
-	Exit    *int     `json:"exit,omitempty"`
-	Started int64    `json:"started"`
-	URLs    []string `json:"urls,omitempty"`
+	ID          string   `json:"id"`
+	Agent       string   `json:"agent"`
+	Command     string   `json:"command"`
+	Description string   `json:"description,omitempty"`
+	Status      string   `json:"status"`
+	Exit        *int     `json:"exit,omitempty"`
+	Started     int64    `json:"started"`
+	URLs        []string `json:"urls,omitempty"`
 	// Kind is "stray" for a process group an agent's finished command left running (a server started with "server &" inside an
 	// ordinary command, or what a background job left once it ended): its ID is "p" and the group id, its Status is "running",
 	// and Procs lists its live processes. Empty for a background job.

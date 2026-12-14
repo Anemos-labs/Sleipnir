@@ -24,13 +24,14 @@ const EventJob = "tool.job"
 // Duration (human readable, e.g. "1.5s") and DurationMS (for machines) are only
 // set once it has ended.
 type JobEvent struct {
-	ID         string `json:"id"`
-	Agent      string `json:"agent"`
-	Command    string `json:"command"`
-	Status     string `json:"status"` // "started", "serving", "exited" or "killed"
-	Exit       *int   `json:"exit,omitempty"`
-	Duration   string `json:"duration,omitempty"`
-	DurationMS int64  `json:"duration_ms,omitempty"`
+	ID          string `json:"id"`
+	Agent       string `json:"agent"`
+	Command     string `json:"command"`
+	Description string `json:"description,omitempty"`
+	Status      string `json:"status"` // "started", "serving", "exited" or "killed"
+	Exit        *int   `json:"exit,omitempty"`
+	Duration    string `json:"duration,omitempty"`
+	DurationMS  int64  `json:"duration_ms,omitempty"`
 	// URLs are the local addresses the job's output has named so far (http://localhost:5173/), set on "serving" events: one is
 	// sent each time the job names a new one, at most four per job.
 	URLs []string `json:"urls,omitempty"`
@@ -48,14 +49,15 @@ const (
 // kill any job, so nothing here is keyed by the starting agent except the
 // per-reader cursors.
 type job struct {
-	id      string
-	agent   string
-	command string
-	started time.Time
-	p       *proc
-	buf     *rolling
-	emit    events.Emitter
-	now     func() time.Time
+	id          string
+	agent       string
+	command     string
+	description string
+	started     time.Time
+	p           *proc
+	buf         *rolling
+	emit        events.Emitter
+	now         func() time.Time
 
 	finished chan struct{} // closed once the final state is recorded and announced
 
@@ -106,15 +108,17 @@ func (j *job) setCursor(agent string, off int64) {
 	j.mu.Unlock()
 }
 
+// event gives every lifecycle update the same display metadata. The full command is in tool.call.
+func (j *job) event(status string) JobEvent {
+	return JobEvent{ID: j.id, Agent: j.agent, Command: clip(j.command, 512), Description: j.description, Status: status}
+}
+
 func (j *job) emitEvent(status string, exit *int, dur time.Duration) {
 	if j.emit == nil {
 		return
 	}
-	cmd := j.command
-	if len(cmd) > 512 { // the full command is already in the tool.call event
-		cmd = strings.ToValidUTF8(cmd[:512], "") + "…"
-	}
-	ev := JobEvent{ID: j.id, Agent: j.agent, Command: cmd, Status: status, Exit: exit}
+	ev := j.event(status)
+	ev.Exit = exit
 	if exit != nil { // the job has ended
 		ev.Duration = dur.Round(time.Millisecond).String()
 		ev.DurationMS = dur.Milliseconds()
@@ -127,17 +131,15 @@ func (j *job) emitServing(urls []string) {
 	if j.emit == nil {
 		return
 	}
-	cmd := j.command
-	if len(cmd) > 512 {
-		cmd = strings.ToValidUTF8(cmd[:512], "") + "…"
-	}
-	_, _ = j.emit.Emit(j.agent, EventJob, JobEvent{ID: j.id, Agent: j.agent, Command: cmd, Status: "serving", URLs: urls})
+	ev := j.event("serving")
+	ev.URLs = urls
+	_, _ = j.emit.Emit(j.agent, EventJob, ev)
 }
 
 // startJob launches command as a background job. It consumes the caller's
 // Manager wait-group slot: released here on failure, by the supervisor on
 // success.
-func (m *Manager) startJob(env *tools.Env, sh shellInfo, command, dir string, timeout time.Duration) *tools.Result {
+func (m *Manager) startJob(env *tools.Env, sh shellInfo, command, description, dir string, timeout time.Duration) *tools.Result {
 	m.mu.Lock()
 	full := len(m.jobs) >= m.opts.MaxJobs && !m.hasFinishedLocked()
 	m.mu.Unlock()
@@ -171,15 +173,16 @@ func (m *Manager) startJob(env *tools.Env, sh shellInfo, command, dir string, ti
 	}
 
 	j = &job{
-		agent:    env.Agent,
-		command:  command,
-		started:  env.Now(),
-		p:        p,
-		buf:      buf,
-		emit:     env.Emit,
-		now:      env.Now,
-		finished: make(chan struct{}),
-		cursors:  map[string]int64{},
+		agent:       env.Agent,
+		command:     command,
+		description: strings.Clone(summary(tools.SanitizeForTerminal(description), "")),
+		started:     env.Now(),
+		p:           p,
+		buf:         buf,
+		emit:        env.Emit,
+		now:         env.Now,
+		finished:    make(chan struct{}),
+		cursors:     map[string]int64{},
 	}
 	m.mu.Lock()
 	for len(m.jobs) >= m.opts.MaxJobs && m.evictOldestFinishedLocked() {

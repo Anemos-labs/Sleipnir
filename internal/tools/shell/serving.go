@@ -117,13 +117,14 @@ func normalURL(s string) string {
 // JobInfo is what a person is shown of a background job: who started it, what it runs, whether it still runs, and the local
 // addresses its output named.
 type JobInfo struct {
-	ID      string    `json:"id"`
-	Agent   string    `json:"agent"`
-	Command string    `json:"command"`
-	Status  string    `json:"status"` // "running", "exited" or "killed"
-	Exit    *int      `json:"exit,omitempty"`
-	Started time.Time `json:"started"`
-	URLs    []string  `json:"urls,omitempty"`
+	ID          string    `json:"id"`
+	Agent       string    `json:"agent"`
+	Command     string    `json:"command"`
+	Description string    `json:"description,omitempty"`
+	Status      string    `json:"status"` // "running", "exited" or "killed"
+	Exit        *int      `json:"exit,omitempty"`
+	Started     time.Time `json:"started"`
+	URLs        []string  `json:"urls,omitempty"`
 }
 
 // Jobs lists the background jobs the Manager remembers, oldest first. A nil Manager has none.
@@ -142,7 +143,7 @@ func (m *Manager) Jobs() []JobInfo {
 	out := make([]JobInfo, 0, len(js))
 	for _, j := range js {
 		state, _, exit := j.snapshot()
-		ji := JobInfo{ID: j.id, Agent: j.agent, Command: clip(firstLine(j.command), 300), Started: j.started, URLs: j.urlList()}
+		ji := JobInfo{ID: j.id, Agent: j.agent, Command: clip(firstLine(j.command), 300), Description: j.description, Started: j.started, URLs: j.urlList()}
 		switch state {
 		case jobRunning:
 			ji.Status = "running"

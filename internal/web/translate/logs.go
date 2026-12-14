@@ -981,7 +981,7 @@ func (t *Translator) sendPend(p *pendTool) {
 	if p.name == "agent" && !p.isErr {
 		it.spawned = str(p.meta["id"])
 	}
-	it.arg = argOf(t.root(), p.name, &in, it.spawned)
+	it.arg = rowArg(t.root(), p.name, &in, it.spawned)
 	resultDetails(&it, t.root(), p.name, &in, p.text, p.meta)
 	if p.refused && p.isErr {
 		it.refused = true

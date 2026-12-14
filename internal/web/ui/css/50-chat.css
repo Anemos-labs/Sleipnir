@@ -338,6 +338,16 @@ mark.nca{unicode-bidi:isolate-override;direction:ltr;background:var(--warm-a);co
 details.tdsec summary{cursor:pointer;color:var(--dim);font-size:12.5px}
 /* the background jobs dialog */
 .jobs .bright{color:var(--bright)}
+.jobs .jobname,.joblog .jlid{overflow-wrap:anywhere;white-space:normal}
+.jobs .jobname small{display:block;margin-top:3px}
+@media(max-width:600px){
+  .jobsb table.jobs:not(.strays) :is(tbody,tr,td){display:block}
+  .jobsb table.jobs:not(.strays) thead{display:none}
+  .jobsb table.jobs:not(.strays) tr{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+  .jobsb table.jobs:not(.strays) td{padding:0;border:0}
+  .jobsb .jobname{flex:1 1 100%}
+  .jobsb .r{margin-left:auto}
+}
 .jh{margin:6px 0 8px;font:600 13px var(--f-ui);color:var(--bright)}
 .jh .dim{font-weight:400}
 .jurls td{padding-top:0}

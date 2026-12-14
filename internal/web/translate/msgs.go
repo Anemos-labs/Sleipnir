@@ -344,8 +344,31 @@ func (t *Translator) applySink(it *sinkItem) {
 	t.publishRoster()
 }
 
+// nameJob resolves references on the translator loop even if the log lags behind the sink.
+func (t *Translator) nameJob(it *sinkItem) {
+	if it.tool == "bash" && it.op == opToolEnd && !it.isErr {
+		t.jobs.Remember(it.job, it.arg, "")
+	}
+	if it.tool != "bash_output" && it.tool != "bash_kill" {
+		return
+	}
+	label := t.jobs.Lookup(it.job)
+	if label == "" {
+		label = t.st.JobLabel(it.job)
+	}
+	if label != "" {
+		action := "Output"
+		if it.tool == "bash_kill" {
+			action = "Stop"
+		}
+		it.arg = action + " · " + label
+		it.summary = it.arg
+	}
+}
+
 // toolStart ends the agent's prose, shows the agent at the tool at once, and opens the code stream of a write.
 func (t *Translator) toolStart(uid string, it *sinkItem, ts float64) {
+	t.nameJob(it)
 	t.endThink(uid, ts)
 	t.endMsg(uid, ts, false)
 	t.runToolRow(uid, it, ts)
@@ -410,6 +433,7 @@ func (t *Translator) runToolRow(uid string, it *sinkItem, ts float64) {
 // toolEnd sends a finished tool call: a tool row (or a refuse row when nobody could answer its question), the diff of each file a
 // write, edit or patch completed, and the end of its code stream. at is the real time of a history row.
 func (t *Translator) toolEnd(uid string, it *sinkItem, ts float64, at int64) {
+	t.nameJob(it)
 	if it.op == opToolEnd && !t.d.logOnly {
 		// the state the tool's start gave is over: one still held back is not sent, and the log says what comes next
 		if a := t.d.ags[uid]; a != nil && a.pend != nil && (a.pend.S == "tool" || a.pend.S == "edit" || a.pend.S == "wait") {

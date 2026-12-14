@@ -10,21 +10,52 @@ import (
 
 // toolInput is the part of a tool call's input the state reads: the field each tool names its target by.
 type toolInput struct {
-	Command  string `json:"command"`
-	Path     string `json:"path"`
-	FilePath string `json:"file_path"`
-	Pattern  string `json:"pattern"`
-	URL      string `json:"url"`
-	Query    string `json:"query"`
-	Action   string `json:"action"`
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Text     string `json:"text"`
-	Name     string `json:"name"`
-	Work     string `json:"work"`
-	Prompt   string `json:"prompt"`
-	IDs      []any  `json:"ids"`
-	Patch    string `json:"patch"`
+	Description string `json:"description"`
+	Background  bool   `json:"run_in_background"`
+	Command     string `json:"command"`
+	Path        string `json:"path"`
+	FilePath    string `json:"file_path"`
+	Pattern     string `json:"pattern"`
+	URL         string `json:"url"`
+	Query       string `json:"query"`
+	Action      string `json:"action"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Text        string `json:"text"`
+	Name        string `json:"name"`
+	Work        string `json:"work"`
+	Prompt      string `json:"prompt"`
+	IDs         []any  `json:"ids"`
+	Patch       string `json:"patch"`
+}
+
+// JobLabels tracks recent background calls across agents. Each session's event feed and
+// chat sink keep their own index because the two streams can arrive in either order.
+type JobLabels struct {
+	recent ring[jobLabel]
+}
+
+type jobLabel struct{ id, label string }
+
+// Remember associates a job id with its short description, or its command if omitted.
+func (j *JobLabels) Remember(id, description, command string) {
+	if id == "" || len(id) > textID {
+		return
+	}
+	if j.recent.cap == 0 {
+		j.recent = newRing[jobLabel](FeedCap)
+	}
+	j.recent.push(jobLabel{id, firstOf(clean(description, textShort), clean(command, textShort))})
+}
+
+// Lookup returns the most recent label for id, or empty if the start wasn't observed.
+func (j *JobLabels) Lookup(id string) string {
+	for i := j.recent.len() - 1; i >= 0; i-- {
+		if entry := j.recent.at(i); entry.id == id {
+			return entry.label
+		}
+	}
+	return ""
 }
 
 // toolSummary says what a call was asked to do, in a short line: the command of bash, the path of the file tools, the pattern
@@ -35,6 +66,9 @@ func toolSummary(name string, in *toolInput) string {
 	switch name {
 	case "bash":
 		v = in.Command
+		if in.Background {
+			v = firstOf(clean(in.Description, textShort), v)
+		}
 	case "read", "write", "edit", "ls", "glob":
 		v = firstOf(path, in.Pattern)
 	case "grep":
@@ -135,8 +169,12 @@ func (s *State) onToolCall(e events.Event, t time.Time) {
 		a.tools = append(a.tools[:0], a.tools[1:]...)
 	}
 	a.failed = failure{}
-	a.tools = append(a.tools, openTool{id: id, name: name, summary: toolSummary(name, &p.Input), t: t, seq: e.Seq, status: toolStatus(name, p.Input.Action)})
-	a.Line = clean(name+" "+toolSummary(name, &p.Input), textShort)
+	summary := toolSummary(name, &p.Input)
+	if name == "bash_output" || name == "bash_kill" {
+		summary = firstOf(s.jobs.Lookup(p.Input.ID), clean(p.Input.ID, textID))
+	}
+	a.tools = append(a.tools, openTool{id: id, name: name, summary: summary, t: t, seq: e.Seq, status: toolStatus(name, p.Input.Action)})
+	a.Line = clean(name+" "+summary, textShort)
 	if a.run == runIdle || a.run == runDone || a.run == runError {
 		a.run = runThinking // it is working: whatever said it had stopped is out of date
 	}
@@ -187,23 +225,26 @@ func (s *State) onToolResult(e events.Event, t time.Time) {
 
 func (s *State) onToolJob(e events.Event, t time.Time) {
 	var p struct {
-		ID         string   `json:"id"`
-		Agent      string   `json:"agent"`
-		Command    string   `json:"command"`
-		Status     string   `json:"status"`
-		Exit       *int     `json:"exit"`
-		DurationMS int64    `json:"duration_ms"`
-		URLs       []string `json:"urls"`
+		ID          string   `json:"id"`
+		Agent       string   `json:"agent"`
+		Command     string   `json:"command"`
+		Description string   `json:"description"`
+		Status      string   `json:"status"`
+		Exit        *int     `json:"exit"`
+		DurationMS  int64    `json:"duration_ms"`
+		URLs        []string `json:"urls"`
 	}
 	if !s.decode(e.Data, maxPayload, &p) {
 		return
 	}
 	if p.Status == "started" {
+		s.jobs.Remember(p.ID, p.Description, p.Command)
 		return
 	}
+	label := firstOf(clean(p.Description, textShort), clean(p.Command, textShort), s.jobs.Lookup(p.ID), clip(p.ID, textID))
 	if p.Status == "serving" { // the newest address is the last: the earlier ones were told before
 		if len(p.URLs) > 0 {
-			s.line(e.Seq, t, firstOf(p.Agent, e.Agent), FeedJob, GlyphOK, "background job "+clip(p.ID, textID)+" serves "+clean(p.URLs[len(p.URLs)-1], textShort)+": "+clean(p.Command, textShort), "")
+			s.line(e.Seq, t, firstOf(p.Agent, e.Agent), FeedJob, GlyphOK, "Bash · "+label+" serves "+clean(p.URLs[len(p.URLs)-1], textShort), "")
 		}
 		return
 	}
@@ -213,5 +254,5 @@ func (s *State) onToolJob(e events.Event, t time.Time) {
 	} else if p.Exit != nil && *p.Exit != 0 {
 		glyph, what = GlyphFail, "exited "+strconv.Itoa(*p.Exit)
 	}
-	s.line(e.Seq, t, firstOf(p.Agent, e.Agent), FeedJob, glyph, "background job "+clip(p.ID, textID)+" "+what+": "+clean(p.Command, textShort), fmtDur(p.DurationMS))
+	s.line(e.Seq, t, firstOf(p.Agent, e.Agent), FeedJob, glyph, "Bash · "+label+" · "+what, fmtDur(p.DurationMS))
 }

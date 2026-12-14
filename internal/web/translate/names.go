@@ -87,27 +87,29 @@ func mcpName(tool string) (srv, name string, ok bool) {
 
 // callInput is the part of a tool call's arguments the page's rows read.
 type callInput struct {
-	Command  string          `json:"command"`
-	Path     string          `json:"path"`
-	FilePath string          `json:"file_path"`
-	Content  *string         `json:"content"`
-	Pattern  string          `json:"pattern"`
-	URL      string          `json:"url"`
-	Query    string          `json:"query"`
-	Action   string          `json:"action"`
-	ID       string          `json:"id"`
-	IDs      []string        `json:"ids"`
-	Title    string          `json:"title"`
-	Text     string          `json:"text"`
-	Work     string          `json:"work"`
-	Name     string          `json:"name"`
-	Handle   string          `json:"handle"`
-	Job      string          `json:"job"`
-	Shell    string          `json:"shell_id"`
-	Items    json.RawMessage `json:"items"`
-	Patch    string          `json:"patch"`
-	Input    string          `json:"input"`
-	Tool     string          `json:"tool"`
+	Description string          `json:"description"`
+	Background  bool            `json:"run_in_background"`
+	Command     string          `json:"command"`
+	Path        string          `json:"path"`
+	FilePath    string          `json:"file_path"`
+	Content     *string         `json:"content"`
+	Pattern     string          `json:"pattern"`
+	URL         string          `json:"url"`
+	Query       string          `json:"query"`
+	Action      string          `json:"action"`
+	ID          string          `json:"id"`
+	IDs         []string        `json:"ids"`
+	Title       string          `json:"title"`
+	Text        string          `json:"text"`
+	Work        string          `json:"work"`
+	Name        string          `json:"name"`
+	Handle      string          `json:"handle"`
+	Job         string          `json:"job"`
+	Shell       string          `json:"shell_id"`
+	Items       json.RawMessage `json:"items"`
+	Patch       string          `json:"patch"`
+	Input       string          `json:"input"`
+	Tool        string          `json:"tool"`
 }
 
 // maxDecodedInput bounds the arguments the translator decodes: a call with more is shown by its name.
