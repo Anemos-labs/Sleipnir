@@ -55,8 +55,8 @@ review. If no CodeRabbit check or gate appears, delivery waits only while other
 checks are pending. Failed checks, conflicts and unresolved threads still take priority.
 CodeRabbit's rate-limit notice alone does not trigger a model review. Delivery
 still checks for new feedback and requires the configured GitHub checks to pass.
-Review bodies reach the agent as text, without HTML markup, reviews before
-comments; a long body keeps its beginning and its end, where review bots list
+Delivery includes the author's GitHub login when available. It presents reviews
+before comments and strips HTML markup. A long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks.
 The agent must explicitly clear review summaries; a blocked or missing verdict
 prevents auto-merge even when GitHub reports no open review thread.

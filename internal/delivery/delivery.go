@@ -1013,6 +1013,7 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 		Reviews []struct {
 			ID, Body, State, SubmittedAt string
 			Commit                       struct{ Oid string }
+			Author                       struct{ Login string }
 		}
 	}
 	if err = json.Unmarshal(b, &v); err != nil {
@@ -1023,6 +1024,9 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 	var reviews, comments strings.Builder
 	for _, r := range v.Reviews {
 		if body := reviewText(r.Body, 8000); body != "" {
+			if r.Author.Login != "" {
+				fmt.Fprintf(&reviews, "@%s ", r.Author.Login)
+			}
 			fmt.Fprintf(&reviews, "%s %s", r.State, r.SubmittedAt)
 			if r.Commit.Oid != "" {
 				fmt.Fprintf(&reviews, " · reviewed commit %s", r.Commit.Oid)
@@ -1039,6 +1043,9 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 		if body := reviewText(r.Body, 6000); body != "" {
 			processing = rabbit && len(v.Comments) == 1 && reviews.Len() == 0 &&
 				strings.Contains(body, "Currently processing new changes in this PR.")
+			if r.Author.Login != "" {
+				fmt.Fprintf(&comments, "@%s ", r.Author.Login)
+			}
 			fmt.Fprintf(&comments, "%s\n%s\n", r.URL, body)
 		}
 	}
