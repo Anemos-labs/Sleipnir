@@ -162,6 +162,28 @@ func TestPublishGuardReadsTheWholePush(t *testing.T) {
 	pushes(t, s, repo, "git push origin feature", "a.txt")
 }
 
+func TestPublishGuardPublishedAncestor(t *testing.T) {
+	s, repo := guardSession(t, perm.GitHub)
+	commitFile(t, repo, "old.txt", "old\n", guardPrompt, false)
+	// Publish through a URL, leaving origin/main behind the server.
+	gitCmd(t, repo, "push", "-q", "git@host.example:someone/r.git", "HEAD:refs/heads/main")
+	commitFile(t, repo, "next.txt", "next\n", "feat: add next page", false)
+	t.Run("unavailable lookup keeps the block", func(t *testing.T) {
+		ssh := filepath.Join(t.TempDir(), "ssh")
+		script := "#!/bin/sh\nfor last; do :; done\ncase $last in git-upload-pack*) exit 1;; esac\nexec \"$ORIGINAL_SSH\" \"$@\"\n"
+		if err := os.WriteFile(ssh, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("ORIGINAL_SSH", os.Getenv("GIT_SSH_COMMAND"))
+		t.Setenv("GIT_SSH_COMMAND", ssh)
+		pushes(t, s, repo, "git push origin feature", "fetch the destination branch")
+	})
+	pushes(t, s, repo, "git push origin feature", "")
+	commitFile(t, repo, "private.txt", guardPrompt, "docs: notes", false)
+	commitFile(t, repo, "next.txt", "updated\n", "feat: update page", false)
+	pushes(t, s, repo, "git push origin HEAD:refs/heads/another", "adds lines to private.txt")
+}
+
 // Ordinary code, other people's addresses and the account's own name are not private, nor is what a remote has already.
 func TestPublishGuardAllowsOrdinaryWork(t *testing.T) {
 	s, repo := guardSession(t, perm.GitHub)

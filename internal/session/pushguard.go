@@ -46,7 +46,7 @@ func (s *Session) checkPush(ctx context.Context, p gitguard.Push) string {
 		}
 	}
 	c := &pushCheck{repo: repo, set: s.privateSet(ctx, repo), ignored: ignoredTracked(ctx, repo)}
-	if why := c.run(ctx, p.Refs); why != "" {
+	if why := c.run(ctx, p); why != "" {
 		return "publish guard: " + why
 	}
 	return ""
@@ -127,10 +127,10 @@ type pushCheck struct {
 const noOID = "0000000"
 
 // run checks the refs of a push and returns why it is refused, or "". A push that cannot be read to its end is refused.
-func (c *pushCheck) run(ctx context.Context, refs []gitguard.Ref) string {
+func (c *pushCheck) run(ctx context.Context, p gitguard.Push) string {
 	args := []string{"--no-color", "--no-ext-diff", "--no-textconv", "--unified=0", "-p", "--cc", "--format=commit %H%n%w(0,1,1)%B"}
 	var srcs, not []string
-	for _, r := range refs {
+	for _, r := range p.Refs {
 		if strings.HasPrefix(r.LocalOID, noOID) {
 			continue // a deletion
 		}
@@ -161,13 +161,28 @@ func (c *pushCheck) run(ctx context.Context, refs []gitguard.Ref) string {
 	}
 	c.public = c.public[:min(len(c.public), 6)]
 	args = append(append(append(args, srcs...), "--not"), append(not, "--")...)
+	why := c.scan(ctx, args, nil)
+	if c.why == "" || p.Heads == nil || ctx.Err() != nil {
+		return why
+	}
+	// A new branch has no old OID, and tracking refs can lag the server.
+	// Recheck the entire outgoing range, not just the first offending commit.
+	tips := c.repo.KnownCommits(ctx, p.Heads(), len(srcs[0]))
+	if len(tips) == 0 {
+		return why + ". If this commit is already published, fetch the destination branch and retry before editing history"
+	}
+	retry := pushCheck{repo: c.repo, set: c.set, ignored: c.ignored, public: c.public}
+	return retry.scan(ctx, args, tips)
+}
 
+// scan checks every commit selected by the revision arguments.
+func (c *pushCheck) scan(ctx context.Context, args, exclude []string) string {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r, w := io.Pipe()
 	logged := make(chan error, 1)
 	go func() {
-		err := c.repo.LogTo(ctx, w, args...)
+		err := c.repo.LogTo(ctx, w, exclude, args...)
 		w.CloseWithError(err)
 		logged <- err
 	}()

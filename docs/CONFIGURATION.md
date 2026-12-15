@@ -735,7 +735,10 @@ For a `gh` command and a code host's MCP tool it reads the arguments (titles, bo
 `--notes-file`, `--input` and `-F key=@file`, and heredocs fed to the command. Text the command builds at run time
 (`--body "$BODY"`) is not seen. For a push it reads the refs that git sends: their names, the messages of annotated tags, and every
 commit that no remote on another machine has, with its message and the lines it adds. A line that such a remote has already is not
-private. A push that cannot be read to its end within two minutes is refused. A refusal names the commit or file and quotes at most
+private. If local tracking refs suggest a commit should block the push, the hook checks the push destination's branch tips
+with `git ls-remote` and rechecks the outgoing history excluding commits reachable from locally available tips. It does not
+change the checkout or fetch objects. If the lookup fails or a tip is missing locally, fetch the destination branch and retry
+before rewriting any history. A push that cannot be read to its end within two minutes is refused. A refusal names the commit or file and quotes at most
 four words of the match (an address is masked, a path or name is not repeated), and says how to fix it: reword the commit, rewrite
 the file, or keep the work local.
 

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/perm"
 )
@@ -28,6 +29,9 @@ type Push struct {
 	Remote string // the remote's name, or its address when it has none
 	URL    string // the address git connects to
 	Refs   []Ref
+	// Heads asks the hook for current destination tips once, only when local
+	// tracking information would cause a refusal. The session never runs SSH.
+	Heads func() []string `json:"-"`
 }
 
 // Ref is one ref of a push, as git's pre-push hook is told it. An all-zero LocalOID deletes the remote ref.
@@ -75,10 +79,22 @@ func Listen(check func(context.Context, Push) string) (*Server, error) {
 				end := context.AfterFunc(ctx, func() { c.Close() })
 				defer end()
 				var p Push
-				if json.NewDecoder(c).Decode(&p) != nil {
+				dec, enc := json.NewDecoder(c), json.NewEncoder(c)
+				if dec.Decode(&p) != nil {
 					return
 				}
-				_ = json.NewEncoder(c).Encode(answer{Why: check(ctx, p)})
+				p.Heads = func() []string {
+					if c.SetReadDeadline(time.Now().Add(15*time.Second)) != nil {
+						return nil
+					}
+					var tips []string
+					// An older helper must interpret the intermediate reply as refusal.
+					if enc.Encode(answer{ReadHeads: true, Why: "cannot verify remote history"}) != nil || dec.Decode(&tips) != nil {
+						return nil
+					}
+					return tips
+				}
+				_ = enc.Encode(answer{Why: check(ctx, p)})
 			}()
 		}
 	}()
@@ -86,7 +102,10 @@ func Listen(check func(context.Context, Push) string) (*Server, error) {
 }
 
 // answer is the server's reply: why the push is refused, or "".
-type answer struct{ Why string }
+type answer struct {
+	Why       string
+	ReadHeads bool
+}
 
 // Socket is the path the helper connects to.
 func (s *Server) Socket() string { return s.l.Addr().String() }
@@ -137,16 +156,53 @@ func askPush(socket, remote, url string) error {
 	}
 	defer c.Close()
 	var a answer
-	if err := json.NewEncoder(c).Encode(p); err != nil {
+	dec, enc := json.NewDecoder(c), json.NewEncoder(c)
+	if err := enc.Encode(p); err != nil {
 		return err
 	}
-	if err := json.NewDecoder(c).Decode(&a); err != nil {
+	if err := dec.Decode(&a); err != nil {
 		return errors.New("the session that checks pushes ended")
+	}
+	if a.ReadHeads {
+		a = answer{}
+		if enc.Encode(pushHeads(url)) != nil || dec.Decode(&a) != nil || a.ReadHeads {
+			return errors.New("the session could not verify remote history")
+		}
 	}
 	if a.Why != "" {
 		return errors.New(a.Why)
 	}
 	return nil
+}
+
+// pushHeads runs only in the pre-push helper, with the pushing command's
+// transport and permissions, never in the session process. Use Git's actual
+// push URL, not a remote name that might read a different fetch repository.
+func pushHeads(url string) []string {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", "--", url)
+	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
+	cmd.WaitDelay = time.Second
+	pipe, err := cmd.StdoutPipe()
+	if err != nil || cmd.Start() != nil {
+		return nil
+	}
+	const limit = 4 << 20
+	stop := context.AfterFunc(ctx, func() { pipe.Close() })
+	defer stop()
+	b, err := io.ReadAll(io.LimitReader(pipe, limit+1))
+	pipe.Close()
+	if cmd.Wait() != nil || err != nil || len(b) > limit {
+		return nil
+	}
+	var tips []string
+	for line := range strings.SplitSeq(string(b), "\n") {
+		if oid, ref, ok := strings.Cut(line, "\t"); ok && strings.HasPrefix(ref, "refs/heads/") {
+			tips = append(tips, oid)
+		}
+	}
+	return tips
 }
 
 // runGH runs gh, the person's own program, with their configuration directory (config, "" for gh's default) when the mode allows args.
