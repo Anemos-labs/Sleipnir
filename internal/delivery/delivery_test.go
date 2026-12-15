@@ -102,6 +102,21 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 	return c, f
 }
 
+func TestReviewAttribution(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	f.summary = `{"reviews":[{"author":{"login":"reviewer"},"state":"COMMENTED","submittedAt":"2026-01-01T12:00:00Z","body":"Check timing"}],
+		"comments":[{"author":{"login":"maintainer"},"url":"https://example.org/comment","body":"Fixed"},{"author":null,"body":"Still relevant"}]}`
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessReview {
+		t.Fatalf("review assessment: %+v, %v", d, err)
+	}
+	for _, want := range []string{"@reviewer COMMENTED 2026-01-01T12:00:00Z\nCheck timing", "@maintainer https://example.org/comment\nFixed", "Still relevant"} {
+		if !strings.Contains(d.Prompt, want) {
+			t.Errorf("missing attribution or feedback: %q", want)
+		}
+	}
+}
+
 func TestReviewCapacityNotice(t *testing.T) {
 	data, err := os.ReadFile("testdata/capacity.txt")
 	if err != nil {
