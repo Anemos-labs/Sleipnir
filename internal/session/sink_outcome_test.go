@@ -22,6 +22,63 @@ func bashCall(cmd string) core.Block {
 	return core.ToolUse("c1", "bash", in)
 }
 
+func TestTextSinkJobFollowups(t *testing.T) {
+	var out, log strings.Builder
+	sink := session.NewTextSink(&out, &log, "main", false)
+	end := func(agent, tool, args, id string) {
+		sink.ToolEnd(agent, core.ToolUse(id, tool, json.RawMessage(args)), &tools.Result{Meta: map[string]any{"job": id}}, time.Second)
+	}
+	end("main", "bash", `{"command":"make lint","run_in_background":true,"description":"Check formatting"}`, "job_1")
+	end("main", "bash", `{"command":"make test","run_in_background":true}`, "job_2")
+	log.Reset()
+	end("worker", "bash_output", `{"job_id":"job_1"}`, "job_1")
+	end("main", "bash_kill", `{"id":"job_2"}`, "job_2")
+	end("main", "bash_output", `{"id":"job_3"}`, "job_3")
+	want := "[worker] ✓ bash_output Check formatting (1s)\n✓ bash_kill make test (1s)\n✓ bash_output job_3 (1s)\n"
+	if log.String() != want || out.Len() != 0 {
+		t.Fatalf("log %q, answer %q", log.String(), out.String())
+	}
+}
+
+func TestTextSinkFailedLaunchShowsCommand(t *testing.T) {
+	var out, log strings.Builder
+	sink := session.NewTextSink(&out, &log, "main", false)
+	in := json.RawMessage(`{"command":"make lint","run_in_background":true,"description":"Check formatting"}`)
+	sink.ToolEnd("main", core.ToolUse("c1", "bash", in), tools.Errorf("job limit reached"), time.Second)
+	if got := log.String(); got != "✗ bash make lint (1s)\n    job limit reached\n" {
+		t.Fatalf("failed launch: %q", got)
+	}
+}
+
+func TestTextSinkBackgroundDescription(t *testing.T) {
+	for _, tc := range []struct {
+		bg         bool
+		desc, want string
+	}{
+		{true, "  Check formatting\r\nthen report", "Check formatting …"},
+		{true, " \u200b ", "make lint"},
+		{false, "Check formatting", "make lint"},
+	} {
+		var out, log strings.Builder
+		sink := session.NewTextSink(&out, &log, "main", false)
+		in, _ := json.Marshal(map[string]any{"command": "make lint", "description": tc.desc, "run_in_background": tc.bg})
+		sink.ToolEnd("main", core.ToolUse("c1", "bash", in), &tools.Result{}, time.Second)
+		if got := log.String(); got != "✓ bash "+tc.want+" (1s)\n" {
+			t.Errorf("description %q, background %v: %q", tc.desc, tc.bg, got)
+		}
+	}
+}
+
+func TestTextSinkClipsWholeCharacters(t *testing.T) {
+	var out, log strings.Builder
+	sink := session.NewTextSink(&out, &log, "main", false)
+	cmd, reason := strings.Repeat("a", 99), strings.Repeat("b", 199)
+	sink.ToolEnd("main", bashCall(cmd+"界"), tools.Errorf("%s界", reason), time.Second)
+	if !strings.Contains(log.String(), cmd+"…") || !strings.Contains(log.String(), reason+"…") {
+		t.Fatalf("split command or error: %q", log.String())
+	}
+}
+
 // A command that exited with a status other than 0 is not a tool error, and used to be shown with the tick of a call that worked:
 // a run whose tests failed scrolled past as a column of ✓.
 func TestTextSinkMarksAFailedCommandAndSaysHowItEnded(t *testing.T) {

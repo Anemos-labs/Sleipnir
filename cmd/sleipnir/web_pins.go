@@ -139,7 +139,7 @@ func (t *webTab) unpinClosed() error {
 // reopenPinned opens the pinned sessions, in pin order, each in a tab of its own; it runs once, when the server starts. A pinned
 // session that cannot reopen by itself is named on the server's terminal with the reason, and stays pinned (the Resume dialog lists
 // it as pinned) unless it is no longer recorded.
-func (h *webHostImpl) reopenPinned() {
+func (h *webHostImpl) reopenPinned(restored map[string]bool) {
 	home := pinHome()
 	pins, err := session.LoadPins(home)
 	if err != nil {
@@ -151,7 +151,18 @@ func (h *webHostImpl) reopenPinned() {
 			return
 		}
 		// the pinned sessions are listed first, in the order they were pinned, ahead of the fresh tab the server started with
-		if why := h.reopenPin(home, p, i-len(pins)); why != "" {
+		if restored[p.ID] {
+			continue
+		}
+		if why := h.reopenRecorded(home, p, i-len(pins), "reopened because this session is pinned", false); why != "" {
+			// Only pin recovery owns cleanup. A read error is not evidence of deletion.
+			if _, err := os.Stat(eventsPath(filepath.Join(session.SessionsDir(home), p.ID))); os.IsNotExist(err) {
+				if removed, err := session.Unpin(home, p.ID); err != nil {
+					why = "could not remove the missing session's pin: " + clip(err.Error(), 300)
+				} else if removed {
+					why = "it is no longer recorded, so it was unpinned"
+				}
+			}
 			label := p.ID
 			if n := strings.TrimSpace(p.Name); n != "" && validName(n) == nil {
 				label = n + " (" + p.ID + ")"
@@ -161,13 +172,12 @@ func (h *webHostImpl) reopenPinned() {
 	}
 }
 
-// reopenPin opens one pinned session in a new tab and starts it; it returns why it did not ("" when it did, or when a tab holds the
+// reopenRecorded opens one saved session in a new tab and starts it; it returns why it did not ("" when it did, or when a tab holds the
 // session already).
-func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
+func (h *webHostImpl) reopenRecorded(home string, p session.Pin, order int, note string, active bool) string {
 	dir := filepath.Join(session.SessionsDir(home), p.ID)
 	if !fileExists(eventsPath(dir)) {
-		_, _ = session.Unpin(home, p.ID)
-		return "it is no longer recorded, so it was unpinned"
+		return "its recording is unavailable"
 	}
 	if h.holder(p.ID, nil) != nil {
 		return ""
@@ -201,7 +211,11 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
 	if reasons := pv.reasons(); len(reasons) > 0 {
 		return "it needs your confirmation (" + clip(strings.Join(reasons, "; "), 300) + "): resume it from the page"
 	}
+	// Update handoffs carry only IDs. Reuse the same recording for the name and launch settings.
 	name := strings.TrimSpace(p.Name)
+	if name == "" {
+		name = strings.TrimSpace(meta.Name)
+	}
 	if validName(name) != nil {
 		name = ""
 	}
@@ -212,9 +226,14 @@ func (h *webHostImpl) reopenPin(home string, p session.Pin, order int) string {
 	t.mu.Lock()
 	t.agents = webPolicy(meta.Launch.Agents)
 	t.mu.Unlock()
+	if active {
+		h.mu.Lock()
+		h.active = t.id
+		h.mu.Unlock()
+	}
 	h.track(func() {
-		if err := t.startGen(startSpec{args: args, effort: meta.Effort, note: "reopened because this session is pinned"}); err != nil && h.ctx.Err() == nil {
-			h.logf("pinned session %s did not start: %s", p.ID, clip(err.Error(), 300))
+		if err := t.startGen(startSpec{args: args, effort: meta.Effort, note: note}); err != nil && h.ctx.Err() == nil {
+			h.logf("session %s did not start: %s", p.ID, clip(err.Error(), 300))
 		}
 	})
 	return ""

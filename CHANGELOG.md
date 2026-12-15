@@ -7,6 +7,15 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- After a release update, `sleipnir web` can reopen saved conversations once, including unpinned tabs.
+  Restart on the same address within 30 minutes. Running commands do not transfer to the new process.
+- Background job reads and stops accept `job_id` as an alias for `id`. A stopped test no longer counts as
+  passing when its signal handler exits successfully.
+- `recall` can page through a single archived turn or tool result. Use the byte offset in the truncation notice.
+  Invalid handle offsets now report the valid range instead of repeating the first page. The revised argument
+  descriptions add 12 bytes to the canonical shared tool list and may cause a one-time prompt cache miss.
+  The default `sleipnir sim` model prices a cache write at 1.25 times normal input and a read at 0.1 times.
+
 - `/loop TEXT` and explicit `loop forever:` requests repeat the task after successful turns until stopped.
   Each continuation adds a user message, without a completion judge call or a change to the shared prompt prefix.
 - The always-visible `compact` tool lets each agent request a fold of its own history once per run. Prompt cache:

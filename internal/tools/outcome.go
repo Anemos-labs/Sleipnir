@@ -39,16 +39,25 @@ func (r *Result) TimedOut() bool {
 }
 
 // Failed reports whether the call did not do what it was asked: the tool said so (IsError), or the command it ran exited with a
-// status other than 0 or was stopped on its time limit.
+// status other than 0 or was stopped, even if a signal handler returned zero.
 func (r *Result) Failed() bool {
 	if r == nil {
 		return false
 	}
-	if r.IsError || r.TimedOut() {
+	if r.IsError || r.TimedOut() || r.Meta["stopped"] == true {
 		return true
 	}
 	code, ok := r.ExitStatus()
 	return ok && code != 0
+}
+
+// CallFailed reports failure to the person watching a tool call. A stop reports the
+// target's exit code, which still matters to test tracking but isn't a stop error.
+func (r *Result) CallFailed(name string) bool {
+	if name == "bash_kill" {
+		return r != nil && (r.IsError || r.TimedOut())
+	}
+	return r.Failed()
 }
 
 // Outcome says in a few words how a failed command ended ("exit 1", "timed out"); empty when the call did not fail or is not a
@@ -61,6 +70,8 @@ func (r *Result) Outcome() string {
 		return "timed out"
 	case ok && code != 0:
 		return fmt.Sprintf("exit %d", code)
+	case r.Meta["stopped"] == true:
+		return "stopped"
 	}
 	return ""
 }

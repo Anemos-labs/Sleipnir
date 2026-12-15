@@ -92,11 +92,20 @@ func TestSinkMapping(t *testing.T) {
 func TestJobNameFromLogBeforeSink(t *testing.T) {
 	h := newHarness(t, Config{StartedAt: t0})
 	h.feed(ev(1, t0, "main", "tool.job", map[string]any{"id": "job_70", "command": "make check", "status": "started"}))
-	h.tr.Sink().ToolStart("main", call("read", "bash_output", map[string]string{"id": "job_70"}))
+	for i, args := range []map[string]string{{"id": "job_70"}, {"job_id": "job_70"}, {"id": "job_70", "job_id": "job_71"}, {"id": "", "job_id": "job_70"}} {
+		c := call(fmt.Sprint(i), "bash_output", args)
+		h.tr.Sink().ToolStart("main", c)
+		h.tr.Sink().ToolEnd("main", c, &tools.Result{}, 0)
+	}
 	h.drain()
 	rows := ofKind(h.decoded(), "tool")
-	if len(rows) != 1 || rows[0]["arg"] != "Output · make check" {
+	if len(rows) != 8 {
 		t.Fatal(rows)
+	}
+	for i, row := range rows {
+		if (row["arg"] == "Output · make check") != (i < 6) {
+			t.Errorf("row %d: %v", i, row)
+		}
 	}
 }
 
@@ -122,7 +131,7 @@ func TestBackgroundJobRows(t *testing.T) {
 	// The sink can drain before the start event reaches the log follower.
 	s.ToolEnd("main", start, &tools.Result{Text: "job job_70 started", Meta: map[string]any{"job": "job_70"}}, 0)
 	for _, name := range []string{"bash_output", "bash_kill"} {
-		c := call(name, name, map[string]string{"id": "job_70"})
+		c := call(name, name, map[string]string{"job_id": "job_70"})
 		s.ToolStart("other", c)
 		s.ToolEnd("other", c, &tools.Result{Text: "ok"}, 0)
 	}

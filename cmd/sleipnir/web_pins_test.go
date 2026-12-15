@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -128,6 +130,46 @@ func TestPinnedSessionKeepsItsSettingsAcrossServerRestart(t *testing.T) {
 	}
 	check(tabs[0], 5, 40, true, "plan")
 	check(tabs[1], 8, 60, false, "accept-edits")
+}
+
+func missingRecordingID() string {
+	return time.Unix(0, 0).UTC().Format("20060102-150405") + "-abcdef"
+}
+
+func TestWebUpgradeMissingRecordingLeavesPinCleanupToPinRecovery(t *testing.T) {
+	webWorld(t)
+	id := missingRecordingID()
+	if err := session.SetPin("", session.Pin{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	h := webHostImpl{logf: t.Logf, ctx: t.Context()}
+	if opened := h.restoreUpgrade(&upgradeTabs{IDs: []string{id}}); len(opened) != 0 {
+		t.Fatalf("restored missing session: %v", opened)
+	}
+	if !session.Pinned("", id) {
+		t.Fatal("upgrade changed saved pins")
+	}
+	h.reopenPinned(nil)
+	if session.Pinned("", id) {
+		t.Fatal("ordinary pin recovery did not remove the missing session")
+	}
+}
+
+func TestPinRecoveryKeepsUnavailableRecording(t *testing.T) {
+	webWorld(t)
+	id := missingRecordingID()
+	// An unexpected directory at the log path is not a missing recording.
+	if err := os.MkdirAll(eventsPath(filepath.Join(session.SessionsDir(pinHome()), id)), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := session.SetPin("", session.Pin{ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	h := webHostImpl{logf: t.Logf, ctx: t.Context()}
+	h.reopenPinned(nil)
+	if !session.Pinned("", id) {
+		t.Fatal("dropped a pin without confirming deletion")
+	}
 }
 
 // A pin of a session that is no longer recorded is dropped when the server starts; the pins of recorded sessions stay.

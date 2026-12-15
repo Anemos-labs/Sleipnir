@@ -411,6 +411,14 @@ process writes it; its first 400,000 events are read, and the banner says when t
 banner over the conversation: back to the start, ten seconds back and forward, play and pause, the speed and a slider to seek, and
 `Go live` for a live session.
 
+If an update replaces the executable while `sleipnir web` is running, wait for turns and background jobs to finish before
+stopping the server. Start the newer release within 30 minutes with the same executable path, bound address and working
+directory. If you used `--addr 127.0.0.1:0`, pass the port from the previous server's URL instead of `0` when restarting.
+This handoff works only between release builds when the new version is strictly newer. The server makes one attempt to
+reopen tabs that ran at least one turn or resumed a saved session. It skips unused tabs and does not pin restored tabs.
+Sessions that need confirmation still require manual resume. `--resume` and `--continue` override this handoff.
+The server does not restart itself or transfer running jobs.
+
 While the session has background jobs (a dev server, a watcher: `bash` with `run_in_background`) or strays, the status line has a
 chip that opens them: each job's agent, command and state, the local addresses its output named as links, its output (`/jobs log
 ID`) and Stop. A stray is a process group an agent's finished command left running; it is listed with its live processes and Stop.

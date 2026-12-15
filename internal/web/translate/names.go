@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/anemos-labs/sleipnir/internal/tui/state"
 )
 
 // mainID is the id of the agent the person talks to, in the log and in the vocabulary (session.RootAgent).
@@ -87,33 +89,38 @@ func mcpName(tool string) (srv, name string, ok bool) {
 
 // callInput is the part of a tool call's arguments the page's rows read.
 type callInput struct {
-	Description string          `json:"description"`
-	Background  bool            `json:"run_in_background"`
-	Command     string          `json:"command"`
-	Path        string          `json:"path"`
-	FilePath    string          `json:"file_path"`
-	Content     *string         `json:"content"`
-	Pattern     string          `json:"pattern"`
-	URL         string          `json:"url"`
-	Query       string          `json:"query"`
-	Action      string          `json:"action"`
-	ID          string          `json:"id"`
-	IDs         []string        `json:"ids"`
-	Title       string          `json:"title"`
-	Text        string          `json:"text"`
-	Work        string          `json:"work"`
-	Name        string          `json:"name"`
-	Handle      string          `json:"handle"`
-	Job         string          `json:"job"`
-	Shell       string          `json:"shell_id"`
-	Items       json.RawMessage `json:"items"`
-	Patch       string          `json:"patch"`
-	Input       string          `json:"input"`
-	Tool        string          `json:"tool"`
+	Description string  `json:"description"`
+	Background  bool    `json:"run_in_background"`
+	Command     string  `json:"command"`
+	Path        string  `json:"path"`
+	FilePath    string  `json:"file_path"`
+	Content     *string `json:"content"`
+	Pattern     string  `json:"pattern"`
+	URL         string  `json:"url"`
+	Query       string  `json:"query"`
+	Action      string  `json:"action"`
+	state.ToolTarget
+	IDs    []string        `json:"ids"`
+	Title  string          `json:"title"`
+	Text   string          `json:"text"`
+	Work   string          `json:"work"`
+	Name   string          `json:"name"`
+	Handle string          `json:"handle"`
+	Job    string          `json:"job"`
+	Shell  string          `json:"shell_id"`
+	Items  json.RawMessage `json:"items"`
+	Patch  string          `json:"patch"`
+	Input  string          `json:"input"`
+	Tool   string          `json:"tool"`
 }
 
 // maxDecodedInput bounds the arguments the translator decodes: a call with more is shown by its name.
 const maxDecodedInput = 8 << 20
+
+// jobID retains older job and shell spellings in recorded calls.
+func (in *callInput) jobID(tool string) string {
+	return firstNonEmpty(in.IDFor(tool), in.Job, in.Shell)
+}
 
 // decodeInput reads a tool call's arguments; a field of the wrong type is left out.
 func decodeInput(raw json.RawMessage) callInput {
@@ -149,9 +156,9 @@ func argOf(root, tool string, in *callInput, spawned string) string {
 	case "bash":
 		return in.Command
 	case "bash_output":
-		return "output " + firstNonEmpty(in.ID, in.Job, in.Shell)
+		return "output " + in.jobID(tool)
 	case "bash_kill":
-		return "kill " + firstNonEmpty(in.ID, in.Job, in.Shell)
+		return "kill " + in.jobID(tool)
 	case "read", "write", "edit", "ls":
 		return pathOf(root, in)
 	case "apply_patch":
@@ -185,13 +192,13 @@ func argOf(root, tool string, in *callInput, spawned string) string {
 		case "wait", "status":
 			v += " " + strings.Join(in.IDs, " ")
 		default:
-			v += " " + in.ID
+			v += " " + in.IDFor(tool)
 		}
 		return strings.TrimSpace(v)
 	case "note":
 		return firstNonEmpty(in.Action, "append")
 	case "recall":
-		return firstNonEmpty(in.Handle, in.ID)
+		return firstNonEmpty(in.Handle, in.IDFor(tool))
 	case "skill":
 		return in.Name
 	case "mcp__search":
@@ -203,7 +210,7 @@ func argOf(root, tool string, in *callInput, spawned string) string {
 		return in.Tool
 	}
 	if _, _, ok := mcpName(tool); ok {
-		return firstNonEmpty(in.Command, in.Path, in.Query, in.URL, in.Text, in.Name, in.ID)
+		return firstNonEmpty(in.Command, in.Path, in.Query, in.URL, in.Text, in.Name, in.IDFor(tool))
 	}
 	return firstNonEmpty(in.Command, pathOf(root, in), in.Pattern, in.URL, in.Query, in.Action, in.Title, in.Text)
 }

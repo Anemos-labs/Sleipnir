@@ -76,10 +76,10 @@ func TestAResultIsCopiedWhenTheToolEnds(t *testing.T) {
 	if m.res.Text != "kept" || m.res.Meta["diff"] != "d" || len(m.res.Meta) != 1 {
 		t.Errorf("the program got %+v", m.res)
 	}
-	if got := snapshotResult(nil); got.Text != "" || got.Meta != nil {
+	if got := snapshotResult("bash", nil); got.Text != "" || got.Meta != nil {
 		t.Errorf("no result is an empty one: %+v", got)
 	}
-	failed := snapshotResult(&tools.Result{Text: "x", IsError: true})
+	failed := snapshotResult("bash_kill", &tools.Result{Text: "x", IsError: true})
 	if !failed.Failed || !failed.IsError {
 		t.Errorf("an error is a failure: %+v", failed)
 	}

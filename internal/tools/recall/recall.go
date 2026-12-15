@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/kv"
@@ -41,8 +42,8 @@ const schema = `{"type":"object","properties":{
 "query":{"type":"string","description":"search words in your archived turns"},
 "agent":{"type":"string","description":"another agent's id, to read its turns instead of yours (e.g. a child agent's, auth-tests-1)"},
 "session":{"type":"string","description":"an earlier session of this project: last, or its id; all (with query) searches every recent one"},
-"offset":{"type":"integer","description":"character offset when paging a handle"},
-"limit":{"type":"integer","description":"max characters to return"}}}`
+"offset":{"type":"integer","description":"next byte offset for a handle, one turn or one result"},
+"limit":{"type":"integer","description":"page budget in bytes"}}}`
 
 // Spec implements tools.Tool.
 func (t *Tool) Spec() core.ToolSpec {
@@ -84,6 +85,9 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if err := json.Unmarshal(c.Input, &in); err != nil {
 		return tools.Errorf("invalid arguments: %v", err), nil
 	}
+	in.Turns = strings.TrimSpace(in.Turns)
+	in.Handle = strings.TrimSpace(in.Handle)
+	in.Query = strings.TrimSpace(in.Query)
 	limit := in.Limit
 	if limit <= 0 || limit > env.Limits.MaxOutputChars {
 		limit = env.Limits.MaxOutputChars
@@ -95,6 +99,15 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 			reason = "not allowed by the permission policy"
 		}
 		return tools.Errorf("permission denied (recall): %s", reason), nil
+	}
+	selectors := 0
+	for _, value := range []string{in.Turns, in.Handle, in.Query} {
+		if value != "" {
+			selectors++
+		}
+	}
+	if selectors != 1 {
+		return tools.Errorf("give exactly one of: turns, handle, query"), nil
 	}
 	if strings.TrimSpace(in.Session) == "all" {
 		return t.searchAll(env, in), nil
@@ -111,10 +124,8 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		return t.handle(env, in, limit), nil
 	case in.Turns != "":
 		return t.turns(src, in, limit), nil
-	case in.Query != "":
-		return t.search(src, in), nil
 	}
-	return tools.Errorf("give one of: turns, handle, query"), nil
+	return t.search(src, in), nil
 }
 
 // recallSummary says what a recall call reads, for a question about it.
@@ -174,8 +185,21 @@ func cleanID(s string) string {
 // maxHandleBytes bounds the result a handle reads back: far more than a tool result is kept.
 const maxHandleBytes = 256 << 20
 
+// pageBoundary rounds a byte offset down only if a valid rune crosses it.
+func pageBoundary(raw []byte, pos int) int {
+	if pos < len(raw) && !utf8.RuneStart(raw[pos]) {
+		for i := pos - 1; i >= 0 && pos-i < utf8.UTFMax; i-- {
+			if _, size := utf8.DecodeRune(raw[i:]); i+size > pos {
+				return i
+			}
+		}
+	}
+	return pos
+}
+
+// handle pages the original blob by byte offset, copying only the requested page.
 func (t *Tool) handle(env *tools.Env, in input, limit int) *tools.Result {
-	ref, total, ok := env.Handles.Resolve(in.Handle)
+	ref, _, ok := env.Handles.Resolve(in.Handle)
 	if !ok || env.Blobs == nil {
 		return tools.Errorf("unknown handle %q", in.Handle)
 	}
@@ -183,18 +207,19 @@ func (t *Tool) handle(env *tools.Env, in input, limit int) *tools.Result {
 	if err != nil {
 		return tools.Errorf("handle %s is no longer available", in.Handle)
 	}
-	s := string(raw)
 	off := in.Offset
-	if off < 0 || off > len(s) {
-		off = 0
+	if off < 0 || off > len(raw) {
+		return tools.Errorf("byte offset %d is outside this handle; use an offset from 0 to %d", off, len(raw))
 	}
-	end := off + limit
-	if end > len(s) {
-		end = len(s)
+	off = pageBoundary(raw, off)
+	end := pageBoundary(raw, off+min(limit, len(raw)-off))
+	if end == off && off < len(raw) {
+		_, size := utf8.DecodeRune(raw[off:])
+		end += size
 	}
-	out := s[off:end]
-	if end < len(s) {
-		out += fmt.Sprintf("\n[chars %d-%d of %d; call again with offset=%d]", off, end, total, end)
+	out := strings.ToValidUTF8(string(raw[off:end]), "�")
+	if end < len(raw) {
+		out += fmt.Sprintf("\n[bytes %d-%d of %d; call again with offset=%d]", off, end, len(raw), end)
 	}
 	// A page is returned as-is: it is already the size the model asked for.
 	return &tools.Result{Text: out}
@@ -212,11 +237,14 @@ const maxRangeTurns = 64
 func (t *Tool) turns(src source, in input, limit int) *tools.Result {
 	spec := strings.TrimSpace(in.Turns)
 	if m := resultRef.FindStringSubmatch(spec); m != nil {
-		return t.result(src, m, spec, limit)
+		return t.result(src, m, spec, in.Offset, limit)
 	}
 	from, to, err := parseRange(spec)
 	if err != nil {
 		return tools.Errorf("bad turn range %q (use e.g. t12-t19, or t13.7 for one tool result)", spec)
+	}
+	if from != to && in.Offset != 0 {
+		return tools.Errorf("offset requires a single turn or result, not a turn range")
 	}
 	got, more, err := src.ar.RangeLimit(src.agent, from, to, maxRangeTurns, 4*limit)
 	if err != nil {
@@ -225,15 +253,40 @@ func (t *Tool) turns(src source, in input, limit int) *tools.Result {
 	if len(got) == 0 {
 		return tools.Errorf("no archived turns in %s", spec)
 	}
-	out := kv.FormatTurns(got, limit)
-	if more {
-		out += fmt.Sprintf("\n[the range holds more turns: call again with turns=\"t%d-t%d\"%s]", got[len(got)-1].ID+1, to, src.args)
+	if from == to {
+		return archivePage(src, got[0], nil, in.Offset, limit)
 	}
-	return &tools.Result{Text: out}
+	// The archive read budget can cover more turns than fit on the page.
+	// Keep later turns whole so the next range never skips a partial turn.
+	var out strings.Builder
+	shown := 0
+	for _, turn := range got {
+		page, partial, err := kv.FormatArchivePage(turn, nil, 0, limit)
+		if err != nil {
+			return tools.Errorf("%v", err)
+		}
+		if shown > 0 && (partial || len(page) > limit-out.Len()) {
+			break
+		}
+		out.WriteString(page)
+		shown++
+		if partial {
+			fmt.Fprintf(&out, "\n… [truncated; finish with turns=\"t%d\"%s, offset=%d]", turn.ID, src.args, len(page))
+			break
+		}
+	}
+	if shown < len(got) || more {
+		next := got[shown-1].ID + 1
+		if shown < len(got) {
+			next = got[shown].ID
+		}
+		fmt.Fprintf(&out, "\n[the range holds more turns: call again with turns=\"t%d-t%d\"%s]", next, to, src.args)
+	}
+	return &tools.Result{Text: out.String()}
 }
 
 // result serves "t13.7": one tool result of one archived turn, in full up to the limit.
-func (t *Tool) result(src source, m []string, spec string, limit int) *tools.Result {
+func (t *Tool) result(src source, m []string, spec string, offset, limit int) *tools.Result {
 	id, err1 := strconv.ParseInt(m[1], 10, 64)
 	idx, err2 := strconv.Atoi(m[2])
 	if err1 != nil || err2 != nil {
@@ -246,9 +299,21 @@ func (t *Tool) result(src source, m []string, spec string, limit int) *tools.Res
 	if len(got) == 0 {
 		return tools.Errorf("no archived turn t%d", id)
 	}
-	text, err := kv.FormatResult(got[0], idx, limit)
+	return archivePage(src, got[0], &idx, offset, limit)
+}
+
+// archivePage keeps the source selectors in the next request, including for a child or past session.
+func archivePage(src source, turn core.Turn, idx *int, offset, limit int) *tools.Result {
+	text, more, err := kv.FormatArchivePage(turn, idx, offset, limit)
 	if err != nil {
 		return tools.Errorf("%v", err)
+	}
+	if more {
+		spec := fmt.Sprintf("t%d", turn.ID)
+		if idx != nil {
+			spec += fmt.Sprintf(".%d", *idx)
+		}
+		text += fmt.Sprintf("\n… [truncated; call again with turns=%q%s, offset=%d]", spec, src.args, offset+len(text))
 	}
 	return &tools.Result{Text: text}
 }

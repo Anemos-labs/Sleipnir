@@ -4,9 +4,21 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
 )
+
+func TestSearchSnippetKeepsLongMatch(t *testing.T) {
+	term := strings.Repeat("検索", 30)
+	doc := NewDoc("s", turnOf(1, strings.Repeat("前", 40)+term+strings.Repeat("後", 40)))
+	for _, query := range []string{term, "検索 " + term} {
+		hits := Rank([]Doc{doc}, query, 1)
+		if len(hits) != 1 || !strings.Contains(hits[0].Snippet, term) || !utf8.ValidString(hits[0].Snippet) || len(hits[0].Snippet) > 200 {
+			t.Fatalf("expected the whole match within the snippet budget: %+v", hits)
+		}
+	}
+}
 
 // A word every turn has decides nothing; the rare identifier of the query decides which turn comes first, and a stopword in
 // the query matches nothing on its own.

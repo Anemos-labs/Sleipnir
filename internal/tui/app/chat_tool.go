@@ -13,6 +13,7 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/plan"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 	"github.com/anemos-labs/sleipnir/internal/tui/cell"
+	"github.com/anemos-labs/sleipnir/internal/tui/state"
 	"github.com/anemos-labs/sleipnir/internal/tui/widget"
 )
 
@@ -80,10 +81,13 @@ var summaryKeys = []string{"command", "pattern", "path", "file_path", "url", "qu
 // after it exits. A missing start (e.g. a partial replay) leaves the original id visible.
 func (m *chatModel) callSummary(name string, input json.RawMessage) string {
 	if name == "bash_output" || name == "bash_kill" {
-		id, _ := stringField(input, "id")
+		var target state.ToolTarget
+		_ = json.Unmarshal(input, &target)
+		id := target.IDFor(name)
 		if label := m.jobs.Lookup(id); label != "" {
 			return label
 		}
+		return oneLineOf(id)
 	}
 	return toolSummary(name, input, m.info.Cwd)
 }

@@ -4,7 +4,6 @@ import (
 	"math"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
 )
@@ -114,7 +113,7 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 			continue
 		}
 		h := Hit{Scope: d.Scope, Turn: d.Turn}
-		first := -1
+		first, width := -1, 0
 		norm := bm25K1 * (1 - bm25B + bm25B*float64(len(d.preview))/avg)
 		for j, t := range terms {
 			f := float64(tf[i][j])
@@ -123,11 +122,11 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 			}
 			h.Score++
 			h.Rank += idf[j] * f * (bm25K1 + 1) / (f + norm)
-			if k := strings.Index(d.preview, t); first < 0 || k < first {
-				first = k
+			if k := strings.Index(d.preview, t); first < 0 || k < first || (k == first && len(t) > width) {
+				first, width = k, len(t)
 			}
 		}
-		h.Snippet = snippet(d.preview, first)
+		h.Snippet = snippet(d.preview, first, width)
 		hits = append(hits, h)
 	}
 	sort.SliceStable(hits, func(i, j int) bool {
@@ -142,14 +141,10 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 	return hits
 }
 
-// snippet is the text around byte offset at of pv, cut on character boundaries, on one line.
-func snippet(pv string, at int) string {
-	lo, hi := max(at-60, 0), min(at+140, len(pv))
-	for lo > 0 && !utf8.RuneStart(pv[lo]) {
-		lo--
-	}
-	for hi < len(pv) && !utf8.RuneStart(pv[hi]) {
-		hi++
-	}
+// snippet gives long matches priority over leading context within a 200-byte window.
+func snippet(pv string, at, width int) string {
+	after := min(200, max(140, width))
+	lo := at - len(tailBytes(pv[:at], 200-after))
+	hi := at + len(headBytes(pv[at:], after))
 	return strings.Join(strings.Fields(pv[lo:hi]), " ")
 }

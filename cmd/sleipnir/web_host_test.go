@@ -1304,16 +1304,19 @@ func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
 	tab := r.ready("")
 	path := "/api/sessions/" + tab.ID
 	dir := r.h.tab(tab.ID).session().Dir
-	readState := func() (fix, merge bool) {
+	readState := func() (fix, merge bool, phase string) {
 		data, err := os.ReadFile(filepath.Join(dir, "delivery.json"))
 		if err != nil {
 			t.Fatalf("delivery.json: %v", err)
 		}
-		var state struct{ AutoFix, AutoMerge bool }
+		var state struct {
+			AutoFix, AutoMerge bool
+			Phase              string
+		}
 		if err := json.Unmarshal(data, &state); err != nil {
 			t.Fatal(err)
 		}
-		return state.AutoFix, state.AutoMerge
+		return state.AutoFix, state.AutoMerge, state.Phase
 	}
 	waitAsked := func(word string) {
 		deadline := time.Now().Add(20 * time.Second)
@@ -1329,7 +1332,7 @@ func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
 	off := false
 	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-one", AutoFix: &off}, 200, nil)
 	waitAsked("delivery-partial-one")
-	fix, merge := readState()
+	fix, merge, _ := readState()
 	if !merge || fix {
 		t.Errorf("the message ran with %+v, want auto-fix off and auto-merge kept", struct{ AutoFix, AutoMerge bool }{fix, merge})
 	}
@@ -1339,10 +1342,15 @@ func TestMessageKeepsTheSwitchItDoesNotName(t *testing.T) {
 	r.json("POST", path+"/command", wire.CommandRequest{Line: "/delivery fix"}, 200, nil)
 	r.json("POST", path+"/messages", wire.MessageRequest{Text: "delivery-partial-two", AutoMerge: &off}, 200, nil)
 	waitAsked("delivery-partial-two")
-	fix, merge = readState()
+	fix, merge, _ = readState()
 	if !fix || merge {
 		t.Errorf("the message ran with %+v, want auto-fix kept and auto-merge off", struct{ AutoFix, AutoMerge bool }{fix, merge})
 	}
 	r.json("POST", path+"/stop", nil, 200, nil)
 	m.releaseAll()
+	// Stop acknowledges cancellation before the turn saves its checkpoint.
+	r.stop()
+	if fix, merge, phase := readState(); !fix || merge || phase != "paused" {
+		t.Errorf("after shutdown: auto-fix=%t auto-merge=%t phase=%q, want true, false, paused", fix, merge, phase)
+	}
 }

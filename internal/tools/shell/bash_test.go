@@ -371,6 +371,8 @@ func TestInputDecoding(t *testing.T) {
 		{"empty input", ``, `missing required field "command"`, ""},
 		{"null input", `null`, `missing required field "command"`, ""},
 		{"typo names the unknown field", `{"cmd":"ls"}`, `unknown field(s) "cmd"`, ""},
+		{"long Unicode field", `{"` + strings.Repeat("🙂", 12) + `":"ls"}`, `unknown field(s) "` + strings.Repeat("🙂", 9) + `…"`, ""},
+		{"long escaped field", `{"` + strings.Repeat(`\n`, 30) + `":"ls"}`, `unknown field(s) "` + strings.Repeat(`\n`, 19) + `…"`, ""},
 		{"command wrong type", `{"command": 5}`, `field "command" must be a string`, ""},
 		{"command array", `{"command": ["ls","-la"]}`, `field "command" must be a string`, ""},
 		{"command null", `{"command": null}`, `missing required field "command"`, ""},
@@ -1001,11 +1003,25 @@ func TestStrayWritingAfterReturnDoesNotBlockOrLeak(t *testing.T) {
 	env := h.env("a")
 	var out outLog
 	env.Out = out.fn
-	res := h.bash(env, `(sleep 0.5; echo late-output; echo late-err >&2) & echo now`)
+	// A fixed delay can expire before the call returns on a loaded machine.
+	res := h.bash(env, `(
+		until test -f release; do sleep 0.02; done
+		echo late-output && echo late-err >&2 && touch written
+	) & echo now`, map[string]any{"timeout": 10})
 	if res.Text != "now\n[exit code 0]" {
 		t.Fatalf("text = %q", res.Text)
 	}
-	time.Sleep(900 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(h.root, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "late writes and pipe drain", 5*time.Second, func() bool {
+		if _, err := os.Stat(filepath.Join(h.root, "written")); err != nil {
+			return false
+		}
+		h.m.mu.Lock()
+		defer h.m.mu.Unlock()
+		return len(h.m.procs) == 0
+	})
 	stdout, stderr, _ := out.get()
 	if strings.Contains(stdout, "late") || strings.Contains(stderr, "late") {
 		t.Errorf("late output reached the finished call: %q %q", stdout, stderr)

@@ -137,12 +137,8 @@ func (m *Manager) JobOutput(id string, max int) (text string, omitted int64, err
 		}
 		return "", 0, errNoJob(id)
 	}
-	from := int64(0)
-	if total := j.buf.total(); max > 0 && total > int64(max) {
-		from = total - int64(max)
-	}
-	data, dropped, _ := j.buf.read(from)
-	return tidyOutput(string(data)), from + dropped, nil
+	text, omitted = j.buf.tail(max)
+	return tidyOutput(text), omitted, nil
 }
 
 // JobCommand is a background job's whole command, as the agent wrote it.

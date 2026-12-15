@@ -8,6 +8,12 @@ import (
 )
 
 func TestJobLabelsInFeed(t *testing.T) {
+	for _, key := range []string{"id", "job_id"} {
+		t.Run(key, func(t *testing.T) { checkJobLabelsInFeed(t, key) })
+	}
+}
+
+func checkJobLabelsInFeed(t *testing.T, key string) {
 	b, st := newB(), New()
 	job := map[string]any{"id": "job_70", "command": "make lint", "description": "Check formatting", "status": "started"}
 	apply(t, st, b.Emit("w", "tool.job", job))
@@ -15,7 +21,7 @@ func TestJobLabelsInFeed(t *testing.T) {
 	apply(t, st, b.Emit("w", "tool.job", job))
 	job["status"], job["exit"] = "exited", 2
 	apply(t, st, b.Emit("w", "tool.job", job))
-	apply(t, st, b.Call("main", "c", "bash_output", map[string]any{"id": "job_70"}))
+	apply(t, st, b.Call("main", "c", "bash_output", map[string]any{key: "job_70"}))
 	apply(t, st, b.Result("main", "c", "bash_output", false, 1))
 	feed := st.Snapshot().Feed
 	if len(feed) != 3 || !strings.Contains(feed[0].Text, "http://localhost:1234") || !strings.Contains(feed[1].Text, "exited 2") || feed[1].Glyph != GlyphFail {

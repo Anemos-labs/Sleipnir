@@ -41,11 +41,7 @@ func parseArgs(raw json.RawMessage) (*args, error) {
 
 // shortErr bounds a nonnil error message to 160 bytes plus an ellipsis.
 func shortErr(err error) string {
-	s := err.Error()
-	if len(s) > 160 {
-		s = s[:160] + "…"
-	}
-	return s
+	return clip(err.Error(), 160)
 }
 
 // present returns the raw value of name unless it is absent or null.
@@ -84,9 +80,12 @@ func (a *args) missing(name string, known ...string) error {
 	if u := a.unknownKeys(known...); len(u) > 0 {
 		quoted := make([]string, len(u))
 		for i, k := range u {
-			quoted[i] = strconv.Quote(k)
-			if len(quoted[i]) > 40 {
-				quoted[i] = quoted[i][:40] + "…"
+			// Bound the escaped name too, without splitting a rune or an escape.
+			for n := min(len(k), 38); ; n-- {
+				quoted[i] = strconv.Quote(clip(k, n))
+				if len(quoted[i]) <= 43 {
+					break
+				}
 			}
 		}
 		return fmt.Errorf("missing required field %q (got unknown field(s) %s)", name, strings.Join(quoted, ", "))
