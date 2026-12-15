@@ -823,7 +823,8 @@ func TestLiveFoldsOnlyQuietChildren(t *testing.T) {
 	t.Log(live)
 	add("review", StateIdle).unread = true
 	add("conflict", StateIdle).merge = &MergeResult{Head: "snapshot", Conflicts: []string{"main.go"}}
-	add("merge-error", StateIdle).merge = &MergeResult{}
+	retry := add("merge-error", StateIdle)
+	retry.Isolation, retry.AutoMerge, retry.merge = IsoWorktree, true, &MergeResult{}
 	add("active", StateRunning)
 	add("later", StateQueued)
 	add("broken", StateFailed)
@@ -837,6 +838,10 @@ func TestLiveFoldsOnlyQuietChildren(t *testing.T) {
 	}
 	if !strings.Contains(live, "merge-error (") {
 		t.Error("failed merge folded")
+	}
+	retry.merge = &MergeResult{Head: "snapshot"}
+	if got := tr.Live("main"); strings.Contains(got, "merge-error (") || !strings.Contains(got, "31 idle") {
+		t.Fatalf("successful retry not folded: %s", got)
 	}
 	if len(tr.Status("main", nil, false)) != 37 || strings.Contains(live, "gone (") || strings.Contains(live, "other (") {
 		t.Error("incorrect scope or incomplete status")
