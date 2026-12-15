@@ -59,7 +59,8 @@ CodeRabbit's rate-limit notice alone does not trigger a model review. Delivery
 still checks for new feedback and requires the configured GitHub checks to pass.
 Delivery includes the author's GitHub login when available. It presents reviews
 before comments and strips HTML markup. A long body keeps its beginning and its end, where review bots list
-findings outside the diff and nitpicks.
+findings outside the diff and nitpicks. Delivery also keeps both ends of long
+inline comments and detects edits in the omitted middle of a fetched comment.
 The agent must explicitly clear review summaries; a blocked or missing verdict
 prevents auto-merge even when GitHub reports no open review thread.
 After an explicit blocker, delivery keeps checking GitHub but does not repeat
