@@ -101,6 +101,33 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 	return c, f
 }
 
+func TestReviewWaitsForCodeRabbitProcessing(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+	f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":"> Currently processing new changes in this PR. This may take a few minutes, please wait..."}]}`
+	if err := json.Unmarshal([]byte(`[{"name":"coderabbit-gate","status":"IN_PROGRESS"},{"name":"build","status":"QUEUED"}]`), &f.pr.StatusCheckRollup); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.Step(t.Context())
+	if err != nil || d.AssessReview || d.Prompt != "" || d.Phase != "checking" {
+		t.Fatalf("processing notice triggered work: %+v, %v", d, err)
+	}
+	notice := f.summary
+	for _, tc := range []struct{ summary, gate, build, want string }{
+		{`{"comments":[{"author":{"login":"coderabbitai"},"body":"Final finding"}]}`, "", "", "Final finding"},
+		{strings.Replace(notice, "coderabbitai", "reviewer", 1), "", "", "Currently processing"},
+		{notice, "SUCCESS", "", "Currently processing"},
+		{notice, "", "FAILURE", "build: FAILURE"},
+	} {
+		f.summary = tc.summary
+		f.pr.StatusCheckRollup[0].Conclusion = tc.gate
+		f.pr.StatusCheckRollup[1].Conclusion = tc.build
+		d, err = c.Step(t.Context())
+		if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, tc.want) {
+			t.Fatalf("missed %q: %+v, %v", tc.want, d, err)
+		}
+	}
+}
+
 func TestReviewPromptIdentifiesReviewedCommit(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	f.summary = `{"reviews":[
