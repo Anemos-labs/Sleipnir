@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -99,6 +100,30 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 		t.Fatal(err)
 	}
 	return c, f
+}
+
+func TestReviewCapacityNotice(t *testing.T) {
+	data, err := os.ReadFile("testdata/capacity.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := string(data)
+	for _, tc := range []struct{ author, body, want string }{
+		{"coderabbitai", strings.Replace(notice, "<!-- end", "> Check the timeout handling\n<!-- end", 1), "Check the timeout handling"},
+		{"coderabbitai", strings.Replace(notice, "## Review limit reached", "## Review limit reached\n> Check the timeout handling", 1), "Check the timeout handling"},
+		{"coderabbitai", notice, ""},
+		{"reviewer", notice, "Review limit reached"},
+		{"coderabbitai", notice + "\nCheck the timeout", "Check the timeout"},
+		{"coderabbitai", strings.Split(notice, "<!-- end")[0], "Review limit reached"},
+	} {
+		c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+		body, _ := json.Marshal(tc.body)
+		f.summary = `{"comments":[{"author":{"login":"` + tc.author + `"},"body":` + string(body) + `}]}`
+		d, err := c.Step(t.Context())
+		if err != nil || d.AssessReview != (tc.want != "") || !strings.Contains(d.Prompt, tc.want) || (tc.want == "" && d.Prompt != "") {
+			t.Fatalf("%s want %q, got phase %q, assess=%v, err=%v", tc.author, tc.want, d.Phase, d.AssessReview, err)
+		}
+	}
 }
 
 func TestProcessingNoticeBeforeReviewCheckAppears(t *testing.T) {
