@@ -300,6 +300,24 @@ func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
 	}
 }
 
+func TestInlineReviewKeepsTailAndTracksHiddenEdits(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	for _, edit := range []string{"first version", "second version"} {
+		body := "Opening finding" + strings.Repeat("界", 7000) + edit + strings.Repeat("x", 5000) + "Closing recommendation"
+		f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"one","comments":{"nodes":[{"body":"` + body + `"}]}}],"pageInfo":{"hasNextPage":false}}}}}}`
+		d, err := c.Step(t.Context())
+		if err != nil || !d.AssessReview {
+			t.Fatalf("missing assessment for %s: phase %s, %v", edit, d.Phase, err)
+		}
+		if !strings.Contains(d.Prompt, "Opening finding") || !strings.Contains(d.Prompt, "Closing recommendation") || strings.Contains(d.Prompt, edit) {
+			t.Errorf("expected both ends and an omitted middle for %s", edit)
+		}
+		if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestInlineResolutionRestartsWaitWithoutAutoFix(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	for _, resolved := range []string{"false", "true"} {

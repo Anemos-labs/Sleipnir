@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -423,7 +424,8 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	if pr.MergeStateStatus == "DIRTY" || pr.MergeStateStatus == "BEHIND" {
 		failures = append(failures, "Merge the current base branch "+pr.BaseRefName+" into the PR branch "+pr.HeadRefName+", resolve conflicts, verify the combined result and push without force.")
 	}
-	findings, err := c.reviews(ctx, pr.Number)
+	threads := sha256.New()
+	findings, err := c.reviews(ctx, pr.Number, threads)
 	if err != nil {
 		return d, err
 	}
@@ -435,7 +437,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	needsRepair := findings != "" || len(failures) != 0
 	if needsRepair {
 		slices.Sort(failures)
-		evidence, _ := json.Marshal([]any{stamp, findings, failures})
+		evidence, _ := json.Marshal([]any{stamp, threads.Sum(nil), failures})
 		stamp = fmt.Sprintf("%x", sha256.Sum256(evidence))
 	}
 	// Inline resolutions are progress even when no review assessment is needed.
@@ -608,9 +610,8 @@ func (c *Controller) finish(d Directive) (Directive, error) {
 	return d, c.Save()
 }
 
-// reviews reads unresolved threads with pagination. Summaries and comments are
-// also shown to the agent once per observed head, through its initial PR inspection.
-func (c *Controller) reviews(ctx context.Context, number int) (string, error) {
+// reviews hashes unresolved threads before shortening their comments for the prompt.
+func (c *Controller) reviews(ctx context.Context, number int, digest hash.Hash) (string, error) {
 	owner, repo, ok := strings.Cut(c.State.Repo, "/")
 	if !ok {
 		return "", fmt.Errorf("invalid repository name")
@@ -641,6 +642,7 @@ func (c *Controller) reviews(ctx context.Context, number int) (string, error) {
 		}
 	}
 	var out strings.Builder
+	encoder := json.NewEncoder(digest)
 	after := "null"
 	seen := make(map[string]bool)
 	for count := 0; count < 100; count++ {
@@ -664,9 +666,12 @@ func (c *Controller) reviews(ctx context.Context, number int) (string, error) {
 			if thread.IsResolved {
 				continue
 			}
+			if err := encoder.Encode(thread); err != nil {
+				return "", err
+			}
 			fmt.Fprintf(&out, "Thread %s:\n", thread.ID)
 			for _, comment := range thread.Comments.Nodes {
-				fmt.Fprintf(&out, "%s %s\n%s\n", comment.Author.Login, comment.URL, clip(comment.Body, 6000))
+				fmt.Fprintf(&out, "%s %s\n%s\n", comment.Author.Login, comment.URL, keepEnds(comment.Body, 6000))
 			}
 		}
 		if out.Len() > 96000 {
