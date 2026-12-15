@@ -1058,7 +1058,7 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 		}
 		if body := reviewText(r.Body, 6000); body != "" {
 			processing = rabbit && len(v.Comments) == 1 && reviews.Len() == 0 &&
-				strings.Contains(body, "Currently processing new changes in this PR.")
+				processingNotice.MatchString(strings.ReplaceAll(body, "\n\n", "\n"))
 			if r.Author.Login != "" {
 				fmt.Fprintf(&comments, "@%s ", r.Author.Login)
 			}
@@ -1128,7 +1128,13 @@ View limit details
 \*\*Limit details:\*\* You’ve used all [0-9]+ included reviews currently available\. Your [0-9]+ included PR review attempts over the past 7 days set your current allowance at [0-9]+ reviews per hour\.
 \[Learn how review limits work\]\(https://docs\.coderabbit\.ai/management/rate-limits\)\.
 \*\*Review configuration:\*\*
-Run configuration
+` + reviewConfiguration + `$`)
+
+// Match the whole notice so a finding quoting the status gets immediate review.
+var processingNotice = regexp.MustCompile(`^(?:> \[!NOTE\]\n(?:>[ \t]*\n)*)?> Currently processing new changes in this PR\.(?: This may take a few minutes, please wait\.\.\.)?(?:\nReview info\n` + reviewConfiguration + `)?$`)
+
+// Both status templates include the same run and file metadata.
+const reviewConfiguration = `Run configuration
 - \*\*Source mode\*\*: Auto
 - \*\*Repository\*\*: \[[\w.-]+/[\w.-]+\]\(<https://github\.com/[\w.-]+/[\w.-]+>\)
 - \*\*Branch\*\*: \[[\w./-]+\]\(<https://github\.com/[\w.-]+/[\w.-]+/tree/[\w.%/-]+>\)
@@ -1140,7 +1146,7 @@ Run configuration
 - \*\*Run ID\*\*: ` + "`[a-f0-9-]+`" + `
 Commits
 Reviewing files that changed from the base of the PR and between [a-f0-9]{40} and [a-f0-9]{40}\.
-Files selected for processing: [0-9]+(?:\n\* ` + "`[\\w./-]+`" + `)+$`)
+Files selected for processing: [0-9]+(?:\n\* ` + "`[\\w./-]+`" + `)+`
 
 // joinShares joins the reviews and the comments in at most about n runes. Each part gets half; a part that needs less
 // leaves the rest to the other. A part over its share keeps its beginning and its end, like reviewText.
