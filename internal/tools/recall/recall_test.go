@@ -56,6 +56,73 @@ func call(t *testing.T, tool *Tool, env *tools.Env, in map[string]any) *tools.Re
 
 func text(i int) []core.Block { return []core.Block{core.Text(fmt.Sprintf("turn %d says hello", i))} }
 
+func TestRecallNegativeLimit(t *testing.T) {
+	tool, env, _ := newTool(t, 1, func(int) []core.Block { return []core.Block{core.Text("fixture")} })
+	for key, value := range map[string]string{"turns": "t1", "query": "fixture", "handle": "out_missing"} {
+		r := call(t, tool, env, map[string]any{key: value, "limit": -1})
+		if !r.IsError || !strings.Contains(r.Text, "limit") {
+			t.Errorf("%s: expected a limit error, got %q", key, r.Text)
+		}
+	}
+	r := call(t, tool, env, map[string]any{"turns": "t1", "limit": 0})
+	if r.IsError || !strings.Contains(r.Text, "fixture") {
+		t.Fatalf("zero limit should use default budget: %q", r.Text)
+	}
+}
+
+func TestRecallSearchCounts(t *testing.T) {
+	tool, env, _ := newTool(t, 1, func(int) []core.Block { return []core.Block{core.Text("build build failed")} })
+	for query, want := range map[string]string{"build": "1 term", "build failed": "2 terms"} {
+		r := call(t, tool, env, map[string]any{"query": query})
+		if r.IsError || !strings.Contains(r.Text, "("+want+")") {
+			t.Errorf("expected distinct term count %s: %q", want, r.Text)
+		}
+	}
+	for n, want := range []string{"no earlier sessions", "most recent earlier session of"} {
+		tool.PastSearch = func(string, string, int) ([]kv.Hit, int, error) { return nil, n, nil }
+		r := call(t, tool, env, map[string]any{"query": "missing", "session": "all"})
+		if r.IsError || !strings.Contains(r.Text, want) {
+			t.Errorf("%d sessions: %q", n, r.Text)
+		}
+	}
+}
+
+func TestRecallSearchFixedCap(t *testing.T) {
+	tool, env, _ := newTool(t, 2, func(int) []core.Block { return []core.Block{core.Text("needle")} })
+	for _, capBytes := range []int{12, 35} {
+		env.Limits.MaxOutputChars = capBytes
+		for _, limit := range []int{0, 10, 100} {
+			r := call(t, tool, env, map[string]any{"query": "needle", "limit": limit})
+			if capBytes == 35 && limit == 10 {
+				if !strings.Contains(r.Text, "increase limit") {
+					t.Errorf("a larger page could fit the first hit: %q", r.Text)
+				}
+				continue
+			}
+			if strings.Contains(r.Text, "increase limit") || !strings.Contains(r.Text, "output cap") || !strings.Contains(r.Text, "t2") {
+				t.Errorf("cap=%d limit=%d: expected usable reference without impossible retry: %q", capBytes, limit, r.Text)
+			}
+		}
+	}
+}
+
+func TestRecallSearchBudget(t *testing.T) {
+	tool, env, _ := newTool(t, 2, func(int) []core.Block { return []core.Block{core.Text("needle")} })
+	tool.PastSearch = func(string, string, int) ([]kv.Hit, int, error) {
+		return []kv.Hit{{Scope: "prior", Turn: 2, Score: 1, Snippet: "needle"}, {Scope: "prior", Turn: 1, Score: 1, Snippet: "needle"}}, 1, nil
+	}
+	for _, session := range []string{"", "all"} {
+		r := call(t, tool, env, map[string]any{"query": "needle", "session": session, "limit": 45})
+		if r.IsError || !strings.Contains(r.Text, "t2 (") || strings.Contains(r.Text, "t1 (") || !strings.Contains(r.Text, "limit") || !strings.Contains(r.Text, "recall(turns=") {
+			t.Errorf("session %q: expected one complete hit and guidance, got %q", session, r.Text)
+		}
+		tiny := call(t, tool, env, map[string]any{"query": "needle", "session": session, "limit": 1})
+		if !tiny.IsError || !strings.Contains(tiny.Text, "bytes") {
+			t.Errorf("session %q: expected minimum byte guidance, got %q", session, tiny.Text)
+		}
+	}
+}
+
 func TestRecallRejectsSearchOffsets(t *testing.T) {
 	tool, env, _ := newTool(t, 1, func(int) []core.Block { return []core.Block{core.Text("needle")} })
 	for _, session := range []string{"", "last", "all"} {
@@ -191,6 +258,24 @@ func TestRecallOneToolResult(t *testing.T) {
 	}
 }
 
+func TestRecallSuggestsNearbyTurnsWithoutReadingThem(t *testing.T) {
+	tool, env, blobs := newTool(t, 0, nil)
+	for _, id := range []core.TurnID{3, 12} {
+		if err := tool.Archive.Put(env.Agent, core.Turn{ID: id, Role: core.RoleUser, Blocks: []core.Block{core.Text("body")}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for spec, want := range map[string]string{"t4-t10": "t3, t12", "t2": "t3", "t20.0": "t12"} {
+		r := call(t, tool, env, map[string]any{"turns": spec})
+		if !r.IsError || !strings.HasSuffix(r.Text, "nearby turns: "+want) {
+			t.Errorf("%s: expected %s, got %q", spec, want, r.Text)
+		}
+	}
+	if blobs.reads != 0 {
+		t.Errorf("read %d unrelated turns", blobs.reads)
+	}
+}
+
 func TestRecallRangeContinuesAfterDisplayedTurns(t *testing.T) {
 	tool, env, _ := newTool(t, 8, func(i int) []core.Block {
 		return []core.Block{core.Text(fmt.Sprintf("item %d %s", i, strings.Repeat("x", 300)))}
@@ -206,6 +291,22 @@ func TestRecallRangeContinuesAfterDisplayedTurns(t *testing.T) {
 	for i := 1; i <= 8; i++ {
 		if strings.Count(pages.String(), fmt.Sprintf("item %d ", i)) != 1 {
 			t.Errorf("expected item %d exactly once", i)
+		}
+	}
+}
+
+func TestRecallMissingResultGuidance(t *testing.T) {
+	tool, env, _ := newTool(t, 3, func(i int) []core.Block {
+		blocks := []core.Block{core.Text("text")}
+		for j := 0; j < i-1; j++ {
+			blocks = append(blocks, core.ToolResult(fmt.Sprint(j), false, core.Text("output")))
+		}
+		return blocks
+	})
+	for spec, want := range map[string]string{"t1.9": "no tool results", "t2.9": "t2.0", "t3.9": "t3.0 through t3.1"} {
+		r := call(t, tool, env, map[string]any{"turns": spec})
+		if !r.IsError || !strings.Contains(r.Text, want) {
+			t.Errorf("%s: want %q in error, got %q", spec, want, r.Text)
 		}
 	}
 }

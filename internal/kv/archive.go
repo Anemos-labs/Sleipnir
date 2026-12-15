@@ -262,10 +262,30 @@ func (a *Archive) Len(agent string) int {
 	return 0
 }
 
+// NearbyTurns returns the last indexed ID below id and the first at or above it,
+// omitting missing neighbors without reading the turns themselves.
+func (a *Archive) NearbyTurns(agent string, id core.TurnID) []core.TurnID {
+	a.load(agent)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	ix := a.byAgent[agent]
+	if ix == nil {
+		return nil
+	}
+	i := sort.Search(len(ix.entries), func(k int) bool { return ix.entries[k].id >= id })
+	var ids []core.TurnID
+	for _, e := range ix.entries[max(0, i-1):min(len(ix.entries), i+1)] {
+		ids = append(ids, e.id)
+	}
+	return ids
+}
+
 // buildPreview is the search text kept for a turn: the lower-cased, white-space
 // collapsed beginning and end of its text, in an allocation of its own. Cutting a
 // substring of the lower-cased text would keep the whole text alive behind it.
 func buildPreview(full string) string {
+	// Keep outer padding from consuming either sample before whitespace folds.
+	full = strings.TrimSpace(full)
 	if len(full) <= 4*(previewHead+previewTail) {
 		p := collapsed(full)
 		if len(p) <= previewHead+previewTail {
@@ -457,5 +477,12 @@ func (c *clipper) result(t core.Turn, idx int) error {
 		}
 		n++
 	}
-	return fmt.Errorf("%w: t%d has %d tool result(s)", ErrNoSuchResult, t.ID, n)
+	switch n {
+	case 0:
+		return fmt.Errorf("%w: t%d has no tool results", ErrNoSuchResult, t.ID)
+	case 1:
+		return fmt.Errorf("%w: the only result is t%d.0", ErrNoSuchResult, t.ID)
+	default:
+		return fmt.Errorf("%w: valid references are t%d.0 through t%d.%d", ErrNoSuchResult, t.ID, t.ID, n-1)
+	}
 }

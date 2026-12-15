@@ -1,8 +1,9 @@
 package kv
 
 import (
+	"cmp"
 	"math"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
@@ -56,17 +57,18 @@ func queryTerms(query string) []string {
 	var all, content []string
 	seen := map[string]bool{}
 	// The bound is on the words that are ranked: stopwords a query holds do not use it up while content words are left.
-	for _, t := range strings.Fields(strings.ToLower(query)) {
+	for word := range strings.FieldsSeq(query) {
+		t := strings.ToLower(word)
 		if seen[t] {
 			continue
-		}
-		if len(content) == maxQueryTerms {
-			break // a query is a few words; past this many, more terms only multiply the work over every turn
 		}
 		seen[t] = true
 		switch {
 		case !stopwords[t]:
 			content = append(content, t)
+			if len(content) == maxQueryTerms {
+				return content
+			}
 		case len(all) < maxQueryTerms:
 			all = append(all, t)
 		}
@@ -87,6 +89,8 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 		return nil
 	}
 	tf := make([][]int, len(docs))
+	var rows []int
+	matched := 0
 	df := make([]int, len(terms))
 	var total float64
 	for i, d := range docs {
@@ -94,12 +98,22 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 		for j, t := range terms {
 			if n := strings.Count(d.preview, t); n > 0 {
 				if tf[i] == nil {
-					tf[i] = make([]int, len(terms))
+					// Batch frequency rows only for hits. Start small for rare terms
+					// and cap each batch at 256 rows for broad queries.
+					if len(rows) == 0 {
+						batch := min(len(docs)-i, 256, max(8, matched))
+						rows = make([]int, batch*len(terms))
+					}
+					tf[i], rows = rows[:len(terms):len(terms)], rows[len(terms):]
+					matched++
 				}
 				tf[i][j] = n
 				df[j]++
 			}
 		}
+	}
+	if matched == 0 {
+		return nil
 	}
 	n := float64(len(docs))
 	avg := max(total/n, 1)
@@ -107,44 +121,61 @@ func Rank(docs []Doc, query string, limit int) []Hit {
 	for j := range terms {
 		idf[j] = math.Log(1 + (n-float64(df[j])+0.5)/(float64(df[j])+0.5)) // always positive
 	}
-	var hits []Hit
+	// Rank document indexes first so discarded matches need no excerpts.
+	type candidate struct {
+		doc, score int
+		rank       float64
+	}
+	matches := make([]candidate, 0, matched)
 	for i, d := range docs {
 		if tf[i] == nil {
 			continue
 		}
-		h := Hit{Scope: d.Scope, Turn: d.Turn}
-		first, width := -1, 0
+		m := candidate{doc: i}
 		norm := bm25K1 * (1 - bm25B + bm25B*float64(len(d.preview))/avg)
-		for j, t := range terms {
+		for j := range terms {
 			f := float64(tf[i][j])
 			if f == 0 {
 				continue
 			}
-			h.Score++
-			h.Rank += idf[j] * f * (bm25K1 + 1) / (f + norm)
-			if k := strings.Index(d.preview, t); first < 0 || k < first || (k == first && len(t) > width) {
-				first, width = k, len(t)
+			m.score++
+			m.rank += idf[j] * f * (bm25K1 + 1) / (f + norm)
+		}
+		matches = append(matches, m)
+	}
+	slices.SortStableFunc(matches, func(a, b candidate) int {
+		if a.rank != b.rank {
+			return cmp.Compare(b.rank, a.rank)
+		}
+		return cmp.Compare(docs[b.doc].Turn, docs[a.doc].Turn) // newer first on ties
+	})
+	if limit > 0 && len(matches) > limit {
+		matches = matches[:limit]
+	}
+	hits := make([]Hit, len(matches))
+	for i, m := range matches {
+		d := docs[m.doc]
+		// Anchor on the rarest match, then the earliest and longest on ties.
+		first, width, frequency := -1, 0, len(docs)
+		for j, t := range terms {
+			if tf[m.doc][j] == 0 || df[j] > frequency {
+				continue
+			}
+			if k := strings.Index(d.preview, t); df[j] < frequency || first < 0 || k < first || (k == first && len(t) > width) {
+				first, width, frequency = k, len(t), df[j]
 			}
 		}
-		h.Snippet = snippet(d.preview, first, width)
-		hits = append(hits, h)
-	}
-	sort.SliceStable(hits, func(i, j int) bool {
-		if hits[i].Rank != hits[j].Rank {
-			return hits[i].Rank > hits[j].Rank
-		}
-		return hits[i].Turn > hits[j].Turn // newer first on ties
-	})
-	if limit > 0 && len(hits) > limit {
-		hits = hits[:limit]
+		hits[i] = Hit{Scope: d.Scope, Turn: d.Turn, Score: m.score, Rank: m.rank, Snippet: snippet(d.preview, first, width)}
 	}
 	return hits
 }
 
 // snippet gives long matches priority over leading context within a 200-byte window.
 func snippet(pv string, at, width int) string {
-	after := min(200, max(140, width))
-	lo := at - len(tailBytes(pv[:at], 200-after))
-	hi := at + len(headBytes(pv[at:], after))
+	// Spend unused context on the opposite side when the match is near an edge.
+	const budget = 200
+	after := min(len(pv)-at, budget, max(140, width))
+	lo := at - len(tailBytes(pv[:at], budget-after))
+	hi := lo + len(headBytes(pv[lo:], budget))
 	return strings.Join(strings.Fields(pv[lo:hi]), " ")
 }
