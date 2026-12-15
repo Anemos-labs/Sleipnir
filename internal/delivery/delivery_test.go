@@ -323,6 +323,26 @@ func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
 	}
 }
 
+func TestEmptyCommentReviewDoesNotReplaySummary(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	const prefix = `{"reviews":[{"body":"Earlier finding","state":"COMMENTED"}`
+	f.summary = prefix + `]}`
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview {
+		t.Fatalf("initial assessment: %s, %v", d.Phase, err)
+	}
+	if err := c.RecordReview(`{"delivery_review":"clear"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":""}]}`
+	if d, err := c.Step(t.Context()); err != nil || d.AssessReview {
+		t.Fatalf("empty inline reply replayed review: %s, %v", d.Phase, err)
+	}
+	f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":"New finding"}]}`
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "New finding") {
+		t.Fatalf("missed edited review: %s, %v", d.Phase, err)
+	}
+}
+
 func TestInlineReviewKeepsTailAndTracksHiddenEdits(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	for _, edit := range []string{"first version", "second version"} {

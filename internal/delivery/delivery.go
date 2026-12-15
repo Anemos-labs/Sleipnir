@@ -1038,7 +1038,14 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 	// Reviews and comments each have their own share of the room, so long reviews cannot crowd out a comment that
 	// carries a finding, nor a long run of comments the reviews.
 	var reviews, comments strings.Builder
+	kept := v.Reviews[:0]
 	for _, r := range v.Reviews {
+		// GitHub can attach an empty review to an inline reply. The thread
+		// is tracked separately; its wrapper adds no top-level evidence.
+		if r.State == "COMMENTED" && r.Body == "" {
+			continue
+		}
+		kept = append(kept, r)
 		if body := reviewText(r.Body, 8000); body != "" {
 			if r.Author.Login != "" {
 				fmt.Fprintf(&reviews, "@%s ", r.Author.Login)
@@ -1050,6 +1057,7 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 			fmt.Fprintf(&reviews, "\n%s\n", body)
 		}
 	}
+	v.Reviews = kept
 	processing := false
 	for _, r := range v.Comments {
 		rabbit := r.Author.Login == "coderabbitai" || r.Author.Login == "coderabbitai[bot]"

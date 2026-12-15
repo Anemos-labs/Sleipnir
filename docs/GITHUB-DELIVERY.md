@@ -67,6 +67,8 @@ prevents auto-merge even when GitHub reports no open review thread.
 After an explicit blocker, delivery keeps checking GitHub but does not repeat
 the same review, even with auto-fix enabled. A new head, changed review summary,
 unresolved thread list or failed checks can trigger another assessment.
+An empty `COMMENTED` review attached to an inline reply does not by itself
+reopen a review. Delivery checks the thread separately.
 Auto-fix applies the same rule to failed checks without review comments.
 For an unchanged review with a missing or malformed verdict, delivery asks
 once for a read-only correction without replaying the findings. A second
