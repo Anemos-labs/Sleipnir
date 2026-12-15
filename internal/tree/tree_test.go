@@ -822,7 +822,8 @@ func TestLiveFoldsOnlyQuietChildren(t *testing.T) {
 	}
 	t.Log(live)
 	add("review", StateIdle).unread = true
-	add("conflict", StateIdle).merge = &MergeResult{Conflicts: []string{"main.go"}}
+	add("conflict", StateIdle).merge = &MergeResult{Head: "snapshot", Conflicts: []string{"main.go"}}
+	add("merge-error", StateIdle).merge = &MergeResult{}
 	add("active", StateRunning)
 	add("later", StateQueued)
 	add("broken", StateFailed)
@@ -834,7 +835,10 @@ func TestLiveFoldsOnlyQuietChildren(t *testing.T) {
 			t.Errorf("missing %q: %s", want, live)
 		}
 	}
-	if len(tr.Status("main", nil, false)) != 36 || strings.Contains(live, "gone (") || strings.Contains(live, "other (") {
+	if !strings.Contains(live, "merge-error (") {
+		t.Error("failed merge folded")
+	}
+	if len(tr.Status("main", nil, false)) != 37 || strings.Contains(live, "gone (") || strings.Contains(live, "other (") {
 		t.Error("incorrect scope or incomplete status")
 	}
 	if !strings.Contains(tr.Live("active"), "other (code, mock): idle") {

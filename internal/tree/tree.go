@@ -1606,7 +1606,7 @@ func (t *Tree) AgentOf(id string) *agent.Agent {
 // quiet reports whether an idle child can be summarized without hiding an unread report or outstanding merge.
 func (n *Node) quiet() bool {
 	return n.state == StateIdle && !n.unread && n.err == "" &&
-		(n.merge == nil || len(n.merge.Conflicts) == 0) &&
+		(n.merge == nil || (n.merge.Head != "" && len(n.merge.Conflicts) == 0)) &&
 		(n.Isolation != IsoWorktree || n.scratch() || n.AutoMerge)
 }
 

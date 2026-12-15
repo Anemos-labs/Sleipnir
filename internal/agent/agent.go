@@ -1090,7 +1090,11 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, step, left in
 	}
 	note, stuck := a.rep.observeAll(a.cfg.ID, calls, results, exitFailed, unchanged)
 	guard := "repeat"
-	if tn := a.tests.observe(calls, results, exitFailed, jobs); tn != "" && note == "" {
+	resolved := make([]core.Block, len(calls))
+	for i, call := range calls {
+		resolved[i] = a.shownCall(call)
+	}
+	if tn := a.tests.observe(resolved, results, exitFailed, jobs); tn != "" && note == "" {
 		note, guard = tn, "tests"
 	}
 	if note != "" && stuck == nil {

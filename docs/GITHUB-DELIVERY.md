@@ -66,6 +66,9 @@ the base into the working branch, without force-pushing.
 Auto-merge uses a repository-supported merge method and the current head SHA. It
 never uses administrator bypasses or changes branch protection. Pending checks,
 requested changes, unresolved threads and merge conflicts prevent the merge request.
+If GitHub drops the merge request, delivery pauses rather than silently requesting
+another merge. It also pauses after 30 minutes of unchanged polling in one phase.
+Check the PR, required checks and merge queue before using `/delivery resume`.
 After merge, it waits for base-branch workflows and asks the agent to verify any
 release, its tag commit and published artifacts. The controller supplies workflow
 results and checks the ten newest releases for published tags pointing to the
