@@ -442,7 +442,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	}
 	// Inline resolutions are progress even when no review assessment is needed.
 	c.prSnapshot = sha256.Sum256(append(c.prSnapshot[:], stamp...))
-	findings = clip(findings, 24000)
+	findings = keepEnds(findings, 24000)
 	assess := summary != "" || (needsRepair && c.State.AutoFix)
 	if !assess {
 		c.correctReview = false

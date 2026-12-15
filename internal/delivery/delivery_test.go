@@ -341,6 +341,26 @@ func TestInlineReviewKeepsTailAndTracksHiddenEdits(t *testing.T) {
 	}
 }
 
+func TestCombinedInlineReviewsKeepFinalThread(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	var threads []string
+	for _, id := range []string{"first", "second", "third", "fourth", "last"} {
+		threads = append(threads, `{"id":"`+id+`","comments":{"nodes":[{"body":"`+strings.Repeat("界", 5000)+` advice for `+id+`"}]}}`)
+	}
+	f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[` + strings.Join(threads, ",") + `],"pageInfo":{"hasNextPage":false}}}}}}`
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessReview {
+		t.Fatalf("missing assessment: %s, %v", d.Phase, err)
+	}
+	_, evidence, ok := strings.Cut(d.Prompt, "Thread first:")
+	if !ok || !strings.Contains(evidence, "advice for first") || !strings.Contains(evidence, "Thread last:") || !strings.Contains(evidence, "advice for last") {
+		t.Error("combined review lost its first or final finding")
+	}
+	if !strings.Contains(evidence, "middle truncated") || len([]rune(evidence)) > 24100 {
+		t.Error("expected bounded evidence with a visible omission marker")
+	}
+}
+
 func TestInlineResolutionRestartsWaitWithoutAutoFix(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	for _, resolved := range []string{"false", "true"} {
