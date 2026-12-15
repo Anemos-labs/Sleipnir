@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -126,10 +127,21 @@ func TestAnOutageDoesNotCountAgainstARolloutsWallBudget(t *testing.T) {
 	f := newRunnerFixture(t, quickVerify)
 	f.task.Budget.WallS = 0
 	f.r.MaxWall = 500 * time.Millisecond
-	f.h.Default = FakeScript{Steps: []FakeStep{
-		FakeDown("network: cannot connect to gw.example: connection refused"), FakeSleep(900 * time.Millisecond), FakeUp(),
-		FakeWrite("mathx.go", fixedMath),
-	}, Claimed: "done"}
+	// Only scripted work spends the budget, not file I/O or scheduling delays.
+	// The progress notifier still measures the outage in real time.
+	var elapsedMs atomic.Int64
+	start := time.Now()
+	f.r.Now = func() time.Time { return start.Add(time.Duration(elapsedMs.Load()) * time.Millisecond) }
+	f.h.Func = func(ctx context.Context, spec RunSpec) (RunResult, error) {
+		elapsedMs.Add(100)
+		spec.Clock.Down("network: cannot connect to gw.example: connection refused")
+		time.Sleep(900 * time.Millisecond)
+		elapsedMs.Add(900)
+		spec.Clock.Up()
+		elapsedMs.Add(100)
+		work := &FakeHarness{Default: FakeScript{Steps: []FakeStep{FakeWrite("mathx.go", fixedMath)}, Claimed: "done"}}
+		return work.Run(ctx, spec)
+	}
 	sum := f.rollout([]rl.Task{f.task}, 1, f.opts())
 	r := sum.Results[0]
 	if sum.Completed != 1 || r.Status != StatusOK || !r.Pass || r.Claimed != "done" {
@@ -140,7 +152,7 @@ func TestAnOutageDoesNotCountAgainstARolloutsWallBudget(t *testing.T) {
 			t.Fatalf("the outage was charged to the budget: flags %v", r.Flags)
 		}
 	}
-	if r.PausedMs < 900 || r.ActiveWallMs >= 500 || r.WallMs < 900 {
+	if r.PausedMs != 900 || r.ActiveWallMs != 200 || r.WallMs != 1100 {
 		t.Errorf("wall %dms active %dms paused %dms: the 900ms outage is paused, not active", r.WallMs, r.ActiveWallMs, r.PausedMs)
 	}
 	ep := f.episode("mathx-max", 0)
