@@ -58,11 +58,14 @@ type toolResult struct {
 	Meta      map[string]any
 }
 
-func snapshotResult(res *tools.Result) toolResult {
+func snapshotResult(name string, res *tools.Result) toolResult {
 	if res == nil {
 		return toolResult{}
 	}
-	r := toolResult{Text: res.Text, IsError: res.IsError, Failed: res.Failed(), Outcome: res.Outcome(), Truncated: res.Truncated, Handle: res.Handle}
+	r := toolResult{Text: res.Text, IsError: res.IsError, Failed: res.CallFailed(name), Truncated: res.Truncated, Handle: res.Handle}
+	if r.Failed {
+		r.Outcome = res.Outcome()
+	}
 	if len(res.Meta) > 0 {
 		r.Meta = make(map[string]any, len(res.Meta))
 		for k, v := range res.Meta {
@@ -159,7 +162,7 @@ func (s *ChatSink) ToolStart(a string, call core.Block) {
 
 // ToolEnd forwards the end of a tool call with what it did.
 func (s *ChatSink) ToolEnd(a string, call core.Block, res *tools.Result, took time.Duration) {
-	s.send(chatMsg{kind: mToolEnd, agent: a, call: call, res: snapshotResult(res), took: took})
+	s.send(chatMsg{kind: mToolEnd, agent: a, call: call, res: snapshotResult(call.ToolName, res), took: took})
 }
 
 // Reset forwards that the response being shown starts over.

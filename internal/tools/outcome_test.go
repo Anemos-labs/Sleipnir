@@ -5,6 +5,17 @@ import (
 	"testing"
 )
 
+func TestStopReportsTargetExitSeparately(t *testing.T) {
+	r := &Result{Meta: map[string]any{"exit_code": 143}}
+	if r.CallFailed("bash_kill") || !r.CallFailed("bash_output") || !r.Failed() {
+		t.Fatal("only the stop should succeed")
+	}
+	r.IsError = true
+	if !r.CallFailed("bash_kill") {
+		t.Fatal("stop error hidden")
+	}
+}
+
 func TestFailedReadsWhatACommandReports(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

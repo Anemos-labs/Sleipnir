@@ -29,12 +29,13 @@ type TextSink struct {
 	Main    string
 	Verbose bool
 
-	mu       sync.Mutex
-	misses   int  // cache-miss notices seen
-	midLine  bool // out has an unterminated line
-	ended    bool // the main agent's message that left the line open is over: another agent's line may close it
-	lastTool map[string]string
-	calls    int // the calls every agent has started (ToolCalls)
+	mu      sync.Mutex
+	misses  int                            // cache-miss notices seen
+	midLine bool                           // out has an unterminated line
+	ended   bool                           // the main agent's message that left the line open is over: another agent's line may close it
+	jobs    [64]struct{ id, label string } // recent launches, bounded like the default shell history
+	nextJob int
+	calls   int // the calls every agent has started (ToolCalls)
 
 	// said and lead track, per agent, how the message in progress began. Some models open a turn
 	// that is all tool calls with a newline or two, and each of those left an empty line on the answer
@@ -52,7 +53,7 @@ type TextSink struct {
 // reach the terminal as commands.
 func NewTextSink(out, log io.Writer, main string, verbose bool) *TextSink {
 	return &TextSink{out: termSafe{out}, log: termSafe{log}, Main: main, Verbose: verbose,
-		lastTool: map[string]string{}, said: map[string]bool{}, lead: map[string]string{}}
+		said: map[string]bool{}, lead: map[string]string{}}
 }
 
 // termSafe writes what it is given after tools.SanitizeForTerminal has removed
@@ -151,11 +152,10 @@ func (s *TextSink) EndLine() {
 	s.endLine()
 }
 
-// ToolStart stores the latest tool summary for an agent under the text sink lock, and counts the call.
-func (s *TextSink) ToolStart(a string, call core.Block) {
+// ToolStart counts calls across all agents.
+func (s *TextSink) ToolStart(_ string, _ core.Block) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.lastTool[a] = toolSummary(call)
 	s.calls++
 }
 
@@ -177,7 +177,8 @@ func (s *TextSink) ToolEnd(a string, call core.Block, res *tools.Result, took ti
 		s.endEnded()
 	}
 	mark, how := "✓", took.Round(time.Millisecond).String()
-	if res.Failed() {
+	failed := res.CallFailed(call.ToolName)
+	if failed {
 		mark = "✗"
 		if o := res.Outcome(); o != "" {
 			how += ", " + o
@@ -187,10 +188,10 @@ func (s *TextSink) ToolEnd(a string, call core.Block, res *tools.Result, took ti
 	if s.Main == "" || a != s.Main {
 		who = "[" + a + "] "
 	}
-	fmt.Fprintf(s.log, "%s%s %s (%s)\n", who, mark, toolSummary(call), how)
+	fmt.Fprintf(s.log, "%s%s %s (%s)\n", who, mark, s.callSummary(call, res), how)
 	// A call the tool refused says why, always: a ✗ with no reason (a spawn the writer cap refused, a task not done because the verifier
 	// failed) left a person reading a log unable to tell what had gone wrong. The last lines of a command that failed are for --verbose.
-	if res.Failed() && (s.Verbose || res.IsError) {
+	if failed && (s.Verbose || res.IsError) {
 		if res.IsError {
 			fmt.Fprintf(s.log, "    %s\n", firstLine(res.Text, 200))
 		} else {
@@ -253,11 +254,43 @@ func (s *TextSink) Notice(a, level, msg string) {
 	fmt.Fprintf(s.log, "[%s] %s: %s\n", a, level, msg)
 }
 
+// callSummary links reads and stops to launches by the shell's confirmed job ID.
+// Jobs are shared by agents; the caller holds s.mu.
+func (s *TextSink) callSummary(call core.Block, res *tools.Result) string {
+	var id string
+	if res != nil && !res.IsError {
+		id, _ = res.Meta["job"].(string)
+	}
+	if id != "" && (call.ToolName == "bash_output" || call.ToolName == "bash_kill") {
+		for _, job := range s.jobs {
+			if job.id == id {
+				return call.ToolName + " " + job.label
+			}
+		}
+		return call.ToolName + " " + id
+	}
+	summary := toolSummary(call, res.CallFailed(call.ToolName))
+	if id != "" && call.ToolName == "bash" {
+		if label, ok := strings.CutPrefix(summary, "bash "); ok {
+			job := &s.jobs[s.nextJob]
+			job.id, job.label = id, label
+			s.nextJob = (s.nextJob + 1) % len(s.jobs)
+		}
+	}
+	return summary
+}
+
 // toolSummary combines tool name with the first useful known input field, bounded to a single
-// display line.
-func toolSummary(call core.Block) string {
+// display line. Failed launches show the attempted command rather than a job label.
+func toolSummary(call core.Block, failed bool) string {
 	var in map[string]any
 	_ = json.Unmarshal(call.Input, &in)
+	if !failed && call.ToolName == "bash" && in["run_in_background"] == true {
+		desc, _ := in["description"].(string)
+		if label := strings.TrimSpace(tools.SanitizeForTerminal(desc)); label != "" {
+			return call.ToolName + " " + firstLine(label, 100)
+		}
+	}
 	for _, k := range []string{"command", "path", "file_path", "pattern", "url", "action", "title"} {
 		if v, ok := in[k].(string); ok && v != "" {
 			return call.ToolName + " " + firstLine(v, 100)
@@ -266,13 +299,13 @@ func toolSummary(call core.Block) string {
 	return call.ToolName
 }
 
-// firstLine marks omitted lines and clips the resulting display text by bytes.
+// firstLine marks omitted lines and clips at a UTF-8 boundary within the byte limit.
 func firstLine(s string, n int) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i] + " …"
 	}
 	if len(s) > n {
-		s = s[:n] + "…"
+		s = s[:sinkCut(s, n)] + "…"
 	}
 	return s
 }
@@ -330,7 +363,7 @@ func (s *JSONSink) ToolEnd(a string, c core.Block, r *tools.Result, took time.Du
 	m := map[string]any{"type": "tool_end", "agent": a, "id": c.ToolID, "name": c.ToolName, "ms": took.Milliseconds()}
 	if r != nil {
 		m["error"] = r.IsError
-		m["failed"] = r.Failed()
+		m["failed"] = r.CallFailed(c.ToolName)
 		if code, ok := r.ExitStatus(); ok {
 			m["exit_code"] = code
 		}
@@ -349,11 +382,16 @@ func clipOutput(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	cut := n
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
+	cut := sinkCut(s, n)
 	return s[:cut] + fmt.Sprintf("\n[output truncated: %d of %d bytes shown]", cut, len(s))
+}
+
+// sinkCut backs a byte index inside s up to the start of its character.
+func sinkCut(s string, n int) int {
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return n
 }
 
 // Reset tells a consumer of the stream that the response in progress starts over (it is being retried): the text it has seen of

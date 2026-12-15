@@ -10,6 +10,19 @@ import (
 	"github.com/anemos-labs/sleipnir/internal/kv"
 )
 
+func TestRecallRangeOversizedFirstTurn(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	for _, id := range []core.TurnID{7, 9} {
+		if err := tool.Archive.Put("rv-1", core.Turn{ID: id, Role: core.RoleAssistant, Blocks: []core.Block{core.Text(strings.Repeat("a", 120))}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := call(t, tool, env, map[string]any{"turns": "t7-t9", "limit": 110, "agent": "rv-1"})
+	if !strings.Contains(r.Text, `turns="t7", agent="rv-1", offset=110`) || !strings.Contains(r.Text, `turns="t9-t9", agent="rv-1"`) {
+		t.Fatalf("missing continuation for partial turn or remaining range: %q", r.Text)
+	}
+}
+
 // agent= reads a teammate's archived turns, and the hint to read a hit names it again; an agent with no turns is refused, and a
 // handle stays the caller's own.
 func TestRecallReadsATeammate(t *testing.T) {

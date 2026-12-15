@@ -56,6 +56,30 @@ func call(t *testing.T, tool *Tool, env *tools.Env, in map[string]any) *tools.Re
 
 func text(i int) []core.Block { return []core.Block{core.Text(fmt.Sprintf("turn %d says hello", i))} }
 
+func TestRecallRejectsAmbiguousSelectors(t *testing.T) {
+	tool, env, cb := newTool(t, 1, text)
+	ref, err := env.Blobs.Put([]byte("saved output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := env.Handles.Add(ref, len("saved output"))
+	for _, args := range []map[string]any{
+		{"turns": "t1", "query": "hello"},
+		{"turns": "t1", "handle": handle},
+		{"query": "hello", "handle": handle},
+	} {
+		if r := call(t, tool, env, args); !r.IsError || !strings.Contains(r.Text, "one of") {
+			t.Errorf("%v: expected selector error, got %q", args, r.Text)
+		}
+	}
+	if cb.reads != 0 {
+		t.Errorf("ambiguous requests read %d blobs", cb.reads)
+	}
+	if r := call(t, tool, env, map[string]any{"handle": " ", "turns": " t1 "}); r.IsError || !strings.Contains(r.Text, "turn 1 says hello") {
+		t.Errorf("blank handle shadowed the turn: %q", r.Text)
+	}
+}
+
 func TestRecallTurnsRange(t *testing.T) {
 	tool, env, _ := newTool(t, 10, text)
 	res := call(t, tool, env, map[string]any{"turns": "t3-t5"})
@@ -149,6 +173,119 @@ func TestRecallOneToolResult(t *testing.T) {
 	// A range with a dot is not a result reference.
 	if res := call(t, tool, env, map[string]any{"turns": "t2-t4"}); res.IsError || !strings.Contains(res.Text, "── t4") {
 		t.Errorf("t2-t4: %q", res.Text)
+	}
+}
+
+func TestRecallRangeContinuesAfterDisplayedTurns(t *testing.T) {
+	tool, env, _ := newTool(t, 8, func(i int) []core.Block {
+		return []core.Block{core.Text(fmt.Sprintf("item %d %s", i, strings.Repeat("x", 300)))}
+	})
+	var pages strings.Builder
+	for i := 1; i <= 8; i++ {
+		r := call(t, tool, env, map[string]any{"turns": fmt.Sprintf("t%d-t8", i), "limit": 500})
+		if r.IsError || (i < 8 && !strings.Contains(r.Text, fmt.Sprintf(`turns="t%d-t8"`, i+1))) {
+			t.Fatalf("missing continuation after t%d: %q", i, r.Text)
+		}
+		pages.WriteString(r.Text)
+	}
+	for i := 1; i <= 8; i++ {
+		if strings.Count(pages.String(), fmt.Sprintf("item %d ", i)) != 1 {
+			t.Errorf("expected item %d exactly once", i)
+		}
+	}
+}
+
+func TestRecallArchivePages(t *testing.T) {
+	body := strings.Repeat("abc🌍", 30) + "last line"
+	tool, env, _ := newTool(t, 1, func(int) []core.Block {
+		return []core.Block{core.ToolResult("a", false, core.Text(body))}
+	})
+	for _, spec := range []string{"t1", "t1.0"} {
+		full := call(t, tool, env, map[string]any{"turns": spec}).Text
+		var got strings.Builder
+		for got.Len() < len(full) {
+			r := call(t, tool, env, map[string]any{"turns": spec, "limit": 31, "offset": got.Len()})
+			page, note, more := strings.Cut(r.Text, "\n… [truncated;")
+			if r.IsError || page == "" || len(page) > 31 || !strings.HasPrefix(full[got.Len():], page) {
+				t.Fatalf("%s at %d: %q", spec, got.Len(), r.Text)
+			}
+			got.WriteString(page)
+			if !more {
+				break
+			}
+			if !strings.Contains(note, fmt.Sprintf(`turns="%s", offset=%d]`, spec, got.Len())) {
+				t.Fatalf("missing continuation: %q", note)
+			}
+		}
+		if got.String() != full || !strings.Contains(full, "last line") {
+			t.Fatalf("%s incomplete: %q", spec, got.String())
+		}
+	}
+}
+
+func TestArchivePageInvalidOffsets(t *testing.T) {
+	tool, env, _ := newTool(t, 1, func(int) []core.Block { return []core.Block{core.Text("🌍")} })
+	for _, args := range []map[string]any{
+		{"turns": "t1", "offset": -1},
+		{"turns": "t1", "offset": 1}, // inside the first header character
+		{"turns": "t1", "offset": 999},
+		{"turns": "t1-t2", "offset": 3},
+		{"turns": "t1", "limit": 1},
+	} {
+		if r := call(t, tool, env, args); !r.IsError {
+			t.Errorf("%v: expected a paging error, got %q", args, r.Text)
+		}
+	}
+}
+
+func TestHandlePageWithoutRecordedLength(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	ref, err := env.Blobs.Put([]byte("abc🌍"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A restored tool.result without full_chars registers a zero length.
+	handle := env.Handles.Add(ref, 0)
+	r := call(t, tool, env, map[string]any{"handle": handle, "limit": 3})
+	if r.IsError || !strings.Contains(r.Text, "of 7; call again with offset=3") {
+		t.Fatalf("expected the saved byte length: %q", r.Text)
+	}
+}
+
+func TestHandleOffsetBounds(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	env.Limits.MaxOutputChars = 3
+	saved := env.Finish("abc🌍", false)
+	for _, offset := range []int{-1, 8} {
+		r := call(t, tool, env, map[string]any{"handle": saved.Handle, "offset": offset})
+		if !r.IsError || !strings.Contains(r.Text, fmt.Sprintf("offset %d", offset)) || !strings.Contains(r.Text, "0 to 7") {
+			t.Errorf("offset %d: expected byte range error, got %q", offset, r.Text)
+		}
+	}
+	if r := call(t, tool, env, map[string]any{"handle": saved.Handle, "offset": 7}); r.IsError || r.Text != "" {
+		t.Errorf("expected empty page at EOF, got %q", r.Text)
+	}
+}
+
+func TestHandlePagesKeepWholeCharacters(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	env.Limits.MaxOutputChars = 3
+	saved := env.Finish("a🌍界", false)
+	for _, tc := range []struct {
+		offset, limit int
+		want          string
+		next          int
+	}{
+		{0, 3, "a", 1},
+		{1, 1, "🌍", 5},
+		{3, 2, "🌍", 5},
+		{5, 3, "界", 0},
+	} {
+		r := call(t, tool, env, map[string]any{"handle": saved.Handle, "offset": tc.offset, "limit": tc.limit})
+		page, note, _ := strings.Cut(r.Text, "\n")
+		if r.IsError || page != tc.want || (tc.next == 0 && note != "") || (tc.next != 0 && !strings.Contains(note, fmt.Sprintf("offset=%d]", tc.next))) {
+			t.Errorf("offset %d limit %d: %q", tc.offset, tc.limit, r.Text)
+		}
 	}
 }
 

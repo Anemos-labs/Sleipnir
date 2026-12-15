@@ -80,6 +80,26 @@ func memberOf(ms []Member, pid int, cmd string) bool {
 	return false
 }
 
+func TestJobOutputWholeCharacters(t *testing.T) {
+	const output = "prefix🌍!"
+	for _, tc := range []struct {
+		capacity, limit int
+		want            string
+	}{
+		{32, 5, "🌍!"},
+		{32, 2, "!"},
+		{4, 0, "!"}, // the rolling buffer itself cut the character
+	} {
+		buf := newRolling(tc.capacity)
+		buf.write("stdout", []byte(output))
+		m := Manager{jobs: map[string]*job{"job_1": {buf: buf}}}
+		got, omitted, err := m.JobOutput("job_1", tc.limit)
+		if err != nil || got != tc.want || omitted != int64(len(output)-len(tc.want)) {
+			t.Errorf("capacity %d, limit %d: got %q, omitted %d, err %v", tc.capacity, tc.limit, got, omitted, err)
+		}
+	}
+}
+
 // A person reads the end of a job's output and its whole command without moving the agent's read position.
 func TestJobOutputReadsTheTailWithoutMovingTheAgentsCursor(t *testing.T) {
 	t.Parallel()

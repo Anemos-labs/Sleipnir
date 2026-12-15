@@ -102,7 +102,7 @@ func TestJSONSinkClipsHugeOutputOnACharacterBoundary(t *testing.T) {
 	var buf bytes.Buffer
 	s := NewJSONSink(&buf)
 	call := core.Block{Kind: core.BlockToolUse, ToolID: "c1", ToolName: "bash"}
-	big := strings.Repeat("é", maxJSONOutput) // two bytes each: the cut falls in the middle of one if it is made carelessly
+	big := "x" + strings.Repeat("é", maxJSONOutput) // Offset the two-byte characters so the limit splits one.
 	s.ToolEnd("main", call, &tools.Result{Text: big}, time.Second)
 	out := jsonLines(t, &buf)[0]["output"].(string)
 	if len(out) > maxJSONOutput+80 || !strings.Contains(out, "[output truncated:") {

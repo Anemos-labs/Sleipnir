@@ -227,19 +227,27 @@ func (h *webHostImpl) start() {
 		h.fixture.start(h)
 		return
 	}
-	h.startFirst()
-	h.track(h.reopenPinned)
+	upgrade := h.takeUpgrade()
+	restored := h.restoreUpgrade(upgrade)
+	// An unused default tab has no snapshot. A restored pin must not replace it.
+	if upgrade == nil || !restored[upgrade.Active] {
+		h.startFirst()
+	}
+	h.track(func() { h.reopenPinned(restored) })
 	h.track(h.housekeep)
 }
 
 // startFirst starts the first tab in --cwd with the server's defaults, as `sleipnir chat` would start (--resume and --continue
-// included). When it cannot start the tab is removed and the reason is on the terminal: the page opens with no tab.
+// included). When it cannot start the tab is removed and the reason is on the terminal.
 func (h *webHostImpl) startFirst() {
 	args := chatArgsOf(h.d, h.d.Resume)
 	t, err := h.addTab("", h.d.Cwd, h.base)
 	if err != nil {
 		return
 	}
+	h.mu.Lock()
+	h.active = t.id
+	h.mu.Unlock()
 	h.track(func() {
 		if err := t.startGen(startSpec{args: args, first: true}); err != nil && !errors.Is(err, context.Canceled) {
 			h.logf("the first session did not start: %s", clip(err.Error(), 400))
@@ -290,6 +298,9 @@ func (h *webHostImpl) clock() {
 // close ends the host after the server has stopped: what the route packages started is stopped, then every tab is closed (an isolated
 // run is finished first), at once for all tabs.
 func (h *webHostImpl) close() {
+	if err := h.saveUpgrade(); err != nil {
+		h.logf("could not save tabs for the update: %v", err)
+	}
 	if h.srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), routeShutdownLimit)
 		for _, p := range webRoutePackages {

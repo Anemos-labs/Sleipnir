@@ -389,11 +389,11 @@
           "type": "string"
         },
         "limit": {
-          "description": "max characters to return",
+          "description": "page budget in bytes",
           "type": "integer"
         },
         "offset": {
-          "description": "character offset when paging a handle",
+          "description": "next byte offset for a handle, one turn or one result",
           "type": "integer"
         },
         "query": {

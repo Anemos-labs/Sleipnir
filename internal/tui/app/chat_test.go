@@ -161,10 +161,16 @@ func TestChatBackgroundJobInvisibleDescription(t *testing.T) {
 }
 
 func TestChatBackgroundJobLabels(t *testing.T) {
+	for _, key := range []string{"id", "job_id"} {
+		t.Run(key, func(t *testing.T) { checkChatJobLabels(t, key) })
+	}
+}
+
+func checkChatJobLabels(t *testing.T, key string) {
 	r := startChat(t, rigOpts{cols: 96, rows: 40})
 	start := toolCall("c1", "bash", map[string]any{"command": "make lint", "run_in_background": true, "description": "Check formatting"})
-	output := toolCall("c2", "bash_output", map[string]any{"id": "job_70"})
-	stop := toolCall("c3", "bash_kill", map[string]any{"id": "job_70"})
+	output := toolCall("c2", "bash_output", map[string]any{key: "job_70"})
+	stop := toolCall("c3", "bash_kill", map[string]any{key: "job_70"})
 	r.host.turn = func(ctx context.Context, goal string) TurnResult {
 		r.sink.ToolStart("main", start)
 		r.sink.ToolEnd("main", start, okResult("job job_70 started", map[string]any{"job": "job_70"}), time.Millisecond)
@@ -176,6 +182,9 @@ func TestChatBackgroundJobLabels(t *testing.T) {
 	}
 	r.submit("check")
 	s := r.shows("⎿ killed (exit code 143)")
+	if strings.Contains(s, "✗") || strings.Contains(s, "exit 143") {
+		t.Fatalf("successful stop marked as failed:\n%s", s)
+	}
 	for _, want := range []string{"Bash Check formatting", "make lint", "Bash output Check formatting", "Bash kill Check formatting", "no errors"} {
 		if !strings.Contains(s, want) || strings.Contains(s, "job_70") {
 			t.Fatalf("expected the job description instead of its id, including %q:\n%s", want, s)

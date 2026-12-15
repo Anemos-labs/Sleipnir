@@ -228,7 +228,7 @@ func (s *sink) ToolStart(agentID string, call core.Block) {
 	it.summary = state.ToolSummary(call.ToolName, call.Input)
 	it.arg = rowArg(root, call.ToolName, &in, "")
 	if call.ToolName == "bash_output" || call.ToolName == "bash_kill" {
-		it.job = firstNonEmpty(in.ID, in.Job, in.Shell)
+		it.job = in.jobID(call.ToolName)
 	}
 	switch call.ToolName {
 	case "write":
@@ -281,7 +281,7 @@ func rowArg(root, tool string, in *callInput, spawned string) string {
 // resultDetails fills a tool item from the call and its result: the output line, the refusal, the file and its counts.
 func resultDetails(it *sinkItem, root, tool string, in *callInput, txt string, meta map[string]any) {
 	if tool == "bash_output" || tool == "bash_kill" {
-		it.job = firstNonEmpty(in.ID, in.Job, in.Shell)
+		it.job = in.jobID(tool)
 	}
 	kind, _ := meta["error_kind"].(string)
 	if it.isErr {
@@ -300,7 +300,7 @@ func resultDetails(it *sinkItem, root, tool string, in *callInput, txt string, m
 		it.job = str(meta["job"])
 		it.out = "started in background"
 	case tool == "bash_kill" && !it.isErr:
-		it.out = strings.TrimPrefix(txt, "job "+firstNonEmpty(in.ID, in.Job, in.Shell)+" ")
+		it.out = strings.TrimPrefix(txt, "job "+it.job+" ")
 	case n > 1 && !it.isErr:
 		it.out = itoa(n) + " lines"
 	default:

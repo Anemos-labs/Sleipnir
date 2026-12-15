@@ -22,6 +22,7 @@ func init() { extraCommands["web"] = cmdWeb }
 // that are started from the page; the page may change them per session. The session host
 // (web_host.go) reads them through webHost.
 type webDefaults struct {
+	upgrade *webUpgrade
 	// Cwd is the absolute working directory sessions start in.
 	Cwd string
 	// Model is --model: provider/model, or "" for the configured default.
@@ -230,6 +231,9 @@ flags:
 		d.TrustProject = d.TrustProject || ours
 	}
 	logf := func(f string, a ...any) { fmt.Fprintf(os.Stderr, "sleipnir web: "+f+"\n", a...) }
+	if exe, err := os.Executable(); err == nil && fixture == "" {
+		d.upgrade = newWebUpgrade(exe, releaseVersion(), ln.Addr().String(), dir)
+	}
 	cfg := web.Config{Addr: *addr, Logf: logf, Hub: webHubConfig}
 	start := func() {}
 	if webHost != nil {

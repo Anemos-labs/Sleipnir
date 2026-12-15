@@ -1,12 +1,32 @@
 package state
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/anemos-labs/sleipnir/internal/events"
 )
+
+// ToolTarget preserves the difference between an absent id and an explicit empty or invalid one.
+type ToolTarget struct {
+	RawID json.RawMessage `json:"id"`
+	JobID json.RawMessage `json:"job_id"`
+}
+
+// IDFor mirrors the job tools' alias precedence without changing other tools' targets.
+func (t ToolTarget) IDFor(name string) string {
+	raw := t.RawID
+	if raw == nil && (name == "bash_output" || name == "bash_kill") {
+		raw = t.JobID
+	}
+	var id string
+	if raw != nil {
+		_ = json.Unmarshal(raw, &id)
+	}
+	return id
+}
 
 // toolInput is the part of a tool call's input the state reads: the field each tool names its target by.
 type toolInput struct {
@@ -19,14 +39,14 @@ type toolInput struct {
 	URL         string `json:"url"`
 	Query       string `json:"query"`
 	Action      string `json:"action"`
-	ID          string `json:"id"`
-	Title       string `json:"title"`
-	Text        string `json:"text"`
-	Name        string `json:"name"`
-	Work        string `json:"work"`
-	Prompt      string `json:"prompt"`
-	IDs         []any  `json:"ids"`
-	Patch       string `json:"patch"`
+	ToolTarget
+	Title  string `json:"title"`
+	Text   string `json:"text"`
+	Name   string `json:"name"`
+	Work   string `json:"work"`
+	Prompt string `json:"prompt"`
+	IDs    []any  `json:"ids"`
+	Patch  string `json:"patch"`
 }
 
 // JobLabels tracks recent background calls across agents. Each session's event feed and
@@ -64,6 +84,8 @@ func toolSummary(name string, in *toolInput) string {
 	path := firstOf(in.Path, in.FilePath)
 	var v string
 	switch name {
+	case "bash_output", "bash_kill":
+		v = in.IDFor(name)
 	case "bash":
 		v = in.Command
 		if in.Background {
@@ -113,8 +135,8 @@ func agentSummary(in *toolInput) string {
 			v += " " + strings.Join(ids, ", ")
 		}
 	default:
-		if in.ID != "" {
-			v += " " + in.ID
+		if id := in.IDFor("agent"); id != "" {
+			v += " " + id
 		}
 	}
 	if in.Prompt != "" {
@@ -171,7 +193,8 @@ func (s *State) onToolCall(e events.Event, t time.Time) {
 	a.failed = failure{}
 	summary := toolSummary(name, &p.Input)
 	if name == "bash_output" || name == "bash_kill" {
-		summary = firstOf(s.jobs.Lookup(p.Input.ID), clean(p.Input.ID, textID))
+		job := p.Input.IDFor(name)
+		summary = firstOf(s.jobs.Lookup(job), clean(job, textID))
 	}
 	a.tools = append(a.tools, openTool{id: id, name: name, summary: summary, t: t, seq: e.Seq, status: toolStatus(name, p.Input.Action)})
 	a.Line = clean(name+" "+summary, textShort)

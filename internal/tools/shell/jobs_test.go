@@ -14,8 +14,10 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/anemos-labs/sleipnir/internal/core"
 	"github.com/anemos-labs/sleipnir/internal/events"
 	"github.com/anemos-labs/sleipnir/internal/tools"
 )
@@ -35,6 +37,112 @@ func jobEvents(h *harness) []JobEvent {
 // killedJobOutput is what the output of "echo hi; sleep 30" reads after the job is killed: hi, perhaps a shell notice that the sleep was
 // terminated, and the status line.
 var killedJobOutput = regexp.MustCompile(`^hi\n(?:[^\n]*: line \d+: \d+ Terminated(?:: \d+)? +[^\n]+\n)?\[job_1 killed; next offset \d+\]$`)
+
+type onOutputSave struct {
+	events.Blobs
+	onSave func()
+}
+
+func (b onOutputSave) Put(data []byte) (core.Hash, error) {
+	b.onSave()
+	return b.Blobs.Put(data)
+}
+
+func TestOutputExitDuringSave(t *testing.T) {
+	h := newHarness(t)
+	env := h.env("a")
+	id := h.startJob(env, `printf '%0512d' 1; while [ ! -f release ]; do sleep 0.02; done; echo final; exit 7`)
+	read := h.env("a")
+	read.Limits.MaxOutputChars = 256
+	read.Blobs = onOutputSave{h.blobs, func() {
+		if err := os.WriteFile(filepath.Join(h.root, "release"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-h.m.job(id).finished:
+		case <-time.After(5 * time.Second):
+			t.Fatal("job did not exit during output save")
+		}
+	}}
+	r := h.output(read, id, map[string]any{"wait": 5})
+	if !r.Truncated || !strings.Contains(r.Text, "running; next offset 512") || r.Meta["running"] != true || r.Meta["exit_code"] != nil {
+		t.Fatalf("inconsistent first read: %q %+v", r.Text, r.Meta)
+	}
+	r = h.output(env, id)
+	if !strings.HasPrefix(r.Text, "final\n") || r.Meta["running"] != false || r.Meta["exit_code"] != 7 {
+		t.Fatalf("missing final output or exit: %q %+v", r.Text, r.Meta)
+	}
+}
+
+func TestStoppedJobWithCleanExit(t *testing.T) {
+	h := newHarness(t)
+	env := h.env("a")
+	id := h.startJob(env, `trap 'exit 0' TERM; echo ready; while :; do sleep 0.1; done`)
+	waitFor(t, "signal handler", 5*time.Second, func() bool { return h.m.job(id).buf.total() > 0 })
+	for _, r := range []*tools.Result{h.kill(env, id), h.kill(env, id), h.output(env, id)} {
+		if r.IsError || r.Meta["exit_code"] != 0 || !r.Failed() || r.Outcome() != "stopped" {
+			t.Errorf("interrupted job must not verify work: %+v", r)
+		}
+	}
+}
+
+func TestKillJobIDAlias(t *testing.T) {
+	h := newHarness(t)
+	env := h.env("a")
+	id := h.startJob(env, "sleep 30")
+	for _, explicit := range []any{"", nil, 42, "job_99"} {
+		r := h.call(t.Context(), env, "bash_kill", map[string]any{"id": explicit, "job_id": id})
+		if !r.IsError || h.output(env, id).Meta["running"] != true {
+			t.Fatalf("explicit id %v must not fall back to job_id: %+v", explicit, r)
+		}
+	}
+	r := h.call(t.Context(), env, "bash_kill", map[string]any{"job_id": id})
+	if r.IsError || r.Meta["job"] != id || h.output(env, id).Meta["running"] != false {
+		t.Fatalf("stop by job_id: %+v", r)
+	}
+}
+
+func TestFractionalSincePreservesUnreadOutput(t *testing.T) {
+	h := newHarness(t)
+	env := h.env("a")
+	id := h.startJob(env, "printf hello")
+	select {
+	case <-h.m.job(id).finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("job did not finish")
+	}
+	for _, since := range []any{1.5, "2.5"} {
+		r := h.output(env, id, map[string]any{"since": since})
+		if !r.IsError || !strings.Contains(r.Text, `"since" must be an integer`) {
+			t.Errorf("since %v: %s", since, r.Text)
+		}
+	}
+	if r := h.output(env, id); !strings.HasPrefix(r.Text, "hello\n") {
+		t.Fatalf("invalid offset consumed output: %s", r.Text)
+	}
+}
+
+func TestOutputJobIDAlias(t *testing.T) {
+	h := newHarness(t, Options{})
+	env := h.env("a")
+	if r := h.bash(env, "printf hello", map[string]any{"run_in_background": true}); r.IsError {
+		t.Fatal(r.Text)
+	}
+	r := h.call(t.Context(), env, "bash_output", map[string]any{"job_id": "job_1", "wait": 5})
+	if r.IsError || !strings.HasPrefix(r.Text, "hello\n[job_1 ") {
+		t.Fatal(r.Text)
+	}
+	r = h.call(t.Context(), env, "bash_output", map[string]any{"job_id": "job_1", "since": 1})
+	if r.IsError || !strings.HasPrefix(r.Text, "ello\n[job_1 ") {
+		t.Fatal(r.Text)
+	}
+	if r := h.output(env, "job_1", map[string]any{"job_id": "job_99", "since": 0}); r.IsError || !strings.HasPrefix(r.Text, "hello\n") {
+		t.Fatal(r.Text)
+	}
+	if r := h.call(t.Context(), env, "bash_output", map[string]any{"wait": 1}); !r.IsError || strings.Contains(r.Text, "unknown field") {
+		t.Fatal(r.Text)
+	}
+}
 
 func TestBackgroundJobLifecycle(t *testing.T) {
 	h := newHarness(t, Options{KillGrace: 500 * time.Millisecond})
@@ -151,6 +259,30 @@ func TestJobsAreSessionWide(t *testing.T) {
 	if len(evs) != 2 || evs[1].Agent != "a" || evs[1].Status != "killed" {
 		t.Errorf("events = %+v", evs)
 	}
+}
+
+func TestConcurrentOutputWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		j := &job{id: "job_1", agent: "a", buf: newRolling(256), finished: make(chan struct{}), cursors: make(map[string]int64)}
+		out := outputTool{m: &Manager{jobs: map[string]*job{j.id: j}}}
+		results := make(chan string, 2)
+		for range 2 {
+			go func() {
+				r, err := out.Run(t.Context(), &tools.Call{Env: &tools.Env{Agent: "a"}, Input: json.RawMessage(`{"id":"job_1","wait":5}`)})
+				if err != nil || r.IsError || r.Meta["next"] != int64(6) {
+					t.Errorf("output: %+v, %v", r, err)
+					results <- ""
+					return
+				}
+				results <- r.Text
+			}()
+		}
+		synctest.Wait() // both reads are waiting on the empty buffer
+		j.buf.write("stdout", []byte("ready\n"))
+		if got := <-results + <-results; strings.Count(got, "ready\n") != 1 {
+			t.Fatalf("expected one delivery to the same agent, got %q", got)
+		}
+	})
 }
 
 // Each reader has its own cursor: one agent draining a job must not hide the
@@ -291,6 +423,30 @@ func TestJobStartsInAgentDirectoryWithoutMovingIt(t *testing.T) {
 	// The job's own `cd` does not move the agent.
 	if got := h.bash(env, "pwd").Text; got != filepath.Join(h.root, "sub")+"\n[exit code 0]" {
 		t.Errorf("agent moved by a background job: %q", got)
+	}
+}
+
+func TestJobTargetDiagnostics(t *testing.T) {
+	h := newHarness(t)
+	env := h.env("a")
+	id := h.startJob(env, "echo ready; sleep 30")
+	waitFor(t, "job output", 5*time.Second, func() bool { return h.m.job(id).buf.total() > 0 })
+	for _, tool := range []string{"bash_output", "bash_kill"} {
+		for _, tc := range []struct {
+			args map[string]any
+			want string
+		}{
+			{map[string]any{"job": id}, `use "id" instead of "job"`},
+			{map[string]any{"job_id": " "}, `"job_id" must be a non-empty string`},
+			{map[string]any{"id": nil, "job_id": id}, `"id" must be a non-empty string`},
+		} {
+			if r := h.call(t.Context(), env, tool, tc.args); !r.IsError || !strings.Contains(r.Text, tc.want) {
+				t.Errorf("%s %v: %s", tool, tc.args, r.Text)
+			}
+		}
+	}
+	if r := h.output(env, id); r.Meta["running"] != true || !strings.HasPrefix(r.Text, "ready\n") {
+		t.Fatalf("invalid target stopped the job or consumed output: %s", r.Text)
 	}
 }
 

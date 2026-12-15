@@ -329,16 +329,29 @@ func searchText(t core.Turn) string {
 // clipper appends text to a builder up to a character budget and remembers that it
 // ran out, so a huge turn is never rendered in full only to be cut afterwards.
 type clipper struct {
-	sb   strings.Builder
-	max  int // 0: unbounded
-	full bool
+	sb        strings.Builder
+	max       int // 0: unbounded
+	full      bool
+	skip      int // bytes preceding the requested page
+	badOffset bool
 }
 
 // add appends archive text until a positive byte limit is reached, cutting at a UTF-8 boundary and
 // ignoring later additions once full.
 func (c *clipper) add(s string) {
-	if c.full {
+	if c.full || c.badOffset {
 		return
+	}
+	if c.skip > 0 {
+		if c.skip >= len(s) {
+			c.skip -= len(s)
+			return
+		}
+		if !utf8.RuneStart(s[c.skip]) {
+			c.badOffset = true
+			return
+		}
+		s, c.skip = s[c.skip:], 0
 	}
 	if c.max > 0 && c.sb.Len()+len(s) > c.max {
 		room := c.max - c.sb.Len()
@@ -359,9 +372,21 @@ func (c *clipper) add(s string) {
 // for these turns specifically.
 func FormatTurns(turns []core.Turn, maxChars int) string {
 	c := &clipper{max: maxChars}
+	c.turns(turns)
+	if c.full {
+		return c.sb.String() + "\n… [truncated; narrow the turn range]"
+	}
+	return c.sb.String()
+}
+
+// turns writes the archive representation until the page fills.
+func (c *clipper) turns(turns []core.Turn) {
 	for _, t := range turns {
 		c.add(fmt.Sprintf("── t%d %s ──\n", t.ID, t.Role))
 		for _, b := range t.Blocks {
+			if c.full || c.badOffset {
+				return
+			}
 			switch b.Kind {
 			case core.BlockText:
 				c.add(b.Text)
@@ -374,11 +399,10 @@ func FormatTurns(turns []core.Turn, maxChars int) string {
 				c.add("\n")
 			}
 		}
-		if c.full {
-			return c.sb.String() + "\n… [truncated; narrow the turn range]"
+		if c.full || c.badOffset {
+			return
 		}
 	}
-	return c.sb.String()
 }
 
 // ErrNoSuchResult is returned by FormatResult for a tool-result index the turn does
@@ -388,21 +412,50 @@ var ErrNoSuchResult = fmt.Errorf("no such tool result")
 // FormatResult renders the idx-th tool result of an archived turn, the one a mask or
 // excerpt placeholder names ("recall t13.7"), in full up to maxChars.
 func FormatResult(t core.Turn, idx, maxChars int) (string, error) {
+	c := &clipper{max: maxChars}
+	if err := c.result(t, idx); err != nil {
+		return "", err
+	}
+	if c.full {
+		return c.sb.String() + "\n… [truncated; the result is longer than the output limit]", nil
+	}
+	return c.sb.String(), nil
+}
+
+// FormatArchivePage reads a byte window of a formatted turn or one tool result
+// (nil index means the whole turn). More indicates that another page follows.
+func FormatArchivePage(t core.Turn, result *int, offset, limit int) (text string, more bool, err error) {
+	if offset < 0 || limit <= 0 {
+		return "", false, fmt.Errorf("expected a nonnegative offset and positive limit")
+	}
+	c := &clipper{max: limit, skip: offset}
+	if result == nil {
+		c.turns([]core.Turn{t})
+	} else if err := c.result(t, *result); err != nil {
+		return "", false, err
+	}
+	if c.skip > 0 || c.badOffset {
+		return "", false, fmt.Errorf("invalid byte offset %d; use the offset from the preceding page", offset)
+	}
+	if c.full && c.sb.Len() == 0 {
+		return "", false, fmt.Errorf("limit too small for the next character; use at least 4 bytes")
+	}
+	return c.sb.String(), c.full, nil
+}
+
+// result writes only the requested tool result, counting results from zero.
+func (c *clipper) result(t core.Turn, idx int) error {
 	n := 0
 	for _, b := range t.Blocks {
 		if b.Kind != core.BlockToolResult {
 			continue
 		}
 		if n == idx {
-			c := &clipper{max: maxChars}
 			c.add(fmt.Sprintf("── t%d.%d [result] ──\n", t.ID, idx))
 			c.add(b.PlainText())
-			if c.full {
-				return c.sb.String() + "\n… [truncated; the result is longer than the output limit]", nil
-			}
-			return c.sb.String(), nil
+			return nil
 		}
 		n++
 	}
-	return "", fmt.Errorf("%w: t%d has %d tool result(s)", ErrNoSuchResult, t.ID, n)
+	return fmt.Errorf("%w: t%d has %d tool result(s)", ErrNoSuchResult, t.ID, n)
 }

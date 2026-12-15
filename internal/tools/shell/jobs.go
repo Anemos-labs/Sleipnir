@@ -77,8 +77,8 @@ func (j *job) snapshot() (jobState, killReason, int) {
 	return j.state, j.reason, j.exit
 }
 
-func (j *job) statusText() string {
-	state, reason, exit := j.snapshot()
+// statusText formats the same job snapshot used for the output metadata.
+func statusText(state jobState, reason killReason, exit int) string {
 	switch state {
 	case jobRunning:
 		return "running"
@@ -99,13 +99,6 @@ func (j *job) cursor(agent string) int64 {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.cursors[agent]
-}
-
-// setCursor replaces an agent's job-output offset under the job lock.
-func (j *job) setCursor(agent string, off int64) {
-	j.mu.Lock()
-	j.cursors[agent] = off
-	j.mu.Unlock()
 }
 
 // event gives every lifecycle update the same display metadata. The full command is in tool.call.
@@ -334,6 +327,9 @@ func (m *Manager) evictOldestFinishedLocked() bool {
 
 type outputTool struct{ m *Manager }
 
+// ArgSynonyms lets tool-name aliases use the same job identifier as bash_output.
+func (*outputTool) ArgSynonyms() map[string]string { return map[string]string{"job_id": "id"} }
+
 func (*outputTool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name: "bash_output",
@@ -349,6 +345,29 @@ func (*outputTool) Spec() core.ToolSpec {
 	}
 }
 
+// jobID accepts job_id only when id is absent, never when the explicit target is invalid.
+func (a *args) jobID(extra ...string) (string, error) {
+	key := "id"
+	if _, explicit := a.m[key]; !explicit {
+		key = "job_id"
+		if _, alias := a.m[key]; !alias {
+			if _, typo := a.m["job"]; typo {
+				return "", fmt.Errorf(`use "id" instead of "job" for the background job ID`)
+			}
+			return "", a.missing("id", append(extra, "id", "job_id")...)
+		}
+	}
+	id, _, err := a.str(key)
+	if err != nil {
+		return "", err
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", fmt.Errorf("field %q must be a non-empty string", key)
+	}
+	return id, nil
+}
+
 func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if c.Env == nil {
 		c.Env = &tools.Env{}
@@ -358,12 +377,9 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 	if err != nil {
 		return fail(env, "bash_output: %v", err), nil
 	}
-	id, present, err := a.str("id")
-	switch {
-	case err != nil:
+	id, err := a.jobID("since", "wait")
+	if err != nil {
 		return fail(env, "bash_output: %v", err), nil
-	case !present || strings.TrimSpace(id) == "":
-		return fail(env, "bash_output: %v", a.missing("id", "id", "since")), nil
 	}
 	since, hasSince, err := a.num("since")
 	if err != nil {
@@ -371,6 +387,9 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 	}
 	if hasSince && since < 0 {
 		return fail(env, "bash_output: field \"since\" must not be negative"), nil
+	}
+	if hasSince && since != math.Trunc(since) {
+		return fail(env, `bash_output: field "since" must be an integer byte offset`), nil
 	}
 	wait, _, err := a.num("wait")
 	if err != nil {
@@ -380,24 +399,36 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 		return fail(env, "bash_output: field \"wait\" must not be negative"), nil
 	}
 
-	j := t.m.job(strings.TrimSpace(id))
+	j := t.m.job(id)
 	if j == nil {
-		return t.m.unknownJob(env, strings.TrimSpace(id)), nil
+		return t.m.unknownJob(env, id), nil
 	}
 	if denied := t.m.authorize(ctx, env, c, j, "bash_output", false); denied != nil {
 		return denied, nil
 	}
-	from := j.cursor(env.Agent)
+	var from int64
 	if hasSince {
-		from = int64(math.Min(math.Floor(since), 9e18))
+		from = int64(math.Min(since, 9e18))
+	} else if wait > 0 {
+		from = j.cursor(env.Agent)
 	}
 	if wait > 0 {
 		// an offset past the end waits for the next byte, not for that many, and the read below must return that byte
 		from = min(from, j.buf.total())
 		j.awaitOutput(ctx, from, time.Duration(math.Min(wait, maxOutputWait.Seconds())*float64(time.Second)))
 	}
+	// Sample before reading: an exit after the read could have final bytes
+	// beyond next. Report running in that case so the caller reads again.
+	j.mu.Lock()
+	state, reason, exit, signal := j.state, j.reason, j.exit, j.signal
+	// Another read may have consumed the bytes that woke us. Claim the
+	// unread range atomically unless the caller explicitly requested replay.
+	if !hasSince {
+		from = j.cursors[env.Agent]
+	}
 	data, dropped, next := j.buf.read(from)
-	j.setCursor(env.Agent, next)
+	j.cursors[env.Agent] = next
+	j.mu.Unlock()
 
 	var sb strings.Builder
 	if dropped > 0 {
@@ -406,20 +437,17 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 	if text := strings.TrimRight(tidyOutput(string(data)), "\n"); text != "" {
 		sb.WriteString(text)
 		sb.WriteByte('\n')
-	} else if state, _, _ := j.snapshot(); state == jobRunning && wait <= 0 {
+	} else if state == jobRunning && wait <= 0 {
 		sb.WriteString("(no new output; set wait to block until it prints or ends)\n")
 	} else {
 		sb.WriteString("(no new output)\n")
 	}
-	fmt.Fprintf(&sb, "[%s %s; next offset %d]", j.id, j.statusText(), next)
-	if state, reason, _ := j.snapshot(); state != jobRunning {
-		j.mu.Lock()
-		signal := j.signal
-		j.mu.Unlock()
+	fmt.Fprintf(&sb, "[%s %s; next offset %d]", j.id, statusText(state, reason, exit), next)
+	if state != jobRunning {
 		if n := selfKillNote(j.command, signal, reason); n != "" {
 			sb.WriteString("\n" + n)
 		}
-		if _, _, exit := j.snapshot(); (signal == 9 || exit == 137) && reason == killNone { // a SIGKILL nobody of the harness's sent
+		if (signal == 9 || exit == 137) && reason == killNone { // a SIGKILL nobody of the harness's sent
 			if n := t.m.opts.Machine.MemoryKilledNote(); n != "" {
 				sb.WriteString("\n" + n)
 			}
@@ -427,10 +455,12 @@ func (t *outputTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, err
 	}
 
 	res := env.Finish(sb.String(), false)
-	state, _, exit := j.snapshot()
 	res.Meta = map[string]any{"job": j.id, "running": state == jobRunning, "next": next}
 	if state != jobRunning {
 		res.Meta["exit_code"] = exit
+		if state == jobKilled {
+			res.Meta["stopped"] = true
+		}
 	}
 	return res, nil
 }
@@ -466,6 +496,9 @@ func (j *job) awaitOutput(ctx context.Context, from int64, d time.Duration) {
 
 type killTool struct{ m *Manager }
 
+// ArgSynonyms lets tool-name resolution recognize stop calls using job_id.
+func (*killTool) ArgSynonyms() map[string]string { return map[string]string{"job_id": "id"} }
+
 // Spec declares the background-job termination tool and its required job-ID input.
 func (*killTool) Spec() core.ToolSpec {
 	return core.ToolSpec{
@@ -486,17 +519,14 @@ func (t *killTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 	if err != nil {
 		return fail(env, "bash_kill: %v", err), nil
 	}
-	id, present, err := a.str("id")
-	switch {
-	case err != nil:
+	id, err := a.jobID()
+	if err != nil {
 		return fail(env, "bash_kill: %v", err), nil
-	case !present || strings.TrimSpace(id) == "":
-		return fail(env, "bash_kill: %v", a.missing("id", "id")), nil
 	}
 	m := t.m
-	j := m.job(strings.TrimSpace(id))
+	j := m.job(id)
 	if j == nil {
-		return m.unknownJob(env, strings.TrimSpace(id)), nil
+		return m.unknownJob(env, id), nil
 	}
 	if denied := m.authorize(ctx, env, c, j, "bash_kill", true); denied != nil {
 		return denied, nil
@@ -517,6 +547,9 @@ func (t *killTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 		}
 		res := env.Finish(text, false)
 		res.Meta = map[string]any{"job": j.id, "exit_code": exit}
+		if state == jobKilled {
+			res.Meta["stopped"] = true
+		}
 		return res, nil
 	}
 
@@ -534,5 +567,8 @@ func (t *killTool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error
 	}
 	res := env.Finish(fmt.Sprintf("job %s killed (exit code %d)", j.id, exit), false)
 	res.Meta = map[string]any{"job": j.id, "exit_code": exit}
+	if state == jobKilled {
+		res.Meta["stopped"] = true
+	}
 	return res, nil
 }

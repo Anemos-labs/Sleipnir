@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"sync"
+	"unicode/utf8"
 )
 
 // sink receives sanitized output as it is read. Implementations must be safe
@@ -184,6 +185,21 @@ func (r *rolling) read(since int64) (data []byte, dropped int64, next int64) {
 	}
 	data = append([]byte(nil), r.buf[since-r.base:]...)
 	return data, dropped, end
+}
+
+// tail snapshots the last limit bytes (all retained bytes for a nonpositive
+// limit). Count a partial leading character as omitted, not as a replacement.
+func (r *rolling) tail(limit int) (string, int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	start := 0
+	if limit > 0 && limit < len(r.buf) {
+		start = len(r.buf) - limit
+	}
+	for start < len(r.buf) && !utf8.RuneStart(r.buf[start]) {
+		start++
+	}
+	return string(r.buf[start:]), r.base + int64(start)
 }
 
 // total is the number of bytes ever written.
