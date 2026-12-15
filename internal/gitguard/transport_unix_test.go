@@ -15,13 +15,16 @@ import (
 )
 
 func TestCancelBlockedTransport(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "Git's transport")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	ssh := filepath.Join(dir, "ssh")
 	pidFile := filepath.Join(dir, "pid")
 	if err := os.WriteFile(ssh, []byte("#!/bin/sh\necho $$ > \"$PID_FILE\"\nexec sleep 30\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_SSH_COMMAND", ssh)
+	t.Setenv("GIT_SSH_COMMAND", quote(ssh))
 	t.Setenv("GIT_SSH_VARIANT", "ssh")
 	t.Setenv("PID_FILE", pidFile)
 	ctx, cancel := context.WithCancel(t.Context())
