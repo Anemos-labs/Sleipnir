@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -102,14 +103,14 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 }
 
 func TestReviewCapacityNotice(t *testing.T) {
-	const notice = `<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
-> [!WARNING]
-> ## Review limit reached
-<!-- end of auto-generated comment: rate limited by coderabbit.ai -->
-<!-- autopilot:start -->
-- [ ] <!-- checkbox --> <strong>Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
-<!-- autopilot:end -->`
+	data, err := os.ReadFile("testdata/capacity.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notice := string(data)
 	for _, tc := range []struct{ author, body, want string }{
+		{"coderabbitai", strings.Replace(notice, "<!-- end", "> Check the timeout handling\n<!-- end", 1), "Check the timeout handling"},
+		{"coderabbitai", strings.Replace(notice, "## Review limit reached", "## Review limit reached\n> Check the timeout handling", 1), "Check the timeout handling"},
 		{"coderabbitai", notice, ""},
 		{"reviewer", notice, "Review limit reached"},
 		{"coderabbitai", notice + "\nCheck the timeout", "Check the timeout"},

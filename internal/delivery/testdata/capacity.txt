@@ -1,0 +1,32 @@
+<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
+> [!WARNING]
+> ## Review limit reached
+> Enable **[usage-based reviews](https://app.coderabbit.ai/settings/billing/usage?orgId=abc)** in Billing to review now. Otherwise, wait until the next included review is available.
+> You're only billed for reviews past your plan's rate limits ($0.25/file).
+> - [ ] <!-- checkbox --> Ask an admin to enable usage-based reviews
+> [Open in CodeRabbit](https://app.coderabbit.ai/dashboard/review-capacity?orgId=abc&view=team&period=30)
+> Reviews can continue after your included limit without a manual trigger. An admin must approve usage-based billing.
+> **Next included review available in 11 minutes.**
+> [Check out review usage here](https://app.coderabbit.ai/dashboard/review-capacity?orgId=abc).
+> <summary><strong>View limit details</strong></summary>
+> **Limit details:** You’ve used all 2 included reviews currently available. Your 57 included PR review attempts over the past 7 days set your current allowance at 2 reviews per hour.
+> [Learn how review limits work](https://docs.coderabbit.ai/management/rate-limits).
+> **Review configuration:**
+> Run configuration
+> - **Source mode**: Auto
+> - **Repository**: [org/project](<https://github.com/org/project>)
+> - **Branch**: [topic/test](<https://github.com/org/project/tree/topic%2Ftest>)
+> - **File**: [.coderabbit.yaml](<https://github.com/org/project/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/.coderabbit.yaml>)
+> - **Commit**: [aaaaaaa](<https://github.com/org/project/commit/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa>)
+> - **Layers**: Repository YAML
+> - **Review profile**: CHILL
+> - **Plan**: Essentials
+> - **Run ID**: `abc`
+> Commits
+> Reviewing files that changed from the base of the PR and between bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb and aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.
+> Files selected for processing: 1
+> * `example.go`
+<!-- end of auto-generated comment: rate limited by coderabbit.ai -->
+<!-- autopilot:start -->
+- [ ] <!-- checkbox --> <strong>Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
+<!-- autopilot:end -->

@@ -1067,12 +1067,57 @@ func capacityNotice(body string) bool {
 		return false
 	}
 	notice, after, ok := strings.Cut(rest, "<!-- end of auto-generated comment: rate limited by coderabbit.ai -->")
-	if !ok || !strings.HasPrefix(strings.TrimSpace(notice), "> [!WARNING]\n> ## Review limit reached") {
+	if !ok || len(notice) > 64000 {
+		return false
+	}
+	// Match every visible line before clipping. HTML folds add empty quotes.
+	var lines []string
+	for line := range strings.SplitSeq(reviewText(notice, len(notice)), "\n") {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		text, quoted := strings.CutPrefix(line, ">")
+		if !quoted {
+			return false
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	if !capacityWarning.MatchString(strings.Join(lines, "\n")) {
 		return false
 	}
 	tail := strings.Join(strings.Fields(reviewText(after, 256)), " ")
 	return tail == "" || tail == "- [ ] Autofix · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts"
 }
+
+// Only known variable fields may change. New templates get normal assessment.
+var capacityWarning = regexp.MustCompile(`^\[!WARNING\]
+## Review limit reached
+Enable \*\*\[usage-based reviews\]\(https://app\.coderabbit\.ai/settings/billing/usage\?orgId=[a-f0-9-]+\)\*\* in Billing to review now\. Otherwise, wait until the next included review is available\.
+You're only billed for reviews past your plan's rate limits \(\$0\.25/file\)\.
+- \[ \] +Ask an admin to enable usage-based reviews
+\[Open in CodeRabbit\]\(https://app\.coderabbit\.ai/dashboard/review-capacity\?orgId=[a-f0-9-]+&view=team&period=30\)
+Reviews can continue after your included limit without a manual trigger\. An admin must approve usage-based billing\.
+\*\*Next included review available in [0-9]+ minutes?\.\*\*
+\[Check out review usage here\]\(https://app\.coderabbit\.ai/dashboard/review-capacity\?orgId=[a-f0-9-]+\)\.
+View limit details
+\*\*Limit details:\*\* You’ve used all [0-9]+ included reviews currently available\. Your [0-9]+ included PR review attempts over the past 7 days set your current allowance at [0-9]+ reviews per hour\.
+\[Learn how review limits work\]\(https://docs\.coderabbit\.ai/management/rate-limits\)\.
+\*\*Review configuration:\*\*
+Run configuration
+- \*\*Source mode\*\*: Auto
+- \*\*Repository\*\*: \[[\w.-]+/[\w.-]+\]\(<https://github\.com/[\w.-]+/[\w.-]+>\)
+- \*\*Branch\*\*: \[[\w./-]+\]\(<https://github\.com/[\w.-]+/[\w.-]+/tree/[\w.%/-]+>\)
+- \*\*File\*\*: \[\.coderabbit\.yaml\]\(<https://github\.com/[\w.-]+/[\w.-]+/blob/[a-f0-9]{40}/\.coderabbit\.yaml>\)
+- \*\*Commit\*\*: \[[a-f0-9]{7}\]\(<https://github\.com/[\w.-]+/[\w.-]+/commit/[a-f0-9]{40}>\)
+- \*\*Layers\*\*: Repository YAML
+- \*\*Review profile\*\*: CHILL
+- \*\*Plan\*\*: Essentials
+- \*\*Run ID\*\*: ` + "`[a-f0-9-]+`" + `
+Commits
+Reviewing files that changed from the base of the PR and between [a-f0-9]{40} and [a-f0-9]{40}\.
+Files selected for processing: [0-9]+(?:\n\* ` + "`[\\w./-]+`" + `)+$`)
 
 // joinShares joins the reviews and the comments in at most about n runes. Each part gets half; a part that needs less
 // leaves the rest to the other. A part over its share keeps its beginning and its end, like reviewText.
