@@ -1032,9 +1032,12 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 	}
 	processing := false
 	for _, r := range v.Comments {
+		rabbit := r.Author.Login == "coderabbitai" || r.Author.Login == "coderabbitai[bot]"
+		if rabbit && len(v.Comments) == 1 && len(v.Reviews) == 0 && capacityNotice(r.Body) {
+			continue
+		}
 		if body := reviewText(r.Body, 6000); body != "" {
-			processing = len(v.Comments) == 1 && reviews.Len() == 0 &&
-				(r.Author.Login == "coderabbitai" || r.Author.Login == "coderabbitai[bot]") &&
+			processing = rabbit && len(v.Comments) == 1 && reviews.Len() == 0 &&
 				strings.Contains(body, "Currently processing new changes in this PR.")
 			fmt.Fprintf(&comments, "%s\n%s\n", r.URL, body)
 		}
@@ -1054,6 +1057,21 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 		return "", "", false, err
 	}
 	return summary, fmt.Sprintf("%x", sha256.Sum256(evidence)), processing, nil
+}
+
+// capacityNotice recognizes a complete rate-limit block with no other visible
+// content except the optional Autofix checkbox. Unknown formats go to review.
+func capacityNotice(body string) bool {
+	before, rest, ok := strings.Cut(body, "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->")
+	if !ok || reviewText(before, 100) != "" {
+		return false
+	}
+	notice, after, ok := strings.Cut(rest, "<!-- end of auto-generated comment: rate limited by coderabbit.ai -->")
+	if !ok || !strings.HasPrefix(strings.TrimSpace(notice), "> [!WARNING]\n> ## Review limit reached") {
+		return false
+	}
+	tail := strings.Join(strings.Fields(reviewText(after, 256)), " ")
+	return tail == "" || tail == "- [ ] Autofix · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts"
 }
 
 // joinShares joins the reviews and the comments in at most about n runes. Each part gets half; a part that needs less

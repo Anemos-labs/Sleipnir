@@ -53,6 +53,8 @@ If the only feedback is CodeRabbit's processing notice, delivery waits for the
 notice to change or the CodeRabbit check or gate to finish before requesting a
 review. If no CodeRabbit check or gate appears, delivery waits only while other
 checks are pending. Failed checks, conflicts and unresolved threads still take priority.
+CodeRabbit's rate-limit notice alone does not trigger a model review. Delivery
+still checks for new feedback and requires the configured GitHub checks to pass.
 Review bodies reach the agent as text, without HTML markup, reviews before
 comments; a long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks.

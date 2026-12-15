@@ -101,6 +101,30 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 	return c, f
 }
 
+func TestReviewCapacityNotice(t *testing.T) {
+	const notice = `<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->
+> [!WARNING]
+> ## Review limit reached
+<!-- end of auto-generated comment: rate limited by coderabbit.ai -->
+<!-- autopilot:start -->
+- [ ] <!-- checkbox --> <strong>Autofix</strong> · Keep fixing CodeRabbit findings and required CI, and resolving merge conflicts
+<!-- autopilot:end -->`
+	for _, tc := range []struct{ author, body, want string }{
+		{"coderabbitai", notice, ""},
+		{"reviewer", notice, "Review limit reached"},
+		{"coderabbitai", notice + "\nCheck the timeout", "Check the timeout"},
+		{"coderabbitai", strings.Split(notice, "<!-- end")[0], "Review limit reached"},
+	} {
+		c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+		body, _ := json.Marshal(tc.body)
+		f.summary = `{"comments":[{"author":{"login":"` + tc.author + `"},"body":` + string(body) + `}]}`
+		d, err := c.Step(t.Context())
+		if err != nil || d.AssessReview != (tc.want != "") || !strings.Contains(d.Prompt, tc.want) || (tc.want == "" && d.Prompt != "") {
+			t.Fatalf("%s want %q, got phase %q, assess=%v, err=%v", tc.author, tc.want, d.Phase, d.AssessReview, err)
+		}
+	}
+}
+
 func TestProcessingNoticeBeforeReviewCheckAppears(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
 	f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":"> Currently processing new changes in this PR."}]}`
