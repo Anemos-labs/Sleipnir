@@ -1030,7 +1030,7 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 			ID, Body, State, SubmittedAt string
 			Commit                       struct{ Oid string }
 			Author                       struct{ Login string }
-		}
+		} `json:",omitempty"`
 	}
 	if err = json.Unmarshal(b, &v); err != nil {
 		return "", "", false, err
