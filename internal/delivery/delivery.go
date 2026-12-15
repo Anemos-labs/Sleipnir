@@ -1125,7 +1125,7 @@ Reviews can continue after your included limit without a manual trigger\. An adm
 \*\*Next included review available in [0-9]+ minutes?\.\*\*
 \[Check out review usage here\]\(https://app\.coderabbit\.ai/dashboard/review-capacity\?orgId=[a-f0-9-]+\)\.
 View limit details
-\*\*Limit details:\*\* You’ve used all [0-9]+ included reviews currently available\. Your [0-9]+ included PR review attempts over the past 7 days set your current allowance at [0-9]+ reviews per hour\.
+\*\*Limit details:\*\* You’ve used (?:the included review|all [0-9]+ included reviews) currently available\. Your [0-9]+ included PR review attempts over the past 7 days set your current allowance at (?:1 review|[0-9]+ reviews) per hour\.
 \[Learn how review limits work\]\(https://docs\.coderabbit\.ai/management/rate-limits\)\.
 \*\*Review configuration:\*\*
 ` + reviewConfiguration + `$`)
