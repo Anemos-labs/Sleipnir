@@ -1603,15 +1603,29 @@ func (t *Tree) AgentOf(id string) *agent.Agent {
 	return nil
 }
 
-// Live is the block an agent's <live> tail carries about its open children: one line each with its kind of work, model and
-// state. It changes only when a child's state does, so it rarely moves the prompt's tail. "" when the agent has none open.
+// quiet reports whether an idle child can be summarized without hiding an unread report or outstanding merge.
+func (n *Node) quiet() bool {
+	return n.state == StateIdle && !n.unread && n.err == "" &&
+		(n.merge == nil || len(n.merge.Conflicts) == 0) &&
+		(n.Isolation != IsoWorktree || n.scratch() || n.AutoMerge)
+}
+
+// Live shows open children and available slots in the prompt tail. Large groups
+// of quiet children share one line; Status still lists each child individually.
 func (t *Tree) Live(id string) string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	const maxQuietRows = 5
+	quiet := 0
+	for _, cid := range t.order {
+		if n := t.nodes[cid]; n.Parent == id && n.quiet() {
+			quiet++
+		}
+	}
 	var b strings.Builder
 	for _, cid := range t.order {
 		n := t.nodes[cid]
-		if n.Parent != id || n.state == StateClosed {
+		if n.Parent != id || n.state == StateClosed || (quiet > maxQuietRows && n.quiet()) {
 			continue
 		}
 		state := n.state
@@ -1619,6 +1633,9 @@ func (t *Tree) Live(id string) string {
 			state += ", report unread"
 		}
 		fmt.Fprintf(&b, "- %s (%s, %s): %s\n", n.ID, n.Work, n.Model, state)
+	}
+	if quiet > maxQuietRows {
+		fmt.Fprintf(&b, "%d idle agents with reports read. Use agent action status for the full list.\n", quiet)
 	}
 	var slots string
 	if t.d.Slots != nil {

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,7 +13,7 @@ func tcall(name, input string) core.Block { return core.Block{ToolName: name, In
 func TestTestGuardNotesAnEditOfOnlyTestsAfterAFailingRun(t *testing.T) {
 	var g testGuard
 	observe := func(calls []core.Block, failed []bool) string {
-		return g.observe(calls, make([]core.Block, len(calls)), failed)
+		return g.observe(calls, make([]core.Block, len(calls)), failed, nil)
 	}
 	run := func(failed bool) string {
 		return observe([]core.Block{tcall("bash", `{"command":"cd x && go test ./..."}`)}, []bool{failed})
@@ -61,7 +62,7 @@ func TestTestGuardNotesAnEditOfOnlyTestsAfterAFailingRun(t *testing.T) {
 
 func TestTestGuardRefusalsDoNotClearFailingTestEvidence(t *testing.T) {
 	var g testGuard
-	g.observe([]core.Block{tcall("bash", `{"command":"go test ./..."}`)}, []core.Block{{}}, []bool{true})
+	g.observe([]core.Block{tcall("bash", `{"command":"go test ./..."}`)}, []core.Block{{}}, []bool{true}, nil)
 	before := g
 	for _, call := range []core.Block{
 		tcall("edit", `{"path":"a.go"}`),
@@ -69,12 +70,12 @@ func TestTestGuardRefusalsDoNotClearFailingTestEvidence(t *testing.T) {
 		tcall("bash", `{"command":"go test ./..."}`),
 	} {
 		for _, results := range [][]core.Block{nil, {{IsError: true}}} {
-			if note := g.observe([]core.Block{call}, results, nil); note != "" || g != before {
+			if note := g.observe([]core.Block{call}, results, nil, nil); note != "" || !reflect.DeepEqual(g, before) {
 				t.Fatalf("unsuccessful %s changed failure evidence: %+v; note=%q", call.ToolName, g, note)
 			}
 		}
 	}
-	if note := g.observe([]core.Block{tcall("edit", `{"path":"a_test.go"}`)}, []core.Block{{}}, nil); !strings.Contains(note, "only test files") {
+	if note := g.observe([]core.Block{tcall("edit", `{"path":"a_test.go"}`)}, []core.Block{{}}, nil, nil); !strings.Contains(note, "only test files") {
 		t.Fatalf("successful test edit lost the failure warning: %q", note)
 	}
 }
@@ -82,6 +83,7 @@ func TestTestGuardRefusalsDoNotClearFailingTestEvidence(t *testing.T) {
 func TestTestGuardRecognisesTestCommands(t *testing.T) {
 	for _, cmd := range []string{
 		"go test ./...", "cd x && go test -race ./...", "python3 -m unittest discover -s tests -v", "python -m pytest -q",
+		`/usr/bin/go -C "work tree" test -race ./...`, `go -C="work tree" test ./...`,
 		"node --test test/*.test.js", "node --experimental-vm-modules --test", "npm test", "npm run test:unit", "npm -s test", "pnpm -r test",
 		"yarn test", "bun test", "deno test -A", "npx vitest run", "npx jest", "cargo test --offline --quiet", "cargo +nightly test",
 		"mvn -q test", "./mvnw test", "./gradlew --offline test", "gradle test", "dotnet test", "swift test", "make test", "make tests",
@@ -93,6 +95,7 @@ func TestTestGuardRecognisesTestCommands(t *testing.T) {
 		}
 	}
 	for _, cmd := range []string{"ls test", "cat test/a.test.js", "npm install", "go build ./...", "git log -- test", "node script.js", "echo test", "make build",
+		`go -C "test project" build`, `go -C test`, `go -C work run test`,
 		"rg -n 'node --test' package.json", `grep "go test" Makefile`, `echo "run npm test next"`, "go run ./cmd/x test"} {
 		if (&testGuard{}).isTestCommand(cmd) {
 			t.Errorf("%q does not run tests", cmd)
@@ -117,12 +120,34 @@ func TestTestGuardCountsTheRunnerAProjectScriptWraps(t *testing.T) {
 	// own command verifies the change as well as the npm wrapper does, and must not draw the "run the tests" nudge.
 	var g testGuard
 	g.reset("npm run test")
-	g.observe([]core.Block{tcall("write", `{"path":"src/slugify.js"}`)}, []core.Block{{}}, nil)
+	g.observe([]core.Block{tcall("write", `{"path":"src/slugify.js"}`)}, []core.Block{{}}, nil, nil)
 	if !g.unverified() {
 		t.Fatal("a code edit with no test run since is unverified")
 	}
-	g.observe([]core.Block{tcall("bash", `{"command":"node --test test/*.test.js 2>&1 | tail -20"}`)}, []core.Block{{}}, []bool{false})
+	g.observe([]core.Block{tcall("bash", `{"command":"node --test test/*.test.js 2>&1 | tail -20"}`)}, []core.Block{{}}, []bool{false}, nil)
 	if g.unverified() {
 		t.Error("node --test ran the tests after the edit")
+	}
+}
+
+func TestBackgroundTestFailureSurvivesSiblingSuccessUntilRerun(t *testing.T) {
+	g := testGuard{edited: true}
+	observe := func(tool, job string, failed bool) {
+		g.observe([]core.Block{tcall(tool, `{"command":"go test ./..."}`)}, []core.Block{{}}, []bool{failed}, []string{job})
+	}
+	observe("bash", "job_1", false)
+	observe("bash", "job_2", false)
+	observe("bash_output", "job_1", true)
+	observe("bash_output", "job_2", false)
+	if g.checked() || g.unverified() {
+		t.Fatal("expected a completed failure")
+	}
+	observe("bash", "job_3", false)
+	if g.checked() {
+		t.Fatal("a launch cannot clear failure")
+	}
+	observe("bash_output", "job_3", false)
+	if !g.checked() {
+		t.Fatal("successful rerun did not clear failure")
 	}
 }

@@ -306,6 +306,8 @@ func TestAnAnswerAfterAnEditWithNoTestRunIsSentBackToRunTheTests(t *testing.T) {
 	}{
 		{"edit then answer", "go test ./...", []step{{"edit", `{"path":"a.go"}`}}, 1},
 		{"edit, test, answer", "go test ./...", []step{{"edit", `{"path":"a.go"}`}, {"bash", `{"command":"go test ./..."}`}}, 0},
+		{"test in worktree", "go test ./...", []step{{"edit", `{"path":"work/a.go"}`}, {"bash", `{"command":"go -C work test ./..."}`}}, 0},
+		{"build in test folder", "go test ./...", []step{{"edit", `{"path":"test/a.go"}`}, {"bash", `{"command":"go -C test build ./..."}`}}, 1},
 		{"test, edit, answer", "go test ./...", []step{{"bash", `{"command":"go test ./..."}`}, {"edit", `{"path":"a.go"}`}}, 1},
 		{"a doc only", "go test ./...", []step{{"edit", `{"path":"README.md"}`}}, 0},
 		{"no test command known", "", []step{{"edit", `{"path":"a.go"}`}}, 0},
@@ -331,6 +333,55 @@ func TestAnAnswerAfterAnEditWithNoTestRunIsSentBackToRunTheTests(t *testing.T) {
 		if saw != tc.want {
 			t.Errorf("%s: the model saw the note %d times, want %d", tc.name, saw, tc.want)
 		}
+	}
+}
+
+func TestBackgroundVerificationNeedsTheMatchingExit(t *testing.T) {
+	for _, tc := range []struct {
+		name, job          string
+		running, editAgain bool
+		want               string
+	}{
+		{"running", "job_1", true, false, "bash_output"},
+		{"other completion", "job_2", false, false, "bash_output"},
+		{"completed", "job_1", false, false, ""},
+		{"stale", "job_1", false, true, "have not run the tests"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edit := fakeTool{name: "edit", run: func(json.RawMessage) *tools.Result { return &tools.Result{Text: "edited"} }}
+			bash := fakeTool{name: "bash", run: func(json.RawMessage) *tools.Result {
+				return &tools.Result{Text: "started", Meta: map[string]any{"job": "job_1"}}
+			}}
+			output := fakeTool{name: "bash_output", run: func(json.RawMessage) *tools.Result {
+				meta := map[string]any{"job": tc.job, "running": tc.running}
+				if !tc.running {
+					meta["exit_code"] = 0
+				}
+				return &tools.Result{Text: "output", Meta: meta}
+			}}
+			var note string
+			r := newRig(t, rigOpts{noCompact: true, tools: []fakeTool{edit, bash, output}, steps: 9, verifyHint: "go test ./..."}, func(c *mock.Call) mock.Reply {
+				n := assistantTurns(c)
+				switch {
+				case n == 0 || n == 2 && tc.editAgain:
+					return mock.Reply{ToolCalls: []mock.ToolCall{callN(c, "edit", fmt.Sprintf(`{"path":"a%d.go"}`, n))}}
+				case n == 1:
+					return mock.Reply{ToolCalls: []mock.ToolCall{callN(c, "bash", `{"command":"go test ./...","run_in_background":true}`)}}
+				case n == 2 || n == 3 && tc.editAgain:
+					return mock.Reply{ToolCalls: []mock.ToolCall{callN(c, "bash_output", `{"id":"`+tc.job+`"}`)}}
+				}
+				if strings.Contains(c.LastUser(), "[harness]") {
+					note = c.LastUser()
+				}
+				return mock.Reply{Text: "done"}
+			})
+			if _, err := r.agent.Run(context.Background(), "fix it"); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(note, tc.want) || tc.want == "" && note != "" {
+				t.Fatalf("note %q, want %q", note, tc.want)
+			}
+		})
 	}
 }
 

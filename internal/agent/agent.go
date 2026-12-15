@@ -425,6 +425,7 @@ type Agent struct {
 	// the prompt off has been noticed (noteTruncation); truncWindow and truncPrior: the window that was guessed then and the one it replaced;
 	// truncWithdrawn: a later prompt was read whole past that window, so the guess was wrong and is not made again.
 	truncBytes, truncIn     int
+	truncPeak               int // largest prompt the server has reported reading, including before compaction
 	truncated               bool
 	truncWindow, truncPrior int
 	truncWithdrawn          bool
@@ -1027,6 +1028,9 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 			if more && a.cfg.VerifyHint != "" && a.tests.unverified() && verifyNudges < maxVerifyNudges {
 				verifyNudges++
 				note := fmt.Sprintf("[harness] You changed code and have not run the tests since. Run `%s` and fix what fails, or say plainly why you cannot, before you give your answer.", a.cfg.VerifyHint)
+				if len(a.tests.pending) > 0 {
+					note = "[harness] Check the background tests with bash_output before answering: " + strings.Join(a.tests.pending, ", ") + ". Wait for the exit status and fix failures, or explain what remains unverified."
+				}
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "verify", "note": note})
 				a.loops.resetStreak()
 				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
@@ -1079,14 +1083,14 @@ func (a *Agent) toolBatch(ctx context.Context, calls []core.Block, step, left in
 		}
 	}
 	doneBefore := a.doneSteps()
-	results, exitFailed, unchanged := a.runTools(ctx, calls)
+	results, exitFailed, unchanged, jobs := a.runTools(ctx, calls)
 	blocks := results
 	if extra := a.takeInbox(); len(extra) > 0 {
 		blocks = append(blocks, extra...)
 	}
 	note, stuck := a.rep.observeAll(a.cfg.ID, calls, results, exitFailed, unchanged)
 	guard := "repeat"
-	if tn := a.tests.observe(calls, results, exitFailed); tn != "" && note == "" {
+	if tn := a.tests.observe(calls, results, exitFailed, jobs); tn != "" && note == "" {
 		note, guard = tn, "tests"
 	}
 	if note != "" && stuck == nil {

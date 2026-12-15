@@ -180,7 +180,10 @@
 .plist .pc{font:400 12px var(--f-ui);color:var(--faint)}
 .ptag{font:400 11.5px var(--f-ui);color:var(--faint)}
 .verdict{margin:0 12px 10px;padding:8px 10px;border-radius:var(--r);background:var(--bg2);font-size:13px;color:var(--fg2)}
-#planBox .prow{display:flex;justify-content:flex-end;margin:0 12px 10px}
+#planBox .prow{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;margin:0 12px 10px}
+#planBox [data-plan-history]{margin-right:auto}
+.pprog:has(i:nth-child(25)){gap:0;border-radius:999px;overflow:hidden}
+.pprog:has(i:nth-child(25)) i{min-width:0;border-radius:0}
 .verdict b{font-weight:600;color:var(--bright);margin-right:6px}
 .verdict.met{background:var(--ok-a)}
 .chhead{display:flex;align-items:center;gap:8px;font:400 13px var(--f-ui);color:var(--dim);padding:0 4px}

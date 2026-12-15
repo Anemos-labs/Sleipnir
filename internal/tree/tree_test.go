@@ -805,6 +805,43 @@ func TestConcurrentMergesIntoOneFileLoseNothing(t *testing.T) {
 	}
 }
 
+func TestLiveFoldsOnlyQuietChildren(t *testing.T) {
+	tr := &Tree{nodes: make(map[string]*Node)}
+	add := func(id, state string) *Node {
+		n := &Node{ID: id, Parent: "main", Work: "code", Model: "mock", state: state}
+		tr.nodes[id] = n
+		tr.order = append(tr.order, id)
+		return n
+	}
+	for i := range 30 {
+		add(fmt.Sprintf("worker-%02d", i), StateIdle)
+	}
+	live := tr.Live("main")
+	if !strings.Contains(live, "30 idle") || !strings.Contains(live, "status") || strings.Contains(live, "worker-") {
+		t.Fatalf("idle roster: %s", live)
+	}
+	t.Log(live)
+	add("review", StateIdle).unread = true
+	add("conflict", StateIdle).merge = &MergeResult{Conflicts: []string{"main.go"}}
+	add("active", StateRunning)
+	add("later", StateQueued)
+	add("broken", StateFailed)
+	add("other", StateIdle).Parent = "active"
+	add("gone", StateClosed)
+	live = tr.Live("main")
+	for _, want := range []string{"30 idle", "review (code, mock): idle, report unread", "conflict (", "active (", "later (", "broken ("} {
+		if !strings.Contains(live, want) {
+			t.Errorf("missing %q: %s", want, live)
+		}
+	}
+	if len(tr.Status("main", nil, false)) != 36 || strings.Contains(live, "gone (") || strings.Contains(live, "other (") {
+		t.Error("incorrect scope or incomplete status")
+	}
+	if !strings.Contains(tr.Live("active"), "other (code, mock): idle") {
+		t.Error("small roster folded")
+	}
+}
+
 func TestLiveShowsOpenChildrenByState(t *testing.T) {
 	r := newRig(t, Policy{MaxConcurrent: 1}, 0, nil)
 	if got := r.tree.Live("main"); got != "" {

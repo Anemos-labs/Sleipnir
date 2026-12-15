@@ -241,13 +241,35 @@ func DoneSteps(items []Item) []string {
 // DoneSteps are the texts of the agent's done steps.
 func (s *Store) DoneSteps(agent string) []string { return DoneSteps(s.Get(agent)) }
 
-// Lines renders a plan as the model reads it: "[x] done step", "[>] the step in hand", "[ ] a step to come".
+// Lines renders every step in plan order.
 func Lines(items []Item) string {
+	return lines(items, 0)
+}
+
+// Reminder keeps open work visible in repeated model context. Once more than
+// ten steps are done, show only the last five finished steps in plan order.
+func Reminder(items []Item) string {
+	done := len(items) - Open(items)
+	if done <= 10 {
+		return Lines(items)
+	}
+	return lines(items, done-5)
+}
+
+// lines skips the first omit finished steps without renumbering the rest.
+func lines(items []Item, omit int) string {
 	var b strings.Builder
+	if omit > 0 {
+		fmt.Fprintf(&b, "%d finished steps hidden. They stay in the plan.\n", omit)
+	}
 	for i, it := range items {
 		mark := "[ ]"
 		switch it.Status {
 		case Done:
+			if omit > 0 {
+				omit--
+				continue
+			}
 			mark = "[x]"
 		case Doing:
 			mark = "[>]"
@@ -368,7 +390,7 @@ func Frame(items []Item) string {
 	if len(items) == 0 {
 		return ""
 	}
-	return "<live plan>\nYour plan (the plan tool changes it):\n" + Lines(items) + "</live>"
+	return "<live plan>\nYour plan (the plan tool changes it):\n" + Reminder(items) + "</live>"
 }
 
 // Store keeps each agent's plan.

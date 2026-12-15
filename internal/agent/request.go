@@ -319,7 +319,7 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 	if text := totalIn - kv.PromptImageTokens(r.Prompt); text > totalIn/4 {
 		a.est.Observe(kv.PromptBytes(r.Prompt), text)
 	}
-	if a.cfg.Model.Provider == "unknown" { // a model whose window nobody told the harness: a server that cuts the prompt off shows itself here
+	if !guessed && a.cfg.Model.Provider == "unknown" {
 		a.noteTruncation(kv.PromptBytes(r.Prompt), totalIn)
 	}
 
@@ -777,9 +777,16 @@ func backoff(attempt int, retryAfter time.Duration) time.Duration {
 // replaced is back), the agent says so once, and no window is guessed again, so the planner does not keep compacting against a limit the
 // server does not have.
 func (a *Agent) noteTruncation(bytes, totalIn int) {
+	// An unlisted subscription model also has provider "unknown". It isn't
+	// a local server silently clipping prompts; keep its supplied window.
+	if a.cfg.Model.Plan {
+		return
+	}
 	a.mu.Lock()
 	prevBytes, prevIn, done := a.truncBytes, a.truncIn, a.truncated || a.truncWithdrawn
 	a.truncBytes, a.truncIn = bytes, totalIn
+	peak := max(a.truncPeak, totalIn)
+	a.truncPeak = peak
 	if a.truncated && !a.truncWithdrawn && a.truncWindow > 0 && totalIn > a.truncWindow {
 		guessed := a.truncWindow
 		a.truncated, a.truncWithdrawn = false, true
@@ -804,6 +811,11 @@ func (a *Agent) noteTruncation(bytes, totalIn int) {
 		return
 	}
 	window := (totalIn + 255) / 256 * 256
+	// After a fold the server may already have disproved this ceiling. Waiting
+	// for another larger request can trap every step in emergency compaction.
+	if window < peak {
+		return
+	}
 	a.mu.Lock()
 	a.truncated = true
 	if a.cfg.Model.ContextTokens == 0 || window < a.cfg.Model.ContextTokens {
