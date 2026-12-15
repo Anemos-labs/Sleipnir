@@ -349,9 +349,11 @@ func TestEmptyCommentReviewDoesNotReplaySummary(t *testing.T) {
 	if err := c.RecordReview(`{"delivery_review":"clear"}`); err != nil {
 		t.Fatal(err)
 	}
-	f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":""}]}`
-	if d, err := c.Step(t.Context()); err != nil || d.AssessReview {
-		t.Fatalf("empty inline reply replayed review: %s, %v", d.Phase, err)
+	for _, body := range []string{"", ` \r\n\t `} {
+		f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":"` + body + `"}]}`
+		if d, err := c.Step(t.Context()); err != nil || d.AssessReview {
+			t.Fatalf("blank inline reply %q replayed review: %s, %v", body, d.Phase, err)
+		}
 	}
 	f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":"New finding"}]}`
 	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "New finding") {

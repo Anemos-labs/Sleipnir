@@ -1042,7 +1042,7 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 	for _, r := range v.Reviews {
 		// GitHub can attach an empty review to an inline reply. The thread
 		// is tracked separately; its wrapper adds no top-level evidence.
-		if r.State == "COMMENTED" && r.Body == "" {
+		if r.State == "COMMENTED" && strings.TrimSpace(r.Body) == "" {
 			continue
 		}
 		kept = append(kept, r)
