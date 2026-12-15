@@ -6,13 +6,51 @@ import (
 	"strings"
 )
 
-// LogTo writes the output of git log with args to w as git produces it, without the output cap of Git.
-func (r *Repo) LogTo(ctx context.Context, w io.Writer, args ...string) error {
+// KnownCommits returns only full commit IDs present locally. Remote branches
+// can point at objects not yet fetched, which git log would reject.
+func (r *Repo) KnownCommits(ctx context.Context, ids []string, width int) []string {
+	var input strings.Builder
+	for _, id := range ids {
+		if len(id) == width && (width == 40 || width == 64) && isHex(id) {
+			input.WriteString(id + "\n")
+		}
+	}
+	if input.Len() == 0 {
+		return nil
+	}
+	out, err := r.run(ctx, call{args: []string{"cat-file", "--batch-check=%(objectname) %(objecttype)"}, stdin: strings.NewReader(input.String())})
+	if err != nil {
+		return nil
+	}
+	var known []string
+	for line := range strings.SplitSeq(out.text(), "\n") {
+		if id, ok := strings.CutSuffix(line, " commit"); ok && len(id) == width && isHex(id) {
+			known = append(known, id)
+		}
+	}
+	return known
+}
+
+// LogTo streams the log to w. Pass excluded tips on stdin so a repository
+// with many branches cannot exceed the operating system's argument limit.
+func (r *Repo) LogTo(ctx context.Context, w io.Writer, exclude []string, args ...string) error {
 	args = append([]string{"log"}, args...)
 	if err := checkGitArgs(args); err != nil {
 		return err
 	}
-	_, err := r.run(ctx, call{args: args, stdout: w})
+	c := call{args: args, stdout: w}
+	if len(exclude) != 0 {
+		var in strings.Builder
+		for _, id := range exclude {
+			if (len(id) != 40 && len(id) != 64) || !isHex(id) {
+				return newErr(KindInvalid, "log", "invalid excluded commit")
+			}
+			in.WriteString("^" + id + "\n")
+		}
+		c.args = append([]string{"log", "--stdin"}, args[1:]...)
+		c.stdin = strings.NewReader(in.String())
+	}
+	_, err := r.run(ctx, c)
 	return err
 }
 
@@ -25,11 +63,16 @@ func (r *Repo) Contains(ctx context.Context, text string, word bool, revs []stri
 	if word {
 		args = []string{"grep", "-q", "-I", "-F", "-w", "-i", "-e", text}
 	}
-	out, err := r.run(ctx, call{args: append(append(args, revs...), "--"), okExit: []int{1}})
-	if err != nil {
-		return false, err
+	// Keep advertised branch tips below the command-line limit, including on Windows.
+	for len(revs) > 0 {
+		n := min(len(revs), 256)
+		out, err := r.run(ctx, call{args: append(append(args, revs[:n]...), "--"), okExit: []int{1}})
+		if err != nil || out.exit == 0 {
+			return err == nil, err
+		}
+		revs = revs[n:]
 	}
-	return out.exit == 0, nil
+	return false, nil
 }
 
 // ConfigValues returns the configuration settings whose keys match the regular expression keys, as "key value" lines in git's order
