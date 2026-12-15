@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -323,13 +324,21 @@ func TestWatchdogContentDeadlineEndsAStreamOfKeepAlives(t *testing.T) {
 // A content line restarts the content deadline, wherever it falls in a read, and a line that spans two reads counts once it
 // begins; blank lines and comments do not.
 func TestWatchdogContentLinesRestartTheContentDeadline(t *testing.T) {
+	// Scheduler delays must not turn the 100ms producer into a stalled stream.
+	synctest.Test(t, checkContentDeadline)
+}
+
+func checkContentDeadline(t *testing.T) {
+	start := time.Now()
+	var readers sync.WaitGroup
+	defer readers.Wait()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	wd := NewWatchdog(cancel, time.Hour, time.Hour, 0, nil).WithContent(150 * time.Millisecond)
 	wd.Start()
 	defer wd.Stop()
 	k := &keepAliveReader{tick: 10 * time.Millisecond}
-	go drain(ctx, wd.Reader(k))
+	readers.Go(func() { drain(ctx, wd.Reader(k)) })
 	for i := 0; i < 4; i++ {
 		time.Sleep(100 * time.Millisecond)
 		switch i % 2 {
@@ -343,6 +352,9 @@ func TestWatchdogContentLinesRestartTheContentDeadline(t *testing.T) {
 		t.Fatalf("the content deadline fired although content kept coming: %v", wd.Why())
 	}
 	waitDone(t, ctx, 3*time.Second) // nothing more is said: the deadline fires now
+	if elapsed := time.Since(start); elapsed < 550*time.Millisecond {
+		t.Fatalf("deadline fired at %v, less than 150ms after the last content was queued", elapsed)
+	}
 	if wd.Why() != WatchContent {
 		t.Fatalf("why = %v", wd.Why())
 	}
