@@ -47,7 +47,9 @@ commit, so the commit is its own. The controller polls GitHub without
 model requests while checks are pending. Controller command results are stored
 as durable evidence for standing-goal judgments. Auto-fix returns failed checks, conflicts,
 unresolved review threads and changed review summaries (including CodeRabbit) to
-the agent the person talks to. Findings are evidence to evaluate: valid findings are repaired;
+the agent the person talks to. Failed checks include a direct job link when GitHub
+supplies a github.com Actions job URL for the same repository. Delivery omits
+query parameters and fragments. Findings are evidence to evaluate: valid findings are repaired;
 inapplicable findings need an explanation before their threads are resolved.
 If the only feedback is CodeRabbit's processing notice, delivery waits for the
 notice to change or the CodeRabbit check or gate to finish before requesting a
