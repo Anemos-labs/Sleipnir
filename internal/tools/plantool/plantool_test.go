@@ -2,6 +2,7 @@ package plantool
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -16,6 +17,34 @@ func run(t *testing.T, tool *Tool, agent, in string) *tools.Result {
 		t.Fatal(err)
 	}
 	return res
+}
+
+func TestLongPlanKeepsOpenStepsInBothReminders(t *testing.T) {
+	st := plan.NewStore()
+	var history []plan.Item
+	for i := 1; i <= 49; i++ {
+		history = append(history, plan.Item{Step: fmt.Sprintf("build revision %d", i), Status: plan.Done})
+	}
+	st.Set("main", history)
+	r := run(t, New(st), "main", `{"items":[{"step":"review","status":"doing"},{"step":"verify"}]}`)
+	items := st.Get("main")
+	if len(items) != 51 || len(st.DoneSteps("main")) != 49 || !strings.Contains(r.Text, "49 of 51 steps done") {
+		t.Fatal(r.Text)
+	}
+	t.Logf("receipt:\n%s", r.Text)
+	if plan.Reminder(items[:10]) != plan.Lines(items[:10]) || strings.Count(plan.Reminder(items[:11]), "[x]") != 5 {
+		t.Error("history should fold only after ten finished steps")
+	}
+	for _, text := range []string{r.Text, plan.Frame(items)} {
+		if strings.Count(text, "[x]") != 5 || !strings.Contains(text, "44 finished steps") || !strings.Contains(text, "[x] 49. build revision 49") ||
+			!strings.Contains(text, "[>] 50. review") || !strings.Contains(text, "[ ] 51. verify") {
+			t.Errorf("unexpected reminder (%d completed rows)", strings.Count(text, "[x]"))
+		}
+	}
+	items[1].Status = plan.Pending
+	if !strings.Contains(plan.Frame(items), "[ ] 2. build revision 2") {
+		t.Error("lost reopened step among finished steps")
+	}
 }
 
 func TestThePlanToolKeepsOnePlanPerAgentAndSaysWhatIsWrong(t *testing.T) {

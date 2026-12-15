@@ -61,6 +61,9 @@ type Controller struct {
 	Path                         string
 	Exec                         Exec
 	worktreeBranch, worktreeHead string
+	waitSince                    time.Time
+	waitKey                      [32]byte
+	prSnapshot                   [32]byte
 }
 
 // Command returns an executor with no shell interpolation. Output is bounded
@@ -285,6 +288,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		return d, err
 	}
 	var pr pull
+	c.prSnapshot = sha256.Sum256(b)
 	if err = json.Unmarshal(b, &pr); err != nil {
 		return d, err
 	}
@@ -382,6 +386,8 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		evidence, _ := json.Marshal([]any{stamp, findings, failures})
 		stamp = fmt.Sprintf("%x", sha256.Sum256(evidence))
 	}
+	// Inline resolutions are progress even when no review assessment is needed.
+	c.prSnapshot = sha256.Sum256(append(c.prSnapshot[:], stamp...))
 	findings = clip(findings, 24000)
 	assess := summary != "" || (needsRepair && c.State.AutoFix)
 	if !assess {
@@ -422,6 +428,17 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		}
 		d.Phase = "repairing"
 		return c.finish(d)
+	}
+	// GitHub can drop a queued merge while the PR is still blocked.
+	if c.State.MergeEnabled {
+		queued, err := c.mergePending(ctx, false)
+		if err != nil {
+			return d, err
+		}
+		if !queued {
+			c.State.MergeEnabled = false
+			return d, errors.Join(fmt.Errorf("merge request for %s is no longer pending on GitHub; check the PR before resuming delivery", pr.URL), c.Save())
+		}
 	}
 	if pending || pr.IsDraft || pr.ReviewDecision == "CHANGES_REQUESTED" || pr.ReviewDecision == "REVIEW_REQUIRED" || pr.MergeStateStatus == "BLOCKED" || pr.MergeStateStatus == "UNKNOWN" {
 		c.State.SettledAt = time.Time{}
@@ -493,6 +510,15 @@ func (c *Controller) RecordReview(response string) error {
 
 // finish records each state transition before the host acts on its directive.
 func (c *Controller) finish(d Directive) (Directive, error) {
+	// Only count passive polling. An explicit resume starts a fresh wait.
+	key := sha256.Sum256(fmt.Appendf(nil, "%s:%x:%s:%s", d.Phase, c.prSnapshot, c.State.ReviewStamp, c.State.ReleaseStamp))
+	if d.Done || d.Prompt != "" {
+		c.waitSince = time.Time{}
+	} else if c.waitSince.IsZero() || key != c.waitKey {
+		c.waitKey, c.waitSince = key, time.Now()
+	} else if time.Since(c.waitSince) >= 30*time.Minute {
+		return d, fmt.Errorf("no GitHub progress for 30 minutes while %s %s; check required checks, reviews and merge queue before resuming delivery", d.Phase, c.State.PR)
+	}
 	c.State.Phase = d.Phase
 	return d, c.Save()
 }
@@ -613,20 +639,37 @@ func (c *Controller) mergePending(ctx context.Context, dequeue bool) (bool, erro
 	var st struct {
 		ID               string          `json:"id"`
 		State            string          `json:"state"`
-		IsInMergeQueue   bool            `json:"isInMergeQueue"`
+		IsInMergeQueue   *bool           `json:"isInMergeQueue"`
 		AutoMergeRequest json.RawMessage `json:"autoMergeRequest"`
 	}
+	// Older gh versions do not expose isInMergeQueue in pr view.
+	b, err := c.Exec(ctx, "gh", "pr", "view", c.State.PR, "--repo", c.State.Repo, "--json", "id", "--jq", ".id")
+	if err != nil {
+		return false, err
+	}
+	id := strings.TrimSpace(string(b))
+	if id == "" {
+		return false, errors.New("missing GitHub PR id")
+	}
 	view := func() error {
-		b, err := c.Exec(ctx, "gh", "pr", "view", c.State.PR, "--repo", c.State.Repo, "--json", "id,state,isInMergeQueue,autoMergeRequest")
+		b, err := c.Exec(ctx, "gh", "api", "graphql", "-f", "query=query($id:ID!){node(id:$id){... on PullRequest{id state isInMergeQueue autoMergeRequest{enabledAt}}}}", "-f", "id="+id, "--jq", ".data.node")
 		if err != nil {
 			return err
 		}
-		return json.Unmarshal(b, &st)
+		st.IsInMergeQueue, st.AutoMergeRequest = nil, nil
+		st.State, st.ID = "", ""
+		if err := json.Unmarshal(b, &st); err != nil {
+			return err
+		}
+		if st.ID != id || st.IsInMergeQueue == nil || len(st.AutoMergeRequest) == 0 || (st.State != "OPEN" && st.State != "MERGED" && st.State != "CLOSED") {
+			return errors.New("incomplete GitHub merge status")
+		}
+		return nil
 	}
 	if err := view(); err != nil {
 		return false, err
 	}
-	if st.IsInMergeQueue && dequeue && st.ID != "" {
+	if *st.IsInMergeQueue && dequeue && st.State == "OPEN" {
 		if _, err := c.Exec(ctx, "gh", "api", "graphql", "-f", "query=mutation($id:ID!){dequeuePullRequest(input:{id:$id}){clientMutationId}}", "-f", "id="+st.ID); err != nil {
 			return true, err
 		}
@@ -634,11 +677,11 @@ func (c *Controller) mergePending(ctx context.Context, dequeue bool) (bool, erro
 			return false, err
 		}
 	}
-	if st.State != "" && st.State != "OPEN" {
-		return false, nil // merged or closed: nothing is pending
+	if st.State != "OPEN" {
+		return !dequeue, nil // polling must re-read the terminal PR snapshot; revocation is complete
 	}
 	auto := len(st.AutoMergeRequest) > 0 && string(st.AutoMergeRequest) != "null"
-	return auto || st.IsInMergeQueue, nil
+	return auto || *st.IsInMergeQueue, nil
 }
 
 // clip bounds evidence while retaining valid UTF-8.

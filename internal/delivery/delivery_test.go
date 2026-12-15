@@ -52,7 +52,9 @@ func (f *githubFake) exec(_ context.Context, name string, args ...string) ([]byt
 		return []byte(f.pr.URL), nil
 	case strings.Contains(c, "pr view") && strings.HasSuffix(c, "--jq .baseRefName"):
 		return []byte(f.pr.BaseRefName + "\n"), nil
-	case strings.Contains(c, "pr view") && strings.Contains(c, "isInMergeQueue"):
+	case strings.HasSuffix(c, "--jq .id"):
+		return []byte("PR_1\n"), nil
+	case strings.Contains(c, "api graphql") && strings.Contains(c, "isInMergeQueue"):
 		if f.queued {
 			return []byte(`{"id":"PR_1","state":"OPEN","isInMergeQueue":true,"autoMergeRequest":null}`), nil
 		}
@@ -123,6 +125,64 @@ func TestRepairSameObjectiveAndInspectBotSummaries(t *testing.T) {
 	d, err = c.Step(context.Background())
 	if err != nil || d.Prompt == "" {
 		t.Fatalf("new head not reviewed: %+v %v", d, err)
+	}
+}
+
+func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.MergeStateStatus = "BLOCKED"
+	ctx := context.Background()
+	if _, err := c.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.waitSince = time.Now().Add(-time.Hour)
+	f.pr.HeadRefOid = "new-head"
+	if _, err := c.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.waitSince = time.Now().Add(-time.Hour)
+	if _, err := c.Step(ctx); err == nil || !strings.Contains(err.Error(), "no GitHub progress") {
+		t.Fatalf("stalled: %v", err)
+	}
+}
+
+func TestInlineResolutionRestartsWaitWithoutAutoFix(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	for _, resolved := range []string{"false", "true"} {
+		f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"one","isResolved":` + resolved + `},{"id":"two"}],"pageInfo":{"hasNextPage":false}}}}}}`
+		if d, err := c.Step(context.Background()); err != nil || d.Phase != "repairing" || d.AssessReview {
+			t.Fatalf("resolved=%s: %+v %v", resolved, d, err)
+		}
+		c.waitSince = time.Now().Add(-time.Hour)
+	}
+	if _, err := c.Step(context.Background()); err == nil || !strings.Contains(err.Error(), "no GitHub progress") {
+		t.Fatalf("unchanged thread: %v", err)
+	}
+}
+
+func TestMissingMergeRequestStopsPolling(t *testing.T) {
+	for _, status := range []string{"CLEAN", "BLOCKED"} {
+		t.Run(status, func(t *testing.T) {
+			c, f := setup(t, Options{AutoMerge: true})
+			ctx := context.Background()
+			if _, err := c.Step(ctx); err != nil {
+				t.Fatal(err)
+			}
+			c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+			c.State.MergeEnabled = true
+			f.queued = true
+			if d, err := c.Step(ctx); err != nil || d.Phase != "merging" {
+				t.Fatalf("queued: %+v %v", d, err)
+			}
+			f.pr.MergeStateStatus = status
+			f.queued = false
+			if d, err := c.Step(ctx); err == nil || !strings.Contains(err.Error(), "no longer pending") || c.State.MergeEnabled {
+				t.Fatalf("lost request: %+v %v", d, err)
+			}
+			if strings.Contains(strings.Join(f.calls, "\n"), "--auto ") {
+				t.Fatal("silently re-enabled a cancelled merge")
+			}
+		})
 	}
 }
 

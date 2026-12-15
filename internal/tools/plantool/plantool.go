@@ -127,7 +127,7 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 		return &tools.Result{Text: "this is the plan you already have (" + plan.Summary(items, nil) + "): nothing changed. Go on with the work, and send the plan again when a step's status changes."}, nil
 	}
 	t.store.Set(c.Env.Agent, items)
-	text := fmt.Sprintf("plan saved (%s):\n%s", plan.Summary(items, nil), plan.Lines(items))
+	text := fmt.Sprintf("plan saved (%s):\n%s", plan.Summary(items, nil), plan.Reminder(items))
 	if kept > 0 {
 		text += fmt.Sprintf("Your list left out %d finished %s; %s kept: finished steps stay in the plan as the record of what was done.\n", kept, pick(kept == 1, "step", "steps"), pick(kept == 1, "it is", "they are"))
 	}

@@ -625,14 +625,29 @@
       const pnum = '<span class="num dim ppct" style="font-size:11px" title="' + esc(ptitle) + '">' + P.pct + '%' + (P.hours ? ' · ' + hrs(Math.max(0, P.total - P.done)) + ' left' : '') + '</span>';
       const verdict = m.verdict && !m.goal.loop ? '<div class="verdict ' + (m.goal.state === 'met' ? 'met' : '') + '"><b>judge</b>' + esc(m.verdict.replace(/`/g, '')) + '</div>' : '';
       const tag = i => { const t = [m.planMs[i], (m.planEff[i] || 0) > 0 ? hrs(m.planEff[i]) : ''].filter(Boolean).join(' · '); return t ? ' <span class="ptag">' + esc(t) + '</span>' : ''; };
-      const list = '<ul class="plist cp">' + S.plan.map((p, i) => { const st = m.plan[i] === 'done' && P.unmet[i] ? 'claimed' : m.plan[i]; return '<li class="' + st + '"><span class="pg">' + (GL[st] || GL[m.plan[i]]) + '</span><span class="pt">' + (i + 1) + '. ' + esc(p) + tag(i) + '</span><span class="pc">' + (SHORT[st] || st) + '</span></li>'; }).join('') +
+      const finished = m.plan.filter((st, i) => st === 'done' && !P.unmet[i]).length;
+      const fold = finished > 5 && (finished < m.plan.length || P.missing.length > 0);
+      const history = fold ? '<button type="button" class="btn sm" data-plan-history aria-expanded="' + !!S.ui.planHistory + '">' + (S.ui.planHistory ? 'Hide' : 'Show') + ' ' + finished + ' finished</button>' : '';
+      const list = '<ul class="plist cp">' + S.plan.map((p, i) => {
+        const st = m.plan[i] === 'done' && P.unmet[i] ? 'claimed' : m.plan[i];
+        if (fold && !S.ui.planHistory && st === 'done') return '';
+        return '<li class="' + st + '"><span class="pg">' + (GL[st] || GL[m.plan[i]]) + '</span><span class="pt">' + (i + 1) + '. ' + esc(p) + tag(i) + '</span><span class="pc">' + (SHORT[st] || st) + '</span></li>'; }).join('') +
         P.missing.map(id => '<li class="miss"><span class="pg">◌</span><span class="pt">' + esc(id) + ' <span class="dim">' + esc(((ms.find(x => x.id === id) || {}).text || '').slice(0, 120)) + '</span></span><span class="pc">no step yet</span></li>').join('') + '</ul>';
-      const html = '<button type="button" id="planTgl" aria-expanded="' + open + '"><span class="ptitle">Plan</span>' + pnum + msTag + '<span class="pprog">' + segs + '</span><span class="dim" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' + (open ? '<div>' + list + verdict + (S.plan.length && !S.readOnly && !S.placeholder ? '<div class="prow"><button class="btn sm" type="button" data-plan-clear title="empty the plan, finished steps included: /goal clear-plan">Clear the plan</button></div>' : '') + '</div>' : '');
+      const clear = S.plan.length && !S.readOnly && !S.placeholder ? '<button class="btn sm" type="button" data-plan-clear title="empty the plan, finished steps included: /goal clear-plan">Clear the plan</button>' : '';
+      const actions = history || clear ? '<div class="prow">' + history + clear + '</div>' : '';
+      const html = '<button type="button" id="planTgl" aria-expanded="' + open + '"><span class="ptitle">Plan</span>' + pnum + msTag + '<span class="pprog">' + segs + '</span><span class="dim" aria-hidden="true">' + (open ? '▾' : '▸') + '</span></button>' + (open ? '<div>' + list + verdict + actions + '</div>' : '');
       if (planBox._h !== html) { planBox._h = html; planBox.innerHTML = html; }
     }
     sc.listen(planBox, 'click', e => {
       /* the person's clear: the agent keeps finished steps against its own rewrites (the plan tool), so only this drops them */
       if (e.target.closest('[data-plan-clear]')) { ui.confirm({ title: 'Clear the plan', text: 'Empty the plan, finished steps included? The goal stays; the agent writes a new plan when it next plans.', ok: 'Clear it', danger: true, run: () => { const r = SL.act.clearPlan(); if (r && r.ok === false) ui.toast(r.why || 'that cannot be done now', 'warm'); } }); return; }
+      if (e.target.closest('[data-plan-history]')) {
+        const S = SL.sessions.active;
+        S.ui.planHistory = !S.ui.planHistory;
+        renderPlan(S, S.m);
+        $('[data-plan-history]', planBox).focus({ preventScroll: true });
+        return;
+      }
       if (e.target.closest('#planTgl')) { const S = SL.sessions.active; S.ui.planOpen = !S.ui.planOpen; planBox._h = ''; renderPlan(S, S.m); } });
 
 

@@ -8,7 +8,38 @@ import (
 
 	"github.com/anemos-labs/sleipnir/internal/cost"
 	"github.com/anemos-labs/sleipnir/internal/events"
+	"github.com/anemos-labs/sleipnir/internal/kv"
 )
+
+func TestUsagePlateauCannotTrapCompaction(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		plan  bool
+		prior int
+	}{
+		{"unlisted plan model", true, 0},
+		{"larger prompt already accepted", false, 180_303},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := cost.Fallback("unlisted")
+			if tc.plan {
+				m = m.OnPlan(false)
+				m.ContextTokens, m.WindowGuessed = 272_000, false
+			}
+			sink := &noticeRecorder{}
+			a := &Agent{cfg: Config{Model: m, Sink: sink, Events: events.Discard{}}}
+			if tc.prior > 0 {
+				a.noteTruncation(600_000, tc.prior)
+			}
+			a.noteTruncation(180_000, 56_660)
+			a.noteTruncation(192_000, 56_741)
+			window := a.cfg.Model.ContextTokens
+			if a.overWindow(kv.State{PromptTokens: 49_000, ContextWindow: window}) || window != m.ContextTokens || len(sink.texts) != 0 {
+				t.Fatalf("false emergency window %d, want %d; notices: %v", window, m.ContextTokens, sink.texts)
+			}
+		})
+	}
+}
 
 type noticeRecorder struct {
 	NopSink

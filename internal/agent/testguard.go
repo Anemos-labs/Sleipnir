@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/anemos-labs/sleipnir/internal/core"
@@ -32,11 +33,13 @@ var (
 )
 
 type testGuard struct {
-	failed bool // a test command failed and the code has not been edited since
-	nudged bool // already told, for this failure
+	batchFailed bool // any failure among overlapping test jobs
+	failed      bool // a test command failed and the code has not been edited since
+	nudged      bool // already told, for this failure
 
-	edited   bool // code was changed in this run
-	ranSince bool // and a test command has run since the last such change
+	edited   bool     // code was changed in this run
+	ranSince bool     // and a test command has run since the last such change
+	pending  []string // test jobs started since the last edit without an observed exit
 
 	hint string // the project's own test command (Config.VerifyHint), which counts as a test run however it is spelled
 }
@@ -62,6 +65,21 @@ func (g *testGuard) isTestCommand(cmd string) bool {
 			return true
 		}
 		words[0] = path.Base(c.Program)
+		// Read Go's directory option before joining words: a directory can
+		// contain spaces or itself be named "test".
+		if words[0] == "go" && len(c.Args) > 0 {
+			var subcommand int
+			switch {
+			case c.Args[0] == "-C" || c.Args[0] == "--C":
+				subcommand = 2
+			case strings.HasPrefix(c.Args[0], "-C="), strings.HasPrefix(c.Args[0], "--C="):
+				subcommand = 1
+			}
+			if len(c.Args) > subcommand && c.Args[subcommand] == "test" {
+				return true
+			}
+			continue
+		}
 		if testCmdRe.MatchString(strings.Join(words, " ")) {
 			return true
 		}
@@ -111,32 +129,54 @@ var docPathRe = regexp.MustCompile(`(?i)(\.(md|markdown|txt|rst|adoc)|(^|/)(docs
 
 // unverified reports whether a code edit succeeded in this run without a later
 // test command executing. It does not establish that tests passed or covered the edit.
-func (g *testGuard) unverified() bool { return g.edited && !g.ranSince }
+func (g *testGuard) unverified() bool { return g.edited && (!g.ranSince || len(g.pending) > 0) }
 
 // checked reports whether the run's code is checked as far as the guard can tell: no code edit since the last test run, and that
 // run did not fail. A run that changed no code is checked. It does not establish that the tests cover the edit.
 func (g *testGuard) checked() bool { return !g.failed && !g.unverified() }
 
+// completed records overlapping tests as one batch: a sibling's success
+// cannot erase a failure, but a later independent rerun can.
+func (g *testGuard) completed(failed bool) {
+	g.ranSince = true
+	failed = failed || g.batchFailed
+	g.batchFailed = failed && len(g.pending) > 0
+	if failed != g.failed {
+		g.nudged = false
+	}
+	g.failed = failed
+}
+
 // observe uses aligned tool results to track executed tests and successful edits.
 // Refused, invalid, failed, or missing tool results leave the state unchanged;
 // an executed command with a nonzero exit still counts as a failing test run.
-func (g *testGuard) observe(calls, results []core.Block, exitFailed []bool) string {
+func (g *testGuard) observe(calls, results []core.Block, exitFailed []bool, jobs []string) string {
 	var note string
 	for i, call := range calls {
 		if i >= len(results) || results[i].IsError {
 			continue
 		}
-		if call.ToolName == "bash" {
+		var job string
+		if i < len(jobs) {
+			job = jobs[i]
+		}
+		switch call.ToolName {
+		case "bash_output", "bash_kill":
+			if j := slices.Index(g.pending, job); j >= 0 {
+				g.pending = slices.Delete(g.pending, j, j+1)
+				g.completed(i < len(exitFailed) && exitFailed[i])
+			}
+			continue
+		case "bash":
 			var in struct {
 				Command string `json:"command"`
 			}
 			if json.Unmarshal(call.Input, &in) == nil && g.isTestCommand(in.Command) {
-				g.ranSince = true
-				failed := i < len(exitFailed) && exitFailed[i]
-				if failed != g.failed {
-					g.nudged = false
+				if job != "" {
+					g.pending = append(g.pending, job)
+					continue
 				}
-				g.failed = failed
+				g.completed(i < len(exitFailed) && exitFailed[i])
 			}
 			continue
 		}
@@ -144,6 +184,8 @@ func (g *testGuard) observe(calls, results []core.Block, exitFailed []bool) stri
 		for _, p := range paths {
 			if !docPathRe.MatchString(p) {
 				g.edited, g.ranSince = true, false
+				g.pending = nil
+				g.batchFailed = false
 			}
 		}
 		if len(paths) == 0 || !g.failed {

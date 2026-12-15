@@ -5,6 +5,26 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './pagedom.mjs';
 
+test('long plans open on unfinished work and can show the full numbered history', async () => {
+  const L = await boot();
+  const steps = [...Array.from({ length: 49 }, (_, i) => 'Case ' + i), 'Check delivery', 'Verify'];
+  const st = [...Array(49).fill('done'), 'act', 'pending'];
+  await L.event('plan', { steps, st }); await L.step(0.2);
+  L.$('#planTgl').click(); await L.settle();
+  const rows = () => L.doc.querySelectorAll('#planBox .plist li');
+  assert.equal(rows().length, 2);
+  assert.match(rows()[0].textContent, /50\. Check delivery/);
+  L.$('[data-plan-history]').click(); await L.settle();
+  assert.equal(rows().length, 51);
+  assert.match(rows()[0].textContent, /1\. Case 0/);
+  L.$('[data-plan-history]').click(); await L.settle();
+  assert.equal(rows().length, 2);
+  await L.event('plan', { steps, st: steps.map(() => 'done') }); await L.step(0.2);
+  assert.equal(rows().length, 51);
+  assert.equal(L.$('[data-plan-history]'), null);
+  assert.deepEqual(L.errors, []);
+});
+
 test('Clear the plan asks, then sends clear-plan', async () => {
   const L = await boot();
   await L.event('plan', { steps: ['read the spec', 'write the parser'], st: ['done', 'act'] }); await L.step(0.2);

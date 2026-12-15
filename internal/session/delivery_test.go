@@ -202,7 +202,10 @@ func TestAFailedClaimKeepsTheChangeMadeAfterThePause(t *testing.T) {
 				return nil, errors.New("gh: network unreachable")
 			}
 			if name == "gh" && len(args) > 1 && args[1] == "view" {
-				return []byte(`{"state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}`), nil
+				return []byte("PR_1"), nil
+			}
+			if name == "gh" && len(args) > 1 && args[1] == "graphql" {
+				return []byte(`{"id":"PR_1","state":"OPEN","isInMergeQueue":false,"autoMergeRequest":null}`), nil
 			}
 			return nil, nil
 		}
