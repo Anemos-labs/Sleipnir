@@ -123,10 +123,13 @@ func TestReviewCapacityNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	notice := string(data)
+	single := strings.NewReplacer("all 2 included reviews", "the included review", "2 reviews per hour", "1 review per hour").Replace(notice)
 	for _, tc := range []struct{ author, body, want string }{
 		{"coderabbitai", strings.Replace(notice, "<!-- end", "> Check the timeout handling\n<!-- end", 1), "Check the timeout handling"},
 		{"coderabbitai", strings.Replace(notice, "## Review limit reached", "## Review limit reached\n> Check the timeout handling", 1), "Check the timeout handling"},
 		{"coderabbitai", notice, ""},
+		{"coderabbitai", single, ""},
+		{"coderabbitai", strings.Replace(single, "1 review per hour.", "1 review per hour. Check the retry.", 1), "Check the retry"},
 		{"reviewer", notice, "Review limit reached"},
 		{"coderabbitai", notice + "\nCheck the timeout", "Check the timeout"},
 		{"coderabbitai", strings.Split(notice, "<!-- end")[0], "Review limit reached"},
