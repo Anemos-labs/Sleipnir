@@ -576,7 +576,7 @@ func (c *Controller) RecordReview(response string) error {
 func (c *Controller) finish(d Directive) (Directive, error) {
 	// Release prompts alternate with polling. Neither a pending verdict nor
 	// a phase change between those checks is progress on the merge commit.
-	postMerge := d.Phase == "verifying merge" || d.Phase == "verifying release"
+	postMerge := postMergePhase(d.Phase)
 	var key [32]byte
 	if postMerge {
 		key = sha256.Sum256(fmt.Appendf(nil, "merge:%s:%s", c.State.ReleaseCommit, c.State.ReleaseStamp))
@@ -800,10 +800,26 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+const (
+	baseChecksPhase = "merged, waiting for base checks"
+	releaseRunPhase = "merged, waiting for release workflow"
+	settlingPhase   = "merged, waiting for workflows to settle"
+	releasePhase    = "merged, verifying release"
+)
+
+// postMergePhase includes saved phases from before the wait was split by workflow.
+func postMergePhase(phase string) bool {
+	switch phase {
+	case baseChecksPhase, releaseRunPhase, settlingPhase, releasePhase, "verifying merge", "verifying release":
+		return true
+	}
+	return false
+}
+
 // afterMerge waits for workflows at the merge commit, including chained release
 // workflows. The main agent inspects release tags and assets once remote checks settle.
 func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error) {
-	d := Directive{Wait: 30 * time.Second, Phase: "verifying merge"}
+	d := Directive{Wait: 30 * time.Second, Phase: baseChecksPhase}
 	if pr.MergeCommit.Oid == "" {
 		return d, fmt.Errorf("merged PR has no merge commit")
 	}
@@ -841,6 +857,9 @@ func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error)
 		}
 		if run.Status != "completed" {
 			pending = true
+			if strings.EqualFold(run.Name, "release") {
+				d.Phase = releaseRunPhase
+			}
 			continue
 		}
 		if run.Conclusion != "success" && run.Conclusion != "skipped" && run.Conclusion != "neutral" {
@@ -851,7 +870,8 @@ func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error)
 		c.State.SettledAt = time.Time{}
 		return c.finish(d)
 	}
-	if c.State.Phase != "verifying merge" && c.State.Phase != "verifying release" {
+	d.Phase = settlingPhase
+	if !postMergePhase(c.State.Phase) {
 		c.State.SettledAt = time.Time{}
 	}
 	if c.State.SettledAt.IsZero() {
@@ -863,7 +883,7 @@ func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error)
 	}
 	if c.State.ReleaseEvidence == "" {
 		d.AssessRelease = true
-		d.Phase = "verifying release"
+		d.Phase = releasePhase
 		if c.correctRelease {
 			d.ReadOnly = true
 			d.Prompt = fmt.Sprintf(`Correct the previous release verdict without repeating lookups. Return only {"delivery_release":"verified|pending|blocked","commit":%q,"evidence":"concrete observations"}. Use verified only if the previous checks established CI success and publication at this commit with artifacts or a documented skip. Use pending for unfinished checks or blocked for denied access. Never transfer evidence from another commit.`, pr.MergeCommit.Oid)
