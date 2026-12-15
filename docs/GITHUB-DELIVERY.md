@@ -76,9 +76,12 @@ requested changes, unresolved threads and merge conflicts prevent the merge requ
 If GitHub drops the merge request, delivery pauses rather than silently requesting
 another merge. It also pauses after 30 minutes of unchanged polling in one phase.
 Check the PR, required checks and merge queue before using `/delivery resume`.
-After merge, it waits for base-branch workflows and asks the agent to verify any
-release, its tag commit and published artifacts. The controller supplies workflow
-results and checks the ten newest releases for published tags pointing to the
+After GitHub confirms the merge, delivery reports `merged` with the remaining
+step: base checks, a pending workflow named `release`, a 60-second quiet window
+for chained workflows, or verification of the release, tag commit and published
+artifacts. If GitHub lists no runs, delivery reports `merged, no workflows listed yet`
+during the same quiet window. Verification still follows.
+The controller supplies workflow results and checks the ten newest releases for published tags pointing to the
 merge commit. It includes asset names and sizes for complete listings of up to
 100 assets within the evidence size limit. A missing match or incomplete listing
 is not evidence that publication was skipped. Completion requires an explicit

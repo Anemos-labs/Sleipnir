@@ -542,6 +542,43 @@ func TestPendingReleaseDoesNotResetStallTimer(t *testing.T) {
 	}
 }
 
+func TestPostMergeNoRuns(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	f.runs = `[]`
+	d, err := c.Step(t.Context())
+	if err != nil || d.Done || d.Prompt != "" || d.Phase != "merged, no workflows listed yet" || c.State.Phase != d.Phase {
+		t.Fatalf("empty workflow list: %+v, %v", d, err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	d, err = c.Step(t.Context())
+	if err != nil || d.Done || !d.AssessRelease || d.Prompt == "" {
+		t.Fatalf("empty list must still reach verification: %+v, %v", d, err)
+	}
+}
+
+func TestPostMergeProgress(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	for _, step := range []struct{ runs, phase string }{
+		{`[{"name":"ci","status":"in_progress","headSha":"merged-sha"}]`, "merged, waiting for base checks"},
+		{`[{"name":"release","status":"queued","headSha":"merged-sha"}]`, "merged, waiting for release workflow"},
+		{`[{"name":"release","status":"completed","conclusion":"success","headSha":"merged-sha"}]`, "merged, waiting for workflows to settle"},
+	} {
+		f.runs = step.runs
+		d, err := c.Step(t.Context())
+		if err != nil || d.Done || d.Phase != step.phase || c.State.Phase != step.phase {
+			t.Fatalf("want %q, got %q (saved %q), err=%v", step.phase, d.Phase, c.State.Phase, err)
+		}
+		t.Log(d.Phase)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessRelease || d.Phase != "merged, verifying release" {
+		t.Fatalf("release assessment: %q, %v", d.Phase, err)
+	}
+}
+
 func TestMergeCompletionWaitsForMainAndRelease(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.pr.State = "MERGED"
