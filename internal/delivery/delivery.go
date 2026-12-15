@@ -659,7 +659,7 @@ func (c *Controller) reviews(ctx context.Context, number int, digest hash.Hash) 
 			return "", fmt.Errorf("GitHub returned an incomplete review snapshot")
 		}
 		threads := page.Data.Repository.PullRequest.ReviewThreads
-		if threads == nil || threads.PageInfo == nil || threads.PageInfo.HasNextPage == nil {
+		if threads == nil || threads.Nodes == nil || threads.PageInfo == nil || threads.PageInfo.HasNextPage == nil {
 			return "", fmt.Errorf("GitHub returned incomplete review pagination")
 		}
 		for _, thread := range threads.Nodes {

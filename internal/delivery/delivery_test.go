@@ -1208,6 +1208,8 @@ func TestDiscoveryConfiguredPushAndBase(t *testing.T) {
 
 func TestReviewPaginationFailsClosed(t *testing.T) {
 	for _, page := range []string{
+		`{"pageInfo":{"hasNextPage":false}}`,
+		`{"nodes":null,"pageInfo":{"hasNextPage":false}}`,
 		`{"nodes":[]}`,
 		`{"nodes":[],"pageInfo":{"hasNextPage":true}}`,
 		`{"nodes":[],"pageInfo":{"hasNextPage":true,"endCursor":"repeat"}}`,
