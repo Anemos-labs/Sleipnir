@@ -388,8 +388,10 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		return c.afterMerge(ctx, pr)
 	}
 	var failures []string
-	pending, rabbitPending := false, false
+	var pending, rabbitSeen, rabbitPending bool
 	for _, check := range pr.StatusCheckRollup {
+		rabbit := check.Name == "CodeRabbit" || check.Name == "coderabbit-gate" || check.Context == "CodeRabbit"
+		rabbitSeen = rabbitSeen || rabbit
 		result := strings.ToUpper(check.Conclusion)
 		if result == "" {
 			result = strings.ToUpper(check.State)
@@ -404,9 +406,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 			failures = append(failures, name+": "+result)
 		default:
 			pending = true
-			if check.Name == "CodeRabbit" || check.Name == "coderabbit-gate" || check.Context == "CodeRabbit" {
-				rabbitPending = true
-			}
+			rabbitPending = rabbitPending || rabbit
 		}
 	}
 	if pr.MergeStateStatus == "DIRTY" || pr.MergeStateStatus == "BEHIND" {
@@ -444,9 +444,10 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		if err := c.disableMerge(ctx); err != nil {
 			return d, err
 		}
-		// Keep the verdict pending. A stale notice cannot delay assessment
-		// once the check finishes, even if the comment never changes.
-		if processing && rabbitPending && !needsRepair && !c.correctReview && c.State.ReviewVerdict == "pending" {
+		// The notice can arrive before the review check. If no such check
+		// appears, assess the notice as soon as the other checks settle.
+		waitForReview := rabbitPending || (!rabbitSeen && pending)
+		if processing && waitForReview && !needsRepair && !c.correctReview && c.State.ReviewVerdict == "pending" {
 			d.Phase = "checking"
 			return c.finish(d)
 		}
