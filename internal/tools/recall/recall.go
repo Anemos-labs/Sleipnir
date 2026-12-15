@@ -88,10 +88,6 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	in.Turns = strings.TrimSpace(in.Turns)
 	in.Handle = strings.TrimSpace(in.Handle)
 	in.Query = strings.TrimSpace(in.Query)
-	limit := in.Limit
-	if limit <= 0 || limit > env.Limits.MaxOutputChars {
-		limit = env.Limits.MaxOutputChars
-	}
 	// The policy is asked before anything is read: a rule that denies recall, or asks about it, holds for every source.
 	if d := env.Perm.Check(ctx, perm.Request{Agent: env.Agent, Role: env.Role, Tool: "recall", Input: c.Input, Summary: recallSummary(in)}); !d.Allow {
 		reason := strings.TrimSpace(d.Reason)
@@ -109,26 +105,37 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if selectors != 1 {
 		return tools.Errorf("give exactly one of: turns, handle, query"), nil
 	}
+	limit := in.Limit
+	if limit < 0 {
+		return tools.Errorf("limit cannot be negative; use a positive byte count or omit it for the default"), nil
+	}
+	if limit == 0 || limit > env.Limits.MaxOutputChars {
+		limit = env.Limits.MaxOutputChars
+	}
+	if in.Handle != "" {
+		agent := strings.TrimSpace(in.Agent)
+		if strings.TrimSpace(in.Session) != "" || (agent != "" && agent != env.Agent) {
+			return tools.Errorf("a handle is your own: page it without agent or session"), nil
+		}
+		return t.handle(env, in, limit), nil
+	}
+	if in.Turns != "" && in.Offset < 0 {
+		return tools.Errorf("byte offset %d cannot be negative; start at 0 or use the offset from the preceding page", in.Offset), nil
+	}
 	if in.Query != "" && in.Offset != 0 {
 		return tools.Errorf("offset cannot page search results; omit it or use turns to read a matching turn"), nil
 	}
 	if strings.TrimSpace(in.Session) == "all" {
-		return t.searchAll(env, in), nil
+		return t.searchAll(in, limit, env.Limits.MaxOutputChars), nil
+	}
+	if in.Turns != "" {
+		return t.turns(env, in, limit), nil
 	}
 	src, bad := t.source(env, in)
 	if bad != nil {
 		return bad, nil
 	}
-	switch {
-	case in.Handle != "":
-		if src.args != "" {
-			return tools.Errorf("a handle is your own: page it without agent or session"), nil
-		}
-		return t.handle(env, in, limit), nil
-	case in.Turns != "":
-		return t.turns(src, in, limit), nil
-	}
-	return t.search(src, in), nil
+	return t.search(src, in, limit, env.Limits.MaxOutputChars), nil
 }
 
 // recallSummary says what a recall call reads, for a question about it.
@@ -237,10 +244,11 @@ var resultRef = regexp.MustCompile(`(?i)^\s*t?(\d+)\s*[.#]\s*(\d+)\s*$`)
 // memory (S47). The budget in bytes follows the output limit.
 const maxRangeTurns = 64
 
-func (t *Tool) turns(src source, in input, limit int) *tools.Result {
-	spec := strings.TrimSpace(in.Turns)
+// turns validates the requested page before opening a potentially large archive.
+func (t *Tool) turns(env *tools.Env, in input, limit int) *tools.Result {
+	spec := in.Turns
 	if m := resultRef.FindStringSubmatch(spec); m != nil {
-		return t.result(src, m, spec, in.Offset, limit)
+		return t.result(env, in, m, limit)
 	}
 	from, to, err := parseRange(spec)
 	if err != nil {
@@ -249,12 +257,16 @@ func (t *Tool) turns(src source, in input, limit int) *tools.Result {
 	if from != to && in.Offset != 0 {
 		return tools.Errorf("offset requires a single turn or result, not a turn range")
 	}
+	src, bad := t.source(env, in)
+	if bad != nil {
+		return bad
+	}
 	got, more, err := src.ar.RangeLimit(src.agent, from, to, maxRangeTurns, 4*limit)
 	if err != nil {
 		return tools.Errorf("archive read failed: %v", err)
 	}
 	if len(got) == 0 {
-		return tools.Errorf("no archived turns in %s", spec)
+		return tools.Errorf("no archived turns in %s%s", spec, src.nearby(from))
 	}
 	if from == to {
 		return archivePage(src, got[0], nil, in.Offset, limit)
@@ -289,20 +301,36 @@ func (t *Tool) turns(src source, in input, limit int) *tools.Result {
 }
 
 // result serves "t13.7": one tool result of one archived turn, in full up to the limit.
-func (t *Tool) result(src source, m []string, spec string, offset, limit int) *tools.Result {
+func (t *Tool) result(env *tools.Env, in input, m []string, limit int) *tools.Result {
 	id, err1 := strconv.ParseInt(m[1], 10, 64)
 	idx, err2 := strconv.Atoi(m[2])
 	if err1 != nil || err2 != nil {
-		return tools.Errorf("bad tool result reference %q (use e.g. t13.7)", spec)
+		return tools.Errorf("bad tool result reference %q (use e.g. t13.7)", in.Turns)
+	}
+	src, bad := t.source(env, in)
+	if bad != nil {
+		return bad
 	}
 	got, err := src.ar.Range(src.agent, core.TurnID(id), core.TurnID(id))
 	if err != nil {
 		return tools.Errorf("archive read failed: %v", err)
 	}
 	if len(got) == 0 {
-		return tools.Errorf("no archived turn t%d", id)
+		return tools.Errorf("no archived turn t%d%s", id, src.nearby(core.TurnID(id)))
 	}
-	return archivePage(src, got[0], &idx, offset, limit)
+	return archivePage(src, got[0], &idx, in.Offset, limit)
+}
+
+// nearby adds available turn references to a miss in a nonempty archive.
+func (src source) nearby(id core.TurnID) string {
+	var refs []string
+	for _, turn := range src.ar.NearbyTurns(src.agent, id) {
+		refs = append(refs, fmt.Sprintf("t%d", turn))
+	}
+	if len(refs) == 0 {
+		return ""
+	}
+	return "; nearby turns: " + strings.Join(refs, ", ")
 }
 
 // archivePage keeps the source selectors in the next request, including for a child or past session.
@@ -321,7 +349,8 @@ func archivePage(src source, turn core.Turn, idx *int, offset, limit int) *tools
 	return &tools.Result{Text: text}
 }
 
-func (t *Tool) search(src source, in input) *tools.Result {
+// search returns ranked hits from a single archive.
+func (t *Tool) search(src source, in input, limit, ceiling int) *tools.Result {
 	hits := src.ar.Search(src.agent, in.Query, 8)
 	if len(hits) == 0 {
 		if src.args != "" {
@@ -329,20 +358,16 @@ func (t *Tool) search(src source, in input) *tools.Result {
 		}
 		return &tools.Result{Text: "no matches in your archived turns"}
 	}
-	var sb strings.Builder
-	for _, h := range hits {
-		fmt.Fprintf(&sb, "t%d (%d match): …%s…\n", h.Turn, h.Score, h.Snippet)
-	}
-	fmt.Fprintf(&sb, "Use recall(turns=\"tN\"%s) to read a hit in full.", src.args)
-	return &tools.Result{Text: sb.String()}
+	hint := fmt.Sprintf("Use recall(turns=\"tN\"%s) to read a hit in full.", src.args)
+	return searchPage(hits, limit, ceiling, hint)
 }
 
 // searchAll serves session="all": a query over the recent earlier sessions of this project, ranked together.
-func (t *Tool) searchAll(env *tools.Env, in input) *tools.Result {
+func (t *Tool) searchAll(in input, limit, ceiling int) *tools.Result {
 	if t.PastSearch == nil {
 		return tools.Errorf("earlier sessions cannot be read here")
 	}
-	if in.Handle != "" || in.Turns != "" || strings.TrimSpace(in.Query) == "" {
+	if in.Query == "" {
 		return tools.Errorf("session=\"all\" takes a query; read a hit with turns and the session id it names")
 	}
 	agent := strings.TrimSpace(in.Agent)
@@ -350,18 +375,51 @@ func (t *Tool) searchAll(env *tools.Env, in input) *tools.Result {
 	if err != nil {
 		return tools.Errorf("%v", err)
 	}
-	if len(hits) == 0 {
-		return &tools.Result{Text: fmt.Sprintf("no matches in the %d most recent earlier sessions of this project", n)}
+	if n == 0 {
+		return &tools.Result{Text: "no earlier sessions of this project to search"}
 	}
-	var sb strings.Builder
-	for _, h := range hits {
-		fmt.Fprintf(&sb, "session %s t%d (%d match): …%s…\n", h.Scope, h.Turn, h.Score, h.Snippet)
+	scope := "the most recent earlier session"
+	if n > 1 {
+		scope = fmt.Sprintf("the %d most recent earlier sessions", n)
+	}
+	if len(hits) == 0 {
+		return &tools.Result{Text: "no matches in " + scope + " of this project"}
 	}
 	args := ""
 	if agent != "" {
 		args = fmt.Sprintf(", agent=%q", agent)
 	}
-	fmt.Fprintf(&sb, "Searched the %d most recent earlier sessions. Use recall(turns=\"tN\", session=\"ID\"%s) to read a hit in full.", n, args)
+	hint := fmt.Sprintf("Searched %s. Use recall(turns=\"tN\", session=\"ID\"%s) to read a hit in full.", scope, args)
+	return searchPage(hits, limit, ceiling, hint)
+}
+
+// searchPage budgets whole ranked rows, leaving navigation hints outside the byte limit.
+func searchPage(hits []kv.Hit, limit, ceiling int, hint string) *tools.Result {
+	var sb strings.Builder
+	for i, h := range hits {
+		prefix := ""
+		if h.Scope != "" {
+			prefix = "session " + h.Scope + " "
+		}
+		unit := "terms"
+		if h.Score == 1 {
+			unit = "term"
+		}
+		row := fmt.Sprintf("%st%d (%d %s): …%s…\n", prefix, h.Turn, h.Score, unit, h.Snippet)
+		if sb.Len()+len(row) > limit {
+			if sb.Len()+len(row) > ceiling {
+				fmt.Fprintf(&sb, "[preview omitted at %d-byte output cap; next hit: %st%d]\n", ceiling, prefix, h.Turn)
+				break
+			}
+			if i == 0 {
+				return tools.Errorf("first search hit needs %d bytes; increase limit or omit it", len(row))
+			}
+			fmt.Fprintf(&sb, "[showing %d of %d hits; increase limit for more]\n", i, len(hits))
+			break
+		}
+		sb.WriteString(row)
+	}
+	sb.WriteString(hint)
 	return &tools.Result{Text: sb.String()}
 }
 

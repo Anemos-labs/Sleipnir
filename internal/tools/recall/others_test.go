@@ -45,6 +45,67 @@ func TestRecallReadsATeammate(t *testing.T) {
 	}
 }
 
+func TestInvalidTurnSelectorSkipsArchiveLookup(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	tool.Past = func(session, agent string) (*kv.Archive, string, error) {
+		t.Errorf("unexpected archive lookup for %q", session)
+		return tool.Archive, agent, nil
+	}
+	for _, tc := range []struct {
+		spec   string
+		offset int
+		want   string
+	}{
+		{"t9-t1", 0, "bad turn range"},
+		{"t1.999999999999999999999", 0, "bad tool result reference"},
+		{"t1-t3", 4, "offset requires a single turn"},
+	} {
+		r := call(t, tool, env, map[string]any{"turns": tc.spec, "session": "last", "offset": tc.offset})
+		if !r.IsError || !strings.Contains(r.Text, tc.want) {
+			t.Errorf("%s: wanted %q, got %q", tc.spec, tc.want, r.Text)
+		}
+	}
+}
+
+func TestNegativeTurnOffsetSkipsArchiveLookup(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	tool.Past = func(session, agent string) (*kv.Archive, string, error) {
+		t.Errorf("unexpected archive lookup for %q", session)
+		return tool.Archive, agent, nil
+	}
+	for _, spec := range []string{"t1", "t1.0", "t1-t3"} {
+		r := call(t, tool, env, map[string]any{"turns": spec, "session": "last", "offset": -1})
+		if !r.IsError || !strings.Contains(r.Text, "offset") {
+			t.Errorf("%s: expected offset guidance, got %q", spec, r.Text)
+		}
+	}
+}
+
+func TestHandleRejectsForeignSourcesBeforeLookup(t *testing.T) {
+	tool, env, _ := newTool(t, 0, nil)
+	tool.Past = func(session, agent string) (*kv.Archive, string, error) {
+		t.Errorf("unexpected archive lookup for %q", session)
+		return tool.Archive, agent, nil
+	}
+	ref, err := env.Blobs.Put([]byte("local output"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle := env.Handles.Add(ref, 12)
+	for _, args := range []map[string]any{
+		{"handle": handle, "session": "last"},
+		{"handle": handle, "session": "all"},
+		{"handle": handle, "agent": "missing-child"},
+	} {
+		if r := call(t, tool, env, args); !r.IsError || !strings.Contains(r.Text, "handle") {
+			t.Errorf("%v: expected handle guidance, got %q", args, r.Text)
+		}
+	}
+	if r := call(t, tool, env, map[string]any{"handle": handle, "agent": env.Agent, "session": " "}); r.IsError || r.Text != "local output" {
+		t.Fatalf("local handle: %q", r.Text)
+	}
+}
+
 // session= goes through Past, and its errors come back as refusals; without Past it is refused.
 func TestRecallReadsAnEarlierSession(t *testing.T) {
 	tool, env, _ := newTool(t, 2, text)
