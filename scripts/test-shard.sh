@@ -81,12 +81,13 @@ if [ ! -s "$tmp/units" ]; then echo "shard $shard of $shards has nothing to run"
 echo "shard $shard of $shards:"
 awk '{ if ($4 > 1) print "  " $2 " (part " $3 " of " $4 ")"; else print "  " $2 }' "$tmp/units"
 
-# Every unit (a package, or a part of a split one) is a go test of its own, and the units run in one lane per core: each lane
-# runs its units one after another, filled heaviest first into the lightest lane. So no more test binaries run at once than
-# there are cores, and a test that times itself (a linear-time guard, a retry deadline) is not starved. Each unit writes to its
+# Each unit (a package or part of one) runs in a separate go test. Fill the lightest lane first, heaviest unit first.
+# On macOS the browser and subprocess suites can starve timing checks even at one lane per core. Keep the four
+# shards parallel but run their units serially on each runner. Each unit writes to its
 # own log, printed in order at the end, so that the output of two processes never interleaves.
 cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || echo 2)
 [ "$cores" -ge 1 ] 2>/dev/null || cores=2
+if [ "$(uname -s)" = Darwin ]; then cores=1; fi
 awk -v lanes="$cores" '{ u++; line[u] = $0; wt[u] = $5 }
   END {
     for (l = 1; l <= lanes; l++) load[l] = 0
@@ -100,9 +101,10 @@ awk -v lanes="$cores" '{ u++; line[u] = $0; wt[u] = $5 }
 run_unit() {
   i=$1 pkg=$2 k=$3 n=$4
   shift 4
+  rc=0
   if [ "$n" -le 1 ]; then
-    go test "$@" "$pkg" > "$tmp/log.$i" 2>&1
-    echo $? > "$tmp/rc.$i"
+    go test "$@" "$pkg" > "$tmp/log.$i" 2>&1 || rc=$?
+    echo "$rc" > "$tmp/rc.$i"
     return
   fi
   if ! go test "$@" -list . "$pkg" > "$tmp/list.$i" 2>&1; then
@@ -110,8 +112,8 @@ run_unit() {
   fi
   names=$(awk -v k="$k" -v n="$n" '/^(Test|Example|Fuzz)/ { if (c++ % n == k - 1) printf "%s%s", (m++ ? "|" : ""), $1 }' "$tmp/list.$i")
   if [ -z "$names" ]; then printf 'ok  \t%s (part %s of %s: no test)\n' "$pkg" "$k" "$n" > "$tmp/log.$i"; echo 0 > "$tmp/rc.$i"; return; fi
-  go test "$@" -run "^($names)\$" "$pkg" > "$tmp/log.$i" 2>&1
-  echo $? > "$tmp/rc.$i"
+  go test "$@" -run "^($names)\$" "$pkg" > "$tmp/log.$i" 2>&1 || rc=$?
+  echo "$rc" > "$tmp/rc.$i"
 }
 
 l=1
