@@ -513,15 +513,19 @@ func (t *Tab) mark() mark {
 func (t *Tab) describe(ctx context.Context) Page {
 	var r struct {
 		Result struct {
-			Value string `json:"value"`
+			Value *string `json:"value"`
 		} `json:"result"`
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if t.call(cctx, "Runtime.evaluate", map[string]any{"expression": "document.title", "returnByValue": true}, &r) == nil {
+	if t.call(cctx, "Runtime.evaluate", map[string]any{"expression": "document.title", "returnByValue": true}, &r) == nil && r.Result.Value != nil {
 		t.mu.Lock()
-		t.title = r.Result.Value
+		t.title = *r.Result.Value
 		t.mu.Unlock()
+	} else if ctx.Err() == nil {
+		// The target can still show a placeholder host when the renderer
+		// does not answer. Chromium also tracks titles outside the renderer.
+		t.historyTitle(ctx)
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -536,6 +540,25 @@ func (t *Tab) describe(ctx context.Context) Page {
 	}
 	t.toldSeq = t.nextSeq
 	return p
+}
+
+// historyTitle uses only the active history entry, and only for the same URL.
+func (t *Tab) historyTitle(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	var h struct {
+		Current int                           `json:"currentIndex"`
+		Entries []struct{ URL, Title string } `json:"entries"`
+	}
+	if t.call(ctx, "Page.getNavigationHistory", nil, &h) != nil || h.Current < 0 || h.Current >= len(h.Entries) {
+		return
+	}
+	e := h.Entries[h.Current]
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if e.URL == t.url && e.Title != "" {
+		t.title = e.Title
+	}
 }
 
 // joinNote appends a sentence to a note.

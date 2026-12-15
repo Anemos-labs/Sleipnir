@@ -53,6 +53,29 @@ func testSite(t *testing.T) *httptest.Server {
 	return srv
 }
 
+func TestTitleWithoutRendererValue(t *testing.T) {
+	m := realBrowser(t, Config{})
+	srv := testSite(t)
+	ctx := t.Context()
+	tab, err := m.Tab(ctx, "main", "", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab.SetGate(func(context.Context, string) error { return nil })
+	if _, err := tab.Navigate(ctx, "main", srv.URL+"/"); err != nil {
+		t.Fatal(err)
+	}
+	// Chromium initially reports the host as the target title. Simulate a
+	// renderer that cannot return document.title after the page loads.
+	tab.setInfo(srv.URL+"/", strings.TrimPrefix(srv.URL, "http://"))
+	if err := tab.call(ctx, "Runtime.evaluate", map[string]any{"expression": `Object.defineProperty(document, 'title', {get(){throw Error('unavailable')}}); true`}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := tab.describe(ctx).Title; got != "Shop" {
+		t.Fatalf("title = %q, want Shop", got)
+	}
+}
+
 // TestRealBrowser drives a real headless Chromium against a page on 127.0.0.1: open, read with refs, type, click, wait,
 // console, screenshot, the phone viewport, a link to another page, back, and pointing.
 func TestRealBrowser(t *testing.T) {
