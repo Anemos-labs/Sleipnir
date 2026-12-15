@@ -146,6 +146,20 @@ func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
 	}
 }
 
+func TestInlineResolutionRestartsWaitWithoutAutoFix(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	for _, resolved := range []string{"false", "true"} {
+		f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"one","isResolved":` + resolved + `},{"id":"two"}],"pageInfo":{"hasNextPage":false}}}}}}`
+		if d, err := c.Step(context.Background()); err != nil || d.Phase != "repairing" || d.AssessReview {
+			t.Fatalf("resolved=%s: %+v %v", resolved, d, err)
+		}
+		c.waitSince = time.Now().Add(-time.Hour)
+	}
+	if _, err := c.Step(context.Background()); err == nil || !strings.Contains(err.Error(), "no GitHub progress") {
+		t.Fatalf("unchanged thread: %v", err)
+	}
+}
+
 func TestMissingMergeRequestStopsPolling(t *testing.T) {
 	for _, status := range []string{"CLEAN", "BLOCKED"} {
 		t.Run(status, func(t *testing.T) {
