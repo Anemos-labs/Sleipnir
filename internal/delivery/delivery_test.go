@@ -368,6 +368,27 @@ func TestMergeMatchesHeadAndUsesAllowedMethod(t *testing.T) {
 	}
 }
 
+func TestRepairIdentifiesFailedActionsJob(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	const job = "https://github.com/owner/repo/actions/runs/123/job/456"
+	if err := json.Unmarshal([]byte(`[
+		{"name":"build","conclusion":"FAILURE","detailsUrl":"`+job+`?extra=private#logs"},
+		{"name":"lint","conclusion":"FAILURE","detailsUrl":"https://github.com/other/repo/actions/runs/123/job/999"},
+		{"name":"test","conclusion":"FAILURE","detailsUrl":"https://outside.example/report"}
+	]`), &f.pr.StatusCheckRollup); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "build: FAILURE "+job) || !strings.Contains(d.Prompt, "lint: FAILURE") || !strings.Contains(d.Prompt, "test: FAILURE") {
+		t.Fatalf("missing job or failure: %+v, %v", d, err)
+	}
+	for _, unwanted := range []string{"private", "#logs", "other/repo", "outside.example"} {
+		if strings.Contains(d.Prompt, unwanted) {
+			t.Errorf("unexpected URL component %q", unwanted)
+		}
+	}
+}
+
 func TestRepairWaitsForChangedChecks(t *testing.T) {
 	for _, summary := range []string{"", `{"comments":[{"body":"Review"}]}`} {
 		c, f := setup(t, Options{AutoFix: true, AutoMerge: true})

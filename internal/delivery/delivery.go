@@ -234,11 +234,14 @@ type pull struct {
 	HeadRepositoryOwner                                                                *struct{ Login string }
 	IsDraft                                                                            bool
 	MergeCommit                                                                        struct{ Oid string }
-	StatusCheckRollup                                                                  []struct{ Name, Context, Status, Conclusion, State string }
+	StatusCheckRollup                                                                  []struct{ Name, Context, Status, Conclusion, State, DetailsURL string }
 }
 
-// pullStamp ignores check order but keeps fields outside pull, such as run
-// URLs and start times that distinguish a rerun from a stalled check.
+// Only include same-repository Actions jobs, without query parameters or fragments.
+var actionsJob = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/[0-9]+/job/[0-9]+$`)
+
+// pullStamp ignores check order but keeps fields outside pull, such as start
+// times that distinguish a rerun from a stalled check.
 func pullStamp(b []byte) ([32]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(b, &fields); err != nil {
@@ -403,7 +406,15 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 			if name == "" {
 				name = check.Context
 			}
-			failures = append(failures, name+": "+result)
+			failure := name + ": " + result
+			link := check.DetailsURL
+			if i := strings.IndexAny(link, "?#"); i >= 0 {
+				link = link[:i]
+			}
+			if match := actionsJob.FindStringSubmatch(link); match != nil && strings.EqualFold(match[1], c.State.Repo) {
+				failure += " " + link
+			}
+			failures = append(failures, failure)
 		default:
 			pending = true
 			rabbitPending = rabbitPending || rabbit
