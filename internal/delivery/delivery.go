@@ -442,7 +442,6 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	}
 	// Inline resolutions are progress even when no review assessment is needed.
 	c.prSnapshot = sha256.Sum256(append(c.prSnapshot[:], stamp...))
-	findings = keepEnds(findings, 24000)
 	assess := summary != "" || (needsRepair && c.State.AutoFix)
 	if !assess {
 		c.correctReview = false
@@ -641,6 +640,7 @@ func (c *Controller) reviews(ctx context.Context, number int, digest hash.Hash) 
 			}
 		}
 	}
+	const excerptRunes = 24000
 	var out strings.Builder
 	encoder := json.NewEncoder(digest)
 	after := "null"
@@ -673,12 +673,16 @@ func (c *Controller) reviews(ctx context.Context, number int, digest hash.Hash) 
 			for _, comment := range thread.Comments.Nodes {
 				fmt.Fprintf(&out, "%s %s\n%s\n", comment.Author.Login, comment.URL, keepEnds(comment.Body, 6000))
 			}
-		}
-		if out.Len() > 96000 {
-			return "", fmt.Errorf("review evidence exceeds bounded capture; inspect directly")
+			// Later appends can only move the retained tail forward. Compact
+			// between threads without changing the final excerpt or digest.
+			if out.Len() > 4*excerptRunes {
+				excerpt := keepEnds(out.String(), excerptRunes)
+				out.Reset()
+				out.WriteString(excerpt)
+			}
 		}
 		if !*threads.PageInfo.HasNextPage {
-			return out.String(), nil
+			return keepEnds(out.String(), excerptRunes), nil
 		}
 		cursor := threads.PageInfo.EndCursor
 		if strings.TrimSpace(cursor) == "" || len(cursor) > 4096 || seen[cursor] {

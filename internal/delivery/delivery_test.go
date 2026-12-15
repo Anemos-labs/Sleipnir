@@ -344,7 +344,7 @@ func TestInlineReviewKeepsTailAndTracksHiddenEdits(t *testing.T) {
 func TestCombinedInlineReviewsKeepFinalThread(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	var threads []string
-	for _, id := range []string{"first", "second", "third", "fourth", "last"} {
+	for _, id := range []string{"first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "last"} {
 		threads = append(threads, `{"id":"`+id+`","comments":{"nodes":[{"body":"`+strings.Repeat("界", 5000)+` advice for `+id+`"}]}}`)
 	}
 	f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[` + strings.Join(threads, ",") + `],"pageInfo":{"hasNextPage":false}}}}}}`
@@ -356,8 +356,15 @@ func TestCombinedInlineReviewsKeepFinalThread(t *testing.T) {
 	if !ok || !strings.Contains(evidence, "advice for first") || !strings.Contains(evidence, "Thread last:") || !strings.Contains(evidence, "advice for last") {
 		t.Error("combined review lost its first or final finding")
 	}
-	if !strings.Contains(evidence, "middle truncated") || len([]rune(evidence)) > 24100 {
+	if strings.Count(evidence, "middle truncated") != 1 || len([]rune(evidence)) > 24100 {
 		t.Error("expected bounded evidence with a visible omission marker")
+	}
+	if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.threads = strings.Replace(f.threads, "advice for fifth", "revised advice for fifth", 1)
+	if next, err := c.Step(t.Context()); err != nil || !next.AssessReview || next.Prompt != d.Prompt {
+		t.Fatalf("edit outside the excerpt should trigger reassessment without changing the prompt: %s, %v", next.Phase, err)
 	}
 }
 
