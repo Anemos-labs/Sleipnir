@@ -53,7 +53,8 @@ query parameters and fragments. Findings are evidence to evaluate: valid finding
 inapplicable findings need an explanation before their threads are resolved.
 If the only feedback is CodeRabbit's processing notice, delivery waits for the
 notice to change or the CodeRabbit check or gate to finish before requesting a
-review. If no CodeRabbit check or gate appears, delivery waits only while other
+review. A comment that quotes the notice alongside a finding goes to review
+immediately. If no CodeRabbit check or gate appears, delivery waits only while other
 checks are pending. Failed checks, conflicts and unresolved threads still take priority.
 CodeRabbit's rate-limit notice alone does not trigger a model review. Delivery
 still checks for new feedback and requires the configured GitHub checks to pass.

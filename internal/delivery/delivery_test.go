@@ -171,9 +171,29 @@ func TestReviewWaitsForCodeRabbitProcessing(t *testing.T) {
 		t.Fatalf("processing notice triggered work: %+v, %v", d, err)
 	}
 	notice := f.summary
+	// The expanded processing notice carries the same run metadata as the
+	// rate-limit template, without its block quotes.
+	fixture, err := os.ReadFile("testdata/capacity.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, config, _ := strings.Cut(string(fixture), "> Run configuration\n")
+	config, _, _ = strings.Cut(config, "<!-- end of auto-generated comment")
+	body := "> [!NOTE]\n> \n> \n> Currently processing new changes in this PR. This may take a few minutes, please wait...\n\nReview info\n\nRun configuration\n\n" + strings.ReplaceAll(config, "> ", "")
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":` + string(encoded) + `}]}`
+	d, err = c.Step(t.Context())
+	if err != nil || d.AssessReview || d.Phase != "checking" {
+		t.Fatalf("expanded notice triggered work: %+v, %v", d, err)
+	}
 	for _, tc := range []struct{ summary, gate, build, want string }{
 		{`{"comments":[{"author":{"login":"coderabbitai"},"body":"Final finding"}]}`, "", "", "Final finding"},
 		{strings.Replace(notice, "coderabbitai", "reviewer", 1), "", "", "Currently processing"},
+		{strings.Replace(notice, "> Currently", `Fix the timeout.\n> Currently`, 1), "", "", "Fix the timeout"},
+		{strings.Replace(notice, "wait...", `wait...\nFix the retry.`, 1), "", "", "Fix the retry"},
 		{notice, "SUCCESS", "", "Currently processing"},
 		{notice, "", "FAILURE", "build: FAILURE"},
 	} {
