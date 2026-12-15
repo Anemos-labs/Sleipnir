@@ -151,6 +151,44 @@ func TestAStatusInTheTextCounts(t *testing.T) {
 	}
 }
 
+func TestStatusBeforeEstimate(t *testing.T) {
+	st := plan.NewStore()
+	r := run(t, New(st), "main", `{"items":[
+		{"step":"build (done) (30 min)"},
+		{"step":"check — in progress ~1h"},
+		{"step":"publish (done) (15m)","status":"pending"},
+		{"step":"audit — completed (2h)","effort":3}
+	]}`)
+	got := st.Get("main")
+	if r.IsError || len(got) != 4 {
+		t.Fatal(r.Text)
+	}
+	for i, want := range []plan.Item{
+		{Step: "build (done)", Status: plan.Done, Effort: 0.5},
+		{Step: "check — in progress", Status: plan.Doing, Effort: 1},
+		{Step: "publish (done)", Status: plan.Pending, Effort: 0.25},
+		{Step: "audit — completed (2h)", Status: plan.Done, Effort: 3},
+	} {
+		if got[i] != want {
+			t.Errorf("step %d: got %+v, want %+v", i, got[i], want)
+		}
+	}
+}
+
+func TestReopenWithCopiedPlanTags(t *testing.T) {
+	st := plan.NewStore()
+	tool := New(st)
+	first := run(t, tool, "main", `{"items":[{"step":"build","status":"done","effort":0.03},{"step":"test","status":"done","effort":0.5,"milestone":"M2"}]}`)
+	if !strings.Contains(first.Text, "build (2m)") || !strings.Contains(first.Text, "test (M2, 30m)") {
+		t.Fatal(first.Text)
+	}
+	r := run(t, tool, "main", `{"items":[{"step":"build (2m)","status":"doing","effort":0.03},{"step":"test (M2, 30m)","status":"pending","effort":0.5,"milestone":"M2"},{"step":"wait (2m)","effort":0.03}]}`)
+	items := st.Get("main")
+	if r.IsError || len(items) != 3 || items[0].Step != "build" || items[0].Effort != 0.03 || items[1].Step != "test" || items[2].Step != "wait (2m)" || st.Open("main") != 3 {
+		t.Fatal(r.Text)
+	}
+}
+
 // An agent that sends a plan without its finished steps keeps them, and is told so.
 func TestThePlanToolKeepsFinishedSteps(t *testing.T) {
 	st := plan.NewStore()

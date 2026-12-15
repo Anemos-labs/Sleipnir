@@ -359,7 +359,7 @@ case 'tool': {
         if (s === 'done') { if (unmet) r.claimed += w; else r.done += w; }
       });
       ms.forEach(x => { if (!named[x.id] && !x.met) { r.missing.push(x.id); r.total += mean; } });
-      r.pct = r.total > 0 ? Math.floor(100 * r.done / r.total) : 0;
+      if (r.total > 0) r.pct = r.done === r.total ? 100 : Math.floor(100 * r.done / r.total);
       return r;
     },
     /** {prompt, read, un, out, hit (0..1), pct (rounded %), cost, saved, list, plan} for one agent. cost is what was billed; list what a

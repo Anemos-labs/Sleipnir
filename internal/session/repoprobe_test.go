@@ -88,7 +88,17 @@ func TestProbeRepo(t *testing.T) {
 	if p := session.ProbeRepo(ctx, bare); !p.Probed || !p.Bare {
 		t.Errorf("a bare repository: %+v", p)
 	}
-	if p := session.ProbeRepo(ctx, t.TempDir()); p.Probed {
+	// TMPDIR can be inside a checkout. Stop Git's upward discovery at a
+	// dangling gitfile so the empty directory cannot inherit that checkout.
+	boundary := t.TempDir()
+	if err := os.WriteFile(filepath.Join(boundary, ".git"), []byte("gitdir: missing\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	plain := filepath.Join(boundary, "plain")
+	if err := os.Mkdir(plain, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if p := session.ProbeRepo(ctx, plain); p.Probed {
 		t.Errorf("not a repository: %+v", p)
 	}
 }

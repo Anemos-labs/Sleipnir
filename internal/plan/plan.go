@@ -324,6 +324,9 @@ func (w Weighed) Pct() int {
 	if w.Total <= 0 {
 		return 0
 	}
+	if w.Done == w.Total {
+		return 100
+	}
 	return int(math.Floor(100 * w.Done / w.Total))
 }
 

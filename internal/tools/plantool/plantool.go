@@ -61,15 +61,14 @@ var (
 
 // takeStatus reads a step's status from its text when the model gave none: without it the plan of a model that leaves the field out
 // never moves. The text keeps its words.
-func takeStatus(it *plan.Item) {
-	it.Step = brokenTail.ReplaceAllString(it.Step, "")
+func takeStatus(it *plan.Item, text string) {
 	if strings.TrimSpace(it.Status) != "" {
 		return
 	}
 	switch {
-	case doneInText.MatchString(it.Step):
+	case doneInText.MatchString(text):
 		it.Status = plan.Done
-	case doingInText.MatchString(it.Step):
+	case doingInText.MatchString(text):
 		it.Status = plan.Doing
 	}
 }
@@ -77,11 +76,15 @@ func takeStatus(it *plan.Item) {
 // effortInText is an estimate at the end of a step's text, as the plan is shown back ("~0.5h") or in brackets ("(2h)", "(~30 min)").
 var effortInText = regexp.MustCompile(`(?i)[\s,;:–—-]*(?:~\s*(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?|d|days?))|\(\s*~?\s*(\d+(?:\.\d+)?\s*(?:h|hrs?|hours?|m|mins?|minutes?|d|days?))\s*\))\.?\s*$`)
 
-// takeEffort moves an estimate written at the end of a step's text into its effort field, when that is empty.
-func takeEffort(it *plan.Item) {
+// takeEffort fills missing effort and returns the text before the estimate for
+// status detection, even when explicit effort keeps the original title intact.
+func takeEffort(it *plan.Item) string {
 	m := effortInText.FindStringSubmatchIndex(it.Step)
-	if it.Effort > 0 || m == nil || m[0] == 0 {
-		return
+	if m == nil || m[0] == 0 {
+		return it.Step
+	}
+	if it.Effort > 0 {
+		return it.Step[:m[0]]
 	}
 	from, to := m[2], m[3]
 	if from < 0 {
@@ -92,6 +95,7 @@ func takeEffort(it *plan.Item) {
 	if json.Unmarshal(b, &h) == nil && h > 0 {
 		it.Effort, it.Step = h, it.Step[:m[0]]
 	}
+	return it.Step
 }
 
 // pick is one when cond holds, else other.
@@ -111,8 +115,10 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 		return tools.Errorf(`invalid arguments (%v): send {"items": [{"step": "...", "status": "pending"}, ...]}`, err), nil
 	}
 	for i := range in.Items {
-		takeStatus(&in.Items[i])
-		takeEffort(&in.Items[i])
+		it := &in.Items[i]
+		it.Step = brokenTail.ReplaceAllString(it.Step, "")
+		text := takeEffort(it)
+		takeStatus(it, text)
 	}
 	// Any agent may hand steps to child agents, so several steps may be doing at once.
 	items, err := plan.NormalizeDelegated(in.Items)
@@ -120,6 +126,23 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 		return tools.Errorf("%v", err), nil
 	}
 	prev := t.store.Get(c.Env.Agent)
+	// A copied display tag would make KeepDone retain a second, finished
+	// copy of a reopened step. Prefer literal titles over inferred matches.
+	prior := make(map[string]plan.Item, len(prev))
+	for _, it := range prev {
+		prior[it.Step] = it
+	}
+	for i, it := range items {
+		if _, literal := prior[it.Step]; literal {
+			continue
+		}
+		tag := plan.Tag(it)
+		if title, ok := strings.CutSuffix(it.Step, tag); ok && tag != "" {
+			if old, found := prior[title]; found && plan.Tag(old) == tag {
+				items[i].Step = title
+			}
+		}
+	}
 	items, kept := plan.KeepDone(prev, items)
 	if len(items) > 0 && slices.Equal(items, prev) {
 		// Advice about a plan (the check's) was given when it was saved; given again for the same plan, it has a model send the
