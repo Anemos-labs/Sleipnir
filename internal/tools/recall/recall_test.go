@@ -56,6 +56,21 @@ func call(t *testing.T, tool *Tool, env *tools.Env, in map[string]any) *tools.Re
 
 func text(i int) []core.Block { return []core.Block{core.Text(fmt.Sprintf("turn %d says hello", i))} }
 
+func TestRecallRejectsSearchOffsets(t *testing.T) {
+	tool, env, _ := newTool(t, 1, func(int) []core.Block { return []core.Block{core.Text("needle")} })
+	for _, session := range []string{"", "last", "all"} {
+		for _, offset := range []int{-1, 12} {
+			r := call(t, tool, env, map[string]any{"query": "needle", "session": session, "offset": offset})
+			if !r.IsError || !strings.Contains(r.Text, "offset") {
+				t.Errorf("session %q offset %d: expected a paging error, got %q", session, offset, r.Text)
+			}
+		}
+	}
+	if r := call(t, tool, env, map[string]any{"query": "needle", "offset": 0}); r.IsError || !strings.Contains(r.Text, "needle") {
+		t.Fatalf("zero offset should return search hits: %q", r.Text)
+	}
+}
+
 func TestRecallRejectsAmbiguousSelectors(t *testing.T) {
 	tool, env, cb := newTool(t, 1, text)
 	ref, err := env.Blobs.Put([]byte("saved output"))
