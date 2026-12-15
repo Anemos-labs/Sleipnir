@@ -147,23 +147,28 @@ func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
 }
 
 func TestMissingMergeRequestStopsPolling(t *testing.T) {
-	c, f := setup(t, Options{AutoMerge: true})
-	ctx := context.Background()
-	if _, err := c.Step(ctx); err != nil {
-		t.Fatal(err)
-	}
-	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
-	c.State.MergeEnabled = true
-	f.queued = true
-	if d, err := c.Step(ctx); err != nil || d.Phase != "merging" {
-		t.Fatalf("queued: %+v %v", d, err)
-	}
-	f.queued = false
-	if d, err := c.Step(ctx); err == nil || !strings.Contains(err.Error(), "no longer pending") || c.State.MergeEnabled {
-		t.Fatalf("lost request: %+v %v", d, err)
-	}
-	if strings.Contains(strings.Join(f.calls, "\n"), "--auto ") {
-		t.Fatal("silently re-enabled a cancelled merge")
+	for _, status := range []string{"CLEAN", "BLOCKED"} {
+		t.Run(status, func(t *testing.T) {
+			c, f := setup(t, Options{AutoMerge: true})
+			ctx := context.Background()
+			if _, err := c.Step(ctx); err != nil {
+				t.Fatal(err)
+			}
+			c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+			c.State.MergeEnabled = true
+			f.queued = true
+			if d, err := c.Step(ctx); err != nil || d.Phase != "merging" {
+				t.Fatalf("queued: %+v %v", d, err)
+			}
+			f.pr.MergeStateStatus = status
+			f.queued = false
+			if d, err := c.Step(ctx); err == nil || !strings.Contains(err.Error(), "no longer pending") || c.State.MergeEnabled {
+				t.Fatalf("lost request: %+v %v", d, err)
+			}
+			if strings.Contains(strings.Join(f.calls, "\n"), "--auto ") {
+				t.Fatal("silently re-enabled a cancelled merge")
+			}
+		})
 	}
 }
 

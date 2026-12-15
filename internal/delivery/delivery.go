@@ -427,6 +427,17 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		d.Phase = "repairing"
 		return c.finish(d)
 	}
+	// GitHub can drop a queued merge while the PR is still blocked.
+	if c.State.MergeEnabled {
+		queued, err := c.mergePending(ctx, false)
+		if err != nil {
+			return d, err
+		}
+		if !queued {
+			c.State.MergeEnabled = false
+			return d, errors.Join(fmt.Errorf("merge request for %s is no longer pending on GitHub; check the PR before resuming delivery", pr.URL), c.Save())
+		}
+	}
 	if pending || pr.IsDraft || pr.ReviewDecision == "CHANGES_REQUESTED" || pr.ReviewDecision == "REVIEW_REQUIRED" || pr.MergeStateStatus == "BLOCKED" || pr.MergeStateStatus == "UNKNOWN" {
 		c.State.SettledAt = time.Time{}
 		d.Phase = "checking"
@@ -447,16 +458,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		d.Phase = "ready"
 		return c.finish(d)
 	}
-	if c.State.MergeEnabled {
-		pending, err := c.mergePending(ctx, false)
-		if err != nil {
-			return d, err
-		}
-		if !pending {
-			c.State.MergeEnabled = false
-			return d, errors.Join(fmt.Errorf("merge request for %s is no longer pending on GitHub; check the PR before resuming delivery", pr.URL), c.Save())
-		}
-	} else {
+	if !c.State.MergeEnabled {
 		method, e := c.mergeMethod(ctx)
 		if e != nil {
 			return d, e
