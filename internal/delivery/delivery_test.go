@@ -323,6 +323,44 @@ func TestStalledCheckPausesOnlyAfterNoProgress(t *testing.T) {
 	}
 }
 
+func TestFirstInlineReplyDoesNotReplayTopLevelComment(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	const comment = `{"comments":[{"body":"Check the release notes"}]`
+	f.summary = comment + `}`
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview {
+		t.Fatalf("initial assessment: %s, %v", d.Phase, err)
+	}
+	if err := c.RecordReview(`{"delivery_review":"blocked"}`); err != nil {
+		t.Fatal(err)
+	}
+	f.summary = comment + `,"reviews":[{"state":"COMMENTED","body":""}]}`
+	if d, err := c.Step(t.Context()); err != nil || d.AssessReview || d.Phase != "review blocked" {
+		t.Fatalf("first empty review changed blocked verdict: %s, %v", d.Phase, err)
+	}
+}
+
+func TestEmptyCommentReviewDoesNotReplaySummary(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	const prefix = `{"reviews":[{"body":"Earlier finding","state":"COMMENTED"}`
+	f.summary = prefix + `]}`
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview {
+		t.Fatalf("initial assessment: %s, %v", d.Phase, err)
+	}
+	if err := c.RecordReview(`{"delivery_review":"clear"}`); err != nil {
+		t.Fatal(err)
+	}
+	for _, body := range []string{"", ` \r\n\t `} {
+		f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":"` + body + `"}]}`
+		if d, err := c.Step(t.Context()); err != nil || d.AssessReview {
+			t.Fatalf("blank inline reply %q replayed review: %s, %v", body, d.Phase, err)
+		}
+	}
+	f.summary = prefix + `,{"id":"reply","state":"COMMENTED","body":"New finding"}]}`
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "New finding") {
+		t.Fatalf("missed edited review: %s, %v", d.Phase, err)
+	}
+}
+
 func TestInlineReviewKeepsTailAndTracksHiddenEdits(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true})
 	for _, edit := range []string{"first version", "second version"} {
