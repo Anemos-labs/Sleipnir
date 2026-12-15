@@ -109,6 +109,9 @@ func (t *Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 	if selectors != 1 {
 		return tools.Errorf("give exactly one of: turns, handle, query"), nil
 	}
+	if in.Query != "" && in.Offset != 0 {
+		return tools.Errorf("offset cannot page search results; omit it or use turns to read a matching turn"), nil
+	}
 	if strings.TrimSpace(in.Session) == "all" {
 		return t.searchAll(env, in), nil
 	}
