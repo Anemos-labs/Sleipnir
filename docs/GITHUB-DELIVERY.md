@@ -51,7 +51,8 @@ the agent the person talks to. Findings are evidence to evaluate: valid findings
 inapplicable findings need an explanation before their threads are resolved.
 If the only feedback is CodeRabbit's processing notice, delivery waits for the
 notice to change or the CodeRabbit check or gate to finish before requesting a
-review. Failed checks, conflicts and unresolved threads still take priority.
+review. If no CodeRabbit check or gate appears, delivery waits only while other
+checks are pending. Failed checks, conflicts and unresolved threads still take priority.
 Review bodies reach the agent as text, without HTML markup, reviews before
 comments; a long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks.

@@ -101,6 +101,25 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 	return c, f
 }
 
+func TestProcessingNoticeBeforeReviewCheckAppears(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+	f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":"> Currently processing new changes in this PR."}]}`
+	if err := json.Unmarshal([]byte(`[{"name":"build","status":"QUEUED"}]`), &f.pr.StatusCheckRollup); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.Step(t.Context())
+	if err != nil || d.AssessReview || d.Prompt != "" || d.Phase != "checking" {
+		t.Fatalf("premature review before check registration: phase=%s assess=%v err=%v", d.Phase, d.AssessReview, err)
+	}
+	// A repository without a dedicated review check must still assess the comment.
+	f.pr.StatusCheckRollup[0].Status = "COMPLETED"
+	f.pr.StatusCheckRollup[0].Conclusion = "SUCCESS"
+	d, err = c.Step(t.Context())
+	if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "Currently processing") {
+		t.Fatalf("stale notice stalled delivery: %+v, %v", d, err)
+	}
+}
+
 func TestReviewWaitsForCodeRabbitProcessing(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
 	f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":"> Currently processing new changes in this PR. This may take a few minutes, please wait..."}]}`
