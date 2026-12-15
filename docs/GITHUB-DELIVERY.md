@@ -58,6 +58,9 @@ After an explicit blocker, delivery keeps checking GitHub but does not repeat
 the same review, even with auto-fix enabled. A new head, changed review summary,
 unresolved thread list or failed checks can trigger another assessment.
 Auto-fix applies the same rule to failed checks without review comments.
+For an unchanged review with a missing or malformed verdict, delivery asks
+once for a read-only correction without replaying the findings. A second
+invalid response pauses delivery until `/delivery resume`.
 A missing or malformed repair verdict blocks repeated repairs. Even a clear
 verdict cannot override a failed check or an unresolved thread.
 Conflicts are resolved by merging
@@ -76,7 +79,13 @@ merge commit. It includes asset names and sizes for complete listings of up to
 100 assets within the evidence size limit. A missing match or incomplete listing
 is not evidence that publication was skipped. Completion requires an explicit
 verification response naming the observed merge commit and concrete evidence;
-missing or pending verification cannot complete delivery. If the verifier reports
+missing or pending verification cannot complete delivery. An invalid verdict
+gets one read-only correction for the same commit and workflow snapshot
+unless the 30-minute timeout expires before the correction starts.
+If that also fails, `/delivery resume` starts a fresh verification. A valid
+pending verdict waits another quiet window. Polling and release verification
+share a 30-minute timeout for the same merge commit and workflow results.
+Another pending verdict does not restart the timer. If the verifier reports
 that permissions block inspection, delivery stops with the refusal. Resume after
 restoring access to check the release again. A changed workflow
 snapshot invalidates the previous release verification. Repository requirements remain the

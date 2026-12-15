@@ -119,6 +119,20 @@ func TestNormalizeReadsEffortAndMilestone(t *testing.T) {
 	}
 }
 
+func TestCompletedFractionalPlan(t *testing.T) {
+	var items []Item
+	for _, hours := range []Hours{.17, .17} {
+		items = append(items, Item{Status: Done, Effort: hours})
+	}
+	if got := Summary(items, nil); got != "2 of 2 steps done, about 100% of 20m estimated" {
+		t.Fatal(got)
+	}
+	items = append(items, Item{Status: Pending, Effort: .001})
+	if got := Progress(items, nil).Pct(); got != 99 {
+		t.Fatalf("unfinished plan: %d%%", got)
+	}
+}
+
 // A plan's progress is weighed by its estimates, holds a share for each milestone it leaves out, and does not count a step done
 // whose milestone the judge has ruled unmet.
 func TestProgressWeighsTheWork(t *testing.T) {

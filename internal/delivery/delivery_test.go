@@ -101,6 +101,37 @@ func setup(t *testing.T, options Options) (*Controller, *githubFake) {
 	return c, f
 }
 
+func TestReviewPromptIdentifiesReviewedCommit(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	f.summary = `{"reviews":[
+		{"state":"COMMENTED","commit":{"oid":"abcdef0123456789abcdef0123456789abcdef01"},"body":"Earlier finding"},
+		{"state":"COMMENTED","commit":null,"body":"Unattributed finding"}
+	]}`
+	d, err := c.Step(t.Context())
+	if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "reviewed commit abcdef0123456789abcdef0123456789abcdef01\nEarlier finding") || !strings.Contains(d.Prompt, "Unattributed finding") {
+		t.Fatalf("review evidence: %q, %v", d.Prompt, err)
+	}
+}
+
+func TestReviewIgnoresReactionsButRechecksClippedEdits(t *testing.T) {
+	c, f := setup(t, Options{AutoFix: true})
+	padding := strings.Repeat("x", 5000)
+	check := func(middle, count string, want bool) {
+		t.Helper()
+		f.summary = `{"comments":[{"body":"` + padding + middle + padding + `","reactionGroups":[{"users":{"totalCount":` + count + `}}]}]}`
+		d, err := c.Step(t.Context())
+		if err != nil || d.AssessReview != want {
+			t.Fatalf("assessment=%v, want %v: %v", d.AssessReview, want, err)
+		}
+	}
+	check("original", "0", true)
+	if err := c.RecordReview(`{"delivery_review":"clear"}`); err != nil {
+		t.Fatal(err)
+	}
+	check("original", "1", false)
+	check("new finding", "1", true)
+}
+
 func TestRepairSameObjectiveAndInspectBotSummaries(t *testing.T) {
 	c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
 	f.summary = `{"comments":[{"body":"CodeRabbit: cache indexes lose their absolute offset","url":"https://example/comment"}]}`
@@ -125,6 +156,43 @@ func TestRepairSameObjectiveAndInspectBotSummaries(t *testing.T) {
 	d, err = c.Step(context.Background())
 	if err != nil || d.Prompt == "" {
 		t.Fatalf("new head not reviewed: %+v %v", d, err)
+	}
+}
+
+func TestPullStampTracksReruns(t *testing.T) {
+	stamp := func(raw string) [32]byte {
+		t.Helper()
+		s, err := pullStamp([]byte(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	first := stamp(`{"statusCheckRollup":[{"name":"ci","detailsUrl":"run/1"},{"name":"lint"}]}`)
+	if first != stamp(`{"statusCheckRollup":[{"name":"lint"},{"name":"ci","detailsUrl":"run/1"}]}`) {
+		t.Fatal("changed stamp for reordered checks")
+	}
+	if first == stamp(`{"statusCheckRollup":[{"name":"lint"},{"name":"ci","detailsUrl":"run/2"}]}`) {
+		t.Fatal("ignored rerun with the same check name")
+	}
+}
+
+func TestStalledChecksIgnoreRollupOrder(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	if err := json.Unmarshal([]byte(`[{"name":"build","status":"QUEUED"},{"name":"lint","status":"QUEUED"}]`), &f.pr.StatusCheckRollup); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := c.Step(t.Context()); err != nil || d.Phase != "checking" {
+		t.Fatalf("initial checks: %s %v", d.Phase, err)
+	}
+	c.waitSince = time.Now().Add(-time.Hour)
+	slices.Reverse(f.pr.StatusCheckRollup)
+	if _, err := c.Step(t.Context()); err == nil || !strings.Contains(err.Error(), "no GitHub progress") {
+		t.Fatalf("check order reset the wait: %v", err)
+	}
+	f.pr.StatusCheckRollup[0].Status = "IN_PROGRESS"
+	if d, err := c.Step(t.Context()); err != nil || d.Phase != "checking" {
+		t.Fatalf("started check should reset the wait: %s %v", d.Phase, err)
 	}
 }
 
@@ -297,6 +365,137 @@ func TestReleasePromptIncludesOnlyPublishedMergeAssets(t *testing.T) {
 	}
 }
 
+func TestClosedPRClearsMergeIntentWithoutRevocation(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	c.State.PR, c.State.Head, c.State.MergeEnabled = f.pr.URL, f.pr.HeadRefOid, true
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	f.pr.State = "CLOSED"
+	if _, err := c.Step(t.Context()); err == nil || !strings.Contains(err.Error(), "closed without merging") {
+		t.Fatalf("expected closure, got %v", err)
+	}
+	restarted, err := Load(c.Path, f.exec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restarted.State.MergeEnabled {
+		t.Fatal("closed PR retained a pending merge after restart")
+	}
+	if strings.Contains(strings.Join(f.calls, "\n"), "--disable-auto") {
+		t.Fatal("attempted to revoke a closed PR")
+	}
+}
+
+func TestRestartDuringFirstPostMergeLookup(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	c.State.PR, c.State.Head, c.State.MergeEnabled = f.pr.URL, f.pr.HeadRefOid, true
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	interrupted := errors.New("workflow lookup interrupted")
+	c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if name == "gh" && len(args) >= 2 && args[0] == "run" && args[1] == "list" {
+			restarted, err := Load(c.Path, f.exec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if restarted.State.MergeEnabled || restarted.State.PR != f.pr.URL {
+				t.Errorf("restart during workflow lookup: PR=%q mergeEnabled=%v", restarted.State.PR, restarted.State.MergeEnabled)
+			}
+			return nil, interrupted
+		}
+		return f.exec(ctx, name, args...)
+	}
+	if _, err := c.Step(t.Context()); !errors.Is(err, interrupted) {
+		t.Fatalf("expected workflow lookup error, got %v", err)
+	}
+}
+
+func TestPauseAfterMerge(t *testing.T) {
+	for _, observed := range []bool{true, false} {
+		c, f := setup(t, Options{AutoMerge: true})
+		c.State.PR, c.State.MergeEnabled = f.pr.URL, true
+		f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+		f.mergeErr = errors.New("merged pull requests reject cancellation")
+		if observed {
+			if _, err := c.Step(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := c.Pause(t.Context()); err != nil {
+			t.Errorf("observed=%v: %v", observed, err)
+			continue
+		}
+		if observed && strings.Contains(strings.Join(f.calls, "\n"), "--disable-auto") {
+			t.Error("attempted revocation during release verification")
+		}
+		saved, err := Load(c.Path, f.exec)
+		if err != nil || saved.State.MergeEnabled || saved.State.Phase != "paused" {
+			t.Fatalf("stale intent after pause: %+v %v", saved, err)
+		}
+	}
+}
+
+func TestWorkflowOrderDoesNotRestartReleaseVerification(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	const ci = `{"name":"ci","status":"completed","conclusion":"success","headSha":"merged-sha"}`
+	const release = `{"name":"release","status":"completed","conclusion":"success","headSha":"merged-sha"}`
+	f.runs = "[" + ci + "," + release + "]"
+	if _, err := c.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	f.runs = "[" + release + "," + ci + "]"
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessRelease {
+		t.Fatalf("reordered runs restarted verification: %s, %v", d.Phase, err)
+	}
+	f.runs = strings.Replace(f.runs, "success", "skipped", 1)
+	if d, err := c.Step(t.Context()); err != nil || d.AssessRelease || d.Done {
+		t.Fatalf("changed result did not restart verification: %s, %v", d.Phase, err)
+	}
+}
+
+func TestPendingWorkflowDoesNotHidePostMergeFailure(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	f.runs = `[{"name":"release","status":"in_progress","headSha":"merged-sha"},
+		{"name":"ci","status":"completed","conclusion":"failure","headSha":"merged-sha","url":"https://example.com/failed-run"}]`
+	if _, err := c.Step(t.Context()); err == nil || !strings.Contains(err.Error(), "ci https://example.com/failed-run") {
+		t.Fatalf("expected the failed CI run despite pending release, got %v", err)
+	}
+}
+
+func TestPendingReleaseDoesNotResetStallTimer(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	f.runs = `[{"name":"ci","status":"completed","conclusion":"success","headSha":"merged-sha"}]`
+	if _, err := c.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessRelease {
+		t.Fatalf("initial verification: %s %v", d.Phase, err)
+	}
+	if err := c.RecordRelease(`{"delivery_release":"pending","commit":"merged-sha","evidence":"waiting for publication"}`); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := c.Step(t.Context()); err != nil || d.Prompt != "" {
+		t.Fatalf("quiet window: %s %v", d.Phase, err)
+	}
+	c.waitSince = time.Now().Add(-31 * time.Minute)
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	if _, err := c.Step(t.Context()); err == nil || !strings.Contains(err.Error(), "no GitHub progress") {
+		t.Fatalf("unchanged release should time out before another model call: %v", err)
+	}
+	f.runs = `[{"name":"release","status":"in_progress","headSha":"merged-sha"}]`
+	if d, err := c.Step(t.Context()); err != nil || d.Done || d.Prompt != "" {
+		t.Fatalf("new workflow should restart polling: %s %v", d.Phase, err)
+	}
+}
+
 func TestMergeCompletionWaitsForMainAndRelease(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.pr.State = "MERGED"
@@ -315,13 +514,55 @@ func TestMergeCompletionWaitsForMainAndRelease(t *testing.T) {
 	if err != nil || d.Done || !strings.Contains(d.Prompt, "published artifacts") {
 		t.Fatalf("release evidence: %+v %v", d, err)
 	}
-	for _, response := range []string{"done", `{"delivery_release":"pending","commit":"merged-sha","evidence":"release queued"}`, `{"delivery_release":"verified","commit":"other-sha","evidence":"passed"}`, `{"delivery_release":"verified","commit":"merged-sha","evidence":""}`} {
+	if err := c.RecordRelease("still checking"); err != nil {
+		t.Fatal(err)
+	}
+	f.runs = `[{"name":"release","status":"completed","conclusion":"success","headSha":"merged-sha"}]`
+	if d, err := c.Step(t.Context()); err != nil || d.Prompt != "" || d.Done {
+		t.Fatalf("changed workflows must restart the quiet window: %+v %v", d, err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	if d, err := c.Step(t.Context()); err != nil || !strings.Contains(d.Prompt, "Workflow runs:") {
+		t.Fatalf("changed workflows must get fresh evidence: %+v %v", d, err)
+	}
+	if err := c.RecordRelease("pending"); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := c.Step(t.Context()); err != nil || !d.AssessRelease || !d.ReadOnly {
+		t.Fatalf("missing correction: %+v %v", d, err)
+	}
+	if err := c.RecordRelease(`{"delivery_release":"pending","commit":"merged-sha","evidence":"release queued"}`); err != nil {
+		t.Fatal(err)
+	}
+	d, err = c.Step(t.Context())
+	if err != nil || d.Done || d.Prompt != "" || d.Wait <= 0 {
+		t.Fatalf("pending release should poll without another model call: %+v %v", d, err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	d, err = c.Step(t.Context())
+	if err != nil || d.Done || !d.AssessRelease {
+		t.Fatalf("pending release was not reassessed after waiting: %+v %v", d, err)
+	}
+	for _, response := range []string{"done", `{"delivery_release":"verified","commit":"other-sha","evidence":"passed"}`, `{"delivery_release":"verified","commit":"merged-sha","evidence":""}`} {
 		if err := c.RecordRelease(response); err != nil {
 			t.Fatal(err)
 		}
 		d, err = c.Step(context.Background())
 		if err != nil || d.Done || !d.AssessRelease {
 			t.Fatalf("accepted unverified response %q: %+v %v", response, d, err)
+		}
+		if !d.ReadOnly || !strings.Contains(d.Prompt, "merged-sha") || strings.Contains(d.Prompt, "Workflow runs:") {
+			t.Fatalf("expected a read-only correction, got %q", d.Prompt)
+		}
+		if err := c.RecordRelease(response); err == nil || c.State.ReleaseEvidence != "" {
+			t.Fatalf("second invalid release verdict did not pause: %q", response)
+		}
+		c, err = Load(c.Path, f.exec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err := c.Step(t.Context()); err != nil || !d.AssessRelease || !strings.Contains(d.Prompt, "Workflow runs:") {
+			t.Fatalf("resume did not restore full verification: %+v %v", d, err)
 		}
 	}
 	if err := c.RecordRelease(`{"delivery_release":"blocked","commit":"merged-sha","evidence":"GitHub access refused"}`); err == nil || !strings.Contains(err.Error(), "release verification blocked") {
@@ -475,6 +716,44 @@ func TestBlockedReviewTracksThreadsAndFailures(t *testing.T) {
 	}
 }
 
+func TestMissingReviewVerdictGetsOneReadOnlyCorrection(t *testing.T) {
+	for _, outcome := range []string{"missing", "corrected", "changed"} {
+		t.Run(outcome, func(t *testing.T) {
+			c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+			f.summary = `{"comments":[{"body":"Original finding"}]}`
+			if d, err := c.Step(t.Context()); err != nil || !d.AssessReview {
+				t.Fatalf("initial review: %+v %v", d, err)
+			}
+			if err := c.RecordReview("Checked."); err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "changed" {
+				f.summary = `{"comments":[{"body":"New finding"}]}`
+			}
+			d, err := c.Step(t.Context())
+			if err != nil || !d.AssessReview || !strings.Contains(d.Prompt, "delivery_review") {
+				t.Fatalf("follow-up: %+v %v", d, err)
+			}
+			if outcome == "changed" {
+				if d.ReadOnly || !strings.Contains(d.Prompt, "New finding") {
+					t.Fatal("changed evidence needs a fresh review")
+				}
+				return
+			}
+			if !d.ReadOnly || strings.Contains(d.Prompt, "Original finding") {
+				t.Fatal("replayed full review instead of requesting the verdict")
+			}
+			if outcome == "missing" {
+				if err := c.RecordReview("Checked again."); err == nil || c.State.ReviewVerdict == "clear" {
+					t.Fatal("did not stop after a second missing verdict")
+				}
+			} else if err := c.RecordReview(`{"delivery_review":"clear"}`); err != nil || c.State.ReviewVerdict != "clear" {
+				t.Fatal("ignored corrected verdict")
+			}
+		})
+	}
+}
+
 func TestReportedReviewBlockerPreventsMerge(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.summary = `{"comments":[{"body":"Possible regression"}]}`
@@ -507,6 +786,59 @@ func TestReportedReviewBlockerPreventsMerge(t *testing.T) {
 	d, err = c.Step(context.Background())
 	if err != nil || !d.AssessReview {
 		t.Fatalf("new head not assessed: %+v %v", d, err)
+	}
+}
+
+func TestCancelDuringBaseCheckStillRevokesMerge(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if _, err := c.Step(ctx); err != nil {
+		t.Fatal(err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	c.Exec = func(run context.Context, name string, args ...string) ([]byte, error) {
+		if slices.Contains(args, ".baseRefName") {
+			cancel()
+		}
+		if err := run.Err(); err != nil {
+			return nil, err
+		}
+		if slices.Contains(args, "--disable-auto") {
+			if _, ok := run.Deadline(); !ok {
+				t.Fatal("unbounded cleanup")
+			}
+		}
+		return f.exec(run, name, args...)
+	}
+	if _, err := c.Step(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation: %v", err)
+	}
+	saved, err := Load(c.Path, f.exec)
+	if err != nil || saved.State.MergeEnabled || !strings.Contains(strings.Join(f.calls, "\n"), "--disable-auto") {
+		t.Fatalf("merge not revoked after interruption: %+v %v", saved, err)
+	}
+}
+
+func TestRetargetAfterMergeRequestReportsFailedRevocation(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	if _, err := c.Step(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	refused := errors.New("revocation refused")
+	c.Exec = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if slices.Contains(args, ".baseRefName") {
+			return []byte("other"), nil
+		}
+		if slices.Contains(args, "--disable-auto") {
+			return nil, refused
+		}
+		return f.exec(ctx, name, args...)
+	}
+	_, err := c.Step(t.Context())
+	if !errors.Is(err, refused) || strings.Contains(err.Error(), "is revoked") || !strings.Contains(err.Error(), "check the PR") || !c.State.MergeEnabled {
+		t.Fatalf("unconfirmed revocation: %v, pending=%v", err, c.State.MergeEnabled)
 	}
 }
 
@@ -940,6 +1272,17 @@ func TestReviewTextKeepsTheEndOfALongReview(t *testing.T) {
 	}
 	if got := reviewText("  <b>short</b>  ", 8000); got != "short" {
 		t.Errorf("short body: %q", got)
+	}
+}
+
+func TestReviewTextDistinguishesQuotedCommentsFromMetadata(t *testing.T) {
+	if got := reviewText("<span title=\"`\">First</span><!-- hidden --><span title=\"`\">Second</span>", 8000); got != "FirstSecond" {
+		t.Fatalf("attribute backticks exposed markup: %q", got)
+	}
+	const example = "Replace `<!-- old -->` with:\n```html\n<!-- new -->\n<p>Example</p>\n```"
+	got := reviewText("<!-- `hidden` -->\n"+example+"\n<!-- generated -->", 8000)
+	if got != example {
+		t.Fatalf("review text: %q", got)
 	}
 }
 

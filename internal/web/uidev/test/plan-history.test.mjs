@@ -5,6 +5,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { boot } from './pagedom.mjs';
 
+test('fractional estimates show 100% only when finished', async () => {
+  const L = await boot();
+  const eff = [.1, .15, .1, .05, .05, .05, .05, .1];
+  const steps = eff.map((_, i) => 'Step ' + i), st = steps.map(() => 'done');
+  await L.event('plan', { steps, st, eff }); await L.step(0.2);
+  assert.equal(L.$('#planTgl .ppct').textContent, '100%');
+  await L.event('plan', { steps: [...steps, 'Check'], st: [...st, 'act'], eff: [...eff, .001] }); await L.step(0.2);
+  assert.match(L.$('#planTgl').textContent, /99%/);
+});
+
 test('long plans open on unfinished work and can show the full numbered history', async () => {
   const L = await boot();
   const steps = [...Array.from({ length: 49 }, (_, i) => 'Case ' + i), 'Check delivery', 'Verify'];
