@@ -801,6 +801,7 @@ func (b *cappedOutput) Write(p []byte) (int, error) {
 }
 
 const (
+	noRunsPhase     = "merged, no workflows listed yet"
 	baseChecksPhase = "merged, waiting for base checks"
 	releaseRunPhase = "merged, waiting for release workflow"
 	settlingPhase   = "merged, waiting for workflows to settle"
@@ -810,7 +811,7 @@ const (
 // postMergePhase includes saved phases from before the wait was split by workflow.
 func postMergePhase(phase string) bool {
 	switch phase {
-	case baseChecksPhase, releaseRunPhase, settlingPhase, releasePhase, "verifying merge", "verifying release":
+	case noRunsPhase, baseChecksPhase, releaseRunPhase, settlingPhase, releasePhase, "verifying merge", "verifying release":
 		return true
 	}
 	return false
@@ -871,6 +872,9 @@ func (c *Controller) afterMerge(ctx context.Context, pr pull) (Directive, error)
 		return c.finish(d)
 	}
 	d.Phase = settlingPhase
+	if len(runs) == 0 {
+		d.Phase = noRunsPhase
+	}
 	if !postMergePhase(c.State.Phase) {
 		c.State.SettledAt = time.Time{}
 	}

@@ -542,6 +542,21 @@ func TestPendingReleaseDoesNotResetStallTimer(t *testing.T) {
 	}
 }
 
+func TestPostMergeNoRuns(t *testing.T) {
+	c, f := setup(t, Options{AutoMerge: true})
+	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
+	f.runs = `[]`
+	d, err := c.Step(t.Context())
+	if err != nil || d.Done || d.Prompt != "" || d.Phase != "merged, no workflows listed yet" || c.State.Phase != d.Phase {
+		t.Fatalf("empty workflow list: %+v, %v", d, err)
+	}
+	c.State.SettledAt = time.Now().Add(-2 * time.Minute)
+	d, err = c.Step(t.Context())
+	if err != nil || d.Done || !d.AssessRelease || d.Prompt == "" {
+		t.Fatalf("empty list must still reach verification: %+v, %v", d, err)
+	}
+}
+
 func TestPostMergeProgress(t *testing.T) {
 	c, f := setup(t, Options{AutoMerge: true})
 	f.pr.State, f.pr.MergeCommit.Oid = "MERGED", "merged-sha"
