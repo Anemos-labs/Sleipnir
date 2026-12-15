@@ -388,7 +388,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		return c.afterMerge(ctx, pr)
 	}
 	var failures []string
-	pending := false
+	pending, rabbitPending := false, false
 	for _, check := range pr.StatusCheckRollup {
 		result := strings.ToUpper(check.Conclusion)
 		if result == "" {
@@ -404,6 +404,9 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 			failures = append(failures, name+": "+result)
 		default:
 			pending = true
+			if check.Name == "CodeRabbit" || check.Name == "coderabbit-gate" || check.Context == "CodeRabbit" {
+				rabbitPending = true
+			}
 		}
 	}
 	if pr.MergeStateStatus == "DIRTY" || pr.MergeStateStatus == "BEHIND" {
@@ -413,7 +416,7 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	if err != nil {
 		return d, err
 	}
-	summary, stamp, err := c.reviewSummary(ctx, pr.URL)
+	summary, stamp, processing, err := c.reviewSummary(ctx, pr.URL)
 	if err != nil {
 		return d, err
 	}
@@ -440,6 +443,12 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 		c.State.SettledAt = time.Time{}
 		if err := c.disableMerge(ctx); err != nil {
 			return d, err
+		}
+		// Keep the verdict pending. A stale notice cannot delay assessment
+		// once the check finishes, even if the comment never changes.
+		if processing && rabbitPending && !needsRepair && !c.correctReview && c.State.ReviewVerdict == "pending" {
+			d.Phase = "checking"
+			return c.finish(d)
 		}
 		if c.State.ReviewVerdict == "pending" {
 			d.AssessReview, d.ReadOnly = true, !c.State.AutoFix
@@ -964,21 +973,25 @@ func (c *Controller) RecordRelease(response string) error {
 
 // reviewSummary observes top-level reviews and comments, including bot summaries.
 // A changed body or new review is revisited even when the PR head is unchanged.
-func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, string, error) {
+// The boolean reports whether the only feedback is a CodeRabbit processing notice.
+func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, string, bool, error) {
 	b, err := c.Exec(ctx, "gh", "pr", "view", pr, "--repo", c.State.Repo, "--json", "comments,reviews,body")
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	var v struct {
 		Body     string
-		Comments []struct{ ID, Body, URL string }
-		Reviews  []struct {
+		Comments []struct {
+			ID, Body, URL string
+			Author        struct{ Login string }
+		}
+		Reviews []struct {
 			ID, Body, State, SubmittedAt string
 			Commit                       struct{ Oid string }
 		}
 	}
 	if err = json.Unmarshal(b, &v); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	// Reviews and comments each have their own share of the room, so long reviews cannot crowd out a comment that
 	// carries a finding, nor a long run of comments the reviews.
@@ -992,8 +1005,12 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 			fmt.Fprintf(&reviews, "\n%s\n", body)
 		}
 	}
+	processing := false
 	for _, r := range v.Comments {
 		if body := reviewText(r.Body, 6000); body != "" {
+			processing = len(v.Comments) == 1 && reviews.Len() == 0 &&
+				(r.Author.Login == "coderabbitai" || r.Author.Login == "coderabbitai[bot]") &&
+				strings.Contains(body, "Currently processing new changes in this PR.")
 			fmt.Fprintf(&comments, "%s\n%s\n", r.URL, body)
 		}
 	}
@@ -1009,9 +1026,9 @@ func (c *Controller) reviewSummary(ctx context.Context, pr string) (string, stri
 	// metadata such as reactions that would reopen an unchanged review.
 	evidence, err := json.Marshal(v)
 	if err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
-	return summary, fmt.Sprintf("%x", sha256.Sum256(evidence)), nil
+	return summary, fmt.Sprintf("%x", sha256.Sum256(evidence)), processing, nil
 }
 
 // joinShares joins the reviews and the comments in at most about n runes. Each part gets half; a part that needs less
