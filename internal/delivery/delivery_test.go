@@ -1276,6 +1276,9 @@ func TestReviewTextKeepsTheEndOfALongReview(t *testing.T) {
 }
 
 func TestReviewTextDistinguishesQuotedCommentsFromMetadata(t *testing.T) {
+	if got := reviewText("<span title=\"`\">First</span><!-- hidden --><span title=\"`\">Second</span>", 8000); got != "FirstSecond" {
+		t.Fatalf("attribute backticks exposed markup: %q", got)
+	}
 	const example = "Replace `<!-- old -->` with:\n```html\n<!-- new -->\n<p>Example</p>\n```"
 	got := reviewText("<!-- `hidden` -->\n"+example+"\n<!-- generated -->", 8000)
 	if got != example {

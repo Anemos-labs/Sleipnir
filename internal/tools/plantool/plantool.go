@@ -128,19 +128,22 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 	prev := t.store.Get(c.Env.Agent)
 	// A copied display tag would make KeepDone retain a second, finished
 	// copy of a reopened step. Prefer literal titles over inferred matches.
-	prior := make(map[string]plan.Item, len(prev))
+	prior := make(map[string]bool, len(prev))
+	tags := make(map[string]bool, len(prev))
 	for _, it := range prev {
-		prior[it.Step] = it
+		key := strings.ToLower(it.Step)
+		prior[key] = true
+		if tag := plan.Tag(it); tag != "" {
+			tags[key+strings.ToLower(tag)] = true
+		}
 	}
 	for i, it := range items {
-		if _, literal := prior[it.Step]; literal {
+		key := strings.ToLower(it.Step)
+		if prior[key] || !tags[key] {
 			continue
 		}
-		tag := plan.Tag(it)
-		if title, ok := strings.CutSuffix(it.Step, tag); ok && tag != "" {
-			if old, found := prior[title]; found && plan.Tag(old) == tag {
-				items[i].Step = title
-			}
+		if at := strings.LastIndex(it.Step, " ("); at > 0 {
+			items[i].Step = it.Step[:at]
 		}
 	}
 	items, kept := plan.KeepDone(prev, items)

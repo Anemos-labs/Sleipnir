@@ -175,6 +175,17 @@ func TestStatusBeforeEstimate(t *testing.T) {
 	}
 }
 
+func TestReopenAfterChangingCaseAndEstimate(t *testing.T) {
+	st := plan.NewStore()
+	tool := New(st)
+	run(t, tool, "main", `{"items":[{"step":"Test","status":"done","effort":0.5,"milestone":"M2"}]}`)
+	r := run(t, tool, "main", `{"items":[{"step":"test (M2, 30m)","status":"doing","effort":1,"milestone":"M3"}]}`)
+	items := st.Get("main")
+	if r.IsError || len(items) != 1 || items[0] != (plan.Item{Step: "test", Status: plan.Doing, Effort: 1, Milestone: "M3"}) {
+		t.Fatal(r.Text)
+	}
+}
+
 func TestReopenWithCopiedPlanTags(t *testing.T) {
 	st := plan.NewStore()
 	tool := New(st)

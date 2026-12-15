@@ -535,7 +535,8 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 }
 
 // RecordReview requires an explicit verdict from the main agent's final response.
-// A missing verdict gets one format correction for a review, never a repeated repair.
+// An invalid repair verdict blocks further repair. Other invalid verdicts get
+// one read-only correction; another invalid response returns a pause error.
 func (c *Controller) RecordReview(response string) error {
 	lines := strings.Split(strings.TrimSpace(response), "\n")
 	if len(lines) >= 3 && strings.TrimSpace(lines[len(lines)-1]) == "```" && strings.HasPrefix(strings.TrimSpace(lines[len(lines)-3]), "```") {
@@ -1030,10 +1031,10 @@ func joinShares(reviews, comments string, n int) string {
 var (
 	// htmlTag is tag syntax (a name right after the bracket), so a comparison such as "a < b && c > d" and an
 	// autolink such as <https://example.com> stay.
-	htmlTag = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>\n]{0,1000})?/?>`)
-	// Match together so the first opener wins: comments may quote code and vice versa.
-	codeOrComment = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|<!--.*?-->")
-	blankLines    = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+`)
+	htmlTag = `</?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>\n]{0,1000})?/?>`
+	// The first opener wins: tags and comments may quote code and vice versa.
+	codeOrMarkup = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`|<!--.*?-->|" + htmlTag)
+	blankLines   = regexp.MustCompile(`\n[ \t]*(\n[ \t]*)+`)
 )
 
 // reviewText is a review or comment body as text for the agent: HTML comments and tags (images, folds, badges) are
@@ -1043,14 +1044,14 @@ var (
 func reviewText(body string, n int) string {
 	var b strings.Builder
 	at := 0
-	for _, m := range codeOrComment.FindAllStringIndex(body, -1) {
-		b.WriteString(htmlTag.ReplaceAllString(body[at:m[0]], ""))
+	for _, m := range codeOrMarkup.FindAllStringIndex(body, -1) {
+		b.WriteString(body[at:m[0]])
 		if body[m[0]] == '`' {
 			b.WriteString(body[m[0]:m[1]])
 		}
 		at = m[1]
 	}
-	b.WriteString(htmlTag.ReplaceAllString(body[at:], ""))
+	b.WriteString(body[at:])
 	return keepEnds(strings.TrimSpace(blankLines.ReplaceAllString(b.String(), "\n\n")), n)
 }
 

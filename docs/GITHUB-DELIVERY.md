@@ -80,7 +80,8 @@ merge commit. It includes asset names and sizes for complete listings of up to
 is not evidence that publication was skipped. Completion requires an explicit
 verification response naming the observed merge commit and concrete evidence;
 missing or pending verification cannot complete delivery. An invalid verdict
-gets one read-only correction for the same commit and workflow snapshot.
+gets one read-only correction for the same commit and workflow snapshot
+unless the 30-minute timeout expires before the correction starts.
 If that also fails, `/delivery resume` starts a fresh verification. A valid
 pending verdict waits another quiet window. Polling and release verification
 share a 30-minute timeout for the same merge commit and workflow results.
