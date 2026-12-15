@@ -171,7 +171,7 @@ func (c *pushCheck) run(ctx context.Context, p gitguard.Push) string {
 	if len(tips) == 0 {
 		return why + ". If this commit is already published, fetch the destination branch and retry before editing history"
 	}
-	retry := pushCheck{repo: c.repo, set: c.set, ignored: c.ignored, public: c.public}
+	retry := pushCheck{repo: c.repo, set: c.set, ignored: c.ignored, public: slices.Concat(c.public, tips)}
 	return retry.scan(ctx, args, tips)
 }
 

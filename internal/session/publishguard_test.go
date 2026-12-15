@@ -164,13 +164,14 @@ func TestPublishGuardReadsTheWholePush(t *testing.T) {
 
 func TestPublishGuardPublishedAncestor(t *testing.T) {
 	s, repo := guardSession(t, perm.GitHub)
-	commitFile(t, repo, "old.txt", "old\n", guardPrompt, false)
-	// Publish through a URL, leaving origin/main behind the server.
-	gitCmd(t, repo, "push", "-q", "git@host.example:someone/r.git", "HEAD:refs/heads/main")
+	commitFile(t, repo, "old.txt", guardPrompt+"\n", guardPrompt, false)
+	gitCmd(t, repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+	// Set the stale tracking ref explicitly, independent of Git's URL matching.
+	gitCmd(t, repo, "update-ref", "refs/remotes/origin/main", "HEAD^")
 	commitFile(t, repo, "next.txt", "next\n", "feat: add next page", false)
 	t.Run("unavailable lookup keeps the block", func(t *testing.T) {
 		ssh := filepath.Join(t.TempDir(), "ssh")
-		script := "#!/bin/sh\nfor last; do :; done\ncase $last in git-upload-pack*) exit 1;; esac\nexec \"$ORIGINAL_SSH\" \"$@\"\n"
+		script := "#!/bin/sh\ncase \"$*\" in *receive-pack*) exec \"$ORIGINAL_SSH\" \"$@\";; esac\nexit 1\n"
 		if err := os.WriteFile(ssh, []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -178,8 +179,9 @@ func TestPublishGuardPublishedAncestor(t *testing.T) {
 		t.Setenv("GIT_SSH_COMMAND", ssh)
 		pushes(t, s, repo, "git push origin feature", "fetch the destination branch")
 	})
+	commitFile(t, repo, "copy.txt", guardPrompt+"\n", "docs: copy published example", false)
 	pushes(t, s, repo, "git push origin feature", "")
-	commitFile(t, repo, "private.txt", guardPrompt, "docs: notes", false)
+	commitFile(t, repo, "private.txt", "Unpublished: "+guardPrompt, "docs: notes", false)
 	commitFile(t, repo, "next.txt", "updated\n", "feat: update page", false)
 	pushes(t, s, repo, "git push origin HEAD:refs/heads/another", "adds lines to private.txt")
 }

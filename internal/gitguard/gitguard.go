@@ -165,7 +165,7 @@ func askPush(socket, remote, url string) error {
 	}
 	if a.ReadHeads {
 		a = answer{}
-		if enc.Encode(pushHeads(url)) != nil || dec.Decode(&a) != nil || a.ReadHeads {
+		if enc.Encode(pushHeads(context.Background(), url)) != nil || dec.Decode(&a) != nil || a.ReadHeads {
 			return errors.New("the session could not verify remote history")
 		}
 	}
@@ -178,10 +178,11 @@ func askPush(socket, remote, url string) error {
 // pushHeads runs only in the pre-push helper, with the pushing command's
 // transport and permissions, never in the session process. Use Git's actual
 // push URL, not a remote name that might read a different fetch repository.
-func pushHeads(url string) []string {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func pushHeads(ctx context.Context, url string) []string {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", "ls-remote", "--heads", "--", url)
+	cancelTransportTree(cmd)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=", "SSH_ASKPASS=")
 	cmd.WaitDelay = time.Second
 	pipe, err := cmd.StdoutPipe()

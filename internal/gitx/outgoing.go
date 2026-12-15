@@ -63,11 +63,16 @@ func (r *Repo) Contains(ctx context.Context, text string, word bool, revs []stri
 	if word {
 		args = []string{"grep", "-q", "-I", "-F", "-w", "-i", "-e", text}
 	}
-	out, err := r.run(ctx, call{args: append(append(args, revs...), "--"), okExit: []int{1}})
-	if err != nil {
-		return false, err
+	// Keep advertised branch tips below the command-line limit, including on Windows.
+	for len(revs) > 0 {
+		n := min(len(revs), 256)
+		out, err := r.run(ctx, call{args: append(append(args, revs[:n]...), "--"), okExit: []int{1}})
+		if err != nil || out.exit == 0 {
+			return err == nil, err
+		}
+		revs = revs[n:]
 	}
-	return out.exit == 0, nil
+	return false, nil
 }
 
 // ConfigValues returns the configuration settings whose keys match the regular expression keys, as "key value" lines in git's order
