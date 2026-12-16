@@ -63,7 +63,8 @@ checks are pending. Failed checks, conflicts and unresolved threads still take p
 CodeRabbit's rate-limit notice alone does not trigger a model review. Delivery
 still checks for new feedback and requires the configured GitHub checks to pass.
 Delivery includes the author's GitHub login when available. It presents reviews
-before comments and strips HTML markup. A long body keeps its beginning and its end, where review bots list
+before comments and strips HTML markup. In review prompts, CodeRabbit Change Stack
+links omit query parameters and fragments. A long body keeps its beginning and its end, where review bots list
 findings outside the diff and nitpicks. Delivery also keeps both ends of long
 inline comments and detects edits in the omitted middle of a fetched comment.
 When the combined inline feedback exceeds 24,000 characters, the prompt keeps

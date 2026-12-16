@@ -117,6 +117,24 @@ func TestReviewAttribution(t *testing.T) {
 	}
 }
 
+func TestChangeStackReviewLinks(t *testing.T) {
+	const link = "https://app.coderabbit.ai/change-stack/org/repo/pull/12/overview"
+	const other = "https://example.org/docs?scope=public"
+	for _, inline := range []bool{false, true} {
+		c, f := setup(t, Options{AutoFix: true})
+		body := "[Risk](" + link + "?scope=example#details) Check retries. " + other
+		if inline {
+			f.threads = `{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"one","comments":{"nodes":[{"body":"` + body + `"}]}}],"pageInfo":{"hasNextPage":false}}}}}}`
+		} else {
+			f.summary = `{"comments":[{"author":{"login":"coderabbitai"},"body":"` + body + `"}]}`
+		}
+		d, err := c.Step(t.Context())
+		if err != nil || !d.AssessReview || strings.Contains(d.Prompt, "scope=example") || !strings.Contains(d.Prompt, "[Risk]("+link+") Check retries. "+other) {
+			t.Errorf("inline=%v: expected clean link and intact feedback, phase=%s err=%v", inline, d.Phase, err)
+		}
+	}
+}
+
 func TestReviewCapacityNotice(t *testing.T) {
 	data, err := os.ReadFile("testdata/capacity.txt")
 	if err != nil {
