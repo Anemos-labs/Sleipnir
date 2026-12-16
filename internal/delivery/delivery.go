@@ -743,7 +743,7 @@ func (c *Controller) reviews(ctx context.Context, number int, digest hash.Hash) 
 			}
 			fmt.Fprintf(&out, "Thread %s:\n", thread.ID)
 			for _, comment := range thread.Comments.Nodes {
-				fmt.Fprintf(&out, "%s %s\n%s\n", comment.Author.Login, comment.URL, keepEnds(comment.Body, 6000))
+				fmt.Fprintf(&out, "%s %s\n%s\n", comment.Author.Login, comment.URL, reviewExcerpt(comment.Body, 6000))
 			}
 			// Later appends can only move the retained tail forward. Compact
 			// between threads without changing the final excerpt or digest.
@@ -1270,7 +1270,15 @@ func reviewText(body string, n int) string {
 		at = m[1]
 	}
 	b.WriteString(body[at:])
-	return keepEnds(strings.TrimSpace(blankLines.ReplaceAllString(b.String(), "\n\n")), n)
+	return reviewExcerpt(strings.TrimSpace(blankLines.ReplaceAllString(b.String(), "\n\n")), n)
+}
+
+var changeStackParams = regexp.MustCompile("(?i)(https://app\\.coderabbit\\.ai/change-stack/[^\\s?#<>\"'`()]*)[?#][^\\s<>\"'`()]*")
+
+// reviewExcerpt drops Change Stack link parameters before clipping so neither
+// end of a long scope value can appear in a prompt. Evidence hashes use raw text.
+func reviewExcerpt(body string, n int) string {
+	return keepEnds(changeStackParams.ReplaceAllString(body, "$1"), n)
 }
 
 // keepEnds is s when it has at most n runes, else its first third and its end with a marker between them.
