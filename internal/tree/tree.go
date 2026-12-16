@@ -704,10 +704,11 @@ func (t *Tree) scheduleLocked() {
 		n.cancel = cancel
 		t.emitLocked(EventState, n.ID, map[string]any{"state": StateRunning, "turn": n.turns})
 		t.turning.Add(1)
+		turn := n.turns
 		go func() {
 			defer t.turning.Done()
 			defer cancel() // this turn's own context: by the time it ends, n.cancel may already be the next turn's
-			t.turn(ctx, n, prompt)
+			t.turn(ctx, n, prompt, turn)
 		}()
 		if len(n.pending) > 0 {
 			rest = append(rest, id)
@@ -717,7 +718,7 @@ func (t *Tree) scheduleLocked() {
 }
 
 // turn runs one prompt on a child and records how it ended.
-func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
+func (t *Tree) turn(ctx context.Context, n *Node, prompt string, turn int) {
 	// a message the child's last turn left unfinished (a cancel, a request that failed for good) sends neither its end nor a reset:
 	// the display is told to drop it before this turn's words, on the same channel, so they are not glued to it
 	if r, ok := t.d.UI.(agent.Resetter); ok {
@@ -782,9 +783,9 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 	}
 	t.mu.Lock()
 	t.running[n.Model]--
-	if n.state == StateClosed {
-		// Closed while the turn ran: the child stays closed, its slot is free, and whoever waited on the turn is let go.
-		// Its end is neither a state of its own nor news for its parent.
+	if n.state == StateClosed || n.turns != turn {
+		// Closed while the turn ran, or a replacement turn was queued: the child's state belongs to the closed
+		// state or the replacement, and its slot is free. Whoever waited on this turn is let go.
 		waiters := n.waiters
 		n.waiters = nil
 		t.scheduleLocked()
@@ -1099,10 +1100,10 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 				whose = m.ID + ", a child below " + id + ","
 			}
 			if err != nil {
-				return fmt.Errorf("could not tell whether %s has changes that were never merged: %w; merge them (action merge) or close %s with discard", whose, err, id)
+				return fmt.Errorf("could not tell whether %s has changes that were never merged: %w; merge them (action merge) before discarding %s", whose, err, id)
 			}
 			if len(changed) > 0 {
-				return fmt.Errorf("%s has changes that were never merged (%s); merge them (action merge) or close %s with discard", whose, strings.Join(first(changed, 8), ", "), id)
+				return fmt.Errorf("%s has changes that were never merged (%s); merge them (action merge) before discarding %s", whose, strings.Join(first(changed, 8), ", "), id)
 			}
 		}
 		t.mu.Lock()
@@ -1644,7 +1645,11 @@ func (t *Tree) Restore(rs []Restored) {
 		t.nodes[n.ID] = n
 		t.order = append(t.order, n.ID)
 		t.used[n.ID] = true
-		t.emitLocked(EventState, n.ID, map[string]any{"state": state, "restored": true})
+		data := map[string]any{"state": state, "restored": true}
+		if r.Discarded {
+			data["discarded"] = true
+		}
+		t.emitLocked(EventState, n.ID, data)
 	}
 }
 

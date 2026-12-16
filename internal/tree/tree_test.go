@@ -1880,6 +1880,33 @@ func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
 	}
 }
 
+// A stale turn completion cannot overwrite a replacement turn's state or release its waiters.
+func TestStaleTurnCompletionDoesNotReleaseReplacementWaiters(t *testing.T) {
+	r := newRig(t, Policy{MaxConcurrent: 2, Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<slow>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; {
+		if st := r.tree.Status("main", []string{n.ID}, false); strings.HasPrefix(st[0].Last, "block") || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := r.tree.Close(ctx, "main", n.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", n.ID, "TASK<write:a.txt:replacement>", false); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.tree.Wait(ctx, "main", []string{n.ID}, false)
+	if err != nil || len(st) != 1 || st[0].State != StateIdle {
+		t.Fatalf("replacement turn: %+v %v", st, err)
+	}
+}
+
 // A restored suspended child with retained work is reported as kept at shutdown even without another turn.
 func TestRestoredSuspendedChildIsKeptAtShutdown(t *testing.T) {
 	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
