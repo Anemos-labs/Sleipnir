@@ -40,7 +40,7 @@ const (
 	StateIdle      = "idle"      // its last turn ended; it may be sent another
 	StateFailed    = "failed"    // its last turn failed; it may be sent another
 	StateCancelled = "cancelled" // stopped by its parent; it may be sent another
-	StateClosed    = "closed"    // gone
+	StateClosed    = "closed"    // suspended: it may be resumed, and does not count against the caps
 )
 
 // Event types the tree records.
@@ -186,6 +186,8 @@ type Node struct {
 	keep           bool               // its tree outlives the session: it holds work that was never merged
 	stopConnect    context.CancelFunc // ends a connection still being made: its worktree, its process, its handshake
 	closing        bool               // a close came: a connection that starts afterwards stops at once
+	discarded      bool               // a discard came: the child cannot be resumed
+	saved          *agent.Snapshot    // its conversation at close, for a later send
 	call           string             // the parent's tool call that started it
 	forkFrom       *agent.Snapshot    // the parent's conversation when it asked for the child, until the child is built
 	nudged         int                // the turn in which it was told that it had changed nothing
@@ -241,7 +243,6 @@ type Tree struct {
 	changed map[string]*changes // per agent, the code changed since its last accepted review (review.go)
 	used    map[string]bool
 	running map[string]int
-	total   int
 	asked   int            // questions put to frontier agents (frontier.go)
 	askedBy map[string]int // per frontier agent
 	closed  bool
@@ -457,8 +458,8 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 	if open >= t.pol.MaxChildren {
 		return nil, fmt.Errorf("you have %d open children, the most one agent may have: close finished ones (action close) before starting more", open)
 	}
-	if t.total >= t.pol.MaxTotal {
-		return nil, fmt.Errorf("this session has created %d agents, its limit: do the rest with the agents you have (action send)", t.total)
+	if open := t.openCountLocked(); open >= t.pol.MaxTotal {
+		return nil, fmt.Errorf("this session has %d agents open, its limit: close finished ones (action close) or do the rest with the agents you have (action send)", open)
 	}
 	iso, err := t.isolation(r.Isolation, work, parentReadOnly)
 	if err != nil {
@@ -473,7 +474,6 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 		ready: make(chan struct{}), created: t.d.Now()}
 	t.nodes[n.ID] = n
 	t.order = append(t.order, n.ID)
-	t.total++
 	t.emitLocked(EventSpawn, n.ID, map[string]any{"parent": caller, "name": n.Name, "work": work, "model": rule.Ref, "depth": n.Depth,
 		"isolation": iso, "manual_merge": r.ManualMerge, "external": n.External, "definition": n.Definition, "fork": fork, "brief": clipText(r.Brief, maxBriefRecord), "prompt": oneLine(r.Prompt, 600)})
 	n.brief, n.note = r.Brief, note
@@ -562,11 +562,16 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 	case StateRunning, StateQueued:
 		t.mu.Unlock()
 		return nil, fmt.Errorf("%s is %s; wait for it (action wait) or cancel it before sending another prompt", id, n.state)
-	case StateClosed:
-		t.mu.Unlock()
-		return nil, fmt.Errorf("%s is closed; start a new agent", id)
 	}
+	if n.discarded {
+		t.mu.Unlock()
+		return nil, fmt.Errorf("%s was discarded; start a new agent", id)
+	}
+	wasClosed := n.state == StateClosed
 	n.state = StateQueued
+	if wasClosed {
+		n.discarded, n.closing = false, false
+	}
 	t.mu.Unlock()
 	t.reclaim(ctx, n)
 	if (sync || n.scratch()) && n.wt != nil { // a reviewer looks at the work as it is now
@@ -589,13 +594,21 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 	}
 	prompt = sendFrame(n, caller) + prompt
 	t.mu.Lock()
-	if n.restored && !n.told {
+	if (n.restored || wasClosed) && !n.told {
 		n.told = true
-		note := "[harness] This session was resumed. Your conversation is as it was"
+		note := "[harness] Your conversation is as it was"
+		if n.restored {
+			note = "[harness] This session was resumed. Your conversation is as it was"
+		}
 		if n.Isolation == IsoWorktree {
 			note += "; your worktree may have been made again from your parent's current files, so check that your earlier changes are there before you rely on them"
 		}
 		prompt = note + ".\n\n" + prompt
+	}
+	if wasClosed {
+		t.mu.Unlock()
+		t.reopen(n)
+		t.mu.Lock()
 	}
 	n.startConnect(t)
 	n.pending = append(n.pending, prompt)
@@ -757,7 +770,7 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 	closed := n.state == StateClosed // its parent closed it while the turn ran: what it wrote is not merged
 	t.mu.Unlock()
 	// A turn the budget ended has no one left to send it back: what it wrote goes where one agent's own would already be.
-	if !closed && n.AutoMerge && n.wt != nil && !n.scratch() && (state == StateIdle || state == StateFailed && t.broke()) {
+	if !closed && !n.discarded && n.AutoMerge && n.wt != nil && !n.scratch() && (state == StateIdle || state == StateFailed && t.broke()) {
 		_, _ = t.mergeNode(context.WithoutCancel(ctx), n)
 	}
 	if t.d.TurnEnded != nil {
@@ -766,8 +779,8 @@ func (t *Tree) turn(ctx context.Context, n *Node, prompt string) {
 	t.mu.Lock()
 	t.running[n.Model]--
 	if n.state == StateClosed {
-		// Closed while the turn ran (Close said so and told whom it had to): the child stays closed, its slot is free, and whoever
-		// waited on the turn is let go; its end is neither a state of its own nor news for its parent.
+		// Closed while the turn ran: the child stays closed, its slot is free, and whoever waited on the turn is let go.
+		// Its end is neither a state of its own nor news for its parent.
 		waiters := n.waiters
 		n.waiters = nil
 		t.scheduleLocked()
@@ -1054,8 +1067,9 @@ func (t *Tree) cancelLocked(n *Node) {
 	}
 }
 
-// Close ends a child: its turn is cancelled, its connection closed and its tree removed. A worktree child with changes
-// that were never merged is refused unless discard is set.
+// Close suspends a child: its turn is cancelled, its connection closed and its worktree kept. It frees its slot and open
+// child count and leaves the live roster, and send resumes it with its conversation. Its children are closed with it.
+// discard removes it permanently: a worktree with changes that were never merged is refused unless discard is set.
 func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error {
 	t.mu.Lock()
 	n, err := t.childLocked(caller, id)
@@ -1063,13 +1077,11 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 		t.mu.Unlock()
 		return err
 	}
-	if n.state == StateClosed {
+	if n.state == StateClosed && (!discard || n.discarded) {
 		t.mu.Unlock()
 		return nil
 	}
-	if !discard {
-		// Its children go with it, so their work that never reached it counts as its own: every tree below it is checked, not only
-		// its own (a closed agent's children are closed with discard once nothing of theirs is left unmerged).
+	if discard {
 		subtree := t.subtreeLocked(n)
 		t.mu.Unlock()
 		for _, m := range subtree {
@@ -1092,37 +1104,76 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 		t.mu.Lock()
 	}
 	for _, cid := range t.order {
-		if c := t.nodes[cid]; c.Parent == id && c.state != StateClosed {
+		if c := t.nodes[cid]; c.Parent == id && (c.state != StateClosed || discard && !c.discarded) {
 			t.mu.Unlock()
-			_ = t.Close(ctx, id, cid, true)
+			_ = t.Close(ctx, id, cid, discard)
 			t.mu.Lock()
 		}
 	}
+	wasOpen := n.state != StateClosed
+	if discard {
+		n.discarded = true
+	}
 	t.cancelLocked(n)
-	n.state = StateClosed
-	t.emitLocked(EventState, n.ID, map[string]any{"state": StateClosed})
+	if wasOpen {
+		n.state = StateClosed
+		t.emitLocked(EventState, n.ID, map[string]any{"state": StateClosed})
+	}
 	t.mu.Unlock()
-	t.release(ctx, n)
+	t.disconnect(ctx, n)
+	if discard {
+		t.release(ctx, n)
+	} else if n.ag != nil {
+		snap := n.ag.Snapshot()
+		t.mu.Lock()
+		n.saved = &snap
+		t.mu.Unlock()
+	}
 	if t.d.Closed != nil {
 		t.d.Closed(n.ID)
 	}
 	return nil
 }
 
+// reopen prepares a closed child for another turn, restoring its conversation from the snapshot taken at close.
+func (t *Tree) reopen(n *Node) {
+	t.mu.Lock()
+	snap := n.saved
+	n.saved = nil
+	n.connErr = nil
+	n.connOnce = sync.Once{}
+	n.ready = make(chan struct{})
+	n.ag, n.native, n.client, n.proc, n.closeIO = nil, nil, nil, nil, nil
+	t.mu.Unlock()
+	if snap != nil {
+		n.restored = true
+	}
+}
+
+// openCountLocked counts the children that are not closed, the number that counts against MaxTotal.
+func (t *Tree) openCountLocked() int {
+	c := 0
+	for _, n := range t.nodes {
+		if n.state != StateClosed {
+			c++
+		}
+	}
+	return c
+}
+
 // subtreeLocked lists n and every agent below it that is not closed, deepest first.
 func (t *Tree) subtreeLocked(n *Node) []*Node {
 	var out []*Node
 	for _, id := range t.order {
-		if c := t.nodes[id]; c.Parent == n.ID && c.state != StateClosed {
+		if c := t.nodes[id]; c.Parent == n.ID && (c.state != StateClosed || c.wt != nil) {
 			out = append(out, t.subtreeLocked(c)...)
 		}
 	}
 	return append(out, n)
 }
 
-// release closes a node's connection and removes its tree.
+// release removes a node's worktree after its connection is closed.
 func (t *Tree) release(ctx context.Context, n *Node) {
-	t.disconnect(ctx, n)
 	if n.wt != nil {
 		_ = n.wt.Remove(context.WithoutCancel(ctx), true)
 	}
@@ -1368,7 +1419,7 @@ func (t *Tree) Shutdown(ctx context.Context) (kept []string) {
 	nodes := make([]*Node, 0, len(t.nodes))
 	for _, id := range t.order {
 		n := t.nodes[id]
-		if n.state != StateClosed {
+		if n.state != StateClosed || n.wt != nil {
 			nodes = append(nodes, n)
 		}
 	}
@@ -1539,11 +1590,11 @@ func (t *Tree) Restore(rs []Restored) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for _, r := range rs {
-		if r.ID == "" || t.nodes[r.ID] != nil || r.State == StateClosed {
+		if r.ID == "" || t.nodes[r.ID] != nil {
 			continue
 		}
 		if r.Parent != t.d.Root && t.nodes[r.Parent] == nil {
-			continue // its parent was closed: it goes with it
+			continue // its parent was not restored: it goes with it
 		}
 		rule := ModelRule{Ref: r.Model}
 		for _, m := range t.pol.Models {
@@ -1571,7 +1622,6 @@ func (t *Tree) Restore(rs []Restored) {
 		t.nodes[n.ID] = n
 		t.order = append(t.order, n.ID)
 		t.used[n.ID] = true
-		t.total++
 		t.emitLocked(EventState, n.ID, map[string]any{"state": state, "restored": true})
 	}
 }

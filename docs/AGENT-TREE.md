@@ -42,7 +42,7 @@ The `agents` section of the configuration ([Configuration](CONFIGURATION.md)) or
 |---|---|---|
 | `models` | none: the session's model does every kind of work | Models children may run on, in order of preference for each kind of work. `work` lists `plan`, `code`, `test`, `review`, `research`, `docs` or `any` (empty is any). `max_concurrent` bounds the children on that model running at once. `family` names who made the model (`deepseek`, `qwen`, `anthropic`), which a cross-family review compares; empty, it is read from the reference: the vendor segment of `provider/vendor/model`, the provider of `provider/model` unless the provider is a marketplace or router, else the start of the model's name. A model of the form `acp:<id>` is an external ACP agent: with `command` (and `args`) it starts that program; without, it starts as the public ACP registry (agentclientprotocol.com) describes the agent `<id>`: its program when that is on `PATH`, else through `npx` or `uvx`, which fetch the pinned package on first use. Nothing else on the disk is searched, and a binary is never downloaded; an agent the registry ships only as a binary must be installed first. An external agent that cannot be started here (not in the registry, not installed, or a `command` that is not on `PATH`) is left out when the session starts, with a notice that says what to install. `sleipnir acp list` shows every registry agent and how it would start here. |
 | `max_concurrent` | 64 | Children running at once in the whole session. A turn that would exceed it, in the session or on its model, waits in a queue and starts when a slot frees. |
-| `max_total` | 1000 | Children created over the session. |
+| `max_total` | 1000 | Children open over the session (closed children do not count). |
 | `max_depth` | 3 | How deep delegation goes. The agent the person talks to is at depth 0; a child at `max_depth` may not start children. |
 | `max_children` | 32 | Children one agent has open (not closed) at once. |
 | `off` | false | Delegation is off: the `agent` tool refuses every start. |
@@ -68,7 +68,7 @@ Every agent has the same `agent` tool. Its actions:
 | `status` | Lists the caller's children: state, model, cost, last activity, merge outcome. |
 | `cancel` | Stops a child's turn and everything below it. A queued turn is dropped. |
 | `merge` | Merges a worktree child's changes into the caller's directory now (after `manual_merge`, or to retry after a conflict was resolved). |
-| `close` | Ends a child and removes its worktree. A child with changes that were never merged is refused unless `discard` is set. Its background jobs (`bash` with `run_in_background`) and what its commands left running end with it. |
+| `close` | Suspends a child: its turn is cancelled, its connection closed and its worktree kept. It frees its concurrency, open-child and session slots and leaves the live roster. `send` resumes it with its conversation and worktree. Its background jobs (`bash` with `run_in_background`) and what its commands left running end with it. With `discard`, removes the child permanently and removes its worktree; a child with changes that were never merged is refused unless `discard` is set. |
 
 When a child's turn ends, what its foreground commands left running (a server started with `server &` or
 `nohup server &` inside an ordinary command) is ended, so a port it holds is free for the next command; its background jobs
@@ -233,7 +233,7 @@ A child's own requests, responses and tool calls are logged under its id like an
 
 ## Limits
 
-* A resumed session restores its children (not closed ones) in the state they ended in, with their reports; each continues its conversation on
+* A resumed session restores its children in the state they ended in, with their reports; closed children are restored closed and can still be resumed with `send`. Each continues its conversation on
   its next turn. A child that was queued or running when the session stopped comes back cancelled, and a worktree child
   whose worktree is gone gets a new one from its parent's current files. New children never reuse an earlier id.
 * An external agent's tools are its own: Sleipnir sees the permission requests and file requests it makes through the

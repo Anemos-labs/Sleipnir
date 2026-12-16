@@ -396,12 +396,12 @@ func TestConflictIsReportedAndNothingWritten(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(r.dir, "shared.txt")); string(b) != parentText {
 		t.Fatalf("parent's file changed by a conflicting merge: %q", b)
 	}
-	// Closing without merging is refused; discarding is allowed.
-	if err := r.tree.Close(ctx, "main", n.ID, false); err == nil || !strings.Contains(err.Error(), "never merged") {
-		t.Fatalf("close without discard: %v", err)
+	// Closing preserves the conflict; discarding it is refused until it is resolved.
+	if err := r.tree.Close(ctx, "main", n.ID, false); err != nil {
+		t.Fatalf("close: %v", err)
 	}
-	if err := r.tree.Close(ctx, "main", n.ID, true); err != nil {
-		t.Fatal(err)
+	if err := r.tree.Close(ctx, "main", n.ID, true); err == nil || !strings.Contains(err.Error(), "never merged") {
+		t.Fatalf("discard with conflicts: %v", err)
 	}
 }
 
@@ -1463,8 +1463,14 @@ func TestWorkAfterAMergeIsNotLost(t *testing.T) {
 	if err := os.WriteFile(late, []byte("late"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.tree.Close(ctx, "main", n.ID, false); err == nil || !strings.Contains(err.Error(), "late.txt") {
-		t.Errorf("close says %v", err)
+	if err := r.tree.Close(ctx, "main", n.ID, false); err != nil {
+		t.Fatalf("close preserving work: %v", err)
+	}
+	if b, _ := os.ReadFile(late); string(b) != "late" {
+		t.Error("closing removed the later work")
+	}
+	if err := r.tree.Close(ctx, "main", n.ID, true); err == nil || !strings.Contains(err.Error(), "late.txt") {
+		t.Errorf("discard says %v", err)
 	}
 	if kept := r.tree.Shutdown(ctx); len(kept) != 1 || kept[0] != n.ID {
 		t.Errorf("kept %v", kept)
@@ -1496,8 +1502,11 @@ func TestAResumedChildMergesOnlyWhatIsNew(t *testing.T) {
 	r.tree.Shutdown(ctx)
 	old := Restored{ID: n.ID, Parent: "main", Name: "p", Work: "code", Model: n.Model, Isolation: IsoWorktree, Depth: 1, Turns: 1, State: StateIdle, ManualMerge: true}
 	nt := r.again(t, old)
-	if err := nt.Close(ctx, "main", n.ID, false); err == nil {
-		t.Fatal("a kept tree was closed with its work unmerged")
+	if err := nt.Close(ctx, "main", n.ID, false); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if err := nt.Close(ctx, "main", n.ID, true); err == nil {
+		t.Fatal("discard removed unmerged work")
 	}
 	if _, err := nt.Send(ctx, "main", n.ID, "TASK<write:more.txt:more>", false); err != nil {
 		t.Fatal(err)
@@ -1785,20 +1794,62 @@ func TestClosingAParentKeepsAGrandchildsUnmergedWork(t *testing.T) {
 	if st, err := r.tree.Wait(ctx, c.ID, []string{g.ID}, false); err != nil || st[0].State != StateIdle {
 		t.Fatalf("the grandchild: %+v %v", st, err)
 	}
-	err = r.tree.Close(ctx, "main", c.ID, false)
-	if err == nil || !strings.Contains(err.Error(), g.ID) || !strings.Contains(err.Error(), "g.txt") {
-		t.Fatalf("closing its parent without discard: %v", err)
+	if err := r.tree.Close(ctx, "main", c.ID, false); err != nil {
+		t.Fatalf("closing its parent while preserving work: %v", err)
 	}
-	for _, s := range r.tree.Status("main", nil, true) {
-		if s.State == StateClosed {
-			t.Errorf("%s was closed by a refused close", s.ID)
-		}
+	if st := r.tree.Status("main", []string{c.ID, g.ID}, true); len(st) != 2 || st[0].State != StateClosed || st[1].State != StateClosed {
+		t.Fatalf("closing a parent must close its children: %+v", st)
 	}
 	if res, err := r.tree.Merge(ctx, c.ID, g.ID); err != nil || len(res.Applied) != 1 {
-		t.Fatalf("the grandchild's work could not be merged after the refusal: %+v %v", res, err)
+		t.Fatalf("the grandchild's work could not be merged after closing: %+v %v", res, err)
+	}
+	if res, err := r.tree.Merge(ctx, "main", c.ID); err != nil || len(res.Applied) != 1 {
+		t.Fatalf("the parent's work could not be merged after closing: %+v %v", res, err)
 	}
 	if err := r.tree.Close(ctx, "main", c.ID, true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Closing a child frees its open-child and total slots, and send resumes it with its conversation and worktree.
+func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
+	r := newRig(t, Policy{MaxTotal: 1, MaxChildren: 1, Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	a, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:a.txt:one>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{a.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tree.Close(ctx, "main", a.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.tree.Live("main"); strings.Contains(got, a.ID) {
+		t.Errorf("closed child remains live: %q", got)
+	}
+	b, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:b.txt:two>"})
+	if err != nil {
+		t.Fatalf("closed child still occupies the total cap: %v", err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{b.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", a.ID, "TASK<write:a.txt:three>", false); err != nil {
+		t.Fatalf("closed child cannot be resumed: %v", err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{a.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(r.dir, "a.txt")); err != nil || string(b) != "three" {
+		t.Errorf("resumed child work = %q, %v", b, err)
+	}
+	if err := r.tree.Close(ctx, "main", a.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", a.ID, "TASK<write:a.txt:four>", false); err == nil {
+		t.Error("discarded child was resumed")
 	}
 }
 

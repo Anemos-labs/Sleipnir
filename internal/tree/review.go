@@ -240,7 +240,7 @@ func (n *Node) scratch() bool { return n.Work == WorkReview && n.Isolation == Is
 // its review covers what its children's work became, once, instead of one review for every part.
 func (t *Tree) reviewNoteLocked(id string, broke bool) string {
 	mode := t.pol.reviewMode()
-	if id != t.d.Root || mode == ReviewOff || t.pol.Off || broke || t.total >= t.pol.MaxTotal {
+	if id != t.d.Root || mode == ReviewOff || t.pol.Off || broke || t.openCountLocked() >= t.pol.MaxTotal {
 		return ""
 	}
 	c := t.changed[id]
