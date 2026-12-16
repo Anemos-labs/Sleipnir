@@ -187,7 +187,7 @@ type Node struct {
 	stopConnect    context.CancelFunc // ends a connection still being made: its worktree, its process, its handshake
 	closing        bool               // a close came: a connection that starts afterwards stops at once
 	discarded      bool               // a discard came: the child cannot be resumed
-	saved          *agent.Snapshot    // its conversation at close, for a later send
+	suspended      bool               // closed but resumable; a later send restores it
 	call           string             // the parent's tool call that started it
 	forkFrom       *agent.Snapshot    // the parent's conversation when it asked for the child, until the child is built
 	nudged         int                // the turn in which it was told that it had changed nothing
@@ -449,17 +449,8 @@ func (t *Tree) Spawn(caller string, r SpawnRequest) (*Node, error) {
 	if depth+1 > t.pol.MaxDepth {
 		return nil, fmt.Errorf("you are at depth %d and this session allows agents to depth %d: do this work yourself", depth, t.pol.MaxDepth)
 	}
-	open := 0
-	for _, n := range t.nodes {
-		if n.Parent == caller && n.state != StateClosed {
-			open++
-		}
-	}
-	if open >= t.pol.MaxChildren {
-		return nil, fmt.Errorf("you have %d open children, the most one agent may have: close finished ones (action close) before starting more", open)
-	}
-	if open := t.openCountLocked(); open >= t.pol.MaxTotal {
-		return nil, fmt.Errorf("this session has %d agents open, its limit: close finished ones (action close) or do the rest with the agents you have (action send)", open)
+	if err := t.openLimitsLocked(caller); err != nil {
+		return nil, err
 	}
 	iso, err := t.isolation(r.Isolation, work, parentReadOnly)
 	if err != nil {
@@ -568,6 +559,12 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 		return nil, fmt.Errorf("%s was discarded; start a new agent", id)
 	}
 	wasClosed := n.state == StateClosed
+	if wasClosed {
+		if err := t.openLimitsLocked(caller); err != nil {
+			t.mu.Unlock()
+			return nil, fmt.Errorf("cannot resume %s: %w", id, err)
+		}
+	}
 	n.state = StateQueued
 	if wasClosed {
 		n.discarded, n.closing = false, false
@@ -578,7 +575,14 @@ func (t *Tree) Send(ctx context.Context, caller, id, prompt string, sync bool) (
 		parentDir := t.dirOf(caller)
 		base, conflicts, err := t.d.Trees.Rebase(ctx, n.wt, n.base, parentDir)
 		if err != nil {
-			t.setState(n, StateIdle, nil)
+			if wasClosed {
+				t.mu.Lock()
+				n.closing = true
+				t.mu.Unlock()
+				t.setState(n, StateClosed, nil)
+			} else {
+				t.setState(n, StateIdle, nil)
+			}
 			return nil, fmt.Errorf("could not bring %s up to date: %w", id, err)
 		}
 		_ = n.wt.SetBase(ctx, base)
@@ -1115,18 +1119,17 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 		n.discarded = true
 	}
 	t.cancelLocked(n)
-	if wasOpen {
+	if wasOpen || discard {
 		n.state = StateClosed
-		t.emitLocked(EventState, n.ID, map[string]any{"state": StateClosed})
+		t.emitLocked(EventState, n.ID, map[string]any{"state": StateClosed, "discarded": discard})
 	}
 	t.mu.Unlock()
 	t.disconnect(ctx, n)
 	if discard {
 		t.release(ctx, n)
 	} else if n.ag != nil {
-		snap := n.ag.Snapshot()
 		t.mu.Lock()
-		n.saved = &snap
+		n.suspended = true
 		t.mu.Unlock()
 	}
 	if t.d.Closed != nil {
@@ -1135,19 +1138,37 @@ func (t *Tree) Close(ctx context.Context, caller, id string, discard bool) error
 	return nil
 }
 
-// reopen prepares a closed child for another turn, restoring its conversation from the snapshot taken at close.
+// reopen prepares a closed child for another turn. The rebuilt agent restores its conversation from the newest persisted
+// snapshot (ChildSpec.Restore).
 func (t *Tree) reopen(n *Node) {
 	t.mu.Lock()
-	snap := n.saved
-	n.saved = nil
+	suspended := n.suspended
+	n.suspended = false
 	n.connErr = nil
 	n.connOnce = sync.Once{}
 	n.ready = make(chan struct{})
 	n.ag, n.native, n.client, n.proc, n.closeIO = nil, nil, nil, nil, nil
 	t.mu.Unlock()
-	if snap != nil {
+	if suspended {
 		n.restored = true
 	}
+}
+
+// openLimitsLocked checks that caller may open another child and the session may have another open child.
+func (t *Tree) openLimitsLocked(caller string) error {
+	open := 0
+	for _, n := range t.nodes {
+		if n.Parent == caller && n.state != StateClosed {
+			open++
+		}
+	}
+	if open >= t.pol.MaxChildren {
+		return fmt.Errorf("you have %d open children, the most one agent may have: close finished ones (action close) before starting more", open)
+	}
+	if open := t.openCountLocked(); open >= t.pol.MaxTotal {
+		return fmt.Errorf("this session has %d agents open, its limit: close finished ones (action close) or do the rest with the agents you have (action send)", open)
+	}
+	return nil
 }
 
 // openCountLocked counts the children that are not closed, the number that counts against MaxTotal.
@@ -1419,7 +1440,7 @@ func (t *Tree) Shutdown(ctx context.Context) (kept []string) {
 	nodes := make([]*Node, 0, len(t.nodes))
 	for _, id := range t.order {
 		n := t.nodes[id]
-		if n.state != StateClosed || n.wt != nil {
+		if n.state != StateClosed || n.wt != nil && !n.discarded {
 			nodes = append(nodes, n)
 		}
 	}
@@ -1580,6 +1601,7 @@ type Restored struct {
 	// ManualMerge says its parent merges its work itself.
 	ManualMerge bool
 	CostUSD     float64
+	Discarded   bool
 }
 
 // Restore brings back the children a resumed session's log records, idle (or failed, or cancelled) with their reports. A
@@ -1617,7 +1639,7 @@ func (t *Tree) Restore(rs []Restored) {
 		}
 		n := &Node{ID: r.ID, Parent: r.Parent, Name: r.Name, Work: r.Work, Model: r.Model, Depth: r.Depth, Isolation: iso,
 			Dir: parentDir, External: rule.External(), AutoMerge: !r.ManualMerge, Definition: r.Definition, rule: rule, state: state,
-			ready: make(chan struct{}), brief: r.Brief, restored: true, turns: r.Turns, stop: r.Stop, report: r.Report, err: r.Error,
+			ready: make(chan struct{}), brief: r.Brief, restored: true, discarded: r.Discarded, turns: r.Turns, stop: r.Stop, report: r.Report, err: r.Error,
 			cost: r.CostUSD, created: t.d.Now()}
 		t.nodes[n.ID] = n
 		t.order = append(t.order, n.ID)

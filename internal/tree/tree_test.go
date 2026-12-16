@@ -1813,7 +1813,17 @@ func TestClosingAParentKeepsAGrandchildsUnmergedWork(t *testing.T) {
 
 // Closing a child frees its open-child and total slots, and send resumes it with its conversation and worktree.
 func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
-	r := newRig(t, Policy{MaxTotal: 1, MaxChildren: 1, Review: ReviewOff}, 0, nil)
+	var mu sync.Mutex
+	var builds []ChildSpec
+	r := newRig(t, Policy{MaxTotal: 1, MaxChildren: 1, Review: ReviewOff}, 0, func(d *Deps) {
+		build := d.Build
+		d.Build = func(ctx context.Context, spec ChildSpec, sink agent.Sink) (*agent.Agent, error) {
+			mu.Lock()
+			builds = append(builds, spec)
+			mu.Unlock()
+			return build(ctx, spec, sink)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	a, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:a.txt:one>"})
@@ -1836,11 +1846,28 @@ func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
 	if _, err := r.tree.Wait(ctx, "main", []string{b.ID}, false); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := r.tree.Send(ctx, "main", a.ID, "TASK<write:a.txt:three>", false); err == nil {
+		t.Error("resumed child beyond the total cap")
+	}
+	if err := r.tree.Close(ctx, "main", b.ID, false); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := r.tree.Send(ctx, "main", a.ID, "TASK<write:a.txt:three>", false); err != nil {
 		t.Fatalf("closed child cannot be resumed: %v", err)
 	}
 	if _, err := r.tree.Wait(ctx, "main", []string{a.ID}, false); err != nil {
 		t.Fatal(err)
+	}
+	mu.Lock()
+	restored := false
+	for _, spec := range builds {
+		if spec.ID == a.ID && spec.Restore {
+			restored = true
+		}
+	}
+	mu.Unlock()
+	if !restored {
+		t.Error("resumed child did not request conversation restoration")
 	}
 	if b, err := os.ReadFile(filepath.Join(r.dir, "a.txt")); err != nil || string(b) != "three" {
 		t.Errorf("resumed child work = %q, %v", b, err)
@@ -1850,6 +1877,96 @@ func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
 	}
 	if _, err := r.tree.Send(ctx, "main", a.ID, "TASK<write:a.txt:four>", false); err == nil {
 		t.Error("discarded child was resumed")
+	}
+}
+
+// A discarded child is not reported as kept at shutdown.
+func TestDiscardedChildIsNotKeptAtShutdown(t *testing.T) {
+	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:a.txt:one>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{n.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tree.Close(ctx, "main", n.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if kept := r.tree.Shutdown(ctx); len(kept) != 0 {
+		t.Errorf("discarded child reported as kept: %v", kept)
+	}
+}
+
+// A restored session keeps a discarded child unresumable while a suspended child can still resume.
+func TestRestoredDiscardedChildCannotBeResumed(t *testing.T) {
+	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	s, err := r.tree.Spawn("main", SpawnRequest{Name: "suspended", Work: "code", Prompt: "TASK<write:s.txt:one>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := r.tree.Spawn("main", SpawnRequest{Name: "discarded", Work: "code", Prompt: "TASK<write:d.txt:one>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []*Node{s, d} {
+		if _, err := r.tree.Wait(ctx, "main", []string{n.ID}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.tree.Close(ctx, "main", s.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tree.Close(ctx, "main", d.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	nt := r.again(t, Restored{ID: s.ID, Parent: "main", Name: "suspended", Work: "code", Model: s.Model, Isolation: IsoWorktree, Depth: 1, State: StateClosed},
+		Restored{ID: d.ID, Parent: "main", Name: "discarded", Work: "code", Model: d.Model, Isolation: IsoWorktree, Depth: 1, State: StateClosed, Discarded: true})
+	if _, err := nt.Send(ctx, "main", s.ID, "TASK<write:s.txt:two>", false); err != nil {
+		t.Fatalf("suspended child could not resume: %v", err)
+	}
+	if _, err := nt.Send(ctx, "main", d.ID, "TASK<write:d.txt:two>", false); err == nil {
+		t.Error("discarded child resumed after restore")
+	}
+}
+
+// A failed rebase while resuming a closed child leaves it closed and resumable.
+func TestFailedRebaseKeepsClosedChildResumable(t *testing.T) {
+	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:a.txt:one>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{n.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.tree.Close(ctx, "main", n.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(r.dir, "missing-parent")); err != nil {
+		t.Fatal(err)
+	}
+	// Force the rebase path to fail by removing the parent directory it reads.
+	if err := os.RemoveAll(r.dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", n.ID, "TASK<write:a.txt:two>", true); err == nil {
+		t.Fatal("expected rebase failure")
+	}
+	if st := r.tree.Status("main", []string{n.ID}, false); len(st) != 1 || st[0].State != StateClosed {
+		t.Fatalf("failed rebase changed state: %+v", st)
+	}
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Send(ctx, "main", n.ID, "TASK<write:a.txt:three>", false); err != nil {
+		t.Fatalf("closed child could not resume after failed rebase: %v", err)
 	}
 }
 

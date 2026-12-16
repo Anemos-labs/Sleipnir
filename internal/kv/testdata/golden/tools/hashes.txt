@@ -2,7 +2,7 @@
 # (core.MarshalStable of the tools, what a request's manifest hashes as its tools blob). A session's list is the registry's Specs().
 # columns: what, byte count, sha256, then for a session the tools in order
 # regenerate: go test ./internal/kv -run TestGoldenToolSpecs -update   (read docs/BUILDING.md, "Changing prompt bytes", first)
-tool agent	4050	7c8999e9421e628b11ba831f019c51e26d1a72b11110ce0ed09935d9e8a4a181
+tool agent	4155	ccd0d5ecdb03fde8cc302f44bece661fb2250ef0b322f1be2d0d56721ffc5226
 tool apply_patch	718	f28035994a76447cfcf40fa10c8bda1073f8c82f52f7d92e77f160c5251f2b9c
 tool bash	981	74011cf462b18f2d93edfaadfef0f42bb732ec3604d615c1e819abdaa2e6767f
 tool bash_kill	322	1b371d1734446bf9327472dec9f851012bc264ceda437045500d95eab911f46f
@@ -16,5 +16,5 @@ tool recall	1481	df55c03385ff6f157a63e162c53c9c50d15f5294b5271f304c7430b11c19eaa
 tool skill	674	0b04738cba4c448210178e09812ee8a365b287b1f1459bb2a1ca0af8640c3dd0
 tool tools	750	3573319dc8bc59f33253f7bbce5c8d1f998592aa84d98c9610de39b970c825f6
 tool write	587	73b777ed8627d2c82797c99bb2d3bd0c983c9df30923c02606b1135f42baf7f7
-session default	14670	497232932a7885588cbd7d602350886c567bb62ab782952b158624790f42fdd3	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
-session web_search	14682	a89f235e51c70e5366b33395f14a6a2f498db1b2e49572ec89fff7be865afe73	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
+session default	14775	b7e2afd90aa8cfbaa5974488b4d36ef046ae074680fefc26844ced7ea137442d	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write
+session web_search	14787	b01277673ce04d2f85111243f60ef9e7d559d954dd2b10d4024f2b30e461344f	agent,apply_patch,bash,bash_kill,bash_output,edit,glob,grep,ls,read,recall,skill,tools,write

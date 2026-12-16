@@ -68,7 +68,7 @@ Every agent has the same `agent` tool. Its actions:
 | `status` | Lists the caller's children: state, model, cost, last activity, merge outcome. |
 | `cancel` | Stops a child's turn and everything below it. A queued turn is dropped. |
 | `merge` | Merges a worktree child's changes into the caller's directory now (after `manual_merge`, or to retry after a conflict was resolved). |
-| `close` | Suspends a child: its turn is cancelled, its connection closed and its worktree kept. It frees its concurrency, open-child and session slots and leaves the live roster. `send` resumes it with its conversation and worktree. Its background jobs (`bash` with `run_in_background`) and what its commands left running end with it. With `discard`, removes the child permanently and removes its worktree; a child with changes that were never merged is refused unless `discard` is set. |
+| `close` | Suspends a child: its turn is cancelled, its connection closed and its worktree kept. It frees its concurrency, open-child and session slots and leaves the live roster. `send` resumes it with its conversation and worktree. Its background jobs (`bash` with `run_in_background`) and what its commands left running end with it. With `discard`, removes the child permanently and removes its worktree; `discard` is refused while the child or any descendant has changes that were never merged: merge them first. |
 
 When a child's turn ends, what its foreground commands left running (a server started with `server &` or
 `nohup server &` inside an ordinary command) is ended, so a port it holds is free for the next command; its background jobs
@@ -233,7 +233,7 @@ A child's own requests, responses and tool calls are logged under its id like an
 
 ## Limits
 
-* A resumed session restores its children in the state they ended in, with their reports; closed children are restored closed and can still be resumed with `send`. Each continues its conversation on
+* A resumed session restores its children in the state they ended in, with their reports; closed children are restored closed and can still be resumed with `send`, while discarded children are not resumable. Each continues its conversation on
   its next turn. A child that was queued or running when the session stopped comes back cancelled, and a worktree child
   whose worktree is gone gets a new one from its parent's current files. New children never reuse an earlier id.
 * An external agent's tools are its own: Sleipnir sees the permission requests and file requests it makes through the
