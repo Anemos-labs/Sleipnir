@@ -239,7 +239,75 @@ type pull struct {
 }
 
 // Only include same-repository Actions jobs, without query parameters or fragments.
-var actionsJob = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/[0-9]+/job/[0-9]+$`)
+var actionsJob = regexp.MustCompile(`^https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/([0-9]+)/job/[0-9]+$`)
+
+// replacedChecks identifies cancelled Actions jobs with a successful successor.
+// Job and workflow display names alone cannot establish workflow identity.
+func (c *Controller) replacedChecks(ctx context.Context, pr pull) map[int]bool {
+	type job struct{ name, run string }
+	cancelled := make(map[int]job)
+	passed := make(map[job]bool)
+	for i, check := range pr.StatusCheckRollup {
+		if check.Name == "" || check.Status != "COMPLETED" || (check.Conclusion != "SUCCESS" && check.Conclusion != "CANCELLED") {
+			continue
+		}
+		m := actionsJob.FindStringSubmatch(check.DetailsURL)
+		if m == nil || !strings.EqualFold(m[1], c.State.Repo) {
+			continue
+		}
+		j := job{check.Name, m[2]}
+		if check.Conclusion == "SUCCESS" {
+			passed[j] = true
+		} else {
+			cancelled[i] = j
+		}
+	}
+	if len(cancelled) == 0 || len(passed) == 0 || pr.HeadRefName == "" {
+		return nil
+	}
+	var runs []struct {
+		DatabaseID, WorkflowDatabaseID, Number         int64
+		HeadSha, HeadBranch, Event, Status, Conclusion string
+		UpdatedAt                                      time.Time
+	}
+	b, err := c.Exec(ctx, "gh", "run", "list", "--repo", c.State.Repo, "--commit", pr.HeadRefOid, "--limit", "100", "--json", "databaseId,workflowDatabaseId,number,headSha,headBranch,event,status,conclusion,updatedAt")
+	if err != nil || json.Unmarshal(b, &runs) != nil {
+		return nil // Unconfirmed cancellations still require repair.
+	}
+	type run struct {
+		workflow, number int64
+		updated          time.Time
+	}
+	old, successful := make(map[string]run), make(map[string]run)
+	for _, r := range runs {
+		if r.HeadSha != pr.HeadRefOid || r.HeadBranch != pr.HeadRefName || r.Event != "pull_request" || r.Status != "completed" {
+			continue
+		}
+		if r.WorkflowDatabaseID <= 0 || r.Number <= 0 || r.DatabaseID <= 0 || r.UpdatedAt.IsZero() {
+			continue
+		}
+		id := fmt.Sprint(r.DatabaseID)
+		switch r.Conclusion {
+		case "cancelled":
+			old[id] = run{r.WorkflowDatabaseID, r.Number, r.UpdatedAt}
+		case "success":
+			successful[id] = run{r.WorkflowDatabaseID, r.Number, r.UpdatedAt}
+		}
+	}
+	replaced := make(map[int]bool)
+	for i, j := range cancelled {
+		previous := old[j.run]
+		for id, next := range successful {
+			// A rerun keeps its number, so check the update order too.
+			if next.workflow == previous.workflow && next.number > previous.number &&
+				next.updated.After(previous.updated) && passed[job{j.name, id}] {
+				replaced[i] = true
+				break
+			}
+		}
+	}
+	return replaced
+}
 
 // pullStamp ignores check order but keeps fields outside pull, such as start
 // times that distinguish a rerun from a stalled check.
@@ -393,7 +461,11 @@ func (c *Controller) Step(ctx context.Context) (Directive, error) {
 	}
 	var failures []string
 	var pending, rabbitSeen, rabbitPending bool
-	for _, check := range pr.StatusCheckRollup {
+	replaced := c.replacedChecks(ctx, pr)
+	for i, check := range pr.StatusCheckRollup {
+		if replaced[i] {
+			continue
+		}
 		rabbit := check.Name == "CodeRabbit" || check.Name == "coderabbit-gate" || check.Context == "CodeRabbit"
 		rabbitSeen = rabbitSeen || rabbit
 		result := strings.ToUpper(check.Conclusion)

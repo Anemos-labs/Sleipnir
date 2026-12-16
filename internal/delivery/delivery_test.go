@@ -495,6 +495,39 @@ func TestRepairIdentifiesFailedActionsJob(t *testing.T) {
 	}
 }
 
+func TestCancelledActionsReplacement(t *testing.T) {
+	const runs = `[
+		{"databaseId":124,"workflowDatabaseId":7,"number":11,"headSha":"head-a","headBranch":"topic","event":"pull_request","status":"completed","conclusion":"success","updatedAt":"2026-01-01T12:01:00Z"},
+		{"databaseId":123,"workflowDatabaseId":7,"number":10,"headSha":"head-a","headBranch":"topic","event":"pull_request","status":"completed","conclusion":"cancelled","updatedAt":"2026-01-01T12:00:00Z"}]`
+	for _, tc := range []struct {
+		name, metadata string
+		replaced       bool
+	}{
+		{"newer success", runs, true},
+		{"later cancelled rerun", strings.Replace(runs, "12:00:00", "12:02:00", 1), false},
+		{"older success", strings.Replace(runs, `"number":11`, `"number":9`, 1), false},
+		{"different workflow", strings.Replace(runs, `"workflowDatabaseId":7`, `"workflowDatabaseId":8`, 1), false},
+		{"different head", strings.Replace(runs, "head-a", "head-b", 1), false},
+		{"incomplete lookup", `[]`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
+			f.pr.HeadRefName = "topic"
+			f.runs = tc.metadata
+			if err := json.Unmarshal([]byte(`[
+				{"name":"title","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://github.com/owner/repo/actions/runs/124/job/222"},
+				{"name":"title","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://github.com/owner/repo/actions/runs/123/job/111"}
+			]`), &f.pr.StatusCheckRollup); err != nil {
+				t.Fatal(err)
+			}
+			d, err := c.Step(t.Context())
+			if err != nil || d.AssessReview == tc.replaced || (tc.replaced && c.State.SettledAt.IsZero()) {
+				t.Fatalf("phase=%s assessment=%v, err=%v", d.Phase, d.AssessReview, err)
+			}
+		})
+	}
+}
+
 func TestRepairWaitsForChangedChecks(t *testing.T) {
 	for _, summary := range []string{"", `{"comments":[{"body":"Review"}]}`} {
 		c, f := setup(t, Options{AutoFix: true, AutoMerge: true})
