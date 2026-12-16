@@ -7,6 +7,7 @@ they do not indicate whether a change has been released.
 
 ## Compatibility changes
 
+- `agent` action `close` now suspends a child: it frees its concurrency, open-child and session slots while preserving its conversation and worktree for a later `send`. `discard` permanently removes the child and worktree and still refuses unmerged changes. The session `max_total` cap now counts only open children. Prompt cache: the `agent` tool description and `discard` schema changed, so the shared tool list grows by 105 bytes and may cause a one-time prompt cache miss for existing sessions.
 - After a release update, `sleipnir web` can reopen saved conversations once, including unpinned tabs.
   Restart on the same address within 30 minutes. Running commands do not transfer to the new process.
 - Background job reads and stops accept `job_id` as an alias for `id`. A stopped test no longer counts as

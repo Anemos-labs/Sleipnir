@@ -395,6 +395,7 @@ func (s *Session) restoredChildren() []tree.Restored {
 				ID, State, Stop, Report, Error string
 				Turn                           int
 				CostUSD                        float64 `json:"cost_usd"`
+				Discarded                      bool    `json:"discarded"`
 			}
 			if json.Unmarshal(e.Data, &p) != nil {
 				return nil
@@ -404,6 +405,7 @@ func (s *Session) restoredChildren() []tree.Restored {
 				return nil
 			}
 			r.State = p.State
+			r.Discarded = p.Discarded
 			if p.Turn > 0 {
 				r.Turns = p.Turn
 			}

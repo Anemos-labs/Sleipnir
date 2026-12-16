@@ -38,7 +38,8 @@ func (Tool) Spec() core.ToolSpec {
 			"what done looks like and what to report. Actions: spawn (returns at once; the child works in the background), send " +
 			"(another turn for a finished child, which keeps its context), wait (blocks until children report: start several with " +
 			"spawn calls in one response, then wait, and never poll), status, cancel, merge (a child's worktree into your directory " +
-			"now, after manual_merge or a conflict), close (end a child and remove its worktree), ask (one question to an external " +
+			"now, after manual_merge or a conflict), close (suspend a child to free its slot; send resumes it with its " +
+			"conversation and worktree), ask (one question to an external " +
 			"frontier agent, where your context allows it). A worktree child works in its own copy of your directory, made from a " +
 			"snapshot that includes your uncommitted changes but not git-ignored files such as a local .env, in the same " +
 			"subdirectory you work in: name paths relative to it and say what it may change. Its changes merge back when its turn " +
@@ -62,7 +63,7 @@ func (Tool) Spec() core.ToolSpec {
 			`"any":{"type":"boolean","description":"wait: return as soon as one child finishes"},` +
 			`"timeout_sec":{"type":"integer","description":"wait: give up waiting after this long (default 600, at most 1800); the children keep working"},` +
 			`"sync":{"type":"boolean","description":"send: first bring a worktree child up to date with your current files"},` +
-			`"discard":{"type":"boolean","description":"close: drop a worktree child's unmerged changes"}}}`),
+			`"discard":{"type":"boolean","description":"close: permanently remove the child and its worktree instead of suspending it; refuses unmerged changes"}}}`),
 		// Coordination, not an edit: a wait can last as long as its children work, and must not hold a savepoint off. The
 		// merges it causes write under the tree's merge lock, as the merges at the end of a child's turn do.
 		NoTreeWrites: true,
@@ -147,7 +148,10 @@ func (tl Tool) Run(ctx context.Context, c *tools.Call) (*tools.Result, error) {
 		if err := t.Close(ctx, caller, a.ID, a.Discard); err != nil {
 			return fail(err.Error()), nil
 		}
-		return ok("Closed "+a.ID+".", nil), nil
+		if a.Discard {
+			return ok("Discarded "+a.ID+".", nil), nil
+		}
+		return ok("Closed "+a.ID+". Send it another prompt to resume it.", nil), nil
 	case "ask":
 		answer, err := t.Ask(ctx, caller, a.Model, a.Prompt)
 		if err != nil {

@@ -1,7 +1,7 @@
 [
   {
     "name": "agent",
-    "description": "Delegate work to child agents and manage them. Children run in parallel and report in their final message. Delegate an independent piece of a larger job, reading you do not need in your own context, or a second opinion; do small or tightly coupled work yourself. A prompt is the child's whole brief: the goal, the files or area, constraints, what done looks like and what to report. Actions: spawn (returns at once; the child works in the background), send (another turn for a finished child, which keeps its context), wait (blocks until children report: start several with spawn calls in one response, then wait, and never poll), status, cancel, merge (a child's worktree into your directory now, after manual_merge or a conflict), close (end a child and remove its worktree), ask (one question to an external frontier agent, where your context allows it). A worktree child works in its own copy of your directory, made from a snapshot that includes your uncommitted changes but not git-ignored files such as a local .env, in the same subdirectory you work in: name paths relative to it and say what it may change. Its changes merge back when its turn ends well; a reviewer's copy never merges. If a spawn cannot snapshot your directory (a nested repository without commits, say), read the error, then clean up or choose another isolation. The models allowed for each kind of work are listed in your context.",
+    "description": "Delegate work to child agents and manage them. Children run in parallel and report in their final message. Delegate an independent piece of a larger job, reading you do not need in your own context, or a second opinion; do small or tightly coupled work yourself. A prompt is the child's whole brief: the goal, the files or area, constraints, what done looks like and what to report. Actions: spawn (returns at once; the child works in the background), send (another turn for a finished child, which keeps its context), wait (blocks until children report: start several with spawn calls in one response, then wait, and never poll), status, cancel, merge (a child's worktree into your directory now, after manual_merge or a conflict), close (suspend a child to free its slot; send resumes it with its conversation and worktree), ask (one question to an external frontier agent, where your context allows it). A worktree child works in its own copy of your directory, made from a snapshot that includes your uncommitted changes but not git-ignored files such as a local .env, in the same subdirectory you work in: name paths relative to it and say what it may change. Its changes merge back when its turn ends well; a reviewer's copy never merges. If a spawn cannot snapshot your directory (a nested repository without commits, say), read the error, then clean up or choose another isolation. The models allowed for each kind of work are listed in your context.",
     "input_schema": {
       "properties": {
         "action": {
@@ -38,7 +38,7 @@
           "type": "string"
         },
         "discard": {
-          "description": "close: drop a worktree child's unmerged changes",
+          "description": "close: permanently remove the child and its worktree instead of suspending it; refuses unmerged changes",
           "type": "boolean"
         },
         "id": {
