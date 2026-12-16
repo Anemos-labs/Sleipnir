@@ -1186,7 +1186,7 @@ func (t *Tree) openCountLocked() int {
 func (t *Tree) subtreeLocked(n *Node) []*Node {
 	var out []*Node
 	for _, id := range t.order {
-		if c := t.nodes[id]; c.Parent == n.ID && (c.state != StateClosed || c.wt != nil) {
+		if c := t.nodes[id]; c.Parent == n.ID && (c.state != StateClosed || c.wt != nil && !c.discarded) {
 			out = append(out, t.subtreeLocked(c)...)
 		}
 	}
@@ -1440,7 +1440,7 @@ func (t *Tree) Shutdown(ctx context.Context) (kept []string) {
 	nodes := make([]*Node, 0, len(t.nodes))
 	for _, id := range t.order {
 		n := t.nodes[id]
-		if n.state != StateClosed || n.wt != nil && !n.discarded {
+		if n.state != StateClosed || !n.discarded && (n.wt != nil || n.restored && n.Isolation == IsoWorktree) {
 			nodes = append(nodes, n)
 		}
 	}

@@ -1880,6 +1880,30 @@ func TestClosingAChildFreesItsSlotsAndCanBeResumed(t *testing.T) {
 	}
 }
 
+// A restored suspended child with retained work is reported as kept at shutdown even without another turn.
+func TestRestoredSuspendedChildIsKeptAtShutdown(t *testing.T) {
+	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	n, err := r.tree.Spawn("main", SpawnRequest{Name: "worker", Work: "code", Prompt: "TASK<write:a.txt:one>", ManualMerge: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.tree.Wait(ctx, "main", []string{n.ID}, false); err != nil {
+		t.Fatal(err)
+	}
+	r.tree.mu.Lock()
+	wt := r.tree.nodes[n.ID].wt
+	r.tree.mu.Unlock()
+	if err := wt.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
+	nt := r.again(t, Restored{ID: n.ID, Parent: "main", Name: "worker", Work: "code", Model: n.Model, Isolation: IsoWorktree, Depth: 1, State: StateClosed, ManualMerge: true})
+	if kept := nt.Shutdown(ctx); len(kept) != 1 || kept[0] != n.ID {
+		t.Errorf("restored suspended child not kept: %v", kept)
+	}
+}
+
 // A discarded child is not reported as kept at shutdown.
 func TestDiscardedChildIsNotKeptAtShutdown(t *testing.T) {
 	r := newRig(t, Policy{Review: ReviewOff}, 0, nil)
