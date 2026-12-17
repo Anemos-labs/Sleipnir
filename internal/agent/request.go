@@ -216,6 +216,9 @@ func (a *Agent) requestOnce(ctx context.Context, opt reqOpt) (*provider.Response
 				cancelCall(nil)
 			}
 		})
+		if err == nil && !reps.tripped && reps.finish() {
+			err = &repeatedCallsError{tool: reps.name}
+		}
 		think.Stop()
 		if stall != nil {
 			stall.Stop()
