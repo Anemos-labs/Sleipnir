@@ -70,6 +70,19 @@ func (w *repeatWatch) observe(e provider.Event) bool {
 	return false
 }
 
+// finish counts the last streamed call, which has no following tool start to complete it. Without this the guard
+// lets repeatedCallLimit copies through and only trips on the next one.
+func (w *repeatWatch) finish() bool {
+	if w.tripped || w.seen == nil {
+		return false
+	}
+	if !w.done() {
+		return false
+	}
+	w.tripped = true
+	return true
+}
+
 // done counts the call streamed so far, which the start of the next one has completed, and reports whether it trips the limit.
 func (w *repeatWatch) done() bool {
 	if w.seen == nil {
