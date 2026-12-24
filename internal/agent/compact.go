@@ -148,17 +148,6 @@ func (a *Agent) boundary(ctx context.Context) {
 		}
 		return
 	}
-	if a.stepFold(ctx, st) {
-		if a.cfg.BlockingCompaction && ctx.Err() == nil && a.life.Err() == nil {
-			a.mu.Lock()
-			rp, st = a.comp.ready, a.plannerStateLocked()
-			a.mu.Unlock()
-			if rp != nil {
-				a.considerCompaction(ctx, rp, st)
-			}
-		}
-		return
-	}
 	d := a.cfg.Planner.ShouldStart(st)
 	// A model compaction needs something to fold: at least two units beyond the
 	// ones that always stay verbatim. Masking only needs one.
@@ -168,6 +157,7 @@ func (a *Agent) boundary(ctx context.Context) {
 	if d.Yes && d.Mode == kv.ModeMask && a.foldableUnits() < 1 {
 		d.Yes = false
 	}
+	steps := a.takeSteps(st, d)
 	if d.Yes {
 		a.emit(events.TypeCompactPlan, map[string]any{
 			"decision": "start", "mode": modeName(d.Mode), "reason": d.Reason, "warm": st.Warm,
@@ -182,7 +172,11 @@ func (a *Agent) boundary(ctx context.Context) {
 				a.emit(events.TypeCompactReject, map[string]any{"stage": "mask", "reason": err.Error()})
 			}
 		} else {
-			a.startCompaction(ctx, d.Reason)
+			if len(steps) > 0 {
+				a.startCompactionWith(ctx, d.Reason, stepBrief(steps), strings.Join(steps, "; "))
+			} else {
+				a.startCompaction(ctx, d.Reason)
+			}
 			if a.cfg.BlockingCompaction {
 				if ctx.Err() != nil || a.life.Err() != nil {
 					return
@@ -208,11 +202,6 @@ func (a *Agent) considerCompaction(ctx context.Context, rp *readyPatch, st kv.St
 	hit := a.hitShareLocked()
 	a.mu.Unlock()
 	d := a.cfg.Planner.ShouldCommit(st, o)
-	if !d.Yes && rp.step != "" && kv.Shrinks(st, o) {
-		// A step fold is the agent's own milestone: it commits at the boundary after it is ready, the cost of the rewrite included,
-		// rather than waiting for a moment that pays (by then the next step has grown on top of it).
-		d = kv.Decision{Yes: true, NetITE: d.NetITE, Reason: "a finished step is folded at the next boundary"}
-	}
 	a.emit(events.TypeCompactPlan, map[string]any{
 		"decision": "commit?", "yes": d.Yes, "net_ite": d.NetITE, "reason": d.Reason, "warm": st.Warm,
 		"thread_tokens": st.ThreadTokens, "snap_tokens": o.SnapTokens, "tail_tokens": o.TailTokens,

@@ -31,8 +31,11 @@ func TestAResumedSessionKeepsItsPlans(t *testing.T) {
 	call("c1-lead", map[string]any{"step": "api", "status": "done", "effort": 2, "milestone": "M1"}, map[string]any{"step": "ui", "effort": "6h", "status": "doing"}, map[string]any{"step": "ci"})
 	call("c1-lead", map[string]any{"step": "a", "status": "doing"}, map[string]any{"step": "b"}, map[string]any{"step": "c", "status": "dancing"}) // refused: no such status
 	call("c2-store", map[string]any{"step": "write the store"})
-	call("c3-page", map[string]any{"step": "x", "status": "doing"})
-	call("c3-page", map[string]any{"step": "a", "status": "doing"}, map[string]any{"step": "b", "status": "doing"}) // refused: two doing
+	call("c3-page", map[string]any{"step": "a", "status": "doing"}, map[string]any{"step": "b", "status": "doing"})
+	call("c3-page", map[string]any{"step": "a", "status": "done"})
+	if _, err := l.Emit("c3-page", events.TypeToolResult, map[string]any{"id": "c", "error": true}); err != nil {
+		t.Fatal(err)
+	}
 	if err := l.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,8 +47,8 @@ func TestAResumedSessionKeepsItsPlans(t *testing.T) {
 	if got := store.Get("c2-store"); len(got) != 1 {
 		t.Errorf("another agent's plan: %+v", got)
 	}
-	if got := store.Get("c3-page"); len(got) != 1 || got[0].Step != "x" {
-		t.Errorf("a refused plan of two steps doing was restored: %+v", got)
+	if got := store.Get("c3-page"); len(got) != 2 || plan.Open(got) != 2 || got[1].Step != "b" {
+		t.Errorf("lost parallel work after rejected update: %+v", got)
 	}
 	if got := store.Get("main"); len(got) != 0 {
 		t.Errorf("a plan from before the goal: %+v", got)

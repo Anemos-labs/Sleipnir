@@ -96,15 +96,10 @@ boundary, after recording the entire batch of tool results. Automatic overflow p
 When the meter shows a break-even estimate, compare it with the number of cached requests likely to follow. A short
 task may end before the savings cover the compactor call and cache rewrite.
 
-**Step folds.** An agent working through a plan also compacts at its own milestones. When a tool batch marks a plan step done and the
-step's work is checked (the last test command after the last code edit passed, or the run changed no code), the next boundary starts
-a compaction whose brief names the step and asks for its turns to fold into two to four spine lines. It commits at the next boundary
-whenever it shrinks the prompt, the rewrite included: by the time a cheaper moment comes, the next step has grown on top of it. A
-step fold moves a compaction that is coming anyway to the step's end rather than adding one: a step is folded only once the thread
-has reached half the planner's soft limit for the model (at least 4,000 tokens), since a thread far from its limit never pays for a
-compactor call and a rewrite. A step marked done without that check, or before that point, is not folded (a `compact.plan` event with
-`"decision":"step"` says why). What the person typed stays pinned in the notes and the plan and goal are layers of their own, so a
-fold loses neither. The commit event carries `step`, and both chats show "step done: …" on the fold's line.
+**Plan steps.** Finishing a step neither starts compaction nor forces a pending patch to commit.
+If the planner already calls for a model compaction, its brief can name newly checked steps and the
+commit event carries `step`. Otherwise the agent keeps working under the normal context limits.
+The plan and goal live outside the folded history.
 
 The harness keeps a ledger of reads in the notes (section `reads`): every file the folded turns read with the `read` tool and every
 page they fetched with `web_fetch`, once each, with the turn that holds what its newest read returned and the number of lines; a

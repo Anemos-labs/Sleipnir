@@ -803,7 +803,7 @@ func (t *Translator) planCall(agent, id string, input json.RawMessage, ts float6
 	if json.Unmarshal(input, &in) != nil {
 		return
 	}
-	items, err := plan.NormalizeSaved(in.Items, false)
+	items, err := plan.NormalizeSaved(in.Items, true)
 	if err != nil {
 		return
 	}

@@ -171,7 +171,11 @@ func (a *Agent) budgetResults(results []core.Block, refused int) {
 // readOnly resolves a tool's runtime name and reads its declared mutability; unknown tools are
 // treated as side-effect-free failures.
 func (a *Agent) readOnly(c core.Block) bool {
-	t, ok := a.cfg.Tools.Get(a.callTool(c))
+	name := a.callTool(c)
+	if name == "plan" {
+		return false // permission-free, but updates to the same plan must run in order
+	}
+	t, ok := a.cfg.Tools.Get(name)
 	if !ok {
 		return true // errors are cheap and side-effect free
 	}

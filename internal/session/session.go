@@ -389,8 +389,9 @@ type Session struct {
 	objective string
 	// goalMarks are the standing goal's milestones as last saved (goal.go), under mu, and goalOn whether a goal is set: the plan
 	// tool holds the main agent's plan to them (planCheck).
-	goalMarks []plan.Mark
-	goalOn    bool
+	goalMarks  []plan.Mark
+	goalOn     bool
+	goalActive bool // as last saved, excluding paused goals
 	// goal is the standing goal's state as last saved or judged (goal.go), under mu, for the plan tool's change marker: a plan
 	// changed after a verdict says the verdict predates the new plan.
 	goal    *goal.State
@@ -1261,6 +1262,11 @@ func (s *Session) build(ctx context.Context) error {
 				return out
 			},
 			PlanOpen: plans.Open, DoneSteps: plans.DoneSteps, VerifyHint: s.testCommand(), BeforeAnswer: before,
+			GoalContinues: func(id string) bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				return id == RootAgent && s.goalActive
+			},
 			Guard: guard, Snap: snap, Handles: handles, Perm: s.agentPerm(),
 			Sink: sink, Workdir: dir, Root: root, Tmp: s.tmp, Limits: limits,
 			Planner: planner, KVPolicy: kvPol, SessionID: s.ID, Est: est, Now: o.Now,
