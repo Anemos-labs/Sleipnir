@@ -24,6 +24,10 @@ func longSession(tb testing.TB, steps int) session.Options {
 		if err != nil {
 			tb.Fatal(err)
 		}
+		if o.Resume != "" {
+			// The synthetic log ends mid-plan. The greeting starts a separate task.
+			s.ClearGoalPlan()
+		}
 		if _, err := s.Run(context.Background(), "hello"); err != nil {
 			tb.Fatal(err)
 		}
