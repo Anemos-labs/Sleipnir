@@ -37,8 +37,12 @@ read-only, supports batched record reads, and is bounded by the session budget,
 model context budget and 24 retrieval requests per judgment; an exhausted
 inspection limit pauses the goal without certifying completion. A judge answer
 that is neither an evidence request nor a verdict is asked for again, twice at
-most; a third pauses the goal. `/goal` shows its state and plan. The plan keeps what was done: a list the agent sends without
-its finished steps keeps them, in front. The person empties it with `/goal clear-plan` (the web plan's *Clear the plan*, which
+most; a third pauses the goal. `/goal` shows its state and plan. An update that omits or renames an open step
+leaves the previous plan intact. Omitted finished steps stay at the front. When the agent tries to finish with
+open steps, Sleipnir asks it to continue up to three times within the run's step limit. A `Blocked:` report
+after a reminder, exhausted reminders or a final answer at the limit leaves the run incomplete if work is still open.
+After the reminder limit, an active standing goal still gets its normal judgment or loop continuation.
+The person empties the plan with `/goal clear-plan` (the web plan's *Clear the plan*, which
 asks first); `/goal clear` drops the goal and its plan.
 
 The judge runs on the session's model unless the `judge` role names one

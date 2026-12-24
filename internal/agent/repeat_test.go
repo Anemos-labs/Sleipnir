@@ -265,9 +265,19 @@ func TestEditingOnlyTheTestAfterAFailingRunIsNotedToTheModel(t *testing.T) {
 	}
 }
 
-// An answer given while the plan has open steps is sent back once, with a note that says what to do; the second answer ends the run (a
-// model that no longer means its plan is not held to it for ever).
-func TestARunWithOpenPlanStepsIsSentBackOnce(t *testing.T) {
+func TestBlockedPlanStopsIncompleteAfterRecoveryPrompt(t *testing.T) {
+	const report = "Blocked: the release requires owner approval. Tests passed; publication remains open."
+	r := newRig(t, rigOpts{noCompact: true, steps: 10, planOpen: func(string) int { return 1 }}, func(c *mock.Call) mock.Reply {
+		return mock.Reply{Text: report}
+	})
+	res, err := r.agent.Run(context.Background(), "publish")
+	if !errors.Is(err, agent.ErrStuck) || res.Steps != 2 || res.Text != report {
+		t.Fatalf("blocked result: %+v, %v", res, err)
+	}
+}
+
+// Repeating a completion claim neither bypasses the plan nor spends the whole run on reminders.
+func TestOpenPlanCannotFinishByRepeatingAnAnswer(t *testing.T) {
 	open := 2
 	var notes int
 	r := newRig(t, rigOpts{noCompact: true, steps: 10, planOpen: func(string) int { return open }}, func(c *mock.Call) mock.Reply {
@@ -277,13 +287,10 @@ func TestARunWithOpenPlanStepsIsSentBackOnce(t *testing.T) {
 		return mock.Reply{Text: "all done"}
 	})
 	res, err := r.agent.Run(context.Background(), "do the thing")
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, agent.ErrStuck) || notes != 3 || res.Steps != 4 {
+		t.Errorf("got %v after %d notes in %d steps; want incomplete after three reminders", err, notes, res.Steps)
 	}
-	if notes != 1 || res.Steps != 2 {
-		t.Errorf("the model saw the note %d times in %d steps; want once, in two", notes, res.Steps)
-	}
-	if n := len(r.log.OfType(events.TypeAgentStuck)); n != 1 {
+	if n := len(r.log.OfType(events.TypeAgentStuck)); n != 4 {
 		t.Errorf("agent.stuck events: %d", n)
 	}
 	// With nothing open, the first answer ends the run.

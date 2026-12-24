@@ -174,10 +174,12 @@ type Config struct {
 	// VerifyHint is the project's test command ("go test ./...", from the survey): with it, an answer given after code was changed and before any
 	// test ran is sent back once to run it. Empty: no such check.
 	VerifyHint string
-	// PlanOpen says how many steps of the agent's plan are not done (nil: there is no plan tool). A run that would end with some is sent back once.
+	// PlanOpen counts unfinished steps for the bounded completion check (nil: no plan tool).
 	PlanOpen func(agent string) int
+	// GoalContinues reports whether the host handles incomplete turns through a standing goal.
+	GoalContinues func(agent string) bool
 	// DoneSteps are the steps of the agent's plan that are done (nil: there is no plan tool); a step that becomes done in a tool
-	// batch, its work checked, is folded at the next boundary (stepfold.go).
+	// batch, its work checked, can label an otherwise due compaction (stepfold.go).
 	DoneSteps func(agent string) []string
 	// BeforeAnswer, when set, is asked before a run ends with an answer; a non-empty note sends the agent back to work with it
 	// (a bounded number of times in a run). The agent tree uses it for children still working or reports not yet read.
@@ -1014,11 +1016,18 @@ func (a *Agent) run(ctx context.Context, origin core.Origin, input []core.Block)
 					continue
 				}
 			}
-			// A plan with steps still open is not a finished task. The model is asked once to finish them or to change the plan (a plan it
-			// no longer means is its to change); asked again, it would only learn to ignore the note.
-			if open := a.planOpen(); more && open > 0 && planNudges < maxPlanNudges {
+			// Never certify an unfinished plan. Allow a blocker report after the first recovery prompt.
+			canRetryPlan := more && planNudges < maxPlanNudges
+			if open := a.planOpen(); open > 0 && (canRetryPlan || a.cfg.GoalContinues == nil || !a.cfg.GoalContinues(a.cfg.ID)) {
+				answer := strings.TrimSpace(res.Text)
+				blocked := planNudges > 0 && strings.HasPrefix(answer, "Blocked:") && strings.TrimSpace(answer[len("Blocked:"):]) != ""
+				if !more || blocked || planNudges >= maxPlanNudges {
+					err := fmt.Errorf("%w: incomplete plan (%d open steps)", ErrStuck, open)
+					a.emit(events.TypeAgentStuck, map[string]any{"phase": "stop", "error": err.Error()})
+					return res, err
+				}
 				planNudges++
-				note := fmt.Sprintf("[harness] Your plan still has %d open step(s) (see it above). Do them, or send the plan again with the steps that are done marked done and the ones you no longer mean removed, then give your answer.", open)
+				note := fmt.Sprintf("[harness] Your plan still has %d open step(s). Take the next concrete action now. If an approach failed, diagnose it and try a different safe approach. Finish independent work. Keep open steps; mark only verified work done. Respect the user's latest instructions and permissions. If you cannot proceed, start with 'Blocked:' and state what you tried, the obstacle and what remains.", open)
 				a.emit(events.TypeAgentStuck, map[string]any{"phase": "plan", "note": note})
 				a.loops.resetStreak()
 				a.pushUser(core.OriginSystem, a.wrapUp([]core.Block{core.Text(note)}, limit-step-1))
@@ -1144,7 +1153,7 @@ func inputEvent(origin core.Origin, blocks []core.Block) map[string]any {
 const maxVerifyNudges = 1
 
 // maxPlanNudges is how many times one Run sends a finished answer back for the open steps of its plan.
-const maxPlanNudges = 1
+const maxPlanNudges = 3
 
 // maxAnswerNudges is how many times one Run sends a finished answer back because BeforeAnswer had something to say: children
 // still working, reports unread, a required review not done. Each is one step the agent can take, so a few rounds cover them.

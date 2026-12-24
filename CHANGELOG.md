@@ -22,8 +22,9 @@ they do not indicate whether a change has been released.
 - The always-visible `compact` tool lets each agent request a fold of its own history once per run. Prompt cache:
   adding the tool changes the shared tool list once. Each accepted request can cost a compactor call and, if the fold
   commits, a rewrite of the calling agent's private prefix on its next request.
-- A plan step that is done and checked is folded at the next boundary into a few spine lines (a step fold): `compact.commit`
-  carries `step`, the web's `compact` event too. Prompt cache: one extra declared rewrite per folded step.
+- Completing a plan step no longer starts or forces compaction. Updates cannot omit open steps, and an answer
+  with unfinished work triggers up to three reminders rather than a successful stop. The `plan` description
+  shrinks by two bytes and may cause a one-time shared prompt cache miss.
 - The compaction start no longer falls with the price of cached tokens: on a large window it stops at 96,000 tokens for every
   model (it fell to 48,000 for a model whose cached input costs as much as fresh input), so an expensive model keeps as much of its
   work in view as a cheap one. `compact_at_percent` and `--compact-at` are unchanged.

@@ -745,6 +745,7 @@ func (s *Session) noteMarks(g *goal.State) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.goalOn = g != nil && !g.Done
+	s.goalActive = s.goalOn && g.Paused == ""
 	s.goalMarks = nil
 	if s.goalOn {
 		s.goalMarks = g.Marks()
@@ -870,7 +871,7 @@ func restorePlans(log string, store *plan.Store) {
 				return nil
 			}
 			// As the plan tool judged it, finished steps the list left out kept.
-			if items, err := plan.NormalizeSaved(in.Items, false); err == nil {
+			if items, err := plan.NormalizeSaved(in.Items, true); err == nil {
 				prev := store.Get(e.Agent)
 				items, _ = plan.KeepDone(prev, items)
 				last[e.Agent] = applied{id: c.ID, prev: prev}

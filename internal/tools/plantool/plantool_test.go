@@ -205,11 +205,15 @@ func TestThePlanToolKeepsFinishedSteps(t *testing.T) {
 	st := plan.NewStore()
 	tool := New(st)
 	run(t, tool, "a1", `{"items":[{"step":"read the spec","status":"done"},{"step":"write it","status":"doing"}]}`)
-	r := run(t, tool, "a1", `{"items":[{"step":"something else","status":"doing"}]}`)
+	r := run(t, tool, "a1", `{"items":[{"step":"something else","status":"done"}]}`)
+	if !r.IsError || !strings.Contains(r.Text, "write it") || st.Open("a1") != 1 {
+		t.Fatalf("an update omitting unfinished work must be refused: %+v", r)
+	}
+	r = run(t, tool, "a1", `{"items":[{"step":"write it","status":"done"},{"step":"something else","status":"doing"}]}`)
 	if r.IsError || !strings.Contains(r.Text, "left out 1 finished step") || !strings.Contains(r.Text, "[x] 1. read the spec") {
 		t.Fatalf("%+v", r)
 	}
-	if got := plan.Lines(st.Get("a1")); got != "[x] 1. read the spec\n[>] 2. something else\n" {
+	if got := plan.Lines(st.Get("a1")); got != "[x] 1. read the spec\n[x] 2. write it\n[>] 3. something else\n" {
 		t.Errorf("stored:\n%s", got)
 	}
 }

@@ -1058,7 +1058,7 @@ func TestSavedMemoryNotesReachTheNextSessionsSharedLayer(t *testing.T) {
 	}
 }
 
-// The plan a model sets reaches its next request in the hot tail, and a plan with open steps sends a finished answer back once.
+// Dropping an open step and repeating a completion claim must not end the run.
 func TestThePlanToolsListIsShownBackAndHoldsTheRunOpen(t *testing.T) {
 	repo := newRepo(t)
 	var sawPlan, sawNudge bool
@@ -1072,6 +1072,14 @@ func TestThePlanToolsListIsShownBackAndHoldsTheRunOpen(t *testing.T) {
 				{"step": "read the code", "status": "done"}, {"step": "run the tests", "status": "pending"}}})}}
 		case 1:
 			return mock.Reply{Text: "that is all"} // a step is open: sent back
+		case 2:
+			return mock.Reply{ToolCalls: []mock.ToolCall{call("p2", "plan", map[string]any{"items": []map[string]string{
+				{"step": "read the code", "status": "done"}}})}}
+		case 3:
+			return mock.Reply{Text: "all done"}
+		case 4:
+			return mock.Reply{ToolCalls: []mock.ToolCall{call("p3", "plan", map[string]any{"items": []map[string]string{
+				{"step": "run the tests", "status": "done"}}})}}
 		}
 		return mock.Reply{Text: "finished after the note"}
 	})

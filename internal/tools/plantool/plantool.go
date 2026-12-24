@@ -40,7 +40,7 @@ const schema = `{"type":"object","properties":{"items":{"type":"array","descript
 func (*Tool) Spec() core.ToolSpec {
 	return core.ToolSpec{
 		Name: "plan",
-		Description: "Your plan for the task: send the whole list each time you change it; finished steps stay in it even when the list leaves them out. For any task of three steps or more, make the plan first: concrete steps, " +
+		Description: "Your plan for the task: send the whole list each time. Keep open step titles unchanged; omitted finished steps stay in the plan. For any task of three steps or more, make the plan first: concrete steps, " +
 			"the last one always checking the result (run the tests, run the program). Mark the step you are on doing and finished steps done; one step doing at a time. " +
 			"The plan is shown to you again at the end of every request, so you keep to it; a task is not finished while a step is open. " +
 			"Give each step an effort estimate in hours and, for a goal with milestones, the milestone it serves: progress is weighed by the estimates, so cover all of the work, split a step of more than a few hours, " +
@@ -144,6 +144,20 @@ func (t *Tool) Run(_ context.Context, c *tools.Call) (*tools.Result, error) {
 		}
 		if at := strings.LastIndex(it.Step, " ("); at > 0 {
 			items[i].Step = it.Step[:at]
+		}
+	}
+	// Count occurrences so a single row cannot erase two open tasks with the same title.
+	listed := make(map[string]int, len(items))
+	for _, it := range items {
+		listed[strings.ToLower(it.Step)]++
+	}
+	for _, it := range prev {
+		if it.Status != plan.Done {
+			key := strings.ToLower(it.Step)
+			if listed[key] == 0 {
+				return tools.Errorf("Plan unchanged: missing open step %q. Keep its title, add subtasks as needed, and mark it done only after checking the work.\n%s", it.Step, plan.Reminder(prev)), nil
+			}
+			listed[key]--
 		}
 	}
 	items, kept := plan.KeepDone(prev, items)

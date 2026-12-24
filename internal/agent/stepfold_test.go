@@ -19,7 +19,7 @@ func stepFoldRig(t *testing.T, before, after int, test string) *rig {
 	t.Helper()
 	var done atomic.Bool
 	pl := tokenPlanner()
-	// the planner compacts at 24k: a finished step folds from 12k, and nothing else compacts before the step is done
+	// The thread crosses half the planner's 24k limit before the mark.
 	pl.SoftThreadTokens, pl.HardThreadTokens = 24_000, 2_000_000
 	var step atomic.Int32
 	r := newRig(t, rigOpts{planner: pl, verifyHint: "go test ./...",
@@ -82,11 +82,10 @@ func stepCommits(r *rig) []string {
 	return out
 }
 
-// A plan step that is done once its tests passed after the last code edit is folded at the next boundary, and the commit names it.
-func TestADoneAndCheckedStepIsFolded(t *testing.T) {
-	r := stepFoldRig(t, 16, 16, "pass")
-	if got := stepCommits(r); len(got) == 0 || got[0] != "write the parser" {
-		t.Fatalf("commits %q, want a step fold of the parser step", got)
+func TestCheckedStepDoesNotStartEarlyCompaction(t *testing.T) {
+	r := stepFoldRig(t, 16, 2, "pass")
+	if got := stepCommits(r); len(got) != 0 || cxCount(r.log, events.TypeCompactPlan, `"decision":"start"`) != 0 {
+		t.Fatalf("below the planner threshold: unexpected compaction, commits %q", got)
 	}
 }
 
