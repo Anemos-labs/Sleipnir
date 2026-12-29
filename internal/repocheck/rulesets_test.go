@@ -8,8 +8,10 @@ import (
 	"testing"
 )
 
-// actionsAppID is the GitHub Actions app: the integration that reports the checks of a workflow.
-const actionsAppID = 15368
+const (
+	actionsAppID = 15368
+	argusAppID   = 6443981 // argus-reviewer-73952
+)
 
 type ruleset struct {
 	Name        string `json:"name"`
@@ -52,8 +54,7 @@ func (r *ruleset) rule(typ string) (json.RawMessage, bool) {
 	return nil, false
 }
 
-// The ruleset names the checks that must pass. A check it names that no job has blocks every pull request for good; a
-// job renamed without the ruleset leaves main unprotected against it. Both fail here instead.
+// Bind each required check to its publisher. Only GitHub Actions checks need a matching workflow job.
 func TestRulesetRequiresJobsOfCI(t *testing.T) {
 	r := loadRuleset(t, "main.json")
 	raw, ok := r.rule("required_status_checks")
@@ -74,7 +75,7 @@ func TestRulesetRequiresJobsOfCI(t *testing.T) {
 		t.Error("required_status_checks must be strict: a branch has to be up to date with main before it merges")
 	}
 	jobs := map[string]bool{}
-	for _, file := range []string{"ci.yml", "pr.yml", "coderabbit.yml"} {
+	for _, file := range []string{"ci.yml", "pr.yml"} {
 		for _, j := range workflowNamed(t, file).Jobs {
 			if j.Name != "" && !strings.Contains(j.Name, "${{") {
 				jobs[j.Name] = true
@@ -87,17 +88,23 @@ func TestRulesetRequiresJobsOfCI(t *testing.T) {
 	}
 	sort.Strings(fixed)
 	jobList := strings.Join(fixed, ", ")
-	want := map[string]bool{"ci-gate": true, "conventional title": true, "coderabbit-gate": true}
-	if len(p.Checks) != len(want) {
-		t.Errorf("the ruleset requires %+v; want the CI gate, conventional title and CodeRabbit gate checks", p.Checks)
+	want := map[string]int{
+		"ci-gate":            actionsAppID,
+		"conventional title": actionsAppID,
+		"Argus / review":     argusAppID,
 	}
 	for _, c := range p.Checks {
-		if !want[c.Context] || c.IntegrationID != actionsAppID {
-			t.Errorf("unexpected required check %+v; require the CI gate, title and CodeRabbit gate from GitHub Actions", c)
+		id, ok := want[c.Context]
+		if !ok {
+			t.Errorf("unexpected or duplicate required check %q", c.Context)
+			continue
 		}
 		delete(want, c.Context)
-		if !jobs[c.Context] {
-			t.Errorf("required check %q has no job in ci.yml, pr.yml or coderabbit.yml (fixed names: %s)", c.Context, jobList)
+		if c.IntegrationID != id {
+			t.Errorf("required check %q has integration %d, want %d", c.Context, c.IntegrationID, id)
+		}
+		if id == actionsAppID && !jobs[c.Context] {
+			t.Errorf("required check %q has no job in ci.yml or pr.yml (fixed names: %s)", c.Context, jobList)
 		}
 	}
 	if len(want) != 0 {
