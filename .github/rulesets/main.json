@@ -32,7 +32,7 @@
         "required_status_checks": [
           { "context": "ci-gate", "integration_id": 15368 },
           { "context": "conventional title", "integration_id": 15368 },
-          { "context": "coderabbit-gate", "integration_id": 15368 }
+          { "context": "Argus / review", "integration_id": 6443981 }
         ]
       }
     },

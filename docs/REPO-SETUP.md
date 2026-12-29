@@ -4,8 +4,9 @@
 
 [ci.yml](../.github/workflows/ci.yml) checks formatting, dependency drift, generated
 documentation, prompt-change declarations, tests, builds, and security tooling.
-The required checks are `ci-gate`, `conventional title` and `coderabbit-gate`,
-all reported by GitHub Actions. Windows session ownership, file permissions, and command execution tests are required; the broader Windows
+GitHub Actions reports the required `ci-gate` and `conventional title` checks.
+The Argus GitHub App reports the required `Argus / review` check.
+Windows session ownership, file permissions, and command execution tests are required; the broader Windows
 suite is informational and runs on `main` only. See [platform limitations](SECURITY.md).
 
 The test suite is split into shards by `scripts/test-shard.sh`: four race-detector
@@ -20,10 +21,6 @@ detector and the newest stable Go run nightly.
 
 [codeql.yml](../.github/workflows/codeql.yml) scans Go and workflows.
 [pr.yml](../.github/workflows/pr.yml) validates conventional pull request titles.
-[coderabbit.yml](../.github/workflows/coderabbit.yml) runs `coderabbit-gate`, described
-under [Agent workflow and review](#agent-workflow-and-review);
-[coderabbit-rerun.yml](../.github/workflows/coderabbit-rerun.yml) runs it again when a
-comment or CodeRabbit's check changes its outcome.
 [nightly.yml](../.github/workflows/nightly.yml) runs extended checks.
 
 ## Branch protection
@@ -54,29 +51,20 @@ workflow. The development-task issue form captures observable acceptance criteri
 The PR template records the change and its reason, the regression test, local checks, regenerated documentation, priced
 prompt-byte changes and security impact.
 
-[CodeRabbit](https://www.coderabbit.ai/oss) provides free reviews for public
-repositories. Install its GitHub App for **Anemos-labs/Sleipnir only** and keep
-usage-based billing and paid agent features off. The repository's
-[configuration](../.coderabbit.yaml) enables reviews of ready PRs and incremental
-updates, with guidance for cache contracts, cancellation, trust boundaries, and
-terminal behavior. It disables decorative comments, automatic issue planning and the automatic
-pause of reviews on busy branches.
+Install the Argus GitHub App with permission to write checks. Configure the
+project to fail on any confirmed finding. Require `Argus / review` from
+the Argus App (integration ID `6443981`) in the main ruleset. A missing
+review blocks merging.
 
-CodeRabbit findings must be addressed before a merge. Inline findings are review
-threads, which the main ruleset requires to be resolved. `coderabbit-gate` covers
-the rest:
+Approve each public PR revision in Argus. Check its report for incomplete
+coverage, findings and any required build or dependency verification.
+Posting the report on GitHub is optional. The check runs independently.
 
-- It waits for CodeRabbit's `CodeRabbit` check on the head commit and fails while
-  that review is still running, so a pull request cannot merge before its review
-  arrives.
-- It passes, with a notice, when CodeRabbit did not review the commit: rate
-  limited, plan limit reached, paused, skipped or failed. It passes with a
-  warning when CodeRabbit reports nothing on the commit within ten minutes. An
-  unavailable reviewer never blocks a merge.
-- It fails while a finding outside the diff or a nitpick from any CodeRabbit
-  review has no answer. These findings have no thread. Answer each one with a
-  pull request comment that mentions `@coderabbitai` and names the finding's
-  file path, written after the review: what was fixed, or why it does not apply.
+For each Argus review thread, a repository owner, member or collaborator
+must reply with `Fixed:`, `Intentional:`, `False positive:` or `Not applicable:`
+and at least three meaningful words explaining the decision. Resolve the
+thread and run Argus again on the current revision. GitHub also requires
+all other review threads to be resolved.
 
 Dependabot groups weekly Go-module and pinned-action updates. CodeQL,
 govulncheck, dependency review, actionlint, and zizmor provide independent checks.
